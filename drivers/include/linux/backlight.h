@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/backlight.h
+ * @brief 中文简要说明
+ */
 /*
  * Backlight Lowlevel Control Abstraction
  *
@@ -177,11 +181,20 @@ struct generic_bl_info {
 struct backlight_device *of_find_backlight_by_node(struct device_node *node);
 #else
 /**
- * @brief 未启用设备树时按节点查找背光设备的桩
- *
- * @param[in] node 目标设备节点，本实现未使用
- * @return 恒为 NULL
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline struct backlight_device *of_find_backlight_by_node(struct device_node *node)
 {
     return NULL;

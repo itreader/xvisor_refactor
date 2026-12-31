@@ -752,10 +752,20 @@ static int __init cpiofs_init(void)
 }
 
 /**
- * @brief 注销 CPIO 文件系统驱动
- *
- * @details 模块退出入口，把本驱动从 VFS 文件系统链表移除。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit cpiofs_exit(void)
 {
     vfs_filesystem_unregister(&cpiofs);

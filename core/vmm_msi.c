@@ -527,7 +527,21 @@ void vmm_msi_domain_free_irqs(vmm_msi_domain_t *domain, vmm_device_t *dev)
             ops->msi_write_msg(domain, desc, hirq + i, hw_irq_num + i, &desc->msg);
         }
 
-        for (i = 0; i < desc->nvec_used; i++) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < desc->nvec_used; i++) {
             ops->msi_free(domain, hirq + i);
         }
 

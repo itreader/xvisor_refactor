@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mailbox_client.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2013-2014 Linaro Ltd.
  * Author: Jassi Brar <jassisinghbrar@gmail.com>

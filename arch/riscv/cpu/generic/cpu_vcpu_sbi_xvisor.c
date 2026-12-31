@@ -68,7 +68,21 @@ static int vcpu_sbi_xvisor_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t fun
     return 0;
 }
 
-/** @brief SBI Xvisor 扩展的操作集定义 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 const struct cpu_vcpu_sbi_extension vcpu_sbi_xvisor = {
     .name        = "xvisor",
     .extid_start = SBI_EXT_XVISOR,

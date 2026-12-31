@@ -351,7 +351,21 @@ static int __init riscv_timer_clock_chip_init(vmm_device_tree_node_t *node)
 
     rc = vmm_cpu_hotplug_register(&riscv_timer_cpu_hotplug, TRUE);
 
-    if (rc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc) {
         vmm_lerror("riscv-timer-clockchip", "failed to register cpu_hotplug\n");
         return rc;
     }

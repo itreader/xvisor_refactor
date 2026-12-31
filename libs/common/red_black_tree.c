@@ -758,14 +758,20 @@ red_black_node_t *rb_next_postorder(const red_black_node_t *node)
 }
 
 /**
- * @brief 取后序遍历的第一个节点
- *
- * @details 从根开始求最深的左侧叶子节点。
- *
- * @param[in] root 树根
- *
- * @return 后序首节点；空树返回 NULL
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 red_black_node_t *rb_first_postorder(const red_black_root_t *root)
 {
     if (!root->red_black_node) {

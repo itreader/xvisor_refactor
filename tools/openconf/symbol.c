@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/symbol.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  * Released under the terms of the GNU GPL v2.0.
@@ -1870,7 +1874,21 @@ void prop_add_env(const char *env)
 
     p                       = getenv(env);
 
-    if (p) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (p) {
         sym_add_default(sym, p);
     } else {
         menu_warn(current_entry, "environment variable %s undefined", env);

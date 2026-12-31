@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/bcm/pinctrl-bcm2835.c
+ * @brief 中文简要说明
+ */
 /*
  * Driver for Broadcom BCM2835 GPIO unit (pinctrl + GPIO)
  *
@@ -1900,12 +1904,20 @@ static int __init bcm2835_pinctrl_init(void)
 }
 
 /**
- * @brief 模块卸载入口：把本驱动的静态描述符从设备驱动框架摘除
- *
- * 由模块声明宏指定的退出回调，不带任何参数。它用与加载时同一份驱动描述符
- * 调用设备驱动注销接口，注销过程会对已与该驱动绑定的设备逐个调用移除回调，
- * 即本文件的移除函数。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit bcm2835_pinctrl_exit(void)
 {
     vmm_device_driver_unregister_driver(&bcm2835_pinctrl_driver);

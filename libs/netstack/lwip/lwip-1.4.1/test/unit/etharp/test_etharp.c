@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/test/unit/etharp/test_etharp.c
+ * @brief 中文简要说明
+ */
 #include "test_etharp.h"
 
 #include "lwip/stats.h"
@@ -322,13 +326,20 @@ START_TEST(test_etharp_table)
 END_TEST
 
 /**
- * @brief 创建 ETHARP 模块的测试套件
- *
- * @details 套件名为 "ETHARP"，注册用例 test_etharp_table，并以
- *          etharp_setup()/etharp_teardown() 作为每个用例的前置与后置钩子。
- *
- * @return 新建的测试套件指针
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 Suite *etharp_suite(void)
 {
     TFun tests[] = {test_etharp_table};

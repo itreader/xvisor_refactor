@@ -100,6 +100,11 @@ void __init x86_register_system_timer_ops(struct x86_system_timer_ops *ops)
  * @note CONFIG_HPET 下先试 hpet_init()，失败后在 CONFIG_LAPIC_TIMER
  *       下回退 lapic_timer_init()，任一成功即跳出
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 int __init x86_timer_init(void)
 {
     int rv = VMM_ERR_FAIL;

@@ -169,8 +169,20 @@ int __init vmm_hub_init(void)
 }
 
 /**
- * @brief 注销 Hub 网络交换机策略
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __exit vmm_hub_exit(void)
 {
     vmm_netswitch_policy_unregister(&hub);

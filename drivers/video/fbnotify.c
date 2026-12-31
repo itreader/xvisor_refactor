@@ -83,6 +83,20 @@ VMM_ERR_XPORT_SYMBOL(fb_unregister_client);
  *
  * @return 通知链最后一个回调的返回值；无客户端时由通知链框架返回
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int fb_notifier_call_chain(uint64_t val, void *v)
 {
     return vmm_blocking_notifier_call(&fb_notifier_list, val, v);

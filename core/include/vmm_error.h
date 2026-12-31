@@ -146,13 +146,20 @@ static inline void *VMM_ERR_RR_CAST(const void *ptr)
 }
 
 /**
- * @brief 把返回指针的接口转换为返回错误码的接口
- *
- * ptr 为错误指针时返回其编码的错误码；NULL 不被视为错误，返回 VMM_OK。
- *
- * @param ptr 待检查的指针
- * @return 错误指针对应的负值错误码，或 VMM_OK
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline int VMM_PTR_RET(const void *ptr)
 {
     if (VMM_IS_ERR(ptr)) {

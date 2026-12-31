@@ -733,7 +733,21 @@ int ext4fs_control_exit(struct ext4fs_control *ctrl)
             ctrl->groups[g].block_bmap = NULL;
         }
 
-        if (ctrl->groups[g].inode_bmap) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ctrl->groups[g].inode_bmap) {
             vmm_free(ctrl->groups[g].inode_bmap);
             ctrl->groups[g].inode_bmap = NULL;
         }

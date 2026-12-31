@@ -54,7 +54,21 @@ static Suite *create_suite(const char *name, TFun *tests, size_t num_tests, SFun
     size_t i;
     Suite *s = suite_create(name);
 
-    for (i = 0; i < num_tests; i++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < num_tests; i++) {
         /* Core test case */
         TCase *tc_core = tcase_create("Core");
 

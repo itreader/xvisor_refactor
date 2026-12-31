@@ -1269,12 +1269,20 @@ void virtio_host_remove_device(struct virtio_host_device *vdev);
 int virtio_host_register_driver(struct virtio_host_driver *vdrv);
 
 /**
- * @brief 注销一个 VirtIO 主机侧驱动
- *
- * @details 把驱动从总线摘除，并对所有由它持有的设备执行移除回调。
- *
- * @param[in] vdrv 待注销的驱动对象
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void virtio_host_unregister_driver(struct virtio_host_driver *vdrv);
 
 #endif /* __VIRTIO_HOST_H_ */

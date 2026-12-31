@@ -1321,8 +1321,20 @@ static int __init mc146818_emulator_init(void)
 }
 
 /**
- * @brief          模块退出入口，注销 MC146818 RTC 模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit mc146818_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&mc146818rtc_emulator);

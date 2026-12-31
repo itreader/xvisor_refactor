@@ -332,13 +332,20 @@ void __show_regs(struct arch_regs *regs, int all)
 }
 
 /**
- * @brief 打印完整的寄存器现场：寄存器组 + 栈内容 + 符号回溯
- *
- * 先调用 __show_regs() 输出寄存器，再以 regs->rsp 为起点调用
- * show_stack_log_lvl() 打印栈内容并触发轨迹回溯。
- *
- * @param regs 待打印的寄存器上下文
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void show_regs(struct arch_regs *regs)
 {
     // int i;

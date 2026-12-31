@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pinctrl/pinconf.h
+ * @brief 中文简要说明
+ */
 /*
  * Interface the pinconfig portions of the pinctrl subsystem
  *

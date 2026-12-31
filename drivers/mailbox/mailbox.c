@@ -633,7 +633,21 @@ void mbox_controller_unregister(struct mbox_controller *mbox)
         mbox_free_channel(&mbox->chans[i]);
     }
 
-    if (mbox->txdone_poll) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (mbox->txdone_poll) {
         vmm_timer_event_stop(&mbox->poll_hrt);
     }
 

@@ -1,3 +1,7 @@
+/**
+ * @file libs/video_terminal_emulate/video_terminal_emulate_font_acorn_8x8.c
+ * @brief 中文简要说明
+ */
 /* Acorn-like font definition, with PC graphics characters */
 
 #include <libs/video_terminal_emulate_font.h>

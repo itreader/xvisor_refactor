@@ -78,7 +78,21 @@ enum pci_lost_interrupt_reason pci_lost_interrupt(struct pci_dev *pdev)
     if (pdev->msi_enabled || pdev->msix_enabled) {
         enum pci_lost_interrupt_reason ret;
 
-        if (pdev->msix_enabled) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (pdev->msix_enabled) {
             pci_note_irq_problem(pdev, "MSIX routing failure");
             ret = PCI_LOST_IRQ_DISABLE_MSIX;
         } else {

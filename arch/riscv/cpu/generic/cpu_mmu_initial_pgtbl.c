@@ -435,7 +435,21 @@ virtual_size_t __attribute__((section(".entry"))) _fdt_size(virtual_addr_t dtb_s
  *          只读链接段、其余代码段以及设备树，并计算设备树的虚拟地址
  *          与物理地址信息供后续使用。
  */
-void __attribute__((section(".entry"))) _setup_initial_page_table(
+void __attribute__((section(".entry"))) /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+_setup_initial_page_table(
     virtual_addr_t load_start, virtual_addr_t load_end, virtual_addr_t exec_start, virtual_addr_t dtb_start)
 {
     uint32_t       i;

@@ -544,6 +544,20 @@ void autoip_tmr()
  * @param[in] netif 收到报文的网络接口
  * @param[in] hdr   收到的 ARP 报文首部
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void autoip_arp_reply(struct netif *netif, struct etharp_hdr *hdr)
 {
     LWIP_DEBUGF(AUTOIP_DEBUG | LWIP_DBG_TRACE, ("autoip_arp_reply()\n"));

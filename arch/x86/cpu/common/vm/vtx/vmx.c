@@ -592,11 +592,20 @@ _fail:
 }
 
 /**
- * @brief Intel 硬件虚拟化初始化入口（早期启动阶段）
- *
- * @param cpuinfo 当前 CPU 特性信息，传递给 enable_vmx() 做 VMX 能力校验
- * @return 成功启用 VMX 返回 VMM_OK；enable_vmx() 失败返回 VMM_ERR_FAIL
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init intel_init(struct cpuinfo_x86 *cpuinfo)
 {
     /* Enable VMX */

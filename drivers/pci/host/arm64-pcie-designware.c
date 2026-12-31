@@ -312,7 +312,21 @@ static int __init arm64_pcie_dw_init(void)
     return vmm_device_driver_register_driver(&arm64_pcie_dw_driver);
 }
 
-/** @brief 模块退出: 注销 ARM64 DWC PCIe 驱动 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 static void __exit arm64_pcie_dw_exit(void)
 {
     vmm_device_driver_unregister_driver(&arm64_pcie_dw_driver);

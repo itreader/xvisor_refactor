@@ -48,6 +48,11 @@ int sdio_reset(struct mmc_host *host);
  *
  * @return true 表示是 SDIO 读写命令，false 表示不是
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 static inline bool mmc_is_io_op(uint32_t opcode)
 {
     return opcode == SD_IO_RW_DIRECT || opcode == SD_IO_RW_EXTENDED;

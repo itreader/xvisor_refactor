@@ -411,6 +411,20 @@ void arch_vcpu_regs_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
  *          问题，再用 vmm_manager_guest_halt() 让该硬件上下文所属的整个
  *          guest 停机。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_vcpu_emergency_shutdown(struct vcpu_hw_context *context)
 {
     dump_guest_vcpu_state(context);

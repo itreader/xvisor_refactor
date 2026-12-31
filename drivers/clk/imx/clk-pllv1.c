@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk-pllv1.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2015 Jean-Christophe Dubois.
  * All rights reserved.
@@ -207,7 +211,21 @@ struct clk *imx_clock_pllv1(const char *name, const char *parent, void __iomem *
 
     pll = kmalloc(sizeof(*pll), GFP_KERNEL);
 
-    if (!pll) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!pll) {
         return ERR_PTR(-ENOMEM);
     }
 

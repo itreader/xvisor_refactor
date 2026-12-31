@@ -280,7 +280,21 @@ struct pci_bus *pcibios_scan_root(int busnum)
     printk(KERN_DEBUG "PCI: Probing PCI hardware (bus %02x)\n", busnum);
 
     bus = pci_scan_root_bus(NULL, busnum, &pci_root_ops, NULL, &resources);
-    if (!bus) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!bus) {
         pci_free_resource_list(&resources);
     }
 

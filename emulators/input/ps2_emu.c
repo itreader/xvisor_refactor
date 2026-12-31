@@ -1074,7 +1074,21 @@ VMM_ERR_XPORT_SYMBOL(ps2_emu_write_mouse);
  */
 int ps2_emu_mouse_fake_event(struct ps2_emu_mouse *m)
 {
-    if (!m) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!m) {
         return VMM_ERR_INVALID;
     }
 

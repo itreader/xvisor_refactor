@@ -263,10 +263,20 @@ void *vmm_schedule_algorithm_ready_queue_create(void)
 }
 
 /**
- * @brief 销毁调度算法就绪队列
- * @param rq 请求队列指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_schedule_algorithm_ready_queue_destroy(void *rq)
 {
     if (rq != NULL) {

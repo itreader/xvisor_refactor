@@ -881,8 +881,20 @@ static int __init amba_clcdfb_init(void)
 }
 
 /**
- * @brief 模块退出入口：从 VMM 注销 CLCD 平台驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit amba_clcdfb_exit(void)
 {

@@ -462,7 +462,21 @@ int __init arch_device_tree_populate(vmm_device_tree_node_t **root)
         return rc;
     }
 
-    for (off = 0; off < device_tree_virt_size; off += VMM_PAGE_SIZE) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (off = 0; off < device_tree_virt_size; off += VMM_PAGE_SIZE) {
         arch_cpu_addr_space_unmap(device_tree_virt_base + off);
     }
 

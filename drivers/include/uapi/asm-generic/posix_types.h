@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/asm-generic/posix_types.h
+ * @brief 中文简要说明
+ */
 #ifndef __ASM_GENERIC_POSIX_TYPES_H
 #define __ASM_GENERIC_POSIX_TYPES_H
 

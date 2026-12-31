@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/rwsem.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_RWSEM_H_
 #define _LINUX_RWSEM_H_
 

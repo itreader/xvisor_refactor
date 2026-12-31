@@ -941,10 +941,20 @@ static int __init mmc_core_init(void)
 }
 
 /**
- * @brief 核心模块卸载入口
- *
- * @details 注销 sdio 总线，失败时仅打印错误而不中断卸载流程。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit mmc_core_exit(void)
 {
     int rc;

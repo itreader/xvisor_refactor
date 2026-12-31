@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/fdt_rw.c
+ * @brief 中文简要说明
+ */
 /*
  * libfdt - Flat Device Tree manipulation
  * Copyright (C) 2006 David Gibson, IBM Corporation.
@@ -926,6 +930,20 @@ int fdt_open_into(const void *fdt, void *buf, int bufsize)
  *       `-FDT_ERR_NOSPACE`，必须再用 `fdt_open_into()` 扩开空间。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int fdt_pack(void *fdt)
 {
     int mem_rsv_size;

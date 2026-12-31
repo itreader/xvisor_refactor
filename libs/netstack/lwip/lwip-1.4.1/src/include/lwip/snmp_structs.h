@@ -1,8 +1,6 @@
 /**
- * @file
- * Generic MIB tree structures.
- *
- * @todo namespace prefixes
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/snmp_structs.h
+ * @brief 中文简要说明
  */
 
 /*

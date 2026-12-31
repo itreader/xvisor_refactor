@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/fdt_support.c
+ * @brief 中文简要说明
+ */
 /*
  * (C) Copyright 2007
  * Gerald Van Baren, Custom IDEAS, vanbaren@cideas.com
@@ -2175,7 +2179,21 @@ uint64_t fdt_get_base_address(void *fdt, int node)
 
     prop = fdt_getprop(fdt, node, "#address-cells", &size);
 
-    if (prop && size == 4) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (prop && size == 4) {
         naddr = *prop;
     } else {
         naddr = 2;

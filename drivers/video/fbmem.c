@@ -1230,8 +1230,20 @@ static int __init fb_init(void)
 }
 
 /**
- * @brief 模块退出入口：注销 fb 设备类
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit fb_exit(void)
 {

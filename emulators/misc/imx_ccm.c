@@ -202,8 +202,20 @@ static int __init imx_ccm_emulator_init(void)
 }
 
 /**
- * @brief 模块退出：注销 CCM 模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit imx_ccm_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&imx_ccm_emulator);

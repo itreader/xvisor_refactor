@@ -68,6 +68,11 @@ static inline int wait_for_completion(struct completion *x)
  * @note 换算系数依赖 HZ 为 1000 的假设；被调方要求调用者处于可调度的 vCPU 上下文，
  *       否则触发断言。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 static inline uint64_t wait_for_completion_timeout(struct completion *x, uint64_t timeout)
 {
     uint64_t __r = timeout;

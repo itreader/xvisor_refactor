@@ -2568,7 +2568,21 @@ VMM_ERR_XPORT_SYMBOL(regmap_get_reg_stride);
 
 int regmap_parse_val(struct regmap *map, const void *buf, uint32_t *val)
 {
-    if (!map->format.parse_val) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!map->format.parse_val) {
         return VMM_ERR_INVALID;
     }
 

@@ -174,6 +174,20 @@ char imx_getc(virtual_addr_t base)
  *       代码不做误差校验，也不像 PL01x 那样有兜底表。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void imx_init(virtual_addr_t base, uint32_t baudrate, uint32_t input_clock)
 {
     uint32_t temp;

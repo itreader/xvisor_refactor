@@ -1752,7 +1752,21 @@ static void tcp_parseopt(struct tcp_pcb *pcb)
                 default:
                     LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_parseopt: other\n"));
 
-                    if (opts[c + 1] == 0) {
+                    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (opts[c + 1] == 0) {
                         LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_parseopt: bad length\n"));
                         /* If the length field is zero, the options are malformed
                            and we don't process them further. */

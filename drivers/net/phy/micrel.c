@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/phy/micrel.c
+ * @brief 中文简要说明
+ */
 /*
  * drivers/net/phy/micrel.c
  *
@@ -1007,10 +1011,20 @@ static int __init ksphy_init(void)
 }
 
 /**
- * @brief 模块退出入口，注销全部 Micrel PHY 驱动
- *
- * @details 与 ksphy_init 对称，注销 ksphy_driver 数组中的驱动。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit ksphy_exit(void)
 {

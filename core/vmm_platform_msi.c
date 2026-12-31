@@ -327,10 +327,20 @@ out_free_priv_data:
 }
 
 /**
- * @brief          释放平台 MSI 域中为设备分配的中断
- *
- * @param[in]      dev 设备指针
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void vmm_platform_msi_domain_free_irqs(vmm_device_t *dev)
 {
     if (!list_empty(dev_to_msi_list(dev))) {

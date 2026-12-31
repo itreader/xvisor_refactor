@@ -299,14 +299,20 @@ int arch_vcpu_irq_deassert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
 }
 
 /**
- * @brief 检查虚拟 CPU 是否存在待处理的中断
- *
- * @param vcpu 虚拟 CPU
- * @return 存在待处理的虚拟中断返回 TRUE，否则返回 FALSE
- *
- * @details 仅查询 VGIC 的中断挂起状态；通过 HCR VI/VF 位注入的外部中断
- *          由硬件在客户机进入中断时自行响应，不在此判断范围内。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 bool arch_vcpu_irq_pending(vmm_vcpu_t *vcpu)
 {
     return arm_vgic_irq_pending(vcpu);

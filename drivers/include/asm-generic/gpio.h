@@ -464,11 +464,20 @@ static inline int gpio_get_value_cansleep(unsigned gpio)
 }
 
 /**
- * @brief 未启用 GPIOLIB 时以可睡眠方式写入 GPIO
- *
- * @param[in] gpio  GPIO 编号
- * @param[in] value 目标原始电平，非 0 为高
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void gpio_set_value_cansleep(unsigned gpio, int value)
 {
     might_sleep();

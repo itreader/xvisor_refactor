@@ -2946,9 +2946,19 @@ void __init pci_sort_breadthfirst(void)
 }
 #else
 /**
- * @brief 广度优先排序的空实现
- *
- * @details 当前构建未启用排序实现，函数体为空。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __init pci_sort_breadthfirst(void) {}
 #endif

@@ -522,11 +522,20 @@ int __init arch_smp_start_cpu(uint32_t cpu)
 }
 
 /**
- * @brief 当前 CPU 启动完成后的 SMP 收尾回调
- *
- * @details 取当前逻辑 CPU 编号，若其 SMP 操作集提供 cpu_postboot 回调则调用，
- *          典型用途是清除 pen_release 等启动握手标志。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __cpuinit arch_smp_postboot(void)
 {
     uint32_t cpu = vmm_smp_processor_id();

@@ -1358,13 +1358,21 @@ int input_scancode_to_scalar(const struct input_keymap_entry *ke, uint32_t *scan
  */
 int input_get_keycode(input_device_t *dev, struct input_keymap_entry *ke);
 
-/** Attribute a keycode to a given scancode
- * - dev：input device which keymap is being updated
- * - ke：new keymap entry
- *
- * This function should be called by anyone needing to update current
- * keymap. Presently keyboard and evdev handlers use it.
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int input_set_keycode(input_device_t *dev, const struct input_keymap_entry *ke);
 
 #endif /* __DRV_INPUT_H_ */

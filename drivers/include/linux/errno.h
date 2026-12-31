@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/errno.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_ERRNO_H
 #define _LINUX_ERRNO_H
 

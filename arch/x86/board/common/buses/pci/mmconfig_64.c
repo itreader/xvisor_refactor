@@ -266,7 +266,21 @@ int pci_mmcfg_arch_map(struct pci_mmcfg_region *cfg)
  */
 void pci_mmcfg_arch_unmap(struct pci_mmcfg_region *cfg)
 {
-    if (cfg && cfg->virt) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (cfg && cfg->virt) {
         iounmap(cfg->virt + PCI_MMCFG_BUS_OFFSET(cfg->start_bus));
         cfg->virt = NULL;
     }

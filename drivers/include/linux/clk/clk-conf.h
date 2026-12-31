@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/clk/clk-conf.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWid
  * All rights reserved.

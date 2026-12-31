@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk-imx6q.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -949,7 +953,21 @@ CLK_OF_DECLARE(imx6q, "fsl,imx6q-ccm", imx6q_clocks_init);
  * @note 这里没有对编号做上界检查，传入越界编号会读到数组之外。
  *       属代码现状，本批仅登记不改。
  */
-struct clk *imx_clock_get(uint32_t clkid)
+struct clk */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+imx_clock_get(uint32_t clkid)
 {
     return clk[clkid];
 }

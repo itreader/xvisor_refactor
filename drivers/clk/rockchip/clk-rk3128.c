@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-rk3128.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2017 Rockchip Electronics Co. Ltd.
  * Author: Elaine <zhangqing@rock-chips.com>
@@ -636,13 +640,20 @@ static void __init rk3126_clock_init(struct device_node *np)
 CLK_OF_DECLARE(rk3126_cru, "rockchip,rk3126-cru", rk3126_clock_init);
 
 /**
- * @brief 初始化 RK3128 时钟并注册型号专属表。
- *
- * 先调用公共初始化取得上下文，失败则直接返回；成功后追加 RK3128 专属分支
- * 表、保护关键时钟并登记时钟提供者。
- *
- * @param[in] np 设备树中 CRU 控制器节点。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __init rk3128_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

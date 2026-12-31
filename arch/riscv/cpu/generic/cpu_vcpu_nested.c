@@ -2517,6 +2517,20 @@ skip_csr_update:
  *          若即将进入虚拟 VS 模式且虚拟中断使能，则把陷入重定向到
  *          虚拟 VS 模式的中断处理入口。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void cpu_vcpu_nested_take_vsirq(vmm_vcpu_t *vcpu, struct arch_regs *regs)
 {
     int                       vsirq;

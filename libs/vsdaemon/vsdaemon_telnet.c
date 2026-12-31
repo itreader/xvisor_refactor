@@ -354,10 +354,20 @@ static int __init vsdaemon_telnet_init(void)
 }
 
 /**
- * @brief telnet 传输模块退出清理
- *
- * @details 注销 telnet 传输实现。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit vsdaemon_telnet_exit(void)
 {

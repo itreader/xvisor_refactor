@@ -1063,7 +1063,21 @@ int __sdio_attach(struct mmc_host *host)
         cmd.resp_type = MMC_RSP_R6;
         rc            = mmc_send_cmd(host, &cmd, NULL);
 
-        if (rc) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc) {
             DPRINTF("sdio_attach: send relative address failed:%d\n", rc);
             goto removecard;
         }

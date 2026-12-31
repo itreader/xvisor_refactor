@@ -290,13 +290,20 @@ vmm_clock_chip_t *vmm_clock_chip_get(int index);
 uint32_t vmm_clock_chip_count(void);
 
 /**
- * @brief 初始化时钟芯片管理器
- *
- * 初始化链表与锁，创建设备树节点 ID 匹配表并探测匹配节点，最后
- * 注册 CPU 热插拔通知器以完成架构相关的初始化。
- *
- * @return VMM_OK 表示成功；否则返回 CPU 热插拔通知器注册的错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_clock_chip_init(void);
 
 #endif

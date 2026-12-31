@@ -442,10 +442,20 @@ int __init arch_smp_start_cpu(uint32_t cpu)
 }
 
 /**
- * @brief CPU 启动完成后的钩子
- *
- * @details 调用该 CPU 绑定的 SMP 操作集的 postboot 回调。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __cpuinit arch_smp_postboot(void)
 {
     uint32_t cpu = vmm_smp_processor_id();

@@ -1,3 +1,7 @@
+/**
+ * @file libs/video_terminal_emulate/video_terminal_emulate_font_mini_4x6.c
+ * @brief 中文简要说明
+ */
 
 /* Hand composed "Minuscule" 4x6 font, with binary data generated using
  * Perl stub.

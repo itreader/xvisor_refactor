@@ -206,11 +206,20 @@ static inline int of_modalias_node(struct device_node *node, char *modalias, int
 #define of_device_is_available(device)               vmm_device_tree_is_available(device)
 
 /**
- * @brief 统计设备树节点的直接子节点个数。
- * @param[in] np 父节点指针。
- * @return 返回遍历 for_each_child_of_node 过程中累加的计数，无子节点时为 0。
- * @note 仅计数，不获取任何子节点的引用，np 为空时遍历宏自身决定是否安全。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline int of_get_child_count(const struct device_node *np)
 {
     struct device_node *child;

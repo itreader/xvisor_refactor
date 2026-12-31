@@ -545,6 +545,20 @@ static vmm_cpu_hotplug_notify_t timer_cpu_hotplug = {
  *                 所有 CPU 的时间戳基准一致；各 CPU 的本地定时器
  *                 资源在热插拔启动回调中初始化
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int __init vmm_timer_init(void)
 {
     int                rc;

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/touchkit_ps2.h
+ * @brief 中文简要说明
+ */
 /* ----------------------------------------------------------------------------
  * touchkit_ps2.h  --  Driver for eGalax TouchKit PS/2 Touchscreens
  *
@@ -44,6 +48,11 @@ int touchkit_ps2_detect(struct psmouse *psmouse, bool set_properties);
  * @param[in] psmouse        目标 psmouse 设备，本桩不使用
  * @param[in] set_properties 是否登记设备属性，本桩不使用
  * @return 恒返回 -ENOSYS，表示当前内核未编译 TouchKit 支持
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline int touchkit_ps2_detect(struct psmouse *psmouse, bool set_properties)
 {

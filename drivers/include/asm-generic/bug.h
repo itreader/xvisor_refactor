@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm-generic/bug.h
+ * @brief 中文简要说明
+ */
 #ifndef _ASM_GENERIC_BUG_H
 #define _ASM_GENERIC_BUG_H
 

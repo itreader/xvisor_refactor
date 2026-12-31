@@ -624,7 +624,21 @@ err_t snmp_asn1_dec_raw(struct pbuf *p, u16_t ofs, u16_t len, u16_t raw_len, u8_
                 msg_ptr += ofs - base;
 
                 if (raw_len >= len) {
-                    while (len > 1) {
+                    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (len > 1) {
                         /* copy len - 1 octets */
                         len--;
                         *raw = *msg_ptr;

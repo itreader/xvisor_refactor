@@ -182,6 +182,20 @@ static struct vmm_host_irq_domain_ops avic_ops = {
  * @return VMM_OK 表示成功；域创建失败返回 VMM_ERR_FAIL，寄存器映射
  *         失败时返回该错误码并回滚已创建的域
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init avic_init(vmm_device_tree_node_t *node)
 {
     int      hirq, rc;

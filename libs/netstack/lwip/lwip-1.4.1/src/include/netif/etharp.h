@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/netif/etharp.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2001-2003 Swedish Institute of Computer Science.
  * Copyright (c) 2003-2004 Leon Woestenberg <leon.woestenberg@axon.tv>

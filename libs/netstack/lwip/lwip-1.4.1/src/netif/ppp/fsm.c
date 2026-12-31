@@ -1015,6 +1015,20 @@ static void fsm_sconfreq(fsm *f, int retransmit)
  * @param[in] data    数据区，可为 NULL。
  * @param[in] datalen 数据长度。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void fsm_sdata(fsm *f, uint8_t code, uint8_t id, uint8_t *data, int datalen)
 {
     uint8_t *outp;

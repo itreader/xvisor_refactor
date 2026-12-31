@@ -2420,13 +2420,20 @@ void ppp_set_netif_statuscallback(int pd, netif_status_callback_fn status_callba
 
 #if LWIP_NETIF_LINK_CALLBACK
 /**
- * @brief 设置 PPP 网络接口的链路回调。
- *
- * @details 转调 netif_set_link_callback() 注册回调。
- *
- * @param[in] pd            PPP 单元号
- * @param[in] link_callback 链路状态回调函数
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void ppp_set_netif_linkcallback(int pd, netif_status_callback_fn link_callback)
 {
     netif_set_link_callback(&pppControl[pd].netif, link_callback);

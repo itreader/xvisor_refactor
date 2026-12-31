@@ -663,13 +663,20 @@ static int __init simple_fb_init(void)
 }
 
 /**
- * @brief 模块退出入口
- *
- * @details 从设备驱动框架注销 @c simple_fb_driver，已绑定设备会先触发
- *          remove。
- *
- * @return 无
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit simple_fb_exit(void)
 {

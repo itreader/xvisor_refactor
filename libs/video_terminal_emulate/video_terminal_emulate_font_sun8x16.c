@@ -1,3 +1,7 @@
+/**
+ * @file libs/video_terminal_emulate/video_terminal_emulate_font_sun8x16.c
+ * @brief 中文简要说明
+ */
 #include <libs/video_terminal_emulate_font.h>
 
 #define FONTDATAMAX 4096

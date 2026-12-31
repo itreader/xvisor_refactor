@@ -1,3 +1,7 @@
+/**
+ * @file tools/kallsyms/kallsyms.c
+ * @brief 中文简要说明
+ */
 /* Generate assembler source containing symbol information
  *
  * Copyright 2002       by Kai Germaschewski
@@ -1062,7 +1066,21 @@ int main(int argc, char **argv)
                 usage();
             }
         }
-    } else if (argc != 1) {
+    } /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+else if (argc != 1) {
         usage();
     }
 

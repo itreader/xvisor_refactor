@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/v4l2-controls.h
+ * @brief 中文简要说明
+ */
 /*
  *  Video for Linux Two controls header file
  *

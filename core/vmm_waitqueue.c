@@ -416,12 +416,20 @@ int __vmm_waitqueue_wakeall(vmm_wait_queue_t *wait_queue)
 }
 
 /**
- * @brief          唤醒等待队列中的所有等待者
- *
- * @param[in]      wait_queue 等待队列指针
- *
- * @return         VMM_OK 表示成功；VMM_ERR_NOENT 表示队列为空；其它为错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_waitqueue_wakeall(vmm_wait_queue_t *wait_queue)
 {
     int         rc;

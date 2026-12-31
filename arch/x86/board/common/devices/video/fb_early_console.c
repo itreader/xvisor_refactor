@@ -1,3 +1,7 @@
+/**
+ * @file arch/x86/board/common/devices/video/fb_early_console.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2021 Himanshu Chauhan.
  * All rights reserved.
@@ -256,7 +260,21 @@ int init_early_fb_console(void)
     nr_pages                = fb_length / PAGE_SIZE_2M;
     fb_length               = (bytesPerLine * height);
 
-    while (nr_pages) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (nr_pages) {
         if (__create_bootstrap_page_table_entry((uint64_t)video_base, (uint64_t)video_base, PAGE_SIZE_2M, 0, 1) != VMM_OK) {
             return VMM_ERR_FAIL;
         }

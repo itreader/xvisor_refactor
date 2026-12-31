@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/rtc.h
+ * @brief 中文简要说明
+ */
 /*
  * Generic RTC interface.
  * This version contains the part of the user interface to the Real Time Clock

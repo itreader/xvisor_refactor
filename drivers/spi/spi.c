@@ -1,3 +1,7 @@
+/**
+ * @file drivers/spi/spi.c
+ * @brief 中文简要说明
+ */
 /*
  * SPI init/core code
  *
@@ -2411,7 +2415,21 @@ static int __init spi_init(void)
 
     status = class_register(&spi_master_class);
 
-    if (status < 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (status < 0) {
         goto err2;
     }
 

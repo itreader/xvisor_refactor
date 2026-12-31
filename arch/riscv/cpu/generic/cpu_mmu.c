@@ -916,6 +916,20 @@ uint32_t arch_mmu_stage2_current_vmid(void)
  *
  * @details 依据当前第二阶段模式、VMID 和页表物理地址构造 hgatp 并写入 CSR。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int arch_mmu_stage2_change_page_table(bool have_vmid, uint32_t vmid, physical_addr_t table_phys)
 {
     uint64_t hgatp;

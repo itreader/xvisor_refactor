@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_common.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2005-2013 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -3822,10 +3826,20 @@ static int __init ipu_gen_init(void)
 }
 
 /**
- * @brief 驱动模块退出入口
- *
- * @details 从设备驱动框架注销 imx-ipuv3 驱动。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit ipu_gen_uninit(void)
 {

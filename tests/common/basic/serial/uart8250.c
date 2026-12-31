@@ -242,6 +242,20 @@ void uart8250_putc(virtual_addr_t base, uint32_t reg_shift, uint32_t reg_width, 
  * @param[in] baudrate    期望波特率，单位 bps，须非 0
  * @param[in] input_clock UART 参考时钟频率，单位 Hz，须非 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void uart8250_init(virtual_addr_t base, uint32_t reg_shift, uint32_t reg_width, uint32_t baudrate, uint32_t input_clock)
 {
     uint16_t bdiv   = input_clock / (16 * baudrate);

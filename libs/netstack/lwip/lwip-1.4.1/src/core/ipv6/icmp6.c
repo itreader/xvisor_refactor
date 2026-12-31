@@ -186,6 +186,20 @@ void icmp_dest_unreach(struct pbuf *p, enum icmp_dur_type t)
  * @note 复制原始报文前未检查其长度是否达到 IP_HLEN+8 字节，短报文存在越界读取风险。属代码现状，本批仅登记不改。
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void icmp_time_exceeded(struct pbuf *p, enum icmp_te_type t)
 {
     struct pbuf        *q;

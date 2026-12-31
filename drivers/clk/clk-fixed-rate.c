@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/clk-fixed-rate.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2010-2011 Canonical Ltd <jeremy.kerr@canonical.com>
  * Copyright (C) 2011-2012 Mike Turquette, Linaro Ltd <mturquette@linaro.org>
@@ -268,6 +272,20 @@ EXPORT_SYMBOL_GPL(clock_hw_unregister_fixed_rate);
  *
  * @param[in] node 设备树节点，需带 clock-frequency 属性
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void of_fixed_clock_setup(struct device_node *node)
 {
     struct clk *clk;

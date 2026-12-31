@@ -166,13 +166,20 @@ static inline bool vmm_device_emulate_debug_write(const vmm_emulate_device_t *ed
 }
 
 /**
- * @brief 判断是否启用设备中断模拟调试
- *
- * @param edev 模拟设备实例指针
- * @return 调试标志包含 VMM_DEVICE_EMULATE_DEBUG_IRQ 时返回 true
- *
- * @note Xvisor 核心不解释该标志，是否使用由具体模拟器决定。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline bool vmm_device_emulate_debug_irq(const vmm_emulate_device_t *edev)
 {
     return (vmm_device_emulate_get_debug_info(edev) & VMM_DEVICE_EMULATE_DEBUG_IRQ);

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/clocksource.h
+ * @brief 中文简要说明
+ */
 #ifndef LINUX_CLOCKSOURCE_H
 #define LINUX_CLOCKSOURCE_H
 

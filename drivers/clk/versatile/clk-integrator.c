@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/versatile/clk-integrator.c
+ * @brief 中文简要说明
+ */
 /*
  * Clock driver for the ARM Integrator/AP and Integrator/CP boards
  * Copyright (C) 2012 Linus Walleij
@@ -88,7 +92,21 @@ static void __init of_integrator_cm_osc_setup(struct device_node *np)
 
         cm_base = of_iomap(parent, 0);
 
-        if (!cm_base) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!cm_base) {
             pr_err("could not remap core module base\n");
             return;
         }

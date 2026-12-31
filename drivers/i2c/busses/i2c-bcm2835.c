@@ -1,3 +1,7 @@
+/**
+ * @file drivers/i2c/busses/i2c-bcm2835.c
+ * @brief 中文简要说明
+ */
 /*
  * BCM2835 master mode driver
  *
@@ -493,10 +497,20 @@ static int __init bcm2835_i2c_driver_init(void)
 }
 
 /**
- * @brief BCM2835 I2C 驱动模块卸载
- *
- * @details 从设备驱动框架注销 bcm2835_i2c_driver，触发已绑定设备的 remove。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit bcm2835_i2c_driver_exit(void)
 {

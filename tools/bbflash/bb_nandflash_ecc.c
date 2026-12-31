@@ -274,7 +274,21 @@ int main(int argc, char **argv)
             goto error;
         }
 
-        for (j = 0; j < BB_NAND_PAGE_SIZE / 256; j++) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (j = 0; j < BB_NAND_PAGE_SIZE / 256; j++) {
             nand_calculate_ecc(page_data + j * 256, ecc_data);
             memcpy(page_data + BB_NAND_PAGE_SIZE + BB_NAND_ECC_OFFSET + j * 3, ecc_data, 3);
         }

@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/menu.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  * Released under the terms of the GNU GPL v2.0.
@@ -936,7 +940,21 @@ bool menu_has_help(struct menu *menu)
  */
 const char *menu_get_help(struct menu *menu)
 {
-    if (menu->help) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (menu->help) {
         return menu->help;
     } else {
         return "";

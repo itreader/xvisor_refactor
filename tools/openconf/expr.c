@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/expr.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  * Released under the terms of the GNU GPL v2.0.
@@ -2029,6 +2033,20 @@ static void expr_print_gstr_helper(void *data, struct symbol *sym, const char *s
  * @param[in]    e  待打印的表达式，允许 NULL（追加得到 `y`）
  * @param[in,out] gs 接收文本的可增长字符串
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void expr_gstr_print(struct expr *e, struct gstr *gs)
 {
     expr_print(e, expr_print_gstr_helper, gs, E_NONE);

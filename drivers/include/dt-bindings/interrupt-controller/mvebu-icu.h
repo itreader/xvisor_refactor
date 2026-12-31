@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/dt-bindings/interrupt-controller/mvebu-icu.h
+ * @brief 中文简要说明
+ */
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * This header provides constants for the MVEBU ICU driver.

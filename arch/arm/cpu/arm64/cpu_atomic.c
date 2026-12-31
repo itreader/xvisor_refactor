@@ -201,6 +201,20 @@ long __lock arch_atomic_xchg(atomic_t *atom, long newval)
  *          counter）：相等时用 stlxr 写入 newval（写回失败则整轮重试），
  *          不相等时跳出循环不做写入。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 long __lock arch_atomic_cmpxchg(atomic_t *atom, long oldval, long newval)
 {
     uint32_t tmp;

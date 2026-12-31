@@ -3468,8 +3468,20 @@ static int __init mxc_hdmi_init(void)
 }
 
 /**
- * @brief 模块退出：注销 mxc_hdmi 平台驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit mxc_hdmi_exit(void)
 {
     vmm_device_driver_unregister_driver(&mxc_hdmi_driver);

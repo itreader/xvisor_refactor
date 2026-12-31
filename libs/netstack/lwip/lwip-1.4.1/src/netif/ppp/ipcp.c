@@ -1511,7 +1511,21 @@ static int ip_active_pkt(uint8_t *pkt, int len)
 
     hlen = get_iphl(pkt) * 4;
 
-    if (len < hlen + TCP_HDRLEN) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (len < hlen + TCP_HDRLEN) {
         return 0;
     }
 

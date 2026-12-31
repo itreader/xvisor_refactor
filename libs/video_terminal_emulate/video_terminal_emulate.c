@@ -1739,7 +1739,21 @@ int video_terminal_emulate_destroy(struct video_terminal_emulate *v)
 {
     int rc, rc1, rc2, rc3;
 
-    if (!v) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!v) {
         return VMM_ERR_FAIL;
     }
 

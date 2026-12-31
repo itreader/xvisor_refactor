@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/i2c.h
+ * @brief 中文简要说明
+ */
 /* ------------------------------------------------------------------------- */
 /*                                       */
 /* i2c.h - definitions for the i2c-bus interface                 */

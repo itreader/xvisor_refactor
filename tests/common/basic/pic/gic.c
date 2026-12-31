@@ -376,7 +376,21 @@ int gic_dist_init(uint32_t gic_nr, virtual_addr_t base, uint32_t irq_start)
  */
 int gic_cpu_init(uint32_t gic_nr, virtual_addr_t base)
 {
-    if (GIC_MAX_NR <= gic_nr) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (GIC_MAX_NR <= gic_nr) {
         return -1;
     }
 

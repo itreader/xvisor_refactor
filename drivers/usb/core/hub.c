@@ -2104,11 +2104,20 @@ int __init usb_hub_init(void)
 }
 
 /**
- * @brief 反初始化 USB hub 子系统
- *
- * @details 依次注销事件通知、停止监控定时器、停止并销毁 hubd 线程、冲刷所有
- *     待处理工作项，最后注销 hub 驱动。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void __exit usb_hub_exit(void)
 {

@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/libfdt_env.h
+ * @brief 中文简要说明
+ */
 /*
  * libfdt - Flat Device Tree manipulation (build/run environment adaptation)
  * Copyright (C) 2007 Gerald Van Baren, Custom IDEAS, vanbaren@cideas.com

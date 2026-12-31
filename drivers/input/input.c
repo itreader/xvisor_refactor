@@ -1807,11 +1807,20 @@ static int __init input_init(void)
 }
 
 /**
- * @brief 输入核心模块退出：注销设备类
- *
- * @details 调用 vmm_device_driver_unregister_class 注销 input_class，不做其他
- *          资源回收（假定调用前设备与处理器均已注销）。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void input_exit(void)
 {

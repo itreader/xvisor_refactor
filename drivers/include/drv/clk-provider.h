@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/drv/clk-provider.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Anup Patel
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -975,13 +979,20 @@ static inline uint32_t clock_readl(uint32_t *reg)
 }
 
 /**
- * @brief 以本机字节序写入时钟寄存器
- *
- * 非 PPC 平台使用，转发到 vmm_writel()。
- *
- * @param[in] val 待写入的 32 位值
- * @param[in] reg 寄存器映射地址
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void clock_writel(uint32_t val, uint32_t *reg)
 {
     vmm_writel(val, reg);

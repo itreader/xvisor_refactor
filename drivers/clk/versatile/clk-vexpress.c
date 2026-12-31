@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/versatile/clk-vexpress.c
+ * @brief 中文简要说明
+ */
 /*
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -87,6 +91,20 @@ static const char *const vexpress_clock_24mhz_periphs[] __initconst = {"mb:uart0
  * @note 各注册与设置调用的返回值只用 WARN_ON 记录，失败后仍继续使用
  *       可能无效的时钟句柄。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void __init vexpress_clock_init(void __iomem *sp810_base)
 {
     struct clk *clk;

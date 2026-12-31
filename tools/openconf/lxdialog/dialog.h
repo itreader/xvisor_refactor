@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/lxdialog/dialog.h
+ * @brief 中文简要说明
+ */
 /*
  *  dialog.h -- common declarations for all dialog modules
  *  AUTHOR: Savio Lam (lam836@cs.cuhk.hk)

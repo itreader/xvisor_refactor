@@ -668,9 +668,20 @@ static int __init cmd_guest_init(void)
 }
 
 /**
- * @brief 模块退出：从命令管理器注销 guest 命令
- * @details 注销静态对象 `cmd_guest`，不释放其内存。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit cmd_guest_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_guest);

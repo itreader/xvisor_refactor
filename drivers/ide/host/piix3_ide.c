@@ -170,10 +170,20 @@ static int __init piix3_ide_init(void)
 }
 
 /**
- * @brief PIIX3 IDE 驱动模块卸载
- *
- * @details 从设备驱动框架注销 piix3_ide_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void piix3_ide_exit(void)
 {

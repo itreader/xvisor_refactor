@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinctrl-utils.c
+ * @brief 中文简要说明
+ */
 /*
  * Utils functions to implement the pincontrol driver.
  *
@@ -243,7 +247,21 @@ void pinctrl_utils_free_map(pinctrl_device_t *pctldev, struct pinctrl_map *map, 
     int i;
 
     for (i = 0; i < num_maps; i++) {
-        switch (map[i].type) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (map[i].type) {
             case PIN_MAP_TYPE_CONFIGS_GROUP:
             case PIN_MAP_TYPE_CONFIGS_PIN:
                 kfree(map[i].data.configs.configs);

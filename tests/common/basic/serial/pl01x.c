@@ -177,7 +177,21 @@ void pl01x_init(virtual_addr_t base, uint32_t type, uint32_t baudrate, uint32_t 
     uint32_t remainder;
     uint32_t fraction;
 
-    if (type == PL01X_TYPE_1) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (type == PL01X_TYPE_1) {
         /* First, disable everything */
         arch_writel(0x0, (void *)(base + UART_PL011_CR));
 

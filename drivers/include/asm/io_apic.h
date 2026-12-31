@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/io_apic.h
+ * @brief 中文简要说明
+ */
 #ifndef __LINUX_IOAPIC_H
 #define __LINUX_IOAPIC_H
 

@@ -555,10 +555,19 @@ again:
 
 #else  /* LWIP_TIMERS */
 /**
- * @brief LWIP_TIMERS 关闭时提供的空实现。
- *
- * @details 未启用定时器模块时，TCP 代码仍会调用本函数；此处定义为空函数以
- *          满足链接需求，不做任何处理。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void tcp_timer_needed(void) {}
 #endif /* LWIP_TIMERS */

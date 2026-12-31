@@ -168,6 +168,20 @@ static inline uint32_t do_udiv32(uint32_t value, uint32_t divisor, uint32_t *rem
  *       属代码现状，本批仅登记不改。
  * @note 只提供 32 位有符号版本，没有对应的 64 位实现，也不返回余数。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int32_t arch_sdiv32(int32_t value, int32_t divisor)
 {
     if ((value * divisor) < 0) {

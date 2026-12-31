@@ -92,7 +92,21 @@ static inline void *kmemdup(const void *src, size_t len, gfp_t gfp)
 
     p = kmalloc_track_caller(len, gfp);
 
-    if (p) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (p) {
         memcpy(p, src, len);
     }
 

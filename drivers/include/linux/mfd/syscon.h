@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mfd/syscon.h
+ * @brief 中文简要说明
+ */
 #/*
  * System Control Driver
  *

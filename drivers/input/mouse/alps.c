@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/alps.c
+ * @brief 中文简要说明
+ */
 /*
  * ALPS touchpad PS/2 mouse driver
  *
@@ -2312,7 +2316,21 @@ int alps_detect(struct psmouse *psmouse, bool set_properties)
         return -1;
     }
 
-    if (set_properties) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (set_properties) {
         psmouse->vendor = "ALPS";
         psmouse->name   = model->flags & ALPS_DUALPOINT ? "DualPoint TouchPad" : "GlidePoint";
         psmouse->model  = version;

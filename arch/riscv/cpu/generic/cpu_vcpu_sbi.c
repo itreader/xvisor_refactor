@@ -222,11 +222,20 @@ void cpu_vcpu_sbi_deinit(vmm_vcpu_t *vcpu)
 }
 
 /**
- * @brief 将 xvisor 错误码转换为 SBI 错误码
- *
- * @param xvisor_error 待转换的 xvisor 错误码
- * @return 对应的 SBI 错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_sbi_xlate_error(int xvisor_error)
 {
     switch (xvisor_error) {

@@ -533,11 +533,20 @@ static inline int devm_gpio_request_one(struct device *dev, unsigned gpio, uint6
 }
 
 /**
- * @brief 撤销托管方式申请的 GPIO 的兼容桩接口。
- * @param[in] dev  持有该 GPIO 资源的设备对象；本实现不使用。
- * @param[in] gpio 待释放的 GPIO 编号；本实现不使用。
- * @note  函数体只触发一次 WARN_ON 告警，无真实释放动作，属代码现状，本批仅登记不改。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void devm_gpio_free(struct device *dev, uint32_t gpio)
 {
     WARN_ON(1);

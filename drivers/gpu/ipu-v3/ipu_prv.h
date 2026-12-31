@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_prv.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2008-2014 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -538,6 +542,20 @@ static inline uint32_t ipu_ic_read(struct ipu_soc *ipu, unsigned offset)
  * @param[in] value 待写入的 32 位值
  * @param[in] offset 相对寄存器块基址的字节偏移
  */
+
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
 
 static inline void ipu_ic_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {

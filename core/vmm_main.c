@@ -1019,8 +1019,20 @@ void vmm_register_system_shutdown(int (*callback)(void))
 }
 
 /**
- * @brief 执行系统关机
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void vmm_shutdown(void)
 {
     int rc;

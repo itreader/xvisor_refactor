@@ -324,11 +324,20 @@ void usb_hcd_shutdown(struct usb_hcd *hcd);
 int usb_hcd_init(void);
 
 /**
- * usb_hcd_exit - Exit generic HCD framework
- *
- * Note: This function is called at module exit time and should
- * not be called directly.
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void usb_hcd_exit(void);
 
 #endif /* __USB_HCD_H_ */

@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/confdata.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  * Released under the terms of the GNU GPL v2.0.
@@ -1644,7 +1648,21 @@ void conf_set_all_new_symbols(enum conf_def_mode mode)
                 }
             }
 
-            if (def >= 0 || cnt < 2) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (def >= 0 || cnt < 2) {
                 break;
             }
 

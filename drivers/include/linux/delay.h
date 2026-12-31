@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/delay.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_DELAY_H
 #define _LINUX_DELAY_H
 

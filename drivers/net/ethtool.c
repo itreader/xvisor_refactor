@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/ethtool.c
+ * @brief 中文简要说明
+ */
 /*
  * net/core/ethtool.c - Ethtool ioctl handler
  * Copyright (c) 2003 Matthew Wilcox <matthew@wil.cx>
@@ -258,6 +262,11 @@ int ethtool_op_set_flags(struct net_device *dev, uint32_t data)
  * @return 恒返回 0
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 int dev_ethtool(struct net *net, struct ifreq *ifr)
 {
     return 0;

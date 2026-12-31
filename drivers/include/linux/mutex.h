@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mutex.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_MUTEX_H_
 #define _LINUX_MUTEX_H_
 

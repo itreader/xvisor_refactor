@@ -768,12 +768,20 @@ struct vmm_virtual_display *vmm_virtual_display_find(const char *name);
 int vmm_virtual_display_iterate(struct vmm_virtual_display *start, void *data, int (*fn)(struct vmm_virtual_display *vdis, void *data));
 
 /**
- * @brief 获取虚拟显示的数量
- *
- * 在持有全局虚拟显示链表锁的情况下统计链表节点数。
- *
- * @return 返回当前虚拟显示数量
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 uint32_t vmm_virtual_display_count(void);
 
 #endif /* __VMM_VDISPLAY_H_ */

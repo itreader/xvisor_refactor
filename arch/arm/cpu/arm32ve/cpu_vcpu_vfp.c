@@ -236,13 +236,20 @@ no_vfp_for_vcpu:
 }
 
 /**
- * @brief 反初始化虚拟 CPU 的 VFP 上下文
- *
- * @param vcpu 目标虚拟 CPU（当前实现未使用）
- *
- * @details 当前实现为空操作，直接返回成功。
- * @return 固定返回 VMM_OK
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_vfp_deinit(vmm_vcpu_t *vcpu)
 {
     /* For now nothing to do here. */

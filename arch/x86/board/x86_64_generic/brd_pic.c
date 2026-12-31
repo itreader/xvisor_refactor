@@ -47,13 +47,20 @@ static uint32_t x86_active_irq(uint32_t cpu_irq_no, uint32_t prev_irq)
 }
 
 /**
- * @brief 初始化本板的主机中断控制器
- *
- * 启用本地 APIC 配置时先执行 apic_init()，随后把 x86_active_irq()
- * 注册为中断活动号回调。
- *
- * @return 固定返回 VMM_OK
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __cpuinit arch_host_irq_init(void)
 {
 #if CONFIG_LOCAL_APIC

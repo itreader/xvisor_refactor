@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/freescale/pinctrl-imx.c
+ * @brief 中文简要说明
+ */
 /*
  * Core driver for the imx pin controller
  *
@@ -861,6 +865,20 @@ int imx_pinctrl_probe(vmm_device_t *dev, struct imx_pinctrl_soc_info *info)
  * @note 未判空取回的私有数据，探入失败但移除流程仍被调用时会解引用空指针；注销后
  *       立即解除映射，若核心仍有迟到的回调会访问已解除映射的地址，属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int imx_pinctrl_remove(vmm_device_t *dev)
 {
     struct imx_pinctrl *ipctl = platform_get_drvdata(dev);

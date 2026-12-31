@@ -382,10 +382,20 @@ static int __init cmd_spi_device_init(void)
 }
 
 /**
- * @brief          模块退出：从命令管理器注销 spi_device 命令
- *
- * @details 注销返回值被忽略，卸载路径上命令必然处于已注册状态。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit cmd_spi_device_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_spi_device);

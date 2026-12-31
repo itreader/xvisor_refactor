@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pci_hotplug.h
+ * @brief 中文简要说明
+ */
 /*
  * PCI HotPlug Core Functions
  *
@@ -181,6 +185,11 @@ int acpi_pci_detect_ejectable(acpi_handle handle);
  * @param[in]  dev 目标 PCI 设备（桩内未使用）
  * @param[out] hpp 参数输出结构（桩内未使用）
  * @return 恒为 `-ENODEV`
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline int pci_get_hp_params(struct pci_dev *dev, struct hotplug_params *hpp)
 {

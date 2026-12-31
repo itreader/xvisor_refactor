@@ -1400,7 +1400,21 @@ int buddy_allocator_init(
         count = BLOCK_COUNT(mem_size, bin);
         a     = buddy_hk_alloc(ba, mem_start, bin, count);
 
-        if (!a) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!a) {
             return VMM_ERR_NOMEM;
         }
 

@@ -54,14 +54,20 @@ static inline void stgi(void)
 extern int amd_setup_vm_control(struct vcpu_hw_context *context);
 
 /**
- * @brief 初始化 AMD 平台的 SVM 硬件虚拟化能力
- *
- * 调用 enable_svm() 开启当前 CPU 的 SVM（设置 CR4.SMEPE 并写入
- * MSR_K8_VM_CR、准备好宿主保存区）。
- *
- * @param cpuinfo 当前宿主 CPU 的特性信息，传递给 enable_svm()
- * @return 启用成功返回 VMM_OK；失败记录错误并返回 VMM_ERR_FAIL
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 extern int amd_init(struct cpuinfo_x86 *cpuinfo);
 
 #endif

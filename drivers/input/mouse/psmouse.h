@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/psmouse.h
+ * @brief 中文简要说明
+ */
 #ifndef _PSMOUSE_H
 #define _PSMOUSE_H
 

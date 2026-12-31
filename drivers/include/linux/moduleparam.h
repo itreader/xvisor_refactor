@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/moduleparam.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_MODULE_PARAM_H
 #define _LINUX_MODULE_PARAM_H
 

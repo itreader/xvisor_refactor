@@ -1,3 +1,7 @@
+/**
+ * @file drivers/video/mxc_hdmi_i2c.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2016 Open Wide
  * Copyright (C) 2016 Institut de Recherche Technologique SystemX
@@ -157,13 +161,20 @@ static int __init hdmi_i2c_init(void)
 }
 
 /**
- * @brief 模块退出入口
- *
- * @details 从 I2C 核心注销 @c hdmi_i2c_driver，若已绑定设备会先触发
- *          remove 回调。
- *
- * @return 无
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit hdmi_i2c_exit(void)
 {

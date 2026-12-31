@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/fec.h
+ * @brief 中文简要说明
+ */
 /* include/linux/fec.h
  *
  * Copyright (c) 2009 Orex Computed Radiography

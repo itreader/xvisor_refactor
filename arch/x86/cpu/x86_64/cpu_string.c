@@ -34,7 +34,12 @@
  * @param[in]  count 拷贝字节数
  * @return 返回目的缓冲区地址 dest
  */
-void *memcpy(void *dest, const void *src, size_t count)
+void */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+memcpy(void *dest, const void *src, size_t count)
 {
     int d0, d1, d2;
 

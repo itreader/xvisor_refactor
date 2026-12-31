@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk-busy.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -331,7 +335,21 @@ struct clk *imx_clock_busy_mux(
 
     busy = kzalloc(sizeof(*busy), GFP_KERNEL);
 
-    if (!busy) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!busy) {
         return ERR_PTR(-ENOMEM);
     }
 

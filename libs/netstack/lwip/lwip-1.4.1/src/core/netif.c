@@ -862,12 +862,20 @@ void netif_poll(struct netif *netif)
 
 #if !LWIP_NETIF_LOOPBACK_MULTITHREADING
 /**
- * @brief 对所有网络接口调用 netif_poll()。
- *
- * @details 仅在非多线程回环模式（未定义
- *          LWIP_NETIF_LOOPBACK_MULTITHREADING）下编译，遍历 netif_list 逐个
- *          处理回环队列。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void netif_poll_all(void)
 {
     struct netif *netif = netif_list;

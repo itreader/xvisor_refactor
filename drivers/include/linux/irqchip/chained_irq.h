@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/irqchip/chained_irq.h
+ * @brief 中文简要说明
+ */
 #ifndef __IRQCHIP_CHAINED_IRQ_H
 #define __IRQCHIP_CHAINED_IRQ_H
 

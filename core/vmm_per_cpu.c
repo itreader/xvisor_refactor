@@ -74,12 +74,20 @@ int __init vmm_per_cpu_init(void)
 #else
 
 /**
- * @brief          初始化 Per-CPU 数据区（UP 空实现）
- *
- * @return         始终返回 VMM_OK
- *
- * @note           单核（UP）场景下无需分配 Per-CPU 数据区
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_per_cpu_init(void)
 {
     /* Don't require to do anything for UP */

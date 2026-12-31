@@ -1,3 +1,7 @@
+/**
+ * @file drivers/i2c/busses/i2c-rk3x.c
+ * @brief 中文简要说明
+ */
 /*
  * Driver for I2C adapter in Rockchip RK3xxx SoC
  *
@@ -1826,10 +1830,20 @@ static int __init rk3x_i2c_driver_init(void)
 }
 
 /**
- * @brief 驱动模块退出
- *
- * @details 从设备驱动框架注销 rk3x_i2c_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit rk3x_i2c_driver_exit(void)
 {

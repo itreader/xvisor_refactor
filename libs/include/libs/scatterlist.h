@@ -251,14 +251,20 @@ static inline physical_addr_t sg_phys(struct scatterlist *sg)
 }
 
 /**
- * @brief 求 SG 表项数据对应的虚拟地址
- *
- * @param[in] sg SG 表项
- *
- * @return 页虚拟基地址加上 offset
- *
- * @details 假定该页已有有效的虚拟映射。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void *sg_virt(struct scatterlist *sg)
 {
     return (void *)(VMM_PAGE_ADDR(sg_page(sg)) + sg->offset);

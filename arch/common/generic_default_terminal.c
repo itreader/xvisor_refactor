@@ -1050,6 +1050,20 @@ int arch_default_terminal_getc(uint8_t *ch)
  *          用 default_terminal_devid_table 匹配 compatible 以确定操作集；
  *          未找到 console 时回退到初始（早期）终端操作集。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int __init arch_default_terminal_init(void)
 {
     int                                  rc;

@@ -165,10 +165,20 @@ static int __init sun4i_reboot_init(void)
 }
 
 /**
- * @brief Allwinner Sun4i reboot 驱动模块卸载
- *
- * @details 从设备驱动框架注销 sun4i_reboot_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit sun4i_reboot_exit(void)
 {

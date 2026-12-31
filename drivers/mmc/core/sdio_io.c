@@ -1018,7 +1018,21 @@ void sdio_f0_writeb(struct sdio_func *func, unsigned char b, uint32_t addr, int 
 
     ret = mmc_io_rw_direct(func->card, 1, 0, addr, b, NULL);
 
-    if (err_ret) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (err_ret) {
         *err_ret = ret;
     }
 }

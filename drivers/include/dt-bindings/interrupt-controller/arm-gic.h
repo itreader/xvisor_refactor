@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/dt-bindings/interrupt-controller/arm-gic.h
+ * @brief 中文简要说明
+ */
 /*
  * This header provides constants for the ARM GIC.
  */

@@ -836,7 +836,21 @@ void arch_vcpu_stat_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
         have_traps = TRUE;
     }
 
-    if (have_traps) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (have_traps) {
         vmm_cdev_printf(cdev, "\n");
     }
 

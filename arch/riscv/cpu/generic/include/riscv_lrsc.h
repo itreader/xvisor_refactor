@@ -148,11 +148,20 @@
     })
 
 /**
- * @brief 清除当前 HART 的保留集（放弃未完成的 LR 预留）
- *
- * @details 通过一条必然失败的 sc 指令清空保留集，用于避免残留的预留
- *          状态影响后续的 SC 指令；宽度由 volatile 临时变量的类型决定。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 #define clrx()                                                                                                                                       \
     ({                                                                                                                                               \
         volatile uint64_t __tmp = 0;                                                                                                                 \

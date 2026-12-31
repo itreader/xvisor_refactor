@@ -366,13 +366,20 @@ int sdio_add_func(struct sdio_func *func)
 }
 
 /**
- * @brief 从设备模型注销 SDIO 功能
- *
- * @details 仅当功能处于“已存在”状态时才注销，因此可在 sdio_add_func
- *          从未成功的错误路径上安全调用；未置位时直接返回。
- *
- * @param[in] func SDIO 功能
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void sdio_remove_func(struct sdio_func *func)
 {
     if (!sdio_func_present(func)) {

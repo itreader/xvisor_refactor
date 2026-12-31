@@ -1089,7 +1089,21 @@ static int ipmmu_init(vmm_device_tree_node_t *node)
 
     ret = vmm_iommu_controller_register(&mmu->controller);
 
-    if (ret) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret) {
         vmm_lerror(node->name, "failed to register controller\n");
         vmm_host_irq_unregister(hirq, mmu);
         vmm_device_tree_regunmap_release(node, va, 0);

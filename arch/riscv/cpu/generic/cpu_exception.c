@@ -243,10 +243,20 @@ void do_handle_exception(arch_regs_t *regs)
 }
 
 /**
- * @brief 完成 CPU 异常/中断入口与委托寄存器的初始化
- *
- * @return 固定返回 VMM_OK
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __cpuinit arch_cpu_irq_setup(void)
 {
     extern uint64_t _handle_exception[];

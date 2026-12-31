@@ -212,12 +212,20 @@ static inline void serio_pause_rx(struct serio *serio)
 }
 
 /**
- * @brief 恢复端口的接收处理（离开临界区）
- *
- * 释放 `serio_pause_rx()` 获取的自旋锁并恢复中断。
- *
- * @param[in,out] serio 目标端口
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void serio_continue_rx(struct serio *serio)
 {
     spin_unlock_irq(&serio->lock);

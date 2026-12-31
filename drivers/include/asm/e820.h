@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/e820.h
+ * @brief 中文简要说明
+ */
 #ifndef _ASM_X86_E820_H
 #define _ASM_X86_E820_H
 

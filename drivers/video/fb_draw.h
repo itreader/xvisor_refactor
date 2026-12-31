@@ -320,6 +320,20 @@ static inline uint64_t fb_rev_pixels_in_long(uint64_t val, uint32_t bswapmask)
  * @return 循环左移后的字
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline uint64_t rolx(uint64_t word, uint32_t shift, uint32_t x)
 {
     return (word << shift) | (word >> (x - shift));

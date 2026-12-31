@@ -1,3 +1,7 @@
+/**
+ * @file libs/include/libs/rational.h
+ * @brief 中文简要说明
+ */
 // SPDX-License-Identifier: GPL-2.0
 /**
  * Copyright (c) 2018 Anup Patel.

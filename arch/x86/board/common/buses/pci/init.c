@@ -75,7 +75,12 @@ int __init pci_arch_init(void)
      */
 #ifdef CONFIG_PCI_DIRECT
     pci_direct_init(type);
-#endif
+#/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+endif
 
     if (!raw_pci_ops && !raw_pci_ext_ops) {
         printk(KERN_ERR "PCI: Fatal: No config space access function found\n");

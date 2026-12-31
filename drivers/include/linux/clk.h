@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/clk.h
+ * @brief 中文简要说明
+ */
 /*
  *  linux/include/linux/clk.h
  *

@@ -1154,7 +1154,21 @@ const struct fb_videomode *fb_find_best_display(const struct fb_monspecs *specs,
         var.yres = (specs->max_y * 7200) / 254;
         m        = fb_find_best_mode(&var, head);
 
-        if (m) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (m) {
             best = m;
             goto finished;
         }

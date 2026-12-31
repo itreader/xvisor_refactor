@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/mdio.h
+ * @brief 中文简要说明
+ */
 /*
  * linux/mdio.h: definitions for MDIO (clause 45) transceivers
  * Copyright 2006-2009 Solarflare Communications Inc.
@@ -308,6 +312,11 @@
  * @param[in] prtad  PHY 端口地址（未做 5 位掩码，越界会污染 C45 标志位）
  * @param[in] devad  器件地址（未做 5 位掩码）
  * @return 编码后的 phy_id
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline uint16_t mdio_phy_id_c45(int prtad, int devad)
 {

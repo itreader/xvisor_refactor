@@ -455,6 +455,20 @@ static void ChapMS_LANMan(char *rchallenge, int rchallenge_len, char *secret, in
  * @param[in]     secret         明文密码。
  * @param[in]     secret_len     密码字节数。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void ChapMS(chap_state *cstate, char *rchallenge, int rchallenge_len, char *secret, int secret_len)
 {
     MS_ChapResponse response;

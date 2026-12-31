@@ -457,7 +457,21 @@ int __init acpi_init(void)
         memset(sign, 0, sizeof(sign));
         hdr = (struct acpi_sdt_hdr *)vmm_host_iomap(rsdt.data[i], PAGE_SIZE);
 
-        if (hdr == NULL) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (hdr == NULL) {
             vmm_printf("ACPI ERROR: Cannot read header at 0x%x\n", rsdt.data[i]);
             goto sdt_fail;
         }

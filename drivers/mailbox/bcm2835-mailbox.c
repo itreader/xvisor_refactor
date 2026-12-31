@@ -381,10 +381,20 @@ static int __init bcm2835_mbox_init(void)
 }
 
 /**
- * @brief BCM2835 邮箱驱动模块卸载
- *
- * @details 从设备驱动框架注销 bcm2835_mbox_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit bcm2835_mbox_exit(void)
 {

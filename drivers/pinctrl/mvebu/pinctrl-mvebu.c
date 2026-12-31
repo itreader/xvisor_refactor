@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/mvebu/pinctrl-mvebu.c
+ * @brief 中文简要说明
+ */
 /*
  * Marvell MVEBU pinctrl core driver
  *
@@ -1469,7 +1473,21 @@ int mvebu_pinctrl_simple_regmap_probe(struct platform_device *pdev, struct devic
         return -ENOMEM;
     }
 
-    for (i = 0; i < soc->ncontrols; i++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < soc->ncontrols; i++) {
         mpp_data[i].regmap.map    = regmap;
         mpp_data[i].regmap.offset = offset;
     }

@@ -276,8 +276,20 @@ static int __init xpsm_emulator_init(void)
 }
 
 /**
- * @brief          模块退出：依次注销 xpsm PCI 设备与 xpsm-bar MMIO 模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit xpsm_emulator_exit(void)
 {
     pci_emu_unregister_device(&xpsm_emulator);

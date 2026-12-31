@@ -320,16 +320,20 @@ static inline void **radix_tree_next_slot(void **slot, struct radix_tree_iter *i
          slot = radix_tree_next_slot(slot, iter, RADIX_TREE_ITER_CONTIG))
 
 /**
- * @brief 遍历带有指定标签的槽位
- *
- * @param slot  输出槽位指针的变量
- * @param root  基数树根
- * @param iter  迭代器状态
- * @param start 迭代起始索引
- * @param tag   标签号
- *
- * @details slot 指向基数树槽位，iter->index 为其索引。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 #define radix_tree_for_each_tagged(slot, root, iter, start, tag)                                                                                     \
     for (slot = radix_tree_iter_init(iter, start); slot || (slot = radix_tree_next_chunk(root, iter, RADIX_TREE_ITER_TAGGED | tag));                 \
          slot = radix_tree_next_slot(slot, iter, RADIX_TREE_ITER_TAGGED))

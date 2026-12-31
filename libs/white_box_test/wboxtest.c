@@ -555,10 +555,20 @@ static int __init wboxtest_init(void)
 }
 
 /**
- * @brief 反初始化白盒测试框架
- *
- * @details 模块退出时无需释放额外资源，函数体为空。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit wboxtest_exit(void)
 {
     /* Nothing to do here. */

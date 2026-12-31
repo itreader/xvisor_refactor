@@ -238,7 +238,21 @@ static inline void arch_outsw(uint64_t p, const void *b, int c)
  */
 static inline void arch_outsl(uint64_t p, const void *b, int c)
 {
-    if (c) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (c) {
         const uint32_t *buf = b;
 
         do {

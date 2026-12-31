@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mmc/host/sdhci-pltfm.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2010 MontaVista Software, LLC.
  *

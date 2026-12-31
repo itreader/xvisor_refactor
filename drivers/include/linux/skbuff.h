@@ -410,6 +410,20 @@ static inline uint16_t skb_get_queue_mapping(const struct sk_buff *skb)
  *
  * - skb：A socket buffer.
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline void skb_tx_timestamp(struct sk_buff *skb)
 {
     /* FIXME: Implement */

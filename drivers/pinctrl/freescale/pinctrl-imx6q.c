@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/freescale/pinctrl-imx6q.c
+ * @brief 中文简要说明
+ */
 /*
  * imx6q pinctrl driver based on imx pinmux core
  *
@@ -445,6 +449,20 @@ static int __init imx6q_pinctrl_init(void)
  * 登记为模块退出入口。
  * @note 无返回值，底层注销过程中的问题无法向模块框架报告，属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void __exit imx6q_pinctrl_exit(void)
 {
     vmm_device_driver_unregister_driver(&imx6q_pinctrl_driver);

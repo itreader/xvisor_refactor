@@ -428,6 +428,20 @@ static vmm_cpu_hotplug_notify_t plic_cpu_hotplug = {
  * @note 未检查 vmm_request_mem_region 的返回值；属代码现状，本批仅
  *       登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init plic_init(vmm_device_tree_node_t *node)
 {
     uint32_t                            cpu;

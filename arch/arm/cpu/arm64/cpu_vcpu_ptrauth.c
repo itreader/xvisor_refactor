@@ -142,13 +142,20 @@ done:
 }
 
 /**
- * @brief 反初始化指定虚拟 CPU 的指针认证（PTRAUTH）上下文
- *
- * @param vcpu 目标虚拟 CPU（当前未使用）
- * @return 固定返回 VMM_OK
- *
- * @details ptrauth 上下文随 vcpu 私有数据一并释放，目前无需额外清理。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_ptrauth_deinit(vmm_vcpu_t *vcpu)
 {
     /* For now nothing to do here. */

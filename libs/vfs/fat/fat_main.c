@@ -822,10 +822,20 @@ static int __init fatfs_init(void)
 }
 
 /**
- * @brief FAT 文件系统驱动退出清理
- *
- * @details 注销 FAT 文件系统。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit fatfs_exit(void)
 {

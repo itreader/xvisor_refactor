@@ -87,6 +87,20 @@ int arch_elf_apply_relocate(struct elf64_shdr *sechdrs, const char *strtab, uint
  *
  * @details arm64 平台不支持 RELA 型附加重定位，仅打印提示。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int arch_elf_apply_relocate_add(struct elf64_shdr *sechdrs, const char *strtab, uint32_t symindex, uint32_t relsec, vmm_module_t *mod)
 {
     vmm_printf("module %s: ADD RELOCATION unsupported\n", mod->name);

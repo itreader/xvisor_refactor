@@ -244,6 +244,20 @@ static int __init daemon_management_terminal_init(void)
  *
  * @note   未判空 `mtctrl.thread`，也未在退出时清空 `mtctrl`。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void __exit daemon_management_terminal_exit(void)
 {
     vmm_threads_stop(mtctrl.thread);

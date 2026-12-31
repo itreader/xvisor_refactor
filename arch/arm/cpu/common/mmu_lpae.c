@@ -674,6 +674,20 @@ uint32_t arch_mmu_stage2_current_vmid(void)
  *
  * @details 通过 cpu_stage2_update() 装载新的根表地址与 VMID。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int arch_mmu_stage2_change_page_table(bool have_vmid, uint32_t vmid, physical_addr_t table_phys)
 {
     cpu_stage2_update(table_phys, vmid);

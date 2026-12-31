@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mdio.h
+ * @brief 中文简要说明
+ */
 /*
  * linux/mdio.h: definitions for MDIO (clause 45) transceivers
  * Copyright 2006-2009 Solarflare Communications Inc.
@@ -244,7 +248,21 @@ static inline uint16_t ethtool_adv_to_mmd_eee_adv_t(uint32_t adv)
         reg |= MDIO_EEE_10GKX4;
     }
 
-    if (adv & ADVERTISED_10000baseKR_Full) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (adv & ADVERTISED_10000baseKR_Full) {
         reg |= MDIO_EEE_10GKR;
     }
 

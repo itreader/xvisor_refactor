@@ -174,6 +174,20 @@ static vmm_cpu_hotplug_notify_t riscv_intc_cpu_hotplug = {
  *
  * @note 在非 boot HART 上返回 VMM_OK 而不做任何注册，属于预期行为。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init riscv_intc_init(vmm_device_tree_node_t *node)
 {
     int      i, irq, rc;

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/phy/of_mdio.c
+ * @brief 中文简要说明
+ */
 /*
  * OF helpers for the MDIO (Ethernet PHY) API
  *
@@ -274,7 +278,21 @@ struct phy_device *of_phy_connect_fixed_link(struct net_device *dev, void (*hndl
 
     net_np = dev->dev->of_node;
 
-    if (!net_np) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!net_np) {
         return NULL;
     }
 

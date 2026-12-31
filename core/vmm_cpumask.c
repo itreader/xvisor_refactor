@@ -193,10 +193,20 @@ void vmm_init_cpu_possible(const vmm_cpumask_t *src)
 }
 
 /**
- * @brief          用指定掩码初始化 CPU online 掩码
- *
- * @param[in]      src 源 CPU 掩码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void vmm_init_cpu_online(const vmm_cpumask_t *src)
 {
     vmm_cpumask_copy(to_cpumask(cpu_online_bits), src);

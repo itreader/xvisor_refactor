@@ -325,13 +325,20 @@ void do_fiq(arch_regs_t *regs)
 }
 
 /**
- * @brief 初始化 Hyp 模式的异常向量表
- *
- * @return 恒返回 VMM_OK
- *
- * @details 将 HVBAR 指向 Hypervisor 自身的向量表 _start_vect，使后续
- *          陷入 Hyp 模式的异常由本文件的处理入口接手。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __cpuinit arch_cpu_irq_setup(void)
 {
     extern uint32_t _start_vect[];

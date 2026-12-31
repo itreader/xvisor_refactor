@@ -430,7 +430,21 @@ static int __init gpt_clock_chip_init(vmm_device_tree_node_t *node)
 
     rc = vmm_clock_chip_register(&cc->clock_chip);
 
-    if (rc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc) {
         vmm_host_irq_unregister(cc->clock_chip.hirq, cc);
         vmm_device_tree_regunmap_release(node, cc->gpt_va, 0);
         vmm_free(cc);

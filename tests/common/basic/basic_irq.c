@@ -186,12 +186,20 @@ void basic_irq_disable(void)
 }
 
 /**
- * @brief 让当前 CPU 等待中断（WFI/睡眠指令）
- *
- * @details 薄封装，直接转发到 `arch_irq_wfi()`；调用方通常先清好某个
- *          唤醒条件（例如 `basic_cmd_wfi_test()` 读取的定时器中断计数），
- *          否则可能永远等不到中断。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void basic_irq_wfi(void)
 {
     arch_irq_wfi();

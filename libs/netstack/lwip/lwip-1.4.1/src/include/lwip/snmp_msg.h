@@ -1,6 +1,6 @@
 /**
- * @file
- * SNMP Agent message handling structures.
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/snmp_msg.h
+ * @brief 中文简要说明
  */
 
 /*

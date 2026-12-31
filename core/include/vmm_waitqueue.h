@@ -216,7 +216,21 @@ int vmm_waitqueue_wakeall(vmm_wait_queue_t *wait_queue);
 #define vmm_waitqueue_sleep_event_timeout(wait_queue, condition, timeout)                                                                            \
     do {                                                                                                                                             \
         uint64_t _tout = *(timeout);                                                                                                                 \
-        for (;;) {                                                                                                                                   \
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (;;) {                                                                                                                                   \
             if (condition)                                                                                                                           \
                 break;                                                                                                                               \
             vmm_waitqueue_sleep_timeout((wait_queue), &_tout);                                                                                       \

@@ -308,6 +308,20 @@ int vmm_semaphore_down(vmm_semaphore_t *sem)
  *
  * @note           超时后返回 VMM_ERR_TIMEDOUT 并放弃本次获取
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int vmm_semaphore_down_timeout(vmm_semaphore_t *sem, uint64_t *timeout)
 {
     return semaphore_down_common(sem, timeout);

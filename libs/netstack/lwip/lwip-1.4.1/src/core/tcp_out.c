@@ -1552,7 +1552,21 @@ void tcp_zero_window_probe(struct tcp_pcb *pcb)
 
     tcphdr = (struct tcp_hdr *)p->payload;
 
-    if (is_fin) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (is_fin) {
         /* FIN segment, no data */
         TCPH_FLAGS_SET(tcphdr, TCP_ACK | TCP_FIN);
     } else {

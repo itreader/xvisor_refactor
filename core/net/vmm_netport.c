@@ -253,9 +253,20 @@ int __init vmm_netport_init(void)
 }
 
 /**
- * @brief 网络端口子系统退出
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __exit vmm_netport_exit(void)
 {
     int rc;

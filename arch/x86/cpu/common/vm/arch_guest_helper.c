@@ -1010,6 +1010,20 @@ void arch_guest_handle_vm_exit(struct vcpu_hw_context *context)
  *
  * @param[in] guest 需要紧急关闭的客户机
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_guest_halt(struct vmm_guest *guest)
 {
     __asm__ __volatile__("movq %0, %%rdi\n"

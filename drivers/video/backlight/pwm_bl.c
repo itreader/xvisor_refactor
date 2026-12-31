@@ -1,3 +1,7 @@
+/**
+ * @file drivers/video/backlight/pwm_bl.c
+ * @brief 中文简要说明
+ */
 /*
  * linux/drivers/video/backlight/pwm_bl.c
  *
@@ -569,13 +573,20 @@ static int __init pwm_backlight_driver_init(void)
 }
 
 /**
- * @brief 模块退出入口
- *
- * @details 从设备驱动框架注销 @c pwm_backlight_driver，已绑定设备会先
- *          触发 remove。
- *
- * @return 无
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit pwm_backlight_driver_exit(void)
 {

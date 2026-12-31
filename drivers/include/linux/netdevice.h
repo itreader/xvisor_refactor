@@ -952,6 +952,20 @@ void napi_schedule(struct napi_struct *n);
  *       该枚举取值范围内，调用方无法区分失败与正常聚合结果。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline gro_result_t napi_gro_receive(struct napi_struct *napi, struct sk_buff *skb)
 {
     return netif_rx(skb, napi->dev);

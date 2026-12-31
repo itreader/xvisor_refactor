@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/types.h
+ * @brief 中文简要说明
+ */
 #ifndef _UAPI_LINUX_TYPES_H
 #define _UAPI_LINUX_TYPES_H
 

@@ -593,7 +593,21 @@ int __init vmm_threads_init(void)
         index = 0;
 
         while (vmm_device_tree_read_u32_atindex(node, VMM_DEVICE_TREE_THREADS_AFFINITY_ATTR_NAME, &cpu, index) == VMM_OK) {
-            if (cpu < CONFIG_CPU_COUNT) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (cpu < CONFIG_CPU_COUNT) {
                 vmm_cpumask_set_cpu(cpu, &thctrl.default_affinity);
             }
 

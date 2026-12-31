@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/clk-fractional-divider.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Intel Corporation
  *
@@ -346,6 +350,20 @@ EXPORT_SYMBOL_GPL(clock_register_fractional_divider);
  *       因此该符号不在导出表里，外部模块无法引用它来释放分数分频时钟。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void clock_hw_unregister_fractional_divider(struct clock_hw *hw)
 {
     struct clock_fractional_divider *fd;

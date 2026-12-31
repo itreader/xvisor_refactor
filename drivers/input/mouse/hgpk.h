@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/hgpk.h
+ * @brief 中文简要说明
+ */
 /*
  * OLPC HGPK (XO-1) touchpad PS/2 mouse driver
  */

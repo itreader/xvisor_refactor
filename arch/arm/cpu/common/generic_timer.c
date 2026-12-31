@@ -757,7 +757,21 @@ void generic_timer_vcpu_context_post_restore(void *vcpu_ptr, void *context)
     vmm_vcpu_t                   *vcpu = vcpu_ptr;
     struct generic_timer_context *cntx = context;
 
-    if (!cntx) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!cntx) {
         return;
     }
 

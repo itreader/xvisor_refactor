@@ -310,7 +310,21 @@ int __init vmm_cpu_hotplug_init(void)
     uint32_t                  cpu;
     struct cpu_hotplug_state *chps;
 
-    for_each_possible_cpu(cpu)
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for_each_possible_cpu(cpu)
     {
         chps = &per_cpu(chpstate, cpu);
         INIT_RW_LOCK(&chps->lock);

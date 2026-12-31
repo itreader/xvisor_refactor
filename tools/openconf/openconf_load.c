@@ -44,7 +44,21 @@ void openconf_load(void)
     if (!handle) {
         handle = dlopen("/usr/lib/libopenconf.so", RTLD_LAZY);
 
-        if (!handle) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!handle) {
             fprintf(stderr, "%s\n", dlerror());
             exit(1);
         }

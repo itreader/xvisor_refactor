@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/video/mxc_hdmi.h
+ * @brief 中文简要说明
+ */
 
 /*
  * Copyright (C) 2016 Open Wide

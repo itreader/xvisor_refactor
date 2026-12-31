@@ -117,7 +117,21 @@ static inline void __clock_free_clock(struct clk *clk) {}
  *       在未启用公共时钟框架的配置下两者会构成冲突声明。
  *       属代码现状，本批仅登记不改。
  */
-static struct clock_hw *__clock_get_hw(struct clk *clk)
+static struct clock_hw */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+__clock_get_hw(struct clk *clk)
 {
     return (struct clock_hw *)clk;
 }

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/irq.h
+ * @brief 中文简要说明
+ */
 #ifndef _ASM_IRQ_H_
 #define _ASM_IRQ_H_
 

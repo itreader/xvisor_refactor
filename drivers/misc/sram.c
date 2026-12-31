@@ -1,3 +1,7 @@
+/**
+ * @file drivers/misc/sram.c
+ * @brief 中文简要说明
+ */
 /*
  * Generic on-chip SRAM allocation driver
  *
@@ -208,8 +212,20 @@ static int __init sram_init(void)
 }
 
 /**
- * @brief 模块退出：注销片上 SRAM 驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit sram_exit(void)
 {

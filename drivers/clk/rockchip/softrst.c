@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/softrst.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2014 MundoReader S.L.
  * Author: Heiko Stuebner <heiko@sntech.de>
@@ -168,7 +172,21 @@ void __init rockchip_register_softrst(struct device_node *np, uint32_t num_regs,
 #endif
     ret = reset_controller_register(&softrst->rcdev);
 
-    if (ret) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret) {
         pr_err("%s: could not register reset controller, %d\n", __func__, ret);
         kfree(softrst);
     }

@@ -276,7 +276,21 @@ err_noscript:
     Elf32_Close(elf);
 err_noelf:
 
-    for (tok = 0; tok < CPATCH32_MAX_TOKEN_COUNT; tok++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (tok = 0; tok < CPATCH32_MAX_TOKEN_COUNT; tok++) {
         free(toks[tok]);
     }
 

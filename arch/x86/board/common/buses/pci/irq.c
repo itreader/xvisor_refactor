@@ -1942,13 +1942,20 @@ bool mp_should_keep_irq(struct device *dev)
 }
 
 /**
- * @brief  关闭 PCI 设备中断：解除其 IO-APIC 中断映射并清零 irq
- *
- *  仅当使用 IO-APIC 分配、设备 IRQ 受管且已分配、且电源管理
- *  不要求保留（mp_should_keep_irq 为假）时才执行解映射。
- *
- * @param[in]  dev  要关闭中断的 PCI 设备
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void pirq_disable_irq(struct pci_dev *dev)
 {
     if (io_apic_assign_pci_irqs && !mp_should_keep_irq(&dev->dev) && dev->irq_managed && dev->irq) {

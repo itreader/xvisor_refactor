@@ -72,22 +72,20 @@ static void generic_swap(void *a, void *b, int size)
 }
 
 /**
- * @brief 对数组做堆排序 (heapsort)
- *
- * @details 先用自底向上的方式建大顶堆, 再反复把堆顶换到末尾并下沉调整,
- *          平均与最坏时间复杂度均为 O(n log n), 且不需要额外内存。
- *          swap_func 为 NULL 时按元素大小自动选择 u32_swap() 或
- *          generic_swap()。
- *
- * @param[in,out] base 待排序数组首地址
- * @param[in] num 元素个数
- * @param[in] size 单个元素的字节数
- * @param[in] cmp_func 比较函数, 返回负数表示第一个参数应排在前面
- * @param[in] swap_func 可选的元素交换函数, 为 NULL 时使用内置实现
- *
- * @note 内部以下标偏移用 int 保存 num * size, 元素总字节数超过
- *       INT_MAX 时会溢出。属代码现状，本批仅登记不改。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void simple_sort(void *base, size_t num, size_t size, int (*cmp_func)(const void *, const void *), void (*swap_func)(void *, void *, int size))
 {

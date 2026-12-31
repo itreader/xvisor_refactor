@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/regulator/consumer.h
+ * @brief 中文简要说明
+ */
 /*
  * consumer.h -- SoC Regulator consumer support.
  *
@@ -863,6 +867,20 @@ static inline int regulator_set_voltage_tol(struct regulator *regulator, int new
  * @param[in] tol_uV    上下对称容差（微伏）
  * @return 透传被转接接口的返回值；退化桩分支恒返回 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int regulator_is_supported_voltage_tol(struct regulator *regulator, int target_uV, int tol_uV)
 {
     return regulator_is_supported_voltage(regulator, target_uV - tol_uV, target_uV + tol_uV);

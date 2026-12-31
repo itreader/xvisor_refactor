@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/rk618/clk-regmap.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2017 Rockchip Electronics Co. Ltd.
  *

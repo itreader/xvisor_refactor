@@ -803,8 +803,20 @@ static int __init virtio_input_init(void)
 }
 
 /**
- * @brief 模块退出：注销VirtIO输入模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit virtio_input_exit(void)
 {
     vmm_virtio_unregister_emulator(&virtio_input);

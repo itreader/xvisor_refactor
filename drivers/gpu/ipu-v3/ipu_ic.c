@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_ic.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2005-2013 Freescale Semiconductor, Inc. All Rights Reserved.
  */
@@ -1223,7 +1227,21 @@ void _ipu_vdi_toggle_top_field_man(struct ipu_soc *ipu)
     reg      = ipu_vdi_read(ipu, VDI_C);
     mask_reg = reg & VDI_C_TOP_FIELD_MAN_1;
 
-    if (mask_reg == VDI_C_TOP_FIELD_MAN_1) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (mask_reg == VDI_C_TOP_FIELD_MAN_1) {
         reg &= ~VDI_C_TOP_FIELD_MAN_1;
     } else {
         reg |= VDI_C_TOP_FIELD_MAN_1;

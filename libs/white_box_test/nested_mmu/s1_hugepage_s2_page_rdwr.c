@@ -255,10 +255,20 @@ static int __init s1_huge_page_s2_page_rdwr_init(void)
 }
 
 /**
- * @brief 注销 s1_huge_page_s2_page_rdwr 测试
- *
- * @details 模块退出时从 "nested_mmu" 测试组移除测试描述符，并释放已空的测试组。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit s1_huge_page_s2_page_rdwr_exit(void)
 {
     wboxtest_unregister(&s1_huge_page_s2_page_rdwr);

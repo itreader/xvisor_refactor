@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2014 MundoReader S.L.
  * Author: Heiko Stuebner <heiko@sntech.de>
@@ -1329,6 +1333,11 @@ void rockchip_register_softrst(struct device_node *np, uint32_t num_regs, void _
  * @param[in] num_regs 复位寄存器个数，实现中未使用。
  * @param[in] base 复位寄存器组虚拟基地址，实现中未使用。
  * @param[in] flags 布局标志，实现中未使用。
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline void rockchip_register_softrst(struct device_node *np, uint32_t num_regs, void __iomem *base, uint8_t flags) {}
 #endif

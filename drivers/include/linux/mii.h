@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mii.h
+ * @brief 中文简要说明
+ */
 /*
  * linux/mii.h: definitions for MII-compatible transceivers
  * Originally drivers/net/sunhme.h.
@@ -443,7 +447,21 @@ static inline uint8_t mii_resolve_flowctrl_fdx(uint16_t lcladv, uint16_t rmtadv)
     } else if (lcladv & rmtadv & ADVERTISE_PAUSE_ASYM) {
         if (lcladv & ADVERTISE_PAUSE_CAP) {
             cap = FLOW_CTRL_RX;
-        } else if (rmtadv & ADVERTISE_PAUSE_CAP) {
+        } /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+else if (rmtadv & ADVERTISE_PAUSE_CAP) {
             cap = FLOW_CTRL_TX;
         }
     }

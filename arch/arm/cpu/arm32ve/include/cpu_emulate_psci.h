@@ -131,11 +131,20 @@ static inline void emulate_psci_set_pc(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint
 }
 
 /**
- * @brief 获取 VCPU 的 MPIDR 值
- *
- * @param vcpu 目标 VCPU
- * @return CP15 c0_mpidr 的值（零扩展为 64 位），用于按亲和性匹配 VCPU
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline uint64_t emulate_psci_get_mpidr(vmm_vcpu_t *vcpu)
 {
     return arm_private(vcpu)->cp15.c0_mpidr;

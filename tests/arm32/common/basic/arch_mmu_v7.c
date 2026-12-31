@@ -2049,6 +2049,20 @@ void arch_mmu_setup(void)
  *       做 TLB/缓存的全局清理，残留表项可能在下次开启后短期被复用。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_mmu_cleanup(void)
 {
     uint32_t sctlr = read_sctlr();

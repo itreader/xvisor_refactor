@@ -1,3 +1,7 @@
+/**
+ * @file drivers/video/backlight/backlight.c
+ * @brief 中文简要说明
+ */
 /*
  * Backlight Lowlevel Control Abstraction
  *
@@ -887,7 +891,21 @@ static int __init backlight_class_init(void)
 {
     backlight_class = vmm_zalloc(sizeof(vmm_class_t));
 
-    if (NULL == backlight_class) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (NULL == backlight_class) {
         vmm_printf("Unable to create backlight class; errno = %ld\n", VMM_PTR_ERR(backlight_class));
         return VMM_PTR_ERR(backlight_class);
     }

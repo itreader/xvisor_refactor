@@ -99,8 +99,20 @@ static int __init cmd_echo_init(void)
 }
 
 /**
- * @brief 模块退出：从命令管理器注销 cmd_echo。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit cmd_echo_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_echo);

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-pll.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2014 MundoReader S.L.
  * Author: Heiko Stuebner <heiko@sntech.de>
@@ -2480,7 +2484,21 @@ static int __init boost_debug_init(void)
 
     rootdir = debugfs_lookup("clk", NULL);
 
-    if (!rootdir) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!rootdir) {
         pr_err("%s: failed to lookup clk dentry\n", __func__);
         return -ENOMEM;
     }

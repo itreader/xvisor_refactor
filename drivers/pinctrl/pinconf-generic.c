@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinconf-generic.c
+ * @brief 中文简要说明
+ */
 /*
  * Core driver for the generic pin config portions of the pin control subsystem
  *
@@ -668,6 +672,20 @@ EXPORT_SYMBOL_GPL(pinconf_generic_device_tree_node_to_map);
  * @param[in] map      待释放的映射表首地址
  * @param[in] num_maps 映射表的条目数
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void pinconf_generic_device_tree_free_map(pinctrl_device_t *pctldev, struct pinctrl_map *map, unsigned num_maps)
 {
     pinctrl_utils_free_map(pctldev, map, num_maps);

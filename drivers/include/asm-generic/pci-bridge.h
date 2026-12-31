@@ -95,6 +95,20 @@ static inline void pci_clear_flags(int flags) {}
  * @param[in] flag 待检查的 `PCI_FLAG_*` 位
  * @return 恒为 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int pci_has_flag(int flag)
 {
     return 0;

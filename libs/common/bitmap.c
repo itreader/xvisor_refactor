@@ -614,6 +614,20 @@ void bitmap_release_region(uint64_t *bitmap, int pos, int order)
  * @return 成功返回 0；区域已被占用（存在非 0 位）时返回
  *         VMM_ERR_NOTAVAIL（负错误码）
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int bitmap_allocate_region(uint64_t *bitmap, int pos, int order)
 {
     if (!__reg_op(bitmap, pos, order, REG_OP_ISFREE)) {

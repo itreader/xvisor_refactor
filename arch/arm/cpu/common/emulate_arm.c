@@ -3973,7 +3973,21 @@ int emulate_arm_inst(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t inst)
     op1  = ARM_INST_DECODE(inst, ARM_INST_OP1_MASK, ARM_INST_OP1_SHIFT);
 
     if (cond != 0xF) {
-        switch (op1 & 0x6) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (op1 & 0x6) {
             case 0x0:
                 /* Data-processing and
                  * miscellaneous instructions */

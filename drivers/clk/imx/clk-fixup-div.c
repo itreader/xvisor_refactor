@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk-fixup-div.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -192,7 +196,21 @@ struct clk *imx_clock_fixup_divider(
 
     fixup_div = kzalloc(sizeof(*fixup_div), GFP_KERNEL);
 
-    if (!fixup_div) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!fixup_div) {
         return ERR_PTR(-ENOMEM);
     }
 

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/dma-mapping.h
+ * @brief 中文简要说明
+ */
 
 #ifndef _LINUX_DMA_MAPPING_H
 #define _LINUX_DMA_MAPPING_H
@@ -117,6 +121,20 @@ static inline void dma_sync_single(dma_addr_t handle, size_t size, enum dma_data
  * @param[in] dma_addr 待检查的 DMA 句柄
  * @return 句柄为 0 返回真（表示出错），否则返回 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int dma_mapping_error(struct device *dev, dma_addr_t dma_addr)
 {
     return !dma_addr;

@@ -872,7 +872,21 @@ void *radix_tree_delete(struct radix_tree_root *root, uint64_t index)
     root->height = 0;
     root->rnode  = NULL;
 
-    if (to_free) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (to_free) {
         radix_tree_node_free(to_free);
     }
 

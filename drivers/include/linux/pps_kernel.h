@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pps_kernel.h
+ * @brief 中文简要说明
+ */
 #ifndef LINUX_PPS_KERNEL_H
 #define LINUX_PPS_KERNEL_H
 

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/sentelic.c
+ * @brief 中文简要说明
+ */
 /*-
  * Finger Sensing Pad PS/2 mouse driver.
  *
@@ -1644,7 +1648,21 @@ int fsp_init(struct psmouse *psmouse)
                                &fsp_attribute_group);
 #else
     error = 0;
-#endif
+#/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+endif
 
     if (error) {
         psmouse_err(psmouse, "Failed to create sysfs attributes (%d)", error);

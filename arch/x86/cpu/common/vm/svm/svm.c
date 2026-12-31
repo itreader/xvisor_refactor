@@ -575,6 +575,20 @@ int amd_setup_vm_control(struct vcpu_hw_context *context)
  * @details 只调用一次 enable_svm(cpuinfo) 并按结果打印日志；FIXME 指出
  *          SMP 场景下每个 CPU 都应执行该启用流程。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int amd_init(struct cpuinfo_x86 *cpuinfo)
 {
     /* FIXME: SMP: This should be done by all CPUs? */

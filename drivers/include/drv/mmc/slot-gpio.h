@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/drv/mmc/slot-gpio.h
+ * @brief 中文简要说明
+ */
 /*
  * Generic GPIO card-detect helper header
  *

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pinctrl/machine.h
+ * @brief 中文简要说明
+ */
 /*
  * Machine interface for the pinctrl subsystem.
  *

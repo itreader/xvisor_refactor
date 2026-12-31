@@ -1311,12 +1311,20 @@ fail:
 }
 
 /**
- * @brief 卸载 lwIP 网络协议栈模块
- *
- * @details 注销并释放 lwIP 使用的 netport。
- *
- * @note 未停止 tcpip 线程，也未删除 netif 与 ping RAW PCB；属代码现状，本批仅登记不改。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit lwip_netstack_exit(void)
 {

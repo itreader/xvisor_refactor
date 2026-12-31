@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpio/gpio-mxc.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -820,13 +824,20 @@ static vmm_driver_t mxc_gpio_driver = {
 };
 
 /**
- * @brief i.MX GPIO 驱动模块初始化
- *
- * @details 向 VMM 设备驱动框架注册 mxc_gpio_driver，匹配表为
- *      mxc_gpio_device_tree_ids，驱动的 probe 完成实际端口注册。
- *
- * @return VMM_OK 表示驱动注册成功；否则为设备驱动框架的错误码。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static int __init gpio_mxc_init(void)
 {

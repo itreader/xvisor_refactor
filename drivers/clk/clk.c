@@ -4485,6 +4485,20 @@ static void of_clock_init_matching(vmm_device_tree_node_t *np, const struct vmm_
  * 所有命中的节点逐个调用其初始化回调，最后若匹配表是本次创建的则销毁，避免泄漏。
  * 该函数位于初始化段，只能在启动阶段调用一次。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void __init of_clock_init(const struct vmm_device_tree_nodeid *matches)
 {
     bool destroy_matches = FALSE;

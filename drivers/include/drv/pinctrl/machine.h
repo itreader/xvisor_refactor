@@ -174,6 +174,11 @@ static inline int pinctrl_register_mappings(const struct pinctrl_map *map, unsig
     return 0;
 }
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 static inline void pinctrl_provide_dummies(void) {}
 #endif /* !CONFIG_PINCTRL */
 #endif

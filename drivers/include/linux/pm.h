@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pm.h
+ * @brief 中文简要说明
+ */
 /*
  *  pm.h - Power management interface
  *

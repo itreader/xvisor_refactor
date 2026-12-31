@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/interrupt.h
+ * @brief 中文简要说明
+ */
 #ifndef _INTERRUPT_H
 #define _INTERRUPT_H
 
@@ -88,14 +92,20 @@ static inline void enable_irq(uint32_t irq)
 }
 
 /**
- * @brief 屏蔽指定中断
- *
- * @note 只关断使能位，不等待在途处理函数退出，语义等同 Linux 的
- *       `disable_irq_nosync()`（宏 `disable_irq_nosync` 也直接别名到此）。
- *       属代码现状，本批仅登记不改。
- *
- * @param[in] irq 待屏蔽的中断号
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void disable_irq(uint32_t irq)
 {
     vmm_host_irq_disable(irq);

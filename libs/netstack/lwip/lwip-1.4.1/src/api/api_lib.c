@@ -851,7 +851,21 @@ err_t netconn_gethostbyname(const char *name, ip_addr_t *addr)
 
     err = sys_sem_new(&sem, 0);
 
-    if (err != ERR_OK) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (err != ERR_OK) {
         return err;
     }
 

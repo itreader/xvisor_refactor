@@ -866,7 +866,21 @@ char arch_board_serial_getc(void)
 {
     char ch = pl01x_getc(CA15X4_UART_BASE, CA15X4_UART_TYPE);
 
-    if (ch == '\r') {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ch == '\r') {
         ch = '\n';
     }
 

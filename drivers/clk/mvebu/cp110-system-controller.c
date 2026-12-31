@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/mvebu/cp110-system-controller.c
+ * @brief 中文简要说明
+ */
 /*
  * Marvell Armada CP110 System Controller
  *
@@ -873,8 +877,20 @@ static void __exit cp110_system_controller_exit(void)
  */
 #define MODULE_INIT      cp110_system_controller_init
 /**
- * @brief 模块退出入口函数名。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 #define MODULE_EXIT      cp110_system_controller_exit
 
 VMM_DECLARE_MODULE(MODULE_DESC, MODULE_AUTHOR, MODULE_LICENSE, MODULE_IPRIORITY, MODULE_INIT, MODULE_EXIT);

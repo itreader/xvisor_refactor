@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mfd/mxc_hdmi_core.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2016 Open Wide
  * Copyright (C) 2016 Institut de Recherche Technologique SystemX
@@ -1118,10 +1122,20 @@ static int __init mxc_hdmi_core_init(void)
 }
 
 /**
- * @brief 驱动模块退出
- *
- * @details 从设备驱动框架注销 mxc_hdmi_core_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit mxc_hdmi_core_exit(void)
 {

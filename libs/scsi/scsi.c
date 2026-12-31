@@ -461,7 +461,21 @@ int scsi_get_info(struct scsi_info *info, uint32_t lun, struct scsi_transport *t
             break;
     };
 
-    if (tr->info_fixup) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (tr->info_fixup) {
         tr->info_fixup(info, tr, private);
     }
 

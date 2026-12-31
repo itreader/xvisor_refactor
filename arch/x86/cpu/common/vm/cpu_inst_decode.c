@@ -90,7 +90,21 @@ int x86_decode_inst(struct vcpu_hw_context *context, x86_inst inst, x86_decoded_
             dinst->inst_type = INST_TYPE_MOV_CR;
             dinst->inst_size = 3;
 
-            if (is_rex) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (is_rex) {
                 dinst->inst_size++;
             }
 

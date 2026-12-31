@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/test/unit/tcp/tcp_helper.c
+ * @brief 中文简要说明
+ */
 #include "tcp_helper.h"
 
 #include "lwip/inet_chksum.h"
@@ -461,7 +465,21 @@ void test_tcp_init_netif(struct netif *netif, struct test_tcp_txcounters *txcoun
     ip_addr_copy(netif->ip_addr, *ip_addr);
 
     for (n = netif_list; n != NULL; n = n->next) {
-        if (n == netif) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (n == netif) {
             return;
         }
     }

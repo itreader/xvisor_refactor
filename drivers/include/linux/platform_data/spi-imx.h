@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/platform_data/spi-imx.h
+ * @brief 中文简要说明
+ */
 
 #ifndef __MACH_SPI_H_
 #define __MACH_SPI_H_

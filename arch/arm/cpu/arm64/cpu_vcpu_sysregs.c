@@ -606,13 +606,20 @@ int cpu_vcpu_sysregs_init(vmm_vcpu_t *vcpu, uint32_t cpuid)
 }
 
 /**
- * @brief 反初始化 VCPU 的系统寄存器上下文
- *
- * @param vcpu 需要释放上下文的虚拟 CPU（当前未使用）
- * @return 恒返回 VMM_OK
- *
- * @details 上下文位于 VCPU 私有数据中，随 VCPU 一同释放，此处暂无额外工作。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_sysregs_deinit(vmm_vcpu_t *vcpu)
 {
     /* For now nothing to do here. */

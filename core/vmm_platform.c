@@ -364,12 +364,20 @@ vmm_device_t *vmm_platform_find_device_by_node(vmm_device_tree_node_t *np)
 }
 
 /**
- * @brief          以平台设备形式探测指定设备树节点（含子节点）
- *
- * @param[in]      node 设备树节点指针
- *
- * @return         VMM_OK 表示成功；否则返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_platform_probe(vmm_device_tree_node_t *node)
 {
     return platform_probe(node, NULL);

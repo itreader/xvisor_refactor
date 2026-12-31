@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/ethernet/realtek/8139too.c
+ * @brief 中文简要说明
+ */
 /*
 
     8139too.c: A RealTek RTL-8139 Fast Ethernet driver for Linux.
@@ -3583,10 +3587,20 @@ static int __init rtl8139_driver_init(void)
 
 
 /**
- * @brief 驱动模块退出入口
- *
- * @details 从 PCI 子系统注销 rtl8139_pci_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 
 static void __exit rtl8139_driver_exit(void)

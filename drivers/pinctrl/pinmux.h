@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinmux.h
+ * @brief 中文简要说明
+ */
 /*
  * Internal interface between the core pin control system and the
  * pinmux portions
@@ -264,10 +268,20 @@ void pinmux_generic_free_functions(pinctrl_device_t *pctldev);
 #else
 
 /**
- * @brief 未启用 `CONFIG_GENERIC_PINMUX_FUNCTIONS` 时的空实现：不释放任何功能表
- *
- * @param[in] pctldev 目标 pin controller 设备，本桩不使用
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void pinmux_generic_free_functions(pinctrl_device_t *pctldev) {}
 
 #endif /* CONFIG_GENERIC_PINMUX_FUNCTIONS */

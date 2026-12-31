@@ -505,13 +505,20 @@ int vmm_wall_clock_get_timeofday(vmm_time_value_t *tv, vmm_timezone_t *tz)
 }
 
 /**
- * @brief          初始化壁钟子系统
- *
- * @return         VMM_OK 表示初始化成功
- *
- * @note           系统时间、时区均清零，last_modify_tstamp 记录
- *                 当前定时器时间戳
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_wall_clock_init(void)
 {
     memset(&wclk, 0, sizeof(wclk));

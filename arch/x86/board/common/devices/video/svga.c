@@ -73,6 +73,11 @@ svga_mode_info_t *svga_mode_get_info(uint16_t mode)
  * @param fb_length 需要映射的帧缓冲字节数
  * @return 映射后的虚拟地址；失败时返回 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 virtual_addr_t svga_map_fb(physical_addr_t real_addr, virtual_size_t fb_length)
 {
     virtual_addr_t fb_base;

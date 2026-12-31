@@ -507,11 +507,20 @@ struct default_terminal_ops *get_vga_default_terminal_ops(void *data)
 static struct default_terminal_ops vga_ops = {.putc = arch_std_default_terminal_putc, .getc = NULL, .init = arch_std_default_terminal_init};
 
 /**
- * @brief 获取 VGA 默认终端操作集（无输入支持）
- *
- * @param data 调用方透传的私有数据（未使用）
- * @return 返回 vga_ops 操作集指针（putc/init 有效，getc 为 NULL）
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 struct default_terminal_ops *get_vga_default_terminal_ops(void *data)
 {
     return &vga_ops;

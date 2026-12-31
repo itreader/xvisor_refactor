@@ -158,7 +158,21 @@ static void __cpuinit smp_sbi_cpu_postboot(void)
     /* 当前无需任何操作。 */
 }
 
-/** @brief 基于 SBI HSM 的 SMP 操作集 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 struct smp_operations smp_sbi_ops = {
     .name         = "sbi",
     .ops_init     = smp_sbi_ops_init,

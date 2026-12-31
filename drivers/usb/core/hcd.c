@@ -604,8 +604,18 @@ int __init usb_hcd_init(void)
 }
 
 /**
- * @brief USB 主机控制器核心层模块退出
- *
- * @details 核心层没有全局资源需要释放，故为空实现。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __exit usb_hcd_exit(void) {}

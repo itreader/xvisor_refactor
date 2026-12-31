@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/mvebu/pinctrl-armada-cp110.c
+ * @brief 中文简要说明
+ */
 /*
  * Marvell Armada CP110 pinctrl driver based on mvebu pinctrl core
  *
@@ -509,11 +513,20 @@ static int __init armada_cp110_pinctrl_init(void)
 }
 
 /**
- * @brief 模块出口：从平台设备驱动模型注销 CP110 引脚控制驱动
- *
- * @details 调用 `vmm_device_driver_unregister_driver()` 摘除本文件的驱动对象。
- *          该函数由模块声明宏作为退出钩子引用。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit armada_cp110_pinctrl_exit(void)
 {
     vmm_device_driver_unregister_driver(&armada_cp110_pinctrl_driver);

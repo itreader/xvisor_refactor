@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/drv/usb/ch11.h
+ * @brief 中文简要说明
+ */
 /*
  * This file holds Hub protocol constants and data structures that are
  * defined in chapter 11 (Hub Specification) of the USB 2.0 specification.

@@ -77,12 +77,20 @@ static int __init usb_core_init(void)
 }
 
 /**
- * @brief USB 核心框架的模块卸载入口
- *
- * @details 按初始化顺序的逆序释放资源：先 usb_hub_exit() 退出 hub 子系统，
- *      再 usb_hcd_exit() 退出主机控制器子系统，最后从 VMM 设备驱动框架注销
- *      usb_bus_type。各步骤均为无返回值接口，失败无法感知。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit usb_core_exit(void)
 {

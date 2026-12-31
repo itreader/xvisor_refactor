@@ -124,6 +124,20 @@ EXPORT_SYMBOL_GPL(pcibios_scan_specific_bus);
  *
  * @return 恒返回 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int __init pci_subsys_init(void)
 {
 #if 0

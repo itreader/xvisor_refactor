@@ -1668,10 +1668,20 @@ int vmm_hostmem_is_exclusive(uint64_t addr)
 }
 
 /**
- * @brief 严格主机内存分配
- * @param str 待处理的字符串
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int __init strict_hostmem(char *str)
 {
     if (strstr(str, "relaxed") != NULL) {

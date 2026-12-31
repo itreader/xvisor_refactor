@@ -191,7 +191,21 @@ int usb_unlink_urb(struct urb *urb, int status)
         return VMM_ERR_INVALID;
     }
 
-    if (!urb->dev) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!urb->dev) {
         return VMM_ERR_NODEV;
     }
 

@@ -1988,9 +1988,20 @@ int vmm_device_driver_unregister_driver(vmm_driver_t *drv)
 }
 
 /**
- * @brief 初始化设备驱动
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_device_driver_init(void)
 {
     memset(&ddctrl, 0, sizeof(ddctrl));

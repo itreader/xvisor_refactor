@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/core.h
+ * @brief 中文简要说明
+ */
 /*
  * Core private header for the pin control subsystem
  *
@@ -275,7 +279,21 @@ int               pinctrl_get_group_selector(pinctrl_device_t *pctldev, const ch
  * @param[in] pin     引脚在 pinctrl 中的编号
  * @return 命中时返回该引脚的 `struct pin_desc`；编号未注册时返回 `NULL`
  */
-static inline struct pin_desc *pin_desc_get(pinctrl_device_t *pctldev, uint32_t pin)
+static inline struct pin_desc */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+pin_desc_get(pinctrl_device_t *pctldev, uint32_t pin)
 {
     return radix_tree_lookup(&pctldev->pin_desc_tree, pin);
 }

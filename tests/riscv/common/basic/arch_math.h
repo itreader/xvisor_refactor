@@ -144,6 +144,20 @@ static inline uint32_t do_udiv32(uint32_t value, uint32_t divisor, uint32_t *rem
  *       而触发未定义行为；`do_abs()` 对 `INT32_MIN` 取负同样是未定义
  *       行为，且未处理除数为 0。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int32_t arch_sdiv32(int32_t value, int32_t divisor)
 {
     if ((value * divisor) < 0) {

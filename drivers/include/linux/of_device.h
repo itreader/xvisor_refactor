@@ -27,7 +27,21 @@ static inline int of_driver_match_device(struct device *dev, struct device_drive
 {
     const struct vmm_device_tree_nodeid *match;
 
-    if (!dev || !dev->of_node || !drv || !drv->match_table) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!dev || !dev->of_node || !drv || !drv->match_table) {
         return 0;
     }
 

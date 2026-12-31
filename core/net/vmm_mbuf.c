@@ -564,9 +564,20 @@ static void mbuf_data_dump(char *buf, uint32_t buflen)
 }
 
 /**
- * @brief m dump
- * @param m 掩码或数据指针
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void m_dump(struct vmm_mbuf *m)
 {
     vmm_printf("MBuf header\n");

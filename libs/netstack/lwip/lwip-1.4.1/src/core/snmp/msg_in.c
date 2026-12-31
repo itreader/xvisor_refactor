@@ -1451,7 +1451,21 @@ struct snmp_varbind *snmp_varbind_tail_remove(struct snmp_varbind_root *root)
 {
     struct snmp_varbind *vb;
 
-    if (root->count > 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (root->count > 0) {
         /* remove tail varbind */
         vb             = root->tail;
         root->tail     = vb->prev;

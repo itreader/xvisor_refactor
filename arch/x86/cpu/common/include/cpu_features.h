@@ -467,12 +467,20 @@ static inline void cpu_write_msr(uint32_t msr, uint64_t value)
 }
 
 /**
- * @brief 以两个 32 位半字写入指定 MSR
- *
- * @param msr MSR 编号（写入 ECX 供 WRMSR 使用）
- * @param high 待写入值的高 32 位（送 RDX）
- * @param low 待写入值的低 32 位（送 RAX）
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void cpu_write_msr32(uint32_t msr, uint32_t high, uint32_t low)
 {
     asm volatile("wrmsr\n\t" ::"a"(low), "d"(high), "c"(msr));

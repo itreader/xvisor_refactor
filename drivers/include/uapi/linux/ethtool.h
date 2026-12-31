@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/ethtool.h
+ * @brief 中文简要说明
+ */
 /*
  * ethtool.h: Defines for Linux ethtool.
  *

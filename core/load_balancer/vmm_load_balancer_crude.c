@@ -372,8 +372,20 @@ static int __init crude_init(void)
 }
 
 /**
- * @brief 简单负载均衡器模块退出，注销算法
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit crude_exit(void)
 {
     vmm_load_balancer_unregister_algo(&crude);

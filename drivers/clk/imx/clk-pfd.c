@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk-pfd.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -225,7 +229,21 @@ struct clk *imx_clock_pfd(const char *name, const char *parent_name, void __iome
 
     pfd = kzalloc(sizeof(*pfd), GFP_KERNEL);
 
-    if (!pfd) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!pfd) {
         return ERR_PTR(-ENOMEM);
     }
 

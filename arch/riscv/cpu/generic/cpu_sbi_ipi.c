@@ -112,14 +112,20 @@ static vmm_cpu_hotplug_notify_t sbi_ipi_cpu_hotplug = {
 };
 
 /**
- * @brief 初始化基于 SBI 的 IPI 驱动
- *
- * @return 成功返回 VMM_OK，失败返回相应的错误码
- *
- * @details 若系统中已存在 IPI，则直接返回；否则创建 IPI domain 和
- *          中断映射，配置中断芯片与处理函数，并注册 CPU 热插拔
- *          回调。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init sbi_ipi_init(void)
 {
     int      rc, hirq;

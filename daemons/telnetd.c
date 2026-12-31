@@ -761,6 +761,20 @@ static int __init daemon_telnetd_init(void)
  * @note 未判空 `main_thread`；也未释放 `tx_buf`/`rx_buf`，未关闭 `sk`/`active_sk`，
  *       未清除会话字符设备指针——本模块实际按常驻服务对待，退出路径并不完整。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void __exit daemon_telnetd_exit(void)
 {
     /* Stop and destroy telnetd main thread */

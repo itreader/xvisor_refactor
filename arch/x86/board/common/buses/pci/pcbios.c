@@ -546,6 +546,20 @@ EXPORT_SYMBOL(pcibios_set_irq_routing);
  *          BIOS32/PCI BIOS 服务目录时，安装 BIOS 版 raw_pci_ops 并置
  *          pci_bios_present；否则保持原有直接访问方式不变。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void __init pci_pcbios_init(void)
 {
     if ((pci_probe & PCI_PROBE_BIOS) && ((raw_pci_ops = pci_find_bios()))) {

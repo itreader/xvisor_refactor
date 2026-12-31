@@ -570,7 +570,21 @@ struct mptimer_state *mptimer_state_alloc(
 
     s->timers   = vmm_zalloc(NUM_TIMERS_PER_CPU * s->num_cpu * sizeof(struct timer_block));
 
-    if (!s->timers) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!s->timers) {
         goto mptimer_timerblock_alloc_failed;
     }
 

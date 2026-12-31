@@ -1158,16 +1158,20 @@ static inline void hlist_move_list(struct hlist_head *old, struct hlist_head *ne
 #define hlist_for_each_entry_from(pos, member) for (; pos; pos = hlist_entry_safe((pos)->member.next, typeof(*(pos)), member))
 
 /**
- * @brief 按宿主类型遍历哈希链表且允许删除当前元素
- *
- * @details 使用 GNU 语句表达式在循环条件中用 n 暂存 pos->member.next，
- *          循环体可安全删除 pos。
- *
- * @param[in,out] pos 宿主结构指针游标
- * @param[out] n 暂存后继 hlist_node 的临时指针
- * @param[in] head 哈希链表表头
- * @param[in] member 宿主结构中 hlist_node 的成员名
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 #define hlist_for_each_entry_safe(pos, n, head, member)                                                                                              \
     for (pos = hlist_entry_safe((head)->first, typeof(*pos), member); pos && ({                                                                      \
                                                                           n = pos->member.next;                                                      \

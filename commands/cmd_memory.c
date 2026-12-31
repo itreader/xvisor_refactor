@@ -840,8 +840,20 @@ static int __init cmd_memory_init(void)
 }
 
 /**
- * @brief 模块退出：注销 `memory` 命令
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit cmd_memory_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_memory);

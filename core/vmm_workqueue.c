@@ -566,14 +566,20 @@ static vmm_cpu_hotplug_notify_t workqueue_cpu_hotplug = {
 };
 
 /**
- * @brief          初始化工作队列子系统
- *
- * @return         VMM_OK 表示 CPU 热插拔通知注册成功；否则返回
- *                 注册失败的错误码
- *
- * @note           各个 CPU 的系统工作队列由热插拔通知在 CPU 上线
- *                 时创建
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_workqueue_init(void)
 {
     /* 清零控制结构体 */

@@ -485,7 +485,21 @@ void __init cpu_init(struct multiboot_info *binfo, char *cmdline)
     while (wait_for_gdb) {
     }
 
-    if (binfo->flags & MULTIBOOT_INFO_MODS) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (binfo->flags & MULTIBOOT_INFO_MODS) {
         boot_modules_move(&boot_info);
     }
 

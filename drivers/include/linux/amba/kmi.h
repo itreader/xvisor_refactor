@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/amba/kmi.h
+ * @brief 中文简要说明
+ */
 /*
  *  linux/include/asm-arm/hardware/amba_kmi.h
  *

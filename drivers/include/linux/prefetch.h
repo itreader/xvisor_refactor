@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/prefetch.h
+ * @brief 中文简要说明
+ */
 #ifndef LINUX_PREFETCH_H
 #define LINUX_PREFETCH_H
 

@@ -42,10 +42,20 @@ static inline uint32_t irq_create_mapping(struct irq_domain *domain, irq_hw_numb
 }
 
 /**
- * @brief 撤销一个此前建立的中断映射
- *
- * @param[in] hirq 待释放的虚拟中断号
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void irq_dispose_mapping(uint32_t hirq)
 {
     vmm_host_irq_domain_dispose_mapping(hirq);

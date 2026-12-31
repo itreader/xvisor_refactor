@@ -305,7 +305,21 @@ int __init vmm_load_balancer_init(void)
     /* Create load_balancer thread with default time slice */
     lbctrl.load_balancer_thread = vmm_threads_create("load_balancer", load_balancer_main, NULL, LOAD_BALANCER_PRIORITY, LOAD_BALANCER_TIMESLICE);
 
-    if (!lbctrl.load_balancer_thread) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!lbctrl.load_balancer_thread) {
         return VMM_ERR_FAIL;
     }
 

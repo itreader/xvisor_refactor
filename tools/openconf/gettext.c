@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/gettext.c
+ * @brief 中文简要说明
+ */
 /*
  * Arnaldo Carvalho de Melo <acme@conectiva.com.br>, 2005
  * Released under the terms of the GNU GPL v2.0
@@ -383,6 +387,20 @@ void menu__xgettext(void)
  *       `message__list` 全程泄漏（进程即退，登记备查）。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int main(int ac, char **av)
 {
     conf_parse(av[1]);

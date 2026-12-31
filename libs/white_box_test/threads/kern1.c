@@ -125,8 +125,20 @@ static int __init kern1_init(void)
 }
 
 /**
- * @brief 注销 kern1 测试用例
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit kern1_exit(void)
 {

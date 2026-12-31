@@ -300,6 +300,20 @@ void __init fpga_irq_init(void *base, const char *name, uint32_t irq_start, uint
  * @note 寄存器映射失败时仅 WARN 而不返回错误，随后仍使用 base 访问
  *       寄存器；属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init fpga_init(vmm_device_tree_node_t *node)
 {
     int            rc;

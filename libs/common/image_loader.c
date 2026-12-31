@@ -465,7 +465,21 @@ int image_draw(struct frame_buffer_info *info, const struct frame_buffer_image *
 
     screen += screen_stride * y;
 
-    while (h--) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (h--) {
         memcpy(screen + x, data, w);
         data += img_stride;
         screen += screen_stride;

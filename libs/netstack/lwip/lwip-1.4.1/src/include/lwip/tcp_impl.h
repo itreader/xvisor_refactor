@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/tcp_impl.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2001-2004 Swedish Institute of Computer Science.
  * All rights reserved.
@@ -462,8 +466,21 @@ s16_t tcp_pcbs_sane(void);
 #define tcp_pcbs_sane() 1
 #endif /* TCP_DEBUG */
 
-/** External function (implemented in timers.c), called when TCP detects
- * that a timer is needed (i.e. active- or time-wait-pcb found). */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 void tcp_timer_needed(void);
 
 #ifdef __cplusplus

@@ -313,6 +313,20 @@ static int __init vic_device_tree_init(vmm_device_tree_node_t *node, vmm_device_
  *
  * @return 同 vic_device_tree_init 的返回值
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init vic_init(vmm_device_tree_node_t *node)
 {
     return vic_device_tree_init(node, NULL);

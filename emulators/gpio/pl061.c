@@ -769,10 +769,20 @@ static int __init pl061_emulator_init(void)
 }
 
 /**
- * @brief PL061模拟器模块退出
- *
- * 注销PL061 GPIO设备模拟器。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit pl061_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&pl061_emulator);

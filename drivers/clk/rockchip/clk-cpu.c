@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-cpu.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2014 MundoReader S.L.
  * Author: Heiko Stuebner <heiko@sntech.de>
@@ -424,7 +428,21 @@ struct clk *rockchip_clock_register_cpuclk(
         cpuclk->rate_count = nrates;
         cpuclk->rate_table = kmemdup(rates, sizeof(*rates) * nrates, GFP_KERNEL);
 
-        if (!cpuclk->rate_table) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!cpuclk->rate_table) {
             pr_err("%s: could not allocate memory for cpuclk rates\n", __func__);
             ret = -ENOMEM;
             goto unregister_notifier;

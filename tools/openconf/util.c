@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/util.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002-2005 Roman Zippel <zippel@linux-m68k.org>
  * Copyright (C) 2002-2005 Sam Ravnborg <sam@ravnborg.org>
@@ -305,7 +309,21 @@ void str_printf(struct gstr *gs, const char *fmt, ...)
  * @param[in] gs 目标可扩展字符串
  * @return 指向以 NUL 终止符 结尾内容的指针，未经任何写入的 `gs` 返回空串
  */
-const char *str_get(struct gstr *gs)
+const char */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+str_get(struct gstr *gs)
 {
     return gs->s;
 }

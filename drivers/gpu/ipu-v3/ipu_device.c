@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_device.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2008-2014 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -4869,7 +4873,21 @@ void unregister_ipu_device(struct ipu_soc *ipu, int id)
     kthread_stop(ipu->thread[0]);
     kthread_stop(ipu->thread[1]);
 
-    for (i = 0; i < 2; i++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < 2; i++) {
         if (ipu->rot_dma[i].vaddr)
             dma_free_coherent(ipu_dev,
                               ipu->rot_dma[i].size,

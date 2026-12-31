@@ -1160,13 +1160,20 @@ void arch_vcpu_regs_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
 }
 
 /**
- * @brief 输出 VCPU 的架构相关统计信息
- *
- * @param cdev 用于输出的字符设备（当前未使用）
- * @param vcpu 目标虚拟 CPU（当前未使用）
- *
- * @details ARM64 目前无架构特有的统计项，本函数不做任何输出。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void arch_vcpu_stat_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
 {
     /* For now no arch specific stats */

@@ -643,10 +643,20 @@ static int __init vsdaemon_init(void)
 }
 
 /**
- * @brief vsdaemon 库退出清理
- *
- * @details 注销 vserial 客户端。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit vsdaemon_exit(void)
 {

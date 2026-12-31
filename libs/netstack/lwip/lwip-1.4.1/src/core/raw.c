@@ -315,14 +315,20 @@ void raw_remove(struct raw_pcb *pcb)
 }
 
 /**
- * @brief 创建一个 RAW PCB
- *
- * @details 从内存池分配并清零，设置协议号与默认 TTL，然后插入 PCB 链表头部。
- *
- * @param[in] proto IP 负载的协议号（如 IP_PROTO_ICMP）
- *
- * @return 新建的 PCB，内存池耗尽时返回 NULL
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 struct raw_pcb *raw_new(u8_t proto)
 {
     struct raw_pcb *pcb;

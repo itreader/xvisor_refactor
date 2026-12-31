@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/drv/irqchip/riscv-aplic.h
+ * @brief 中文简要说明
+ */
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (C) 2022 Anup Patel.

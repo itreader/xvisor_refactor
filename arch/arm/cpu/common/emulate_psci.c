@@ -409,7 +409,21 @@ static int emulate_psci_0_1_call(vmm_vcpu_t *vcpu, arch_regs_t *regs)
  */
 int emulate_psci_call(vmm_vcpu_t *vcpu, arch_regs_t *regs, bool is_smc)
 {
-    if (!vcpu || !regs) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!vcpu || !regs) {
         return VMM_ERR_INVALID;
     }
 

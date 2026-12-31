@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mtd/cfi.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -603,7 +607,21 @@ static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
  */
 static inline void cfi_udelay(int us)
 {
-    if (us >= 1000) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (us >= 1000) {
         msleep((us+999)/1000);
     } else {
         udelay(us);

@@ -248,13 +248,20 @@ void rtc_time_to_tm(uint64_t time, struct rtc_time *tm)
 VMM_ERR_XPORT_SYMBOL(rtc_time_to_tm);
 
 /**
- * @brief 把 64 位 UTC 秒数拆解为日历时间
- *
- * @details 直接调用 __rtc_time_to_tm() 完成换算。
- *
- * @param[in] time 自 1970-01-01 00:00:00 UTC 起的秒数
- * @param[out] tm 输出的拆解时间结构
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void rtc_time64_to_tm(time64_t time, struct rtc_time *tm)
 {

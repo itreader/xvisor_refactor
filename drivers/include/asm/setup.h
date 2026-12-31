@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/setup.h
+ * @brief 中文简要说明
+ */
 #ifndef __ASM_SETUP_H
 #define __ASM_SETUP_H
 

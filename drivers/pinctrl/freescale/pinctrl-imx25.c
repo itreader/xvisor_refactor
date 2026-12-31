@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/freescale/pinctrl-imx25.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2015 Jean-Christophe Dubois.
  * All rights reserved.
@@ -385,6 +389,20 @@ arch_initcall(imx25_pinctrl_init);
  * @note 无返回值，注销过程中的问题无法向模块框架报告；恒假分支保留原始的注销与模块
  *       元信息声明。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void __exit imx25_pinctrl_exit(void)
 {
 #if 0

@@ -624,17 +624,20 @@ struct cpuinfo_x86;
  */
 extern int __init intel_init(struct cpuinfo_x86 *cpuinfo);
 /**
- * @brief 为指定 vCPU 建立 VMX 运行环境（创建并初始化 VMCS）
- *
- * 分配 VMCS 并换算其物理地址，依次执行 VMCLEAR 与 VMPTRLD，填充 VMCS
- * 控制项与复位状态，最后设置 vcpu_run/vcpu_exit 回调。
- *
- * @param context 待设置的 vCPU 硬件上下文，成功后其 vmcs、vmcs_pa、
- *                vmcs_state 与运行回调被填写
- * @return 成功返回 VMM_OK；VMCS 分配失败返回 VMM_ERR_NOMEM；物理地址
- *         转换失败返回 VMM_ERR_INVALID；VMCLEAR/VMPTRLD 失败返回
- *         VMM_ERR_ACCESS；VMCS 控制项设置失败返回相应的错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 extern int        intel_setup_vm_control(struct vcpu_hw_context *context);
 
 #endif /* __VMX_H__ */

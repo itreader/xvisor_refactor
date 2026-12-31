@@ -337,7 +337,21 @@ int pl190_cpu_init(uint32_t pl190_nr, virtual_addr_t base)
                     PL190_VECT_ADDR);
     }
 
-    for (i = 0; i < 16; i++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < 16; i++) {
         pl190_write(VIC_VECT_CNTL_ENABLE | i,
                     pl190_data[pl190_nr].cpu_base +
                     PL190_VECT_CNTL0 + (i * 4));

@@ -41,10 +41,20 @@ static inline void __sync(void)
 }
 
 /**
- * @brief 发出 prefetch0 指令，提示处理器将 d 指向的数据预取到缓存
- *
- * @param[in] d 待预取数据的地址（按 64 位访问）
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void prefetch(void *d)
 {
     asm volatile("prefetch0 %0" ::"m"(*(uint64_t *)d));

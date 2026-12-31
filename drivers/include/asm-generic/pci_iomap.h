@@ -52,7 +52,12 @@ extern void __iomem *__pci_ioport_map(struct pci_dev *dev, uint64_t port, uint32
  * @param[in] max 期望映射长度（桩内未使用）
  * @return 恒为 NULL，调用方必须按映射失败处理
  */
-static inline void __iomem *pci_iomap(struct pci_dev *dev, int bar, uint64_t max)
+static inline void __iomem */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+pci_iomap(struct pci_dev *dev, int bar, uint64_t max)
 {
     return NULL;
 }

@@ -1,3 +1,7 @@
+/**
+ * @file libs/include/libs/genalloc.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -99,6 +103,11 @@ extern int              gen_pool_add_virt(struct gen_pool *, uint64_t, physical_
  *
  * @details 以物理地址 -1 调用 gen_pool_add_virt，表示该内存块没有可用的
  *          物理地址映射，之后 gen_pool_virt_to_phys 对其返回 -1。
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline int gen_pool_add(struct gen_pool *pool, uint64_t addr, size_t size)
 {

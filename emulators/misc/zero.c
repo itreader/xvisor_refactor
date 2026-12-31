@@ -216,8 +216,20 @@ static int __init zero_emulator_init(void)
 }
 
 /**
- * @brief          模块退出：从设备模拟框架注销 zero 模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit zero_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&zero_emulator);

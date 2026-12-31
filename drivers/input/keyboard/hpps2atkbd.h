@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/keyboard/hpps2atkbd.h
+ * @brief 中文简要说明
+ */
 /*
  * drivers/input/keyboard/hpps2atkbd.h
  *

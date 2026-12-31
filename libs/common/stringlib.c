@@ -1558,15 +1558,20 @@ int vsscanf(const char *buf, const char *fmt, va_list args)
 VMM_ERR_XPORT_SYMBOL(vsscanf);
 
 /**
- * @brief 按格式串从缓冲区解析数据
- *
- * @details 可变参数入口，取出 va_list 后转调 vsscanf。
- *
- * @param[in] buf 输入缓冲区
- * @param[in] fmt 格式串
- *
- * @return 成功赋值的字段个数
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int sscanf(const char *buf, const char *fmt, ...)
 {
     va_list args;

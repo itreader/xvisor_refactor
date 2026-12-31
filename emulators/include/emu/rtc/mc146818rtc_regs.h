@@ -1,3 +1,7 @@
+/**
+ * @file emulators/include/emu/rtc/mc146818rtc_regs.h
+ * @brief 中文简要说明
+ */
 /*
  * QEMU MC146818 RTC emulation
  *

@@ -1732,12 +1732,20 @@ static int __init virtio_host_init(void)
 }
 
 /**
- * @brief 模块退出：把 virtio_host 总线从设备驱动模型注销
- *
- * @details 由 VMM_DECLARE_MODULE 通过 MODULE_EXIT 引用。注销总线不会
- *          主动卸载仍挂在其上的驱动与设备，故调用前需保证上层已
- *          完成清理。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit virtio_host_exit(void)
 {
     vmm_device_driver_unregister_bus(&virtio_host_bus);

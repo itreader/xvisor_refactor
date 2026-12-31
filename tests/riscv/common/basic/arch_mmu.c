@@ -109,6 +109,20 @@ void arch_mmu_setup(void)
  *          回到裸机状态）调用。预期动作是 `satp` 清零加 `sfence.vma`；
  *          当前为 TODO 空操作——由于翻译从未开启，空实现也是自洽的。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_mmu_cleanup(void)
 {
     /* TODO: For now nothing to do here. */

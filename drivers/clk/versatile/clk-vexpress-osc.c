@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/versatile/clk-vexpress-osc.c
+ * @brief 中文简要说明
+ */
 /*
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -231,7 +235,21 @@ void __init vexpress_osc_of_setup(struct device_node *node)
 
 error:
 
-    if (osc->func) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (osc->func) {
         vexpress_config_func_put(osc->func);
     }
 

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/serio/libps2.c
+ * @brief 中文简要说明
+ */
 /*
  * PS/2 driver library
  *
@@ -637,7 +641,21 @@ EXPORT_SYMBOL(ps2_handle_response);
 
 void ps2_cmd_aborted(struct ps2dev *ps2dev)
 {
-    if (ps2dev->flags & PS2_FLAG_ACK) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ps2dev->flags & PS2_FLAG_ACK) {
         ps2dev->nak = 1;
     }
 

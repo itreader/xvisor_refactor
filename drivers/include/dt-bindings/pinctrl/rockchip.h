@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/dt-bindings/pinctrl/rockchip.h
+ * @brief 中文简要说明
+ */
 /*
  * Header providing constants for Rockchip pinctrl bindings.
  *

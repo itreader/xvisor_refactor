@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk-gate2.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -188,7 +192,21 @@ struct clk *clock_register_gate2(
 
     gate = kzalloc(sizeof(struct clock_gate2), GFP_KERNEL);
 
-    if (!gate) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!gate) {
         return ERR_PTR(-ENOMEM);
     }
 

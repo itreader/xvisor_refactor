@@ -345,12 +345,20 @@ bool lifo_getelement(struct lifo *l, uint32_t index, void *dst)
 }
 
 /**
- * @brief 获取 LIFO 队列中已存的元素个数
- *
- * @param[in] l 目标队列
- *
- * @return 已存元素个数; l 为 NULL 时返回 0
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 uint32_t lifo_avail(struct lifo *l)
 {

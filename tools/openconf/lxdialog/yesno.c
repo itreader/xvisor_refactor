@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/lxdialog/yesno.c
+ * @brief 中文简要说明
+ */
 /*
  *  yesno.c -- implements the yes/no box
  *  ORIGINAL AUTHOR: Savio Lam (lam836@cs.cuhk.hk)
@@ -122,7 +126,21 @@ do_resize:
     while (key != KEY_ESC) {
         key = wgetch(dialog);
 
-        switch (key) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (key) {
             case 'Y':
             case 'y':
                 delwin(dialog);

@@ -1,3 +1,7 @@
+/**
+ * @file arch/x86/board/common/buses/pci/mmconfig_32.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2004 Matthew Wilcox <matthew@wil.cx>
  * Copyright (C) 2004 Intel Corp.
@@ -256,13 +260,20 @@ int pci_mmcfg_arch_map(struct pci_mmcfg_region *cfg)
 }
 
 /**
- * @brief 解除指定 MMCONFIG 区域的映射并失效缓存条目
- *
- * @param[in] cfg 待解除映射的 MMCONFIG 区域指针（本实现未使用）
- *
- * @note 持有 pci_config_lock 将 mmcfg_last_accessed_device 清零，
- *       使下次访问强制重建固定映射
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void pci_mmcfg_arch_unmap(struct pci_mmcfg_region *cfg)
 {
     uint64_t flags;

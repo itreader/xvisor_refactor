@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/reset.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_RESET_H_
 #define _LINUX_RESET_H_
 

@@ -398,10 +398,20 @@ static int __init rtc_device_init(void)
 }
 
 /**
- * @brief RTC 设备框架模块卸载
- *
- * @details 从设备驱动框架注销 rtc_class 设备类别。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit rtc_device_exit(void)
 {

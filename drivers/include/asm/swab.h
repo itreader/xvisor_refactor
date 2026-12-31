@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/swab.h
+ * @brief 中文简要说明
+ */
 #ifndef _ASM_SWAB_H
 #define _ASM_SWAB_H
 

@@ -1062,13 +1062,20 @@ struct udp_pcb *udp_new(void)
 
 #if UDP_DEBUG
 /**
- * @brief 以调试格式打印 UDP 头各字段。
- *
- * @details 仅在 UDP_DEBUG 打开时编译，逐字段输出源端口、目的端口、长度和
- *          校验和。
- *
- * @param[in] udphdr 指向内存中的 UDP 头
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void udp_debug_print(struct udp_hdr *udphdr)
 {
     LWIP_DEBUGF(UDP_DEBUG, ("UDP header:\n"));

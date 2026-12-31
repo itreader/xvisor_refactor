@@ -65,6 +65,20 @@ int arch_elf_apply_relocate(struct elf64_shdr *sechdrs, const char *strtab, uint
  * @param mod 目标模块
  * @return 恒返回 VMM_ERR_NOEXEC，表示不支持
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int arch_elf_apply_relocate_add(struct elf64_shdr *sechdrs, const char *strtab, uint32_t symindex, uint32_t relsec, vmm_module_t *mod)
 {
     return VMM_ERR_NOEXEC;

@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/lxdialog/menubox.c
+ * @brief 中文简要说明
+ */
 /*
  *  menubox.c -- implements the menu box
  *  ORIGINAL AUTHOR: Savio Lam (lam836@cs.cuhk.hk)
@@ -487,7 +491,21 @@ do_resize:
                 item_set(scroll + choice);
                 item_set_selected(1);
 
-                switch (key) {
+                /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (key) {
                     case 's':
                         return 3;
 

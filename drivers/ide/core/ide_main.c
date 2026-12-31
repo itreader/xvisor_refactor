@@ -488,10 +488,20 @@ static int __init ide_core_init(void)
 }
 
 /**
- * @brief IDE 框架模块卸载
- *
- * @details 空实现：不拆除全局驱动器链表与已创建的 IO 线程。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit ide_core_exit(void)
 {

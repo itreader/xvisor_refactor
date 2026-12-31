@@ -699,7 +699,21 @@ int vj_uncompress_tcp(struct pbuf **nb, struct vjcompress *comp)
         LWIP_ASSERT("vj_uncompress_tcp: cs->cs_hlen <= PBUF_POOL_BUFSIZE", cs->cs_hlen <= PBUF_POOL_BUFSIZE);
         np = pbuf_alloc(PBUF_RAW, cs->cs_hlen, PBUF_POOL);
 
-        if (!np) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!np) {
             PPPDEBUG(LOG_WARNING, ("vj_uncompress_tcp: prepend failed\n"));
             goto bad;
         }

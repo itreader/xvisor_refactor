@@ -1032,6 +1032,20 @@ static err_t dns_enqueue(const char *name, dns_found_callback found, void *callb
  * @return 已解析（地址串或缓存命中）返回 ERR_OK；已入队等待返回
  *         ERR_INPROGRESS；客户端未初始化或参数非法返回 ERR_ARG
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 err_t dns_gethostbyname(const char *hostname, ip_addr_t *addr, dns_found_callback found, void *callback_arg)
 {
     u32_t ipaddr;

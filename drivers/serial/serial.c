@@ -356,10 +356,20 @@ static int __init serial_init(void)
 }
 
 /**
- * @brief 串口框架模块退出
- *
- * @details 目前无需释放全局资源，空实现。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit serial_exit(void)
 {

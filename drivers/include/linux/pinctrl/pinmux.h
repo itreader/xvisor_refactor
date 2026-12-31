@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pinctrl/pinmux.h
+ * @brief 中文简要说明
+ */
 /*
  * Interface the pinmux subsystem
  *

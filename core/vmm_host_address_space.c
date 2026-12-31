@@ -1275,9 +1275,20 @@ static int __init host_addr_space_init_primary(void)
 }
 
 /**
- * @brief 初始化主机地址空间
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __cpuinit vmm_host_address_space_init(void)
 {
     if (!vmm_smp_is_bootcpu()) {

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/synaptics.h
+ * @brief 中文简要说明
+ */
 /*
  * Synaptics TouchPad PS/2 mouse driver
  *

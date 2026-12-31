@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/elantech.h
+ * @brief 中文简要说明
+ */
 /*
  * Elantech Touchpad driver (v6)
  *
@@ -217,11 +221,20 @@ static inline int elantech_detect(struct psmouse *psmouse, bool set_properties)
 }
 
 /**
- * @brief 未启用 `CONFIG_MOUSE_PS2_ELANTECH` 时的空实现：激活恒失败
- *
- * @param[in] psmouse 目标 psmouse 设备，本桩不使用
- * @return 恒返回 -ENOSYS，表示当前内核未编译 Elantech 支持
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline int elantech_init(struct psmouse *psmouse)
 {
     return -ENOSYS;

@@ -281,6 +281,20 @@ int sp804_irqhndl(uint32_t irq_no, struct pt_regs *regs)
  *       模块才解释为中断使能，真正的 SP804 中该位保留；`TIMER_RIS`、
  *       `TIMER_MIS`、`TIMER_BGLOAD` 三个已定义偏移本文件未使用。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int sp804_init(uint32_t usecs, uint32_t base, uint32_t irq, uint64_t counter_mask, uint64_t counter_mult, uint64_t counter_shift)
 {
     uint32_t val;

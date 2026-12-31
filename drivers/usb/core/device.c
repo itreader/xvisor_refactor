@@ -459,7 +459,21 @@ int usb_get_usb2_hub_address_port(struct usb_device *dev, uint8_t *hub_addr, uin
         *hub_addr = haddr;
     }
 
-    if (hub_port) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (hub_port) {
         *hub_port = hport;
     }
 

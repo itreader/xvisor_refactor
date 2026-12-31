@@ -143,7 +143,21 @@ void pcibios_bus_to_resource(struct pci_bus *bus, struct resource *res, struct p
     struct pci_host_bridge_window *window;
     resource_size_t                offset = 0;
 
-    list_for_each_entry(window, &bridge->windows, list)
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+list_for_each_entry(window, &bridge->windows, list)
     {
         struct pci_bus_region bus_region;
 

@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/src/netif/ppp/md5.h
+ * @brief 中文简要说明
+ */
 /*
  ***********************************************************************
  ** md5.h -- header file for implementation of MD5                    **

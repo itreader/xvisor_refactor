@@ -122,7 +122,21 @@ static int vcpu_sbi_hsm_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t func_i
     return 0;
 }
 
-/** @brief SBI HSM 扩展的操作集定义 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 const struct cpu_vcpu_sbi_extension vcpu_sbi_hsm = {
     .name        = "hsm",
     .extid_start = SBI_EXT_HSM,

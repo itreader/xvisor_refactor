@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mmc/host/sdhci.h
+ * @brief 中文简要说明
+ */
 /*
  *  linux/drivers/mmc/host/sdhci.h - Secure Digital Host Controller Interface driver
  *

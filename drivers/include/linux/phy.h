@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/phy.h
+ * @brief 中文简要说明
+ */
 /*
  * include/linux/phy.h
  *
@@ -645,6 +649,20 @@ static inline int phy_ethtool_gset(struct phy_device *phydev, struct ethtool_cmd
  *
  * @note 占位空实现，用户态看到的寄存器读写结果与真实硬件无关。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int phy_mii_ioctl(struct phy_device *phydev, struct ifreq *ifr, int cmd)
 {
     return 0;

@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/gconf.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002-2003 Romain Lievin <roms@tilp.info>
  * Released under the terms of the GNU GPL v2.0.
@@ -2274,6 +2278,20 @@ int main(int ac, char *av[])
  * kconfig 层在配置改动/写回时回调；`conf_get_changed()` 为真时激活工具栏
  * `save_btn`（button3）与菜单 `save_menu_item`（save1），否则禁用。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void conf_changed(void)
 {
     bool changed = conf_get_changed();

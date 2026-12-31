@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/phy/mdio-sun4i.c
+ * @brief 中文简要说明
+ */
 /*
  * Allwinner EMAC MDIO interface driver
  *
@@ -311,10 +315,20 @@ static int __init sun4i_mdio_driver_init(void)
 }
 
 /**
- * @brief 模块退出入口，注销 sun4i MDIO 平台驱动
- *
- * @details 从 vmm 设备驱动框架注销 sun4i_mdio_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit sun4i_mdio_driver_exit(void)
 {

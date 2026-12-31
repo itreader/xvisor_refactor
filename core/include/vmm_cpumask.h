@@ -848,6 +848,20 @@ void vmm_init_cpu_possible(const vmm_cpumask_t *src);
  * @param src 源 CPU 掩码
  */
 void vmm_init_cpu_online(const vmm_cpumask_t *src);
-/** @} */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 
 #endif /* __VMM_CPUMASK_H__ */

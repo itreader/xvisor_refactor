@@ -72,6 +72,11 @@ static inline int del_timer(struct timer_list *tl)
  * @note 与 del_timer() 完全等价，不保证等待正在执行的回调收尾。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 static inline int del_timer_sync(struct timer_list *tl)
 {
     return vmm_timer_event_stop(tl);

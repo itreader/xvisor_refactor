@@ -584,7 +584,21 @@ int vmm_devm_add_action(vmm_device_t *dev, void (*action)(void *), void *data)
 void vmm_devm_remove_action(vmm_device_t *dev, void (*action)(void *), void *data)
 {
     struct action_device_resource devres = {
-        .data   = data, /**< 数据 */
+        .data   = data, /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
         .action = action,
     };
 

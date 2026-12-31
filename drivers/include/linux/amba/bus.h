@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/amba/bus.h
+ * @brief 中文简要说明
+ */
 /*
  *  linux/include/amba/bus.h
  *

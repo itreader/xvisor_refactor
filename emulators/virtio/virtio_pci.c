@@ -528,10 +528,20 @@ static int __init virtio_pci_emulator_init(void)
 }
 
 /**
- * @brief VirtIO PCI模拟器模块退出
- *
- * 注销VirtIO PCI设备模拟器和BAR模拟器。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit virtio_pci_emulator_exit(void)
 {
     pci_emu_unregister_device(&virtio_pci_emulator);

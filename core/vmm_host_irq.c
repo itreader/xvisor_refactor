@@ -1234,10 +1234,20 @@ static void __init host_irq_nidtable_found(vmm_device_tree_node_t *node, const s
 }
 
 /**
- * @brief 初始化主机中断子系统
- *
- * @return VMM_OK 表示成功，否则返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_host_irq_init(void)
 {
     int                                  ret;

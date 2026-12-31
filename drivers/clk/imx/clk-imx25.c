@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk-imx25.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2015 Jean-Christophe Dubois.
  * All rights reserved.
@@ -676,8 +680,18 @@ static void __init mx25_clocks_init_dt(struct device_node *np)
 }
 
 /**
- * @brief 把 mx25_clocks_init_dt 挂到 fsl,imx25-ccm 兼容串上
- *
- * 设备树出现该兼容串时由框架回调初始化函数。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 CLK_OF_DECLARE(imx25_ccm, "fsl,imx25-ccm", mx25_clocks_init_dt);

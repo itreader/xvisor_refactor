@@ -242,12 +242,20 @@ static vmm_cpu_hotplug_notify_t delay_cpu_hotplug = {
 };
 
 /**
- * @brief          初始化延迟子系统
- *
- * @return         VMM_OK 表示成功；其它为错误码
- *
- * @note           注册 CPU 热插拔通知，以便每个 CPU 上线时校准延时循环参数
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_delay_init(void)
 {
     uint32_t i;

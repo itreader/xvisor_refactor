@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/hardware/icst.h
+ * @brief 中文简要说明
+ */
 /*
  *  arch/arm/include/asm/hardware/icst.h
  *

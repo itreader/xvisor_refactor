@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pinctrl/pinctrl.h
+ * @brief 中文简要说明
+ */
 /*
  * Interface the pinctrl subsystem
  *

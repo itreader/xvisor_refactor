@@ -206,7 +206,21 @@ int cpu_vcpu_data_abort(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32
                     return emulate_arm_inst(vcpu, regs, inst);
                 }
             } else {
-                if (iss & ISS_ABORT_WNR_MASK) {
+                /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (iss & ISS_ABORT_WNR_MASK) {
                     return cpu_vcpu_emulate_store(vcpu, regs, il, iss, fipa);
                 } else {
                     return cpu_vcpu_emulate_load(vcpu, regs, il, iss, fipa);

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/i2c/i2c-core.c
+ * @brief 中文简要说明
+ */
 /* i2c-core.c - a device driver for the iic-bus interface            *
  * ------------------------------------------------------------------------- *
  *
@@ -3676,7 +3680,21 @@ int32_t i2c_smbus_xfer(
 
         i2c_unlock_adapter(adapter);
 
-        if (res != -EOPNOTSUPP || !adapter->algo->master_xfer) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (res != -EOPNOTSUPP || !adapter->algo->master_xfer) {
             goto trace;
         }
 

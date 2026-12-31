@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/versatile/clk-sp810.c
+ * @brief 中文简要说明
+ */
 /*
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -258,7 +262,21 @@ void __init clock_sp810_of_setup(struct device_node *node)
     sp810->timclock_index = of_property_match_string(node, "clock-names", "timclk");
     parent_names[1]       = of_clock_get_parent_name(node, sp810->timclock_index);
 
-    if (parent_names[0] <= 0 || parent_names[1] <= 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (parent_names[0] <= 0 || parent_names[1] <= 0) {
         pr_warn("Failed to obtain parent clocks for SP810!\n");
         return;
     }

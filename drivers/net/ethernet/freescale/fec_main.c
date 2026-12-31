@@ -5256,10 +5256,20 @@ static int __init fec_driver_init(void)
 }
 
 /**
- * @brief 驱动模块退出
- *
- * 从 VMM 设备驱动框架注销 FEC 驱动。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit fec_driver_exit(void)
 {
     vmm_device_driver_unregister_driver(&fec_driver);

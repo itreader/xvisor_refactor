@@ -41,6 +41,11 @@
  * @details Thumb 模式模拟尚未支持，遇到 Thumb 指令时直接调用
  *          cpu_vcpu_halt 挂起该虚拟 CPU。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 int emulate_thumb_inst(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t inst)
 {
     /* Sanity check */

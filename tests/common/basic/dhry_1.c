@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/dhry_1.c
+ * @brief 中文简要说明
+ */
 /*
  ****************************************************************************
  *
@@ -499,7 +503,21 @@ void dhry_main(int iterations)
  * @note 与 `Proc_4()` 同样是 K&R 空参数列表写法，不构成功能问题，登记备查。
  *     属代码现状，本批仅登记不改。
  */void Proc_5() /* without parameters */
-/*******/
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 /* executed once */
 {
     Ch_1_Glob = 'A';

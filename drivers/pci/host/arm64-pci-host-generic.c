@@ -206,7 +206,21 @@ static int __init arm64_pci_host_init(void)
     return vmm_device_driver_register_driver(&arm64_pci_host_driver);
 }
 
-/** @brief 模块退出: 注销 ARM64 PCI 主机控制器驱动 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 static void __exit arm64_pci_host_exit(void)
 {
     vmm_device_driver_unregister_driver(&arm64_pci_host_driver);

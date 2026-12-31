@@ -1,3 +1,7 @@
+/**
+ * @file drivers/reset/reset-imx.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2011, 2013 Freescale Semiconductor, Inc.
  * Copyright 2011 Linaro Ltd.
@@ -298,10 +302,20 @@ static int __init imx_src_init(void)
 }
 
 /**
- * @brief i.MX SRC 驱动模块卸载
- *
- * @details 从设备驱动框架注销 imx_src_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit imx_src_exit(void)
 {

@@ -997,9 +997,20 @@ static int __init cmp_list_element(void *p, double_list_t *a, double_list_t *b)
 }
 
 /**
- * @brief 初始化模块
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_modules_init(void)
 {
     int                  ret;

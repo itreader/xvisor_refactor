@@ -173,7 +173,21 @@ const struct video_terminal_emulate_font *video_terminal_emulate_get_default_fon
             c += 1000;
         }
 
-        if (c > cc) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (c > cc) {
             cc = c;
             g  = f;
         }

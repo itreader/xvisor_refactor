@@ -1147,9 +1147,20 @@ static void __init flush_early_buffer(void)
 }
 
 /**
- * @brief 初始化标准IO
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_stdio_init(void)
 {
     int rc;

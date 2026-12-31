@@ -48,6 +48,11 @@ int of_clock_set_defaults(vmm_device_tree_node_t *node, bool clock_supplier);
  * @param[in] clock_supplier 该节点自身即时钟提供方（桩内未使用）
  * @return 恒为 0，表示"没有需要设置的默认时钟"
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 static inline int of_clock_set_defaults(vmm_device_tree_node_t *node, bool clock_supplier)
 {
     return 0;

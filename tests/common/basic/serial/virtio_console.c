@@ -167,6 +167,20 @@ char virtio_console_getch(virtual_addr_t base)
  *       到每次收发时进行，因此初始化永远不会失败，也无法提前发现
  *       设备不存在。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int virtio_console_init(virtual_addr_t base)
 {
     /* Nothing to do here. */

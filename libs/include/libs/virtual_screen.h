@@ -82,6 +82,20 @@ static inline int virtual_screen_soft_bind(
  * @details 以 is_hard = TRUE 调用 virtual_screen_bind，刷新率固定为
  *          VSCREEN_REFRESH_RATE_MIN。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int virtual_screen_hard_bind(
     uint32_t esc_key_code0, uint32_t esc_key_code1, uint32_t esc_key_code2, struct frame_buffer_info *info, struct vmm_virtual_display *vdis,
     struct vmm_vkeyboard *vkbd, struct vmm_vmouse *vmou)

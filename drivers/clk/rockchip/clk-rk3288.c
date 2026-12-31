@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-rk3288.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2014 MundoReader S.L.
  * Author: Heiko Stuebner <heiko@sntech.de>
@@ -833,7 +837,21 @@ static void __init rk3288_clock_init(struct device_node *np)
 
     rk3288_cru_base = of_iomap(np, 0);
 
-    if (!rk3288_cru_base) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!rk3288_cru_base) {
         pr_err("%s: could not map cru region\n", __func__);
         return;
     }

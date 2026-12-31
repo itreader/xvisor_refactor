@@ -766,12 +766,20 @@ int vmm_device_driver_dettach_driver(vmm_driver_t *drv);
 int vmm_device_driver_unregister_driver(vmm_driver_t *drv);
 
 /**
- * @brief 初始化设备驱动框架
- *
- * 初始化全局类/总线锁和链表、延迟探测工作项，并注册 platform_bus。
- *
- * @return 成功返回 VMM_OK；platform_bus 注册失败时返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_device_driver_init(void);
 
 #endif /* __VMM_DEVDRV_H_ */

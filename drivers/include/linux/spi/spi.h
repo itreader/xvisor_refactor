@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/spi/spi.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -1083,7 +1087,21 @@ extern struct spi_device *spi_new_device(struct spi_master *, struct spi_board_i
  */
 static inline void spi_unregister_device(struct spi_device *spi)
 {
-    if (spi) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (spi) {
         device_unregister(&spi->dev);
     }
 }

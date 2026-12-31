@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/libfdt.h
+ * @brief 中文简要说明
+ */
 #ifndef _LIBFDT_H
 #define _LIBFDT_H
 /*
@@ -1312,7 +1316,21 @@ int fdt_del_node(void *fdt, int nodeoffset);
 
 /**********************************************************************/
 /* Debugging / informational functions                                */
-/**********************************************************************/
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 
 const char *fdt_strerror(int errval);
 

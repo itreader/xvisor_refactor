@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/dt-bindings/clock/rk3399-cru.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2016 Rockchip Electronics Co. Ltd.
  * Author: Xing Zheng <zhengxing@rock-chips.com>

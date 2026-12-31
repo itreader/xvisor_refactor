@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/time.h
+ * @brief 中文简要说明
+ */
 #ifndef _UAPI_LINUX_TIME_H
 #define _UAPI_LINUX_TIME_H
 

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mtd/mtdconcat.c
+ * @brief 中文简要说明
+ */
 /*
  * MTD device concatenation layer
  *
@@ -1268,7 +1272,21 @@ void mtd_concat_destroy(struct mtd_info *mtd)
 {
     struct mtd_concat *concat = CONCAT(mtd);
 
-    if (concat->mtd.num_erase_regions) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (concat->mtd.num_erase_regions) {
         kfree(concat->mtd.erase_regions);
     }
 

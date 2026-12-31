@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mtd/mtdchar.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -253,11 +257,20 @@ int __init init_mtdchar(void)
 }
 
 /**
- * @brief MTD 字符设备模块退出清理
- *
- * @details 注销 mtdchar_notify 通知器，注销过程中会对每个现存 MTD 设备回调
- *          mtdchar_remove 以删除对应字符设备。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void __exit cleanup_mtdchar(void)
 {

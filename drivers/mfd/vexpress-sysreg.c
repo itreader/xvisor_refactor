@@ -802,10 +802,20 @@ static int __init vexpress_sysreg_init(void)
 }
 
 /**
- * @brief VExpress sysreg 驱动模块卸载
- *
- * @details 从设备驱动框架注销 vexpress_sysreg_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit vexpress_sysreg_exit(void)
 {

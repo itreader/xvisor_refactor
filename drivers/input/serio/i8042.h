@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/serio/i8042.h
+ * @brief 中文简要说明
+ */
 #ifndef _I8042_H
 #define _I8042_H
 

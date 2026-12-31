@@ -602,7 +602,21 @@ void sdhci_free_host(struct sdhci_host *host);
  * @param[in] host SDHCI 主机实例
  * @return 私有区首地址
  */
-static inline void *sdhci_private(struct sdhci_host *host)
+static inline void */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+sdhci_private(struct sdhci_host *host)
 {
     return (void *)host->private;
 }

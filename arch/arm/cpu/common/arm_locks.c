@@ -288,7 +288,21 @@ void __lock arch_read_unlock(arch_rwlock_t *lock)
                          : "r"(&lock->lock)
                          : "cc");
 
-    if (tmp == 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (tmp == 0) {
         dsb();
         sev();
     }

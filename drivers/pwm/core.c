@@ -1086,12 +1086,20 @@ void devm_pwm_put(struct device *dev, struct pwm_device *pwm)
 EXPORT_SYMBOL_GPL(devm_pwm_put);
 
 /**
- * @brief 查询访问 PWM 是否会睡眠
- *
- * @param[in] pwm PWM 设备
- *
- * @return 芯片的 can_sleep 标志为真时返回 TRUE，否则返回 FALSE
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 bool pwm_can_sleep(struct pwm_device *pwm)
 {
     return pwm->chip->can_sleep;

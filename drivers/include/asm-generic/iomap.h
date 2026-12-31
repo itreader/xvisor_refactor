@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm-generic/iomap.h
+ * @brief 中文简要说明
+ */
 #ifndef __GENERIC_IO_H
 #define __GENERIC_IO_H
 

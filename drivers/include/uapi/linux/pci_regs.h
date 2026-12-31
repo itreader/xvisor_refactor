@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/pci_regs.h
+ * @brief 中文简要说明
+ */
 /*
  *  pci_regs.h
  *

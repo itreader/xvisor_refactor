@@ -175,15 +175,20 @@ int vmm_completion_complete_once(vmm_completion_t *cmpl)
 }
 
 /**
- * @brief          触发完成量，唤醒所有等待者
- *
- * @param[in]      cmpl 完成量指针
- *
- * @return         VMM_OK 表示成功；其它为错误码
- *
- * @note           将完成计数提升为极大值，唤醒所有当前等待者，
- *                 并使之后调用等待接口的执行流也立即返回
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_completion_complete_all(vmm_completion_t *cmpl)
 {
     int         rc = VMM_OK;

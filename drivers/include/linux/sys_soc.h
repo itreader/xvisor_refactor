@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/sys_soc.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) ST-Ericsson SA 2011
  * Author: Lee Jones <lee.jones@linaro.org> for ST-Ericsson.

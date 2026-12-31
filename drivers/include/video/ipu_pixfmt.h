@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/video/ipu_pixfmt.h
+ * @brief 中文简要说明
+ */
 /*
  * (C) Copyright 2011
  * Stefano Babic, DENX Software Engineering, sbabic@denx.de

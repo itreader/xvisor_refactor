@@ -933,7 +933,21 @@ static inline void vmm_chained_irq_enter(vmm_host_irq_chip_t *chip, vmm_host_irq
  */
 static inline void vmm_chained_irq_exit(vmm_host_irq_chip_t *chip, vmm_host_irq_t *desc)
 {
-    if (chip->irq_eoi) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (chip->irq_eoi) {
         chip->irq_eoi(desc);
     } else {
         chip->irq_unmask(desc);

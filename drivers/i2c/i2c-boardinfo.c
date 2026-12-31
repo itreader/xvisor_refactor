@@ -1,3 +1,7 @@
+/**
+ * @file drivers/i2c/i2c-boardinfo.c
+ * @brief 中文简要说明
+ */
 /*
  * i2c-boardinfo.c - collect pre-declarations of I2C devices
  *
@@ -74,7 +78,21 @@ int __init i2c_register_board_info(int busnum, struct i2c_board_info const *info
 
         devinfo = kzalloc(sizeof(*devinfo), GFP_KERNEL);
 
-        if (!devinfo) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!devinfo) {
             pr_debug("i2c-core: can't register boardinfo!\n");
             status = -ENOMEM;
             break;

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/screen_info.h
+ * @brief 中文简要说明
+ */
 #ifndef __SCREEN_INFO_H
 #define __SCREEN_INFO_H
 

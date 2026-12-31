@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/rk618/clk-regmap-gate.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2017 Rockchip Electronics Co. Ltd.
  *
@@ -115,7 +119,21 @@ struct clk *devm_clock_regmap_register_gate(
 
     gate = devm_kzalloc(dev, sizeof(*gate), GFP_KERNEL);
 
-    if (!gate) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!gate) {
         return ERR_PTR(-ENOMEM);
     }
 

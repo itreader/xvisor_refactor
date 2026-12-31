@@ -106,14 +106,20 @@ done:
 }
 
 /**
- * @brief BCM2836 板级 final 阶段初始化
- *
- * @param node 与该板级匹配的设备树节点（未使用）
- *
- * @return 始终返回 VMM_OK
- *
- * @details BCM2836 无 final 阶段操作。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int __init bcm2836_final_init(vmm_device_tree_node_t *node)
 {
     /* Nothing to do here. */

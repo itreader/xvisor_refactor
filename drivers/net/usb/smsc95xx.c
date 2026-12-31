@@ -1439,10 +1439,20 @@ static int __init smsc95xx_driver_init(void)
 }
 
 /**
- * @brief 模块退出入口
- *
- * @details 从 USB 核心注销 smsc95xx 驱动。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit smsc95xx_driver_exit(void)
 {

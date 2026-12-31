@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/lxdialog/textbox.c
+ * @brief 中文简要说明
+ */
 /*
  *  textbox.c -- implements the text box
  *  ORIGINAL AUTHOR: Savio Lam (lam836@cs.cuhk.hk)
@@ -515,6 +519,20 @@ static char *get_line(void)
  * @note 分母 strlen(buf) 未判零：当传入文本为空串时会发生整数除零崩溃。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void print_position(WINDOW *win)
 {
     int percent;

@@ -151,7 +151,21 @@ static int __init generic_cache_color_init(vmm_device_tree_node_t *node)
         return VMM_ERR_NODEV;
     }
 
-    if (BITS_PER_LONG <= cc->first_color_bit) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (BITS_PER_LONG <= cc->first_color_bit) {
         vmm_free(cc);
         return VMM_ERR_NODEV;
     }

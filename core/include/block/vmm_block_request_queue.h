@@ -194,23 +194,20 @@ int vmm_block_request_queue_queue_work(vmm_block_request_queue_t *brq, void (*w_
 int vmm_block_request_queue_destroy(vmm_block_request_queue_t *brq);
 
 /**
- * @brief 创建块设备请求队列
- *
- * 分配请求队列对象和可容纳 2 * max_pending 个工作项的页池，初始化两组
- * 空闲链表，创建工作队列，并用本模块的包装函数初始化内嵌的通用请求
- * 队列。
- *
- * @param name 请求队列名称，同时用作工作队列名称；过长时创建失败
- * @param max_pending 读写工作项池和通用工作项池各自的容量，必须非 0
- * @param async_rw TRUE 表示读写请求异步完成，FALSE 表示回调返回即完成
- * @param ops 请求队列操作集，必须非 NULL
- * @param private 私有数据，原样传给操作集回调
- * @return 成功返回请求队列指针；参数非法、内存/页池/工作队列分配失败
- *         或名称过长时返回 NULL
- *
- * @note 内部会创建并启动工作队列线程，通常在进程/线程上下文（例如
- *       调度器孤儿上下文）中调用。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 vmm_block_request_queue_t *vmm_block_request_queue_create(
     const char *name, uint32_t max_pending, bool async_rw, const vmm_block_request_queue_ops_t *ops, void *private);
 

@@ -119,6 +119,20 @@ void arch_irq_disable(void)
  *       `wfi` 视为 NOP 立即返回；调用方应先 `arch_irq_enable()` 或
  *       自备唤醒条件。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_irq_wfi(void)
 {
     wfi();

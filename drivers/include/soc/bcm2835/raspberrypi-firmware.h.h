@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/soc/bcm2835/raspberrypi-firmware.h.h
+ * @brief 中文简要说明
+ */
 #ifndef __SOC_RASPBERRY_FIRMWARE_H__
 #define __SOC_RASPBERRY_FIRMWARE_H__
 

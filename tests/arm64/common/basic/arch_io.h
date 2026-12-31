@@ -132,6 +132,20 @@ static inline uint8_t arch_readb(void *addr)
  * @note 缺少 `volatile` 与写屏障；连续写同一设备寄存器时，编译器有权
  *       消除"被覆盖"的前一次写。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline void arch_writeb(uint8_t data, void *addr)
 {
     *((uint8_t *)addr) = data;

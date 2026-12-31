@@ -2167,12 +2167,20 @@ static void vgic_disable_maint_irq(void *arg0, void *arg1, void *arg3)
 }
 
 /**
- * @brief VGIC 仿真模块退出入口
- *
- * @details 在各在线 CPU 上禁用维护中断，注销 CPU 接口与分发器仿真
- *          设备，最后移除 GICv2 驱动。模块未处于可用状态时仅打印
- *          提示并返回。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit vgic_emulator_exit(void)
 {
     if (!vgich.avail) {

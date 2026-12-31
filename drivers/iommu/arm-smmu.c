@@ -2564,6 +2564,20 @@ static int arm_smmu_500_init(vmm_device_tree_node_t *node)
  * @return arm_smmu_init() 的返回值
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int cavium_smmu_v2_init(vmm_device_tree_node_t *node)
 {
     return arm_smmu_init(node, ARM_SMMU_V2, CAVIUM_SMMUV2);

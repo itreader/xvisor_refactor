@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/sizes.h
+ * @brief 中文简要说明
+ */
 /*
  * linux/include/asm-generic/sizes.h
  *

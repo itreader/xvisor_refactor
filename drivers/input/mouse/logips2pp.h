@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/logips2pp.h
+ * @brief 中文简要说明
+ */
 /*
  * Logitech PS/2++ mouse driver header
  *
@@ -47,6 +51,11 @@ int ps2pp_init(struct psmouse *psmouse, bool set_properties);
  * @param[in] psmouse        目标 psmouse 设备，本桩不使用
  * @param[in] set_properties 是否登记设备属性，本桩不使用
  * @return 恒返回 -ENOSYS，表示当前内核未编译罗技 PS/2++ 支持
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline int ps2pp_init(struct psmouse *psmouse, bool set_properties)
 {

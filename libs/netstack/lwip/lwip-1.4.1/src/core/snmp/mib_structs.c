@@ -1106,7 +1106,21 @@ u8_t snmp_iso_prefix_expand(u8_t ident_len, s32_t *ident, struct snmp_obj_id *oi
         i++;
     }
 
-    if (i == ident_len) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (i == ident_len) {
         /* match, complete missing bits */
         while (i < 4) {
             *ret_ptr++ = *prefix_ptr++;

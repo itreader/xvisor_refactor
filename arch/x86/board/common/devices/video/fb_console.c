@@ -430,11 +430,20 @@ struct default_terminal_ops *get_fb_default_terminal_ops(void *data)
 #else /* !CONFIG_VT_EMU */
 
 /**
- * @brief 获取帧缓冲默认终端操作函数集（未启用 VT_EMU 时的桩）
- *
- * @param data 保留参数，当前实现未使用
- * @return 恒返回 NULL，表示当前配置不提供帧缓冲终端
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 struct default_terminal_ops *get_fb_default_terminal_ops(void *data)
 {
     return NULL;

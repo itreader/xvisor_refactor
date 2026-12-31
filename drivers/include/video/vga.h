@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/video/vga.h
+ * @brief 中文简要说明
+ */
 /*
  * linux/include/video/vga.h -- standard VGA chipset interaction
  *
@@ -872,6 +876,20 @@ static inline unsigned char vga_mm_rattr(void __iomem *regbase, unsigned char re
  * @param[in] reg 属性控制器寄存器索引
  * @param[in] val 待写入该寄存器的 8 位值
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline void vga_mm_wattr(void __iomem *regbase, unsigned char reg, unsigned char val)
 {
     vga_mm_w(regbase, VGA_ATT_IW, reg);

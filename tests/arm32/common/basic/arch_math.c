@@ -326,7 +326,21 @@ uint32_t do_udiv32(uint32_t dividend, uint32_t divisor, uint32_t *remainder)
         num_bits--;
     }
 
-    if (remainder) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (remainder) {
         *remainder = remaind;
     }
 

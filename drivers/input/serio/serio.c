@@ -1775,6 +1775,20 @@ static int __init serio_init(void)
  *       退出后 serio_list、各端口对象以及事件链表都原样残留（模块退出路径上的
  *       内存未回收）。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void __exit serio_exit(void)
 {
     bus_unregister(&serio_bus);

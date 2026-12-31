@@ -243,7 +243,21 @@ u8_t ip4_addr_netmask_valid(u32_t netmask);
 
 u32_t ipaddr_addr(const char *cp);
 int   ipaddr_aton(const char *cp, ip_addr_t *addr);
-/** returns ptr to static buffer; not reentrant! */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 char *ipaddr_ntoa(const ip_addr_t *addr);
 char *ipaddr_ntoa_r(const ip_addr_t *addr, char *buf, int buflen);
 

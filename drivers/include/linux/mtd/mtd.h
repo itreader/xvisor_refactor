@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mtd/mtd.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright © 1999-2010 David Woodhouse <dwmw2@infradead.org> et al.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -527,6 +531,20 @@ static inline struct mtd_info *mtd_get_device(int i)
 }
 
 #if 0
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int mtd_is_bitflip_or_eccerr(int err) {
     return mtd_is_bitflip(err) || mtd_is_eccerr(err);
 }

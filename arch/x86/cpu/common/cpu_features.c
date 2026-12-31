@@ -273,7 +273,21 @@ void indentify_cpu(void)
         vmm_panic("Unknown Vendor: %s\n", cpu_info.vendor_string);
     }
 
-    switch (cpu_info.vendor) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (cpu_info.vendor) {
         case x86_VENDOR_AMD:
             gather_amd_features(&cpu_info);
             break;

@@ -863,7 +863,21 @@ static void igmp_send(struct igmp_group *group, u8_t type)
         LWIP_ASSERT("igmp_send: check that first pbuf can hold struct igmp_msg", (p->len >= sizeof(struct igmp_msg)));
         ip_addr_copy(src, group->netif->ip_addr);
 
-        if (type == IGMP_V2_MEMB_REPORT) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (type == IGMP_V2_MEMB_REPORT) {
             dest = &(group->group_address);
             ip_addr_copy(igmp->igmp_group_address, group->group_address);
             group->last_reporter_flag = 1; /* Remember we were the last to report */

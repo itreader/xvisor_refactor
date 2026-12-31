@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/libfdt_internal.h
+ * @brief 中文简要说明
+ */
 #ifndef _LIBFDT_INTERNAL_H
 #define _LIBFDT_INTERNAL_H
 /*
@@ -154,7 +158,21 @@ static inline struct fdt_reserve_entry *_fdt_mem_rsv_w(void *fdt, int n)
     return (void *)(uintptr_t)_fdt_mem_rsv(fdt, n);
 }
 
-/** @brief 写入模式（sequential write）blob 使用的幻数，即 `FDT_MAGIC` 按位取反 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 #define FDT_SW_MAGIC (~FDT_MAGIC)
 
 #endif /* _LIBFDT_INTERNAL_H */

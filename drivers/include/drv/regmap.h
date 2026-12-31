@@ -559,6 +559,20 @@ static inline int regmap_get_reg_stride(struct regmap *map)
  * @param[out] val 接收解析结果的目的指针，退化桩下不被写入
  * @return 恒返回 VMM_ERR_INVALID
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int regmap_parse_val(struct regmap *map, const void *buf, uint32_t *val)
 {
     WARN_ON(1);

@@ -2216,13 +2216,20 @@ enable_all:
 EXPORT_SYMBOL_GPL(pci_assign_unassigned_bridge_resources);
 
 /**
- * @brief 为总线上的桥及其总线分配资源
- *
- * @details 在读锁保护下遍历总线的桥设备，为其下级总线计算尺寸并登记可选
- *          扩展；释放读锁后统一分配本总线资源。
- *
- * @param[in] bus 目标总线
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void pci_assign_unassigned_bus_resources(struct pci_bus *bus)
 {
     struct pci_dev *dev;

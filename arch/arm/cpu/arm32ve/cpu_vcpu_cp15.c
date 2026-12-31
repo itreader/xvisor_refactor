@@ -773,13 +773,20 @@ int cpu_vcpu_cp15_init(vmm_vcpu_t *vcpu, uint32_t cpuid)
 }
 
 /**
- * @brief 反初始化指定虚拟 CPU 的 CP15 上下文
- *
- * @param vcpu 需要反初始化 CP15 上下文的目标虚拟 CPU
- * @return 恒返回 VMM_OK，反初始化不会失败
- *
- * @details 私有 cp15 上下文随 VCPU 私有区域统一释放，此处暂无额外工作。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_cp15_deinit(vmm_vcpu_t *vcpu)
 {
     /* For now nothing to do here. */

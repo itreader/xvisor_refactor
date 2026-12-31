@@ -333,8 +333,20 @@ static int __init cmd_wboxtest_init(void)
 }
 
 /**
- * @brief 模块退出：从命令管理器注销 `white_box_test` 命令
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit cmd_wboxtest_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_wboxtest);

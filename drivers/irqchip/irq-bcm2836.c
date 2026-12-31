@@ -376,7 +376,21 @@ static int __init bcm2836_intc_init(vmm_device_tree_node_t *node)
 
     rc = vmm_device_tree_request_regmap(node, &intc.base_va, 0, "BCM2836 LOCAL INTC");
 
-    if (rc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc) {
         vmm_host_irq_domain_remove(intc.domain);
         return rc;
     }

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/ethernet/allwinner/sun4i-emac.c
+ * @brief 中文简要说明
+ */
 /*
  * Allwinner EMAC Fast Ethernet driver for Linux.
  *
@@ -1432,10 +1436,20 @@ static int __init emac_driver_init(void)
 
 
 /**
- * @brief 驱动模块退出入口
- *
- * @details 从 VMM 设备模型注销 emac_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 
 static void __exit emac_driver_exit(void)

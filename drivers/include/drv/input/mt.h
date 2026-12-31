@@ -259,15 +259,20 @@ struct input_mt_pos {
 int input_mt_assign_slots(input_device_t *dev, int *slots, const struct input_mt_pos *pos, int num_pos);
 
 /**
- * Return slot matching key
- * - dev：input device with allocated MT slots
- * - key：the key of the sought slot
- *
- * Returns the slot of the given key, if it exists, otherwise
- * set the key on the first unused slot and return.
- *
- * If no available slot can be found, -1 is returned.
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int input_mt_get_slot_by_key(input_device_t *dev, int key);
 
 #endif /* __DRV_INPUT_MT_H_ */

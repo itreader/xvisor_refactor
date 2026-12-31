@@ -212,6 +212,20 @@ static inline unsigned vmm_vring_size(uint32_t num, uint64_t align)
  * @param old 上一次通知时的索引
  * @return 需要通知时返回非零值，否则返回 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int vmm_vring_need_event(uint16_t event_idx, uint16_t new_idx, uint16_t old)
 {
     return (uint16_t)(new_idx - event_idx - 1) < (uint16_t)(new_idx - old);

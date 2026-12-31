@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/ethernet/allwinner/sun4i-emac.h
+ * @brief 中文简要说明
+ */
 /*
  * Allwinner EMAC Fast Ethernet driver for Linux.
  *

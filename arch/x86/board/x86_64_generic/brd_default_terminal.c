@@ -163,6 +163,20 @@ int arch_default_terminal_getc(uint8_t *ch)
  *
  * @return 返回所选操作集 init 的返回值
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int __init arch_default_terminal_init(void)
 {
     int rc;

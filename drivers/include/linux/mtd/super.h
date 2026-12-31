@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mtd/super.h
+ * @brief 中文简要说明
+ */
 /* MTD-based superblock handling
  *
  * Copyright © 2006 Red Hat, Inc. All Rights Reserved.

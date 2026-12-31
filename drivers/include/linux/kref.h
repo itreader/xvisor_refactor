@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/kref.h
+ * @brief 中文简要说明
+ */
 /*
  * kref.h - library routines for handling generic reference counted objects
  *
@@ -204,6 +208,11 @@ static inline int kref_put_mutex(struct kref *kref, void (*release)(struct kref 
  * @param[in] kref 目标引用计数
  *
  * @return 递增成功返回非 0（此时对象仍被持有），计数原本为 0 则返回 0 且不做修改
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline int __must_check kref_get_unless_zero(struct kref *kref)
 {

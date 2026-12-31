@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/i2c.h
+ * @brief 中文简要说明
+ */
 /*
  * ------------------------------------------------------------------------- *
  *                                       *
@@ -704,11 +708,20 @@ void acpi_i2c_remove_space_handler(struct i2c_adapter *adapter);
 static inline void acpi_i2c_remove_space_handler(struct i2c_adapter *adapter) {}
 
 /**
- * @brief 未启用 ACPI 操作区支持时为适配器安装 ACPI 空间处理器的桩
- *
- * @param[in] adapter 目标适配器，本实现未使用
- * @return 恒为 0，表示"安装成功"，但实际没有登记任何处理函数
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline int acpi_i2c_install_space_handler(struct i2c_adapter *adapter)
 {
     return 0;

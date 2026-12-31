@@ -103,10 +103,20 @@ int __init vmm_initfn_early(void)
 }
 
 /**
- * @brief          执行最终（final）阶段的初始化函数
- *
- * @return         始终返回 VMM_OK
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_initfn_final(void)
 {
     return initfn_do("initfn_final");

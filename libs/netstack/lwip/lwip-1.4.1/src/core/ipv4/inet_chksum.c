@@ -467,6 +467,20 @@ u16_t inet_chksum_pbuf(struct pbuf *p)
  *
  * @return 目标数据的 16 位部分和（未取反）
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 u16_t lwip_chksum_copy(void *dst, const void *src, u16_t len)
 {
     MEMCPY(dst, src, len);

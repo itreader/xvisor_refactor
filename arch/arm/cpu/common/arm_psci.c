@@ -327,10 +327,20 @@ bool psci_available(void)
 }
 
 /**
- * @brief PSCI 初始化入口：匹配设备树节点、校验 method 为 smc 并按版本初始化
- *
- * 初始化成功后置位 psci_avail；任何一步失败则保持不可用并释放节点引用。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __init psci_init(void)
 {
     int                                  rc;

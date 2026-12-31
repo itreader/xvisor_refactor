@@ -130,6 +130,20 @@ VMM_ERR_XPORT_SYMBOL(usb_notify_add_hcd);
  *      USB_HCD_REMOVE 的模块永远收不到事件。
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void usb_notify_remove_hcd(struct usb_hcd *hcd)
 {
     vmm_blocking_notifier_call(&usb_notifier_list, USB_HCD_REMOVE, hcd);

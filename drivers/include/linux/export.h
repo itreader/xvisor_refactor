@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/export.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_EXPORT_H
 #define _LINUX_EXPORT_H
 

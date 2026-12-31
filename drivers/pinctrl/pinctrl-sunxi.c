@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinctrl-sunxi.c
+ * @brief 中文简要说明
+ */
 /*
  * Allwinner A1X SoCs pinctrl driver.
  *
@@ -1556,10 +1560,20 @@ static int __init sunxi_pinctrl_driver_init(void)
 }
 
 /**
- * @brief 模块退出入口：从 vmm 设备框架反注册 sunxi pinctrl 驱动
- *
- * 与初始化入口成对出现，反注册后框架不会再为本驱动探测新设备。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit sunxi_pinctrl_driver_exit(void)
 {
     vmm_device_driver_unregister_driver(&sunxi_pinctrl_driver);

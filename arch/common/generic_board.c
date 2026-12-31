@@ -206,6 +206,20 @@ static void __init generic_board_final(vmm_device_tree_node_t *node, const struc
  *          compatible 属性的节点执行 platform 设备探测；随后可选地创建
  *          视频终端模拟实例，最后执行各板级的 final 初始化。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int __init arch_board_final_init(void)
 {
     int                     rc;

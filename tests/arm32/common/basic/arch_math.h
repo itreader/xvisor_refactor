@@ -149,6 +149,20 @@ static inline uint32_t arch_umod32(uint32_t value, uint32_t divisor)
  *       `divisor` 为 0 时同无符号版本，`do_udiv32()` 内部死循环而不报错。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int32_t arch_sdiv32(int32_t value, int32_t divisor)
 {
     uint32_t remainder;

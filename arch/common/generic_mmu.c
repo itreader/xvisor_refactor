@@ -1934,10 +1934,20 @@ mmu_init_error:
 }
 
 /**
- * @brief 从核初始化宿主地址空间
- *
- * @return 固定返回 VMM_OK；地址空间与页表池已由主核统一建立，从核无需额外操作
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __cpuinit arch_cpu_addr_space_secondary_init(void)
 {
     /* Nothing to do here. */

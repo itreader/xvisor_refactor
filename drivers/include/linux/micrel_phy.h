@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/micrel_phy.h
+ * @brief 中文简要说明
+ */
 /*
  * include/linux/micrel_phy.h
  *

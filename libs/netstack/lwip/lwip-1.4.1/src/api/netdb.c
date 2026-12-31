@@ -366,7 +366,21 @@ int lwip_getaddrinfo(const char *nodename, const char *servname, const struct ad
     return 0;
 memerr:
 
-    if (ai != NULL) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ai != NULL) {
         memp_free(MEMP_NETDB, ai);
     }
 

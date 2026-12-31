@@ -588,9 +588,20 @@ int vmm_page_pool_free(enum vmm_page_pool_type page_type, virtual_addr_t page_va
 }
 
 /**
- * @brief 初始化页面池
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_page_pool_init(void)
 {
     int                        i;

@@ -1,3 +1,7 @@
+/**
+ * @file emulators/include/emu/pci/pci_ids.h
+ * @brief 中文简要说明
+ */
 /*
  *  PCI Class, Vendor and Device IDs
  *

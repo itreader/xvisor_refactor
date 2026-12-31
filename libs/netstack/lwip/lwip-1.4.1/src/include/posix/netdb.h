@@ -1,6 +1,6 @@
 /**
- * @file
- * This file is a posix wrapper for lwip/netdb.h.
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/posix/netdb.h
+ * @brief 中文简要说明
  */
 
 /*

@@ -413,10 +413,20 @@ struct vmm_virtual_disk *vmm_virtual_disk_find(const char *name);
 int vmm_virtual_disk_iterate(struct vmm_virtual_disk *start, void *data, int (*fn)(struct vmm_virtual_disk *virtual_disk, void *data));
 
 /**
- * @brief 获取虚拟磁盘数量
- *
- * @return 全局链表中的虚拟磁盘数量
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 uint32_t vmm_virtual_disk_count(void);
 
 #endif

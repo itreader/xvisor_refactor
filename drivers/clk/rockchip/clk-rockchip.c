@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-rockchip.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2013 MundoReader S.L.
  * Author: Heiko Stuebner <heiko@sntech.de>
@@ -102,7 +106,21 @@ static void __init rk2928_gate_clock_init(struct device_node *node)
 
     flags = CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE;
 
-    for (i = 0; i < qty; i++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < qty; i++) {
         of_property_read_string_index(node, "clock-output-names", i, &clock_name);
 
         /* ignore empty slots */

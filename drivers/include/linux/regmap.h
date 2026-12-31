@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/regmap.h
+ * @brief 中文简要说明
+ */
 #ifndef __LINUX_REGMAP_H
 #define __LINUX_REGMAP_H
 

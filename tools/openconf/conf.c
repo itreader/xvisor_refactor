@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/conf.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  * Released under the terms of the GNU GPL v2.0.
@@ -938,7 +942,21 @@ int main(int ac, char **av)
             return 1;
         }
     } else if (input_mode == ask_savedefconf) {
-        if (!defconfig_file) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!defconfig_file) {
             fprintf(stderr, "\n*** Error no output defconfig file specified.\n\n");
             exit(1);
         }

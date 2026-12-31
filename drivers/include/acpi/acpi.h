@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/acpi/acpi.h
+ * @brief 中文简要说明
+ */
 #ifndef __ACPI_H__
 #define __ACPI_H__
 

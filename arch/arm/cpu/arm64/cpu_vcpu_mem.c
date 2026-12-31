@@ -187,6 +187,20 @@ int cpu_vcpu_mem_readex(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr
  * @param force_unprivate 是否强制按非私有内存处理（当前实现未使用）
  * @return 固定返回 VMM_ERR_FAIL（本架构未实现独占写）
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_mem_writeex(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr, void *src, uint32_t src_len, bool force_unprivate)
 {
     /* Not supported */

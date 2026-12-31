@@ -501,7 +501,21 @@ vmm_block_request_queue_t *vmm_block_request_queue_create(
 
     brq->wait_queue = vmm_workqueue_create(name, VMM_THREAD_DEF_PRIORITY);
 
-    if (!brq->wait_queue) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!brq->wait_queue) {
         goto fail_free_pages;
     }
 

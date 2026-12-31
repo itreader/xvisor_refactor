@@ -426,10 +426,20 @@ int cpu_vcpu_timer_init(vmm_vcpu_t *vcpu)
 }
 
 /**
- * @brief 释放虚拟 CPU 的定时器私有数据
- *
- * @param vcpu 虚拟 CPU
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void cpu_vcpu_timer_deinit(vmm_vcpu_t *vcpu)
 {
     struct cpu_vcpu_timer *t;

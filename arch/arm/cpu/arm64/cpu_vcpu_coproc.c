@@ -348,7 +348,21 @@ static struct cpu_vcpu_coproc cp_array[CPU_COPROC_COUNT] = {
  */
 struct cpu_vcpu_coproc *cpu_vcpu_coproc_get(uint32_t cpnum)
 {
-    if (cpnum < CPU_COPROC_COUNT) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (cpnum < CPU_COPROC_COUNT) {
         return &cp_array[cpnum];
     }
 

@@ -399,6 +399,20 @@ void arch_irq_disable(void)
  *  *       本指令会转为异常（落到向量表的 Hyp Trap 或未定义指令槽），
  *  *       而不是等待中断。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_irq_wfi(void)
 {
     asm volatile("wfi\n");

@@ -150,13 +150,20 @@ int arch_vcpu_irq_deassert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
 }
 
 /**
- * @brief 检查虚拟 CPU 是否存在待处理的中断
- *
- * @param vcpu 虚拟 CPU
- * @return 存在待处理中断返回 TRUE，否则返回 FALSE
- *
- * @details 刷新软件缓存的 hip 和 hie，再对两者做按位与判断。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 bool arch_vcpu_irq_pending(vmm_vcpu_t *vcpu)
 {
     riscv_private(vcpu)->hip = csr_read(CSR_HIP);

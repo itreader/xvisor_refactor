@@ -265,13 +265,20 @@ static int __init scu_cpu_prepare(uint32_t cpu)
 }
 
 /**
- * @brief 启动指定次级核心（smp_ops 的 cpu_boot 回调）
- *
- * @param cpu 待启动的核心编号
- * @return 恒返回 VMM_OK
- *
- * @details 向目标核心的掩码发送 0 号 IPI，将其从 wfe/wfi 等待中唤醒。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int __init scu_cpu_boot(uint32_t cpu)
 {
     const vmm_cpumask_t *mask = get_cpu_mask(cpu);

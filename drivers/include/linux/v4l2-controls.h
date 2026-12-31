@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/v4l2-controls.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_V4L2_CONTROLS_H
 #define _LINUX_V4L2_CONTROLS_H
 

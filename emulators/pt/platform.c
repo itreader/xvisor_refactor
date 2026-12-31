@@ -674,7 +674,21 @@ static int __init platform_pt_init(void)
     return vmm_device_emulate_register_emulator(&platform_pt_emulator);
 }
 
-/** @brief 模块退出：注销平台直通模拟器 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 static void __exit platform_pt_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&platform_pt_emulator);

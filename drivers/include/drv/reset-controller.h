@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/drv/reset-controller.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.

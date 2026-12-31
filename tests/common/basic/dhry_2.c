@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/dhry_2.c
+ * @brief 中文简要说明
+ */
 /*
  ****************************************************************************
  *
@@ -289,7 +293,21 @@ Str_30 Str_2_Par_Ref;
  * @param[in] Enum_Par_Val 待判别的枚举值。
  * @return 等于 `Ident_3` 时为真，其余为假。
  */Boolean     Func_3(Enum_Par_Val)
-/***************************/
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 /* executed once        */
 /* Enum_Par_Val == Ident_3 */
 Enumeration Enum_Par_Val;

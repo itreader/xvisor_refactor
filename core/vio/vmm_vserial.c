@@ -524,9 +524,20 @@ static int __init vmm_vserial_init(void)
 }
 
 /**
- * @brief 虚拟串口子系统退出
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit vmm_vserial_exit(void)
 {
     /* Nothing to do here. */

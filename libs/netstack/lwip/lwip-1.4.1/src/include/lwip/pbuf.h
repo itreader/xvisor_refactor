@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/pbuf.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2001-2004 Swedish Institute of Computer Science.
  * All rights reserved.
@@ -134,7 +138,12 @@ void                 pbuf_free_ooseq();
     freed! */
 #define PBUF_CHECK_FREE_OOSEQ()                                                                                                                      \
     do {                                                                                                                                             \
-        if (pbuf_free_ooseq_pending) {                                                                                                               \
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+if (pbuf_free_ooseq_pending) {                                                                                                               \
             /* pbuf_alloc() reported PBUF_POOL to be empty -> try to free some                                                                       \
                ooseq queued pbufs now */                                                                                                             \
             pbuf_free_ooseq();                                                                                                                       \

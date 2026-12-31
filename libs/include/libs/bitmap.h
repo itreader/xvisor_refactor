@@ -490,15 +490,20 @@ static inline void bitmap_shift_right(uint64_t *dst, const uint64_t *src, int n,
 }
 
 /**
- * @brief 位图整体左移
- *
- * @param[out] dst   结果位图
- * @param[in]  src   源位图
- * @param[in]  n     左移位数
- * @param[in]  nbits 位图位数
- *
- * @details 单字路径会用 BITMAP_LAST_WORD_MASK 丢弃移出 nbits 的位。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static inline void bitmap_shift_left(uint64_t *dst, const uint64_t *src, int n, int nbits)
 {

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mtd/concat.h
+ * @brief 中文简要说明
+ */
 /*
  * MTD device concatenation layer definitions
  *

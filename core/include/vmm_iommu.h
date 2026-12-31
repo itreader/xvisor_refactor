@@ -773,13 +773,20 @@ bool vmm_iommu_present(vmm_bus_t *bus);
 bool vmm_iommu_capable(vmm_bus_t *bus, enum vmm_iommu_cap cap);
 
 /**
- * @brief 初始化 IOMMU 框架
- *
- * 注册 "iommu" 设备类，并遍历设备树中与 IOMMU 节点 ID 表匹配的节点，
- * 调用对应的初始化回调。
- *
- * @return 成功返回 VMM_OK；设备类注册失败时返回其错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_iommu_init(void);
 
 #endif

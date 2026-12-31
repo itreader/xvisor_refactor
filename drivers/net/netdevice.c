@@ -313,7 +313,21 @@ struct net_device *alloc_etherdev(int sizeof_private)
 
     ndev->private = (void *)vmm_zalloc(sizeof_private);
 
-    if (!ndev->private) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!ndev->private) {
         vmm_printf("%s Failed to allocate ndev->private of size %d\n", __func__, sizeof_private);
         vmm_free(ndev);
         return NULL;

@@ -412,6 +412,20 @@ __notrace int kallsyms_lookup_symbol_name(uint64_t addr, char *symname)
  *
  * @return 恒为 0（不反映是否真的找到符号）
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 __notrace int kallsyms_lookup_symbol_attrs(uint64_t addr, uint64_t *size, uint64_t *offset, char *name)
 {
     uint64_t pos;

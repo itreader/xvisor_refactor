@@ -345,14 +345,20 @@ static int __init bcm2835_intc_init(vmm_device_tree_node_t *node)
 VMM_HOST_IRQ_INIT_DECLARE(bcm2835intc, "brcm,bcm2835-armctrl-ic", bcm2835_intc_init);
 
 /**
- * @brief BCM2836 中断控制器探测入口
- *
- * @details 以 is_bcm2836 为 TRUE 调用 bcm283x_intc_init。
- *
- * @param[in] node "brcm,bcm2836-armctrl-ic" 节点
- *
- * @return 同 bcm283x_intc_init 的返回值
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int __init bcm2836_intc_init(vmm_device_tree_node_t *node)
 {
     return bcm283x_intc_init(node, TRUE);

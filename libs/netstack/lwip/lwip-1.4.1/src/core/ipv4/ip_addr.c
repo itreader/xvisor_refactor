@@ -339,7 +339,21 @@ char *ipaddr_ntoa_r(const ip_addr_t *addr, char *buf, int buflen)
             *rp++ = inv[i];
         }
 
-        if (len++ >= buflen) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (len++ >= buflen) {
             return NULL;
         }
 

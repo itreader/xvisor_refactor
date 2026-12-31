@@ -422,8 +422,20 @@ static int __init pl011_driver_init(void)
 }
 
 /**
- * @brief 模块退出：注销 PL011 设备驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit pl011_driver_exit(void)
 {

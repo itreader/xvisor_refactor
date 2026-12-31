@@ -278,6 +278,20 @@ void pci_stop_root_bus(struct pci_bus *bus)
  *
  * @param[in] bus 根总线
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void pci_remove_root_bus(struct pci_bus *bus)
 {
     struct pci_dev         *child, *tmp;

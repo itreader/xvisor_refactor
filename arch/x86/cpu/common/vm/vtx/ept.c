@@ -576,7 +576,21 @@ int setup_ept(struct vcpu_hw_context *context)
 
     X86_DEBUG_LOG(ept, LVL_DEBUG, "%s: PML4 vaddr: 0x%016lx paddr: 0x%016lx\n", __func__, pml4, pml4_phys);
 
-    if (!pml4) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!pml4) {
         X86_DEBUG_LOG(ept, LVL_ERR, "%s: Failed to allocate EPT page\n", __func__);
         return VMM_ERR_NOMEM;
     }

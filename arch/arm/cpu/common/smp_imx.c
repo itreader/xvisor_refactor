@@ -299,15 +299,20 @@ static void smp_imx_enable_cpu(int cpu, bool enable)
 }
 
 /**
- * @brief 唤醒并启动指定次级核心
- *
- * @param[in] cpu 待启动的逻辑 CPU 编号
- *
- * @return 始终返回 VMM_OK
- *
- * @note 核心入口与参数已由 cpu_prepare 写入 SRC_GPR 寄存器，
- *       此处仅通过 SRC 置位唤醒
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int __init smp_imx_cpu_boot(uint32_t cpu)
 {
     /* Wake up the core through the SRC device */

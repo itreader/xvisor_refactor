@@ -623,7 +623,21 @@ char *basic_strrchr(const char *src, int c)
     len        = basic_strlen(src);
 
     while ((--len) != 0) {
-        if (src[len] == c) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (src[len] == c) {
             ptr = (char *)(&(src[len]));
             break;
         }

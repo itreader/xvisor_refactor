@@ -267,11 +267,20 @@ static int __init cmd_ram_backed_device_init(void)
 }
 
 /**
- * @brief          模块退出：从命令管理器注销 ram_backed_device 命令
- *
- * @details 注销返回值被忽略，卸载路径上命令必然处于已注册状态。
- *          已创建的 RBD 实例不会因命令注销而被销毁。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit cmd_ram_backed_device_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_ram_backed_device);

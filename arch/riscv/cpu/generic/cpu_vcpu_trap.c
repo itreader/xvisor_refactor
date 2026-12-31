@@ -1553,6 +1553,20 @@ int cpu_vcpu_virtual_insn_fault(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint64_t st
  * @details 构造中断类型的 scause 并重定向到客户机，虚拟 HS 模式将看到
  *          对应的虚拟中断。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_redirect_vsirq(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint64_t irq)
 {
     struct cpu_vcpu_trap trap = {0};

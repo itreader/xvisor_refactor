@@ -1781,7 +1781,21 @@ void do_gethostbyname(void *arg)
 
     *msg->err               = dns_gethostbyname(msg->name, msg->addr, do_dns_found, msg);
 
-    if (*msg->err != ERR_INPROGRESS) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (*msg->err != ERR_INPROGRESS) {
         /* on error or immediate success, wake up the application
          * task waiting in netconn_gethostbyname */
         sys_sem_signal(msg->sem);

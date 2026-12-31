@@ -1127,7 +1127,21 @@ int pci_mmconfig_delete(uint16_t seg, uint8_t start, uint8_t end)
         synchronize_rcu();
         pci_mmcfg_arch_unmap(cfg);
 
-        if (cfg->res.parent) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (cfg->res.parent) {
             release_resource(&cfg->res);
         }
 

@@ -2824,7 +2824,21 @@ int lwip_fcntl(int s, int cmd, int val)
         return -1;
     }
 
-    switch (cmd) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (cmd) {
         case F_GETFL:
             ret = netconn_is_nonblocking(sock->conn) ? O_NONBLOCK : 0;
             break;

@@ -1,7 +1,6 @@
 /**
- * @file
- *
- * lwIP Options Configuration
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/opt.h
+ * @brief 中文简要说明
  */
 
 /*

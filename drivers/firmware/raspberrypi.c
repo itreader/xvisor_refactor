@@ -374,8 +374,20 @@ static int __init rpi_firmware_init(void)
 }
 
 /**
- * @brief 模块退出：注销 RaspberryPi 固件驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit rpi_firmware_exit(void)
 {

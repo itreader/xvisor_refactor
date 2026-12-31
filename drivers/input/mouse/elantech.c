@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/elantech.c
+ * @brief 中文简要说明
+ */
 /*
  * Elantech Touchpad driver (v6)
  *
@@ -1848,7 +1852,21 @@ int elantech_init(struct psmouse *psmouse)
                                &elantech_attr_group);
 #else
     error = 0;
-#endif
+#/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+endif
 
     if (error) {
         psmouse_err(psmouse, "failed to create sysfs attributes, error: %d.\n", error);

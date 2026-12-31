@@ -153,6 +153,20 @@ long __lock arch_atomic_xchg(atomic_t *atom, long newval)
  * @details 通过约束 "0"(oldval) 把期望值放入累加器，使用 LOCK 前缀的
  *          cmpxchgl 指令完成比较交换，比较结果反映在标志位上。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 long __lock arch_atomic_cmpxchg(atomic_t *atom, long oldval, long newval)
 {
     long ret;

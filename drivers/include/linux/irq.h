@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/irq.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_IRQ_H
 #define _LINUX_IRQ_H
 
@@ -27,6 +31,11 @@ static inline uint32_t irq_find_mapping(struct irq_domain *host, irq_hw_number_t
  * @param[in] irq       待检查的中断号，本实现未使用
  * @param[in] irqflags  申请时打算使用的标志，本实现未使用
  * @return 恒为 1（表示可申请）
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline int can_request_irq(uint32_t irq, uint64_t irqflags)
 {

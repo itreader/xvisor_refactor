@@ -218,13 +218,20 @@ void napi_complete(struct napi_struct *n)
 EXPORT_SYMBOL(napi_complete);
 
 /**
- * @brief 在关中断上下文中调度 NAPI（本移植版本为空实现）
- *
- * @details 原实现把实例加入每 CPU 的 softnet_data 轮询链表，这里整段
- *          被 @c \#if 0 屏蔽；实际调度请使用 napi_schedule。
- *
- * @param[in] n 需要调度的 NAPI 实例（未使用）
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __napi_schedule(struct napi_struct *n)
 {
 #if 0

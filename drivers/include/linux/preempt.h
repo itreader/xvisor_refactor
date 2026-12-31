@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/preempt.h
+ * @brief 中文简要说明
+ */
 #ifndef __LINUX_PREEMPT_H
 #define __LINUX_PREEMPT_H
 

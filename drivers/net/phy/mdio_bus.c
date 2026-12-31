@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/phy/mdio_bus.c
+ * @brief 中文简要说明
+ */
 /*
  * drivers/net/phy/mdio_bus.c
  *
@@ -642,10 +646,20 @@ int __init mdio_bus_init(void)
 }
 
 /**
- * @brief MDIO 子系统退出：注销设备类与总线类型
- *
- * @details 依次注销 mdio_bus_class 与 mdio_bus_type。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void mdio_bus_exit(void)
 {

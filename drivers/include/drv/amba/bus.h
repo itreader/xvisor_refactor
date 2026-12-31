@@ -55,7 +55,21 @@ static inline uint32_t amba_periphid(vmm_device_t *dev)
     uint32_t       pid = 0x0, val;
     virtual_addr_t dev_base;
 
-    if (!dev || !dev->of_node) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!dev || !dev->of_node) {
         return 0;
     }
 

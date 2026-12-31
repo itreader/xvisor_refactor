@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pm_runtime.h
+ * @brief 中文简要说明
+ */
 /*
  * pm_runtime.h - Device run-time power management helper functions.
  *
@@ -1295,6 +1299,20 @@ static inline void pm_runtime_use_autosuspend(struct device *dev)
  *
  * @param[in] dev 要禁用自动挂起的设备
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline void pm_runtime_dont_use_autosuspend(struct device *dev)
 {
     __pm_runtime_use_autosuspend(dev, false);

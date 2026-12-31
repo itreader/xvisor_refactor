@@ -249,12 +249,20 @@ extern int                mmu_map_page(struct page_table_ctrl *ctrl, struct page
 extern struct page_table *mmu_page_table_alloc(struct page_table_ctrl *ctrl, int stage);
 
 /**
- * @brief 释放页表：先摘除并递归释放其全部子页表，再回收到空闲链表
- *
- * @param ctrl 页表控制器，回收时用于更新空闲链表与分配计数
- * @param page_table 待释放的页表指针
- * @return 成功返回 VMM_OK；page_table 为空或任一摘除/递归释放失败时返回对应错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 extern int                mmu_page_table_free(struct page_table_ctrl *ctrl, struct page_table *page_table);
 
 #endif /* __CPU_PAGE_TABLE_HELPER_H_ */

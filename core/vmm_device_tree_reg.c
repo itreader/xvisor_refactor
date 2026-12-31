@@ -640,7 +640,21 @@ int __init vmm_device_tree_reserved_memory_init(void)
     {
         pos = 0;
 
-        for (;;) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (;;) {
             if (vmm_device_tree_regaddr(child, &pa, pos) != VMM_OK) {
                 break;
             }

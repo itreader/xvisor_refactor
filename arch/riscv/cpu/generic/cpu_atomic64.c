@@ -255,13 +255,20 @@ uint64_t __lock arch_atomic64_xchg(atomic64_t *atom, uint64_t newval)
 }
 
 /**
- * @brief 原子比较并交换 64 位原子变量的值
- *
- * @param atom 指向 64 位原子变量的指针
- * @param oldval 期望的旧值
- * @param newval 比较成功时写入的新值
- * @return 操作前的旧值
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 uint64_t __lock arch_atomic64_cmpxchg(atomic64_t *atom, uint64_t oldval, uint64_t newval)
 {
     return cmpxchg(&atom->counter, oldval, newval);

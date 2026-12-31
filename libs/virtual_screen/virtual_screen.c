@@ -1880,12 +1880,20 @@ static int __init virtual_screen_init(void)
 }
 
 /**
- * @brief 模块退出入口
- *
- * @details 持锁遍历全局虚拟屏幕链表，为每个上下文投递 VSCREEN_WORK_EXIT，
- *          由各自的线程异步完成清理；源码 TODO 指出模块内存可能在退出
- *          工作真正执行之前就被释放。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit virtual_screen_exit(void)
 {
     irq_flags_t                     flags;

@@ -128,6 +128,20 @@ static inline uint8_t arch_readb(void *addr)
  * @param[in] addr 寄存器地址（按当前 MMU 翻译状态解释），任意字节地址
  * @note 没有 `volatile` 与写屏障，同 `arch_writel()`；属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline void arch_writeb(uint8_t data, void *addr)
 {
     *((uint8_t *)addr) = data;

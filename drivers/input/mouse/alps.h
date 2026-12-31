@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/alps.h
+ * @brief 中文简要说明
+ */
 /*
  * ALPS touchpad PS/2 mouse driver
  *

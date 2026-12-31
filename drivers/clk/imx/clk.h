@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -376,7 +380,21 @@ static inline struct clk *imx_clock_mux_flags(
  * @param[in] div 分频系数
  * @return 时钟句柄，失败时为错误指针
  */
-static inline struct clk *imx_clock_fixed_factor(const char *name, const char *parent, uint32_t mult, uint32_t div)
+static inline struct clk */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+imx_clock_fixed_factor(const char *name, const char *parent, uint32_t mult, uint32_t div)
 {
     return clock_register_fixed_factor(NULL, name, parent, CLK_SET_RATE_PARENT, mult, div);
 }

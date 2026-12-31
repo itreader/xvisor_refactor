@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/logips2pp.c
+ * @brief 中文简要说明
+ */
 /*
  * Logitech PS/2++ mouse driver
  *
@@ -536,7 +540,21 @@ int ps2pp_init(struct psmouse *psmouse, bool set_properties)
             __set_bit(BTN_MIDDLE, psmouse->dev->keybit);
         }
 
-        if (model_info) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (model_info) {
             ps2pp_set_model_properties(psmouse, model_info, use_ps2pp);
         }
     }

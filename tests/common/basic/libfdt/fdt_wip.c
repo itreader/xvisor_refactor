@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/fdt_wip.c
+ * @brief 中文简要说明
+ */
 /*
  * libfdt - Flat Device Tree manipulation
  * Copyright (C) 2006 David Gibson, IBM Corporation.
@@ -214,7 +218,21 @@ int fdt_nop_node(void *fdt, int nodeoffset)
 
     endoffset = _fdt_node_end_offset(fdt, nodeoffset);
 
-    if (endoffset < 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (endoffset < 0) {
         return endoffset;
     }
 

@@ -400,6 +400,20 @@ static inline void smc_pxa_dma_insl(struct smc911x_local *lp, uint64_t physaddr,
  */
 
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline void smc_pxa_dma_outsl(struct smc911x_local *lp, uint64_t physaddr, int reg, int dma, uint8_t *buf, int len)
 {
     /* 64 bit alignment is required for memory to memory DMA */

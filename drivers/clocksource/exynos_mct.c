@@ -794,7 +794,21 @@ static int __init exynos4_local_timer_init(vmm_device_tree_node_t *node)
     if (!exynos4_sys_timer) {
         rc = vmm_device_tree_regmap(node, (virtual_addr_t *)&exynos4_sys_timer, 0);
 
-        if (rc) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc) {
             return rc;
         }
     }

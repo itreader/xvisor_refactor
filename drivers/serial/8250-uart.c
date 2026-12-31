@@ -543,8 +543,20 @@ static int __init uart_8250_driver_init(void)
 }
 
 /**
- * @brief 模块退出：注销 8250 兼容 UART 驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit uart_8250_driver_exit(void)
 {

@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/api.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2001-2004 Swedish Institute of Computer Science.
  * All rights reserved.
@@ -290,7 +294,21 @@ err_t netconn_gethostbyname(const char *name, ip_addr_t *addr);
 #if LWIP_SO_RCVBUF
 /** Set the receive buffer in bytes */
 #define netconn_set_recvbufsize(conn, recvbufsize) ((conn)->recv_bufsize = (recvbufsize))
-/** Get the receive buffer in bytes */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 #define netconn_get_recvbufsize(conn)              ((conn)->recv_bufsize)
 #endif /* LWIP_SO_RCVBUF*/
 

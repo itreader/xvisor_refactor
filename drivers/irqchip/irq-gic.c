@@ -801,6 +801,20 @@ static int __init gic_init(vmm_device_tree_node_t *node)
  *
  * @return 同 gic_device_tree_init 的返回值
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init gic_eoimode_init(vmm_device_tree_node_t *node)
 {
     return gic_device_tree_init(node, NULL, TRUE);

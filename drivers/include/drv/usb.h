@@ -1083,10 +1083,20 @@ void usb_notify_remove_device(struct usb_device *udev);
 void usb_notify_add_hcd(struct usb_hcd *hcd);
 
 /**
- * @brief Inform notify listeners about removed hcd
- *
- * - udev：pointer to the usb hcd.
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void usb_notify_remove_hcd(struct usb_hcd *hcd);
 
 #endif /* __USB_CORE_H_ */

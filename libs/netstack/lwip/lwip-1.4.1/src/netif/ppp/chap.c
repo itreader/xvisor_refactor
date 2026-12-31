@@ -1015,7 +1015,21 @@ static int ChapPrintPkt(uint8_t *p, int plen, void (*printer)(void *, char *, ..
             break;
 
         default:
-            for (clen = len; clen > 0; --clen) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (clen = len; clen > 0; --clen) {
                 GETCHAR(x, p);
                 printer(arg, " %.2x", x);
             }

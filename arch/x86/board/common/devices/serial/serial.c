@@ -349,10 +349,20 @@ struct default_terminal_ops *get_serial_default_terminal_ops(void *data)
 }
 #else
 /**
- * @brief 获取 UART 8250 默认终端操作函数集（未启用 8250 驱动时的桩）
- *
- * @return 恒返回 NULL，表示当前配置不提供串口默认终端
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 struct default_terminal_ops *get_uart8250_default_terminal_ops(void)
 {
     return NULL;

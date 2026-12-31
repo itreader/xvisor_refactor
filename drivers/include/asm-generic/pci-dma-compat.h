@@ -51,6 +51,20 @@ static inline void *pci_alloc_consistent(struct pci_dev *hwdev, size_t size, dma
  * @param vaddr      之前分配的虚拟地址
  * @param dma_handle 之前返回的 DMA 地址
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline void pci_free_consistent(struct pci_dev *hwdev, size_t size, void *vaddr, dma_addr_t dma_handle)
 {
     vmm_dma_free(vaddr);

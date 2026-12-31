@@ -5063,7 +5063,21 @@ void pci_dev_specific_enable_acs(struct pci_dev *dev)
         if ((i->vendor == dev->vendor || i->vendor == (uint16_t)PCI_ANY_ID) && (i->device == dev->device || i->device == (uint16_t)PCI_ANY_ID)) {
             ret = i->enable_acs(dev);
 
-            if (ret >= 0) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret >= 0) {
                 return;
             }
         }

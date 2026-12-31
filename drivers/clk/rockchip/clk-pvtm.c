@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-pvtm.c
+ * @brief 中文简要说明
+ */
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2018 Fuzhou Rockchip Electronics Co., Ltd
@@ -439,13 +443,20 @@ out_probe:
 }
 
 /**
- * @brief 移除 PVTM 平台设备时的清理。
- *
- * 先从设备节点注销时钟提供者，再关闭并释放探测时使能的 PVTM 核心时钟。
- * 实例本身由设备托管内存分配，随设备销毁，这里无需释放。
- * @param[in] pdev 平台设备。
- * @return 恒返回 0。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int rockchip_clock_pvtm_remove(struct platform_device *pdev)
 {
     struct rockchip_clock_pvtm *pvtm = platform_get_drvdata(pdev);

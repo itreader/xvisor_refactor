@@ -1228,6 +1228,20 @@ int fatfs_control_init(fatfs_control_t *ctrl, vmm_block_device_t *block_device)
  * @note 若调用前未执行 fatfs_control_sync()，缓存中的脏 FAT 扇区会被直接
  *       丢弃。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int fatfs_control_exit(fatfs_control_t *ctrl)
 {
     vmm_free(ctrl->fat_cache_buf);

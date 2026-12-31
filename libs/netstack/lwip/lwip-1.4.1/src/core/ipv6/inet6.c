@@ -188,7 +188,21 @@ u16_t inet_chksum_pbuf(struct pbuf *p)
         }
     }
 
-    if (swapped) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (swapped) {
         acc = ((acc & 0xff) << 8) | ((acc & 0xff00) >> 8);
     }
 

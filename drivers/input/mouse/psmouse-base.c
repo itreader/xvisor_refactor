@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/psmouse-base.c
+ * @brief 中文简要说明
+ */
 /*
  * PS/2 mouse driver
  *
@@ -2361,11 +2365,20 @@ static int __init psmouse_init(void)
 }
 
 /**
- * @brief 模块卸载：注销 serio 驱动并销毁工作队列
- *
- * @details 先调用 serio_unregister_driver 注销 psmouse_drv，再销毁
- *          kpsmoused_wq。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit psmouse_exit(void)
 {

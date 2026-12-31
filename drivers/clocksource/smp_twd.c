@@ -348,7 +348,21 @@ static int __init twd_clock_chip_init(vmm_device_tree_node_t *node)
 
     rc = vmm_cpu_hotplug_register(&twd_clock_chip_cpu_hotplug, TRUE);
 
-    if (rc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc) {
         goto fail_regunmap;
     }
 

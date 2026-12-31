@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pinctrl/consumer.h
+ * @brief 中文简要说明
+ */
 /*
  * Consumer interface the pin control subsystem
  *

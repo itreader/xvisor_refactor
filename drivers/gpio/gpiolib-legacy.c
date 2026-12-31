@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpio/gpiolib-legacy.c
+ * @brief 中文简要说明
+ */
 #include <linux/gpio/consumer.h>
 #include <linux/gpio/driver.h>
 
@@ -159,7 +163,21 @@ EXPORT_SYMBOL_GPL(gpio_request_array);
  */
 void gpio_free_array(const struct gpio *array, size_t num)
 {
-    while (num--) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (num--) {
         gpio_free((array++)->gpio);
     }
 }

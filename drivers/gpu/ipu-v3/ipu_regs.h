@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_regs.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2005-2013 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.

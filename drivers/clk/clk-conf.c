@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/clk-conf.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWid
  * All rights reserved.
@@ -222,7 +226,21 @@ int of_clock_set_defaults(vmm_device_tree_node_t *node, bool clock_supplier)
 
     rc = __set_clock_parents(node, clock_supplier);
 
-    if (rc < 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc < 0) {
         return rc;
     }
 

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/ethernet/smsc/smc91x.c
+ * @brief 中文简要说明
+ */
 /*
  * smc91x.c
  * This is a driver for SMSC's 91C9x/91C1xx single-chip Ethernet devices.
@@ -3368,10 +3372,20 @@ static int __init smc91x_driver_init(void)
 
 
 /**
- * @brief 注销 SMC91x vmm 驱动
- *
- * @details 调用 vmm_device_driver_unregister_driver 注销 smc_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 
 static void __exit smc91x_driver_exit(void)

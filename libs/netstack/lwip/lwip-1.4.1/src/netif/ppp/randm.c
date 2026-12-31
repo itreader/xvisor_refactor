@@ -216,13 +216,20 @@ void avRandomize(void)
 }
 
 /**
- * @brief 返回一个 32 位伪随机数。
- *
- * @details 将两次 rand() 调用拼接为 32 位值，再叠加由随机事件维护的
- *          avRandomSeed，以降低输出可预测性。
- *
- * @return 32 位随机数。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 u32_t avRandom()
 {
     return ((((u32_t)rand() << 16) + rand()) + avRandomSeed);

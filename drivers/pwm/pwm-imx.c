@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pwm/pwm-imx.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -479,10 +483,20 @@ static int __init imx_pwm_init(void)
 }
 
 /**
- * @brief i.MX PWM 驱动模块卸载
- *
- * @details 从设备驱动框架注销 imx_pwm_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit imx_pwm_exit(void)
 {

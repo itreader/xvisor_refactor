@@ -788,6 +788,20 @@ VMM_ERR_XPORT_SYMBOL(clock_register_clockdev);
  * @return 0 表示注册成功；hw 是错误指针时返回其错误码，内存不足返回
  *         VMM_ERR_NOMEM
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int clock_hw_register_clockdev(struct clock_hw *hw, const char *con_id, const char *dev_id)
 {
     struct clock_lookup *cl;

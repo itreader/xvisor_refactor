@@ -378,7 +378,21 @@ static int __init sp804_clock_chip_init(vmm_device_tree_node_t *node)
 
     cc = vmm_zalloc(sizeof(struct sp804_clock_chip));
 
-    if (!cc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!cc) {
         vmm_device_tree_regunmap(node, base, 0);
         return VMM_ERR_FAIL;
     }

@@ -293,7 +293,21 @@ static inline void rb_erase_augmented(red_black_node_t *node, red_black_root_t *
 {
     red_black_node_t *rebalance = __rb_erase_augmented(node, root, augment);
 
-    if (rebalance) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rebalance) {
         __rb_erase_color(rebalance, root, augment->rotate);
     }
 }

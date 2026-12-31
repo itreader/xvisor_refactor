@@ -1167,6 +1167,20 @@ int fatfs_node_add_dirent(struct fatfs_node *dnode, const char *name, struct fat
  * @return VMM_OK 表示成功；写入长度不符返回 VMM_ERR_IO
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int fatfs_node_del_dirent(struct fatfs_node *dnode, const char *name, uint32_t dent_off, uint32_t dent_len)
 {
     uint32_t                   off, len;

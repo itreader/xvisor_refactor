@@ -698,17 +698,20 @@ static void upap_sresp(upap_state *u, uint8_t code, uint8_t id, char *msg, int m
 static char *upap_codenames[] = {"AuthReq", "AuthAck", "AuthNak"};
 
 /**
- * @brief 打印 PAP 报文内容（调试回调）。
- *
- * @details 当前实现为空，仅把参数标记为未使用并直接返回 0。
- *
- * @param[in] p       报文起始地址。
- * @param[in] plen    报文长度。
- * @param[in] printer 输出回调。
- * @param[in] arg     传给输出回调的上下文。
- *
- * @return 恒为 0。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int upap_printpkt(uint8_t *p, int plen, void (*printer)(void *, char *, ...), void *arg)
 {
     LWIP_UNUSED_ARG(p);

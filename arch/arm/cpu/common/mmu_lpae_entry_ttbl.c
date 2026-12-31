@@ -235,7 +235,21 @@ virtual_size_t __attribute__((section(".entry"))) _fdt_size(virtual_addr_t dtb_s
  * @note 必须在 MMU 关闭时由主 CPU 调用，且实现中不能依赖普通全局变量与函数，
  *       属代码现状，本批仅登记不改。
  */
-void __attribute__((section(".entry"))) _setup_initial_ttbl(
+void __attribute__((section(".entry"))) /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+_setup_initial_ttbl(
     virtual_addr_t load_start, virtual_addr_t load_end, virtual_addr_t exec_start, virtual_addr_t dtb_start)
 {
     uint32_t       i;

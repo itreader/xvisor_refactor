@@ -226,18 +226,20 @@ static inline __attribute__((const)) uint64_t __rounddown_pow_of_two(uint64_t n)
 #define rounddown_pow_of_two(n) (__builtin_constant_p(n) ? ((n == 1) ? 0 : (1UL << ilog2(n))) : __rounddown_pow_of_two(n))
 
 /**
- * order_base_2 - calculate the (rounded up) base 2 order of the argument
- * @n: parameter
- *
- * The first few values calculated by this routine:
- *  ob2(0) = 0
- *  ob2(1) = 0
- *  ob2(2) = 1
- *  ob2(3) = 2
- *  ob2(4) = 2
- *  ob2(5) = 3
- *  ... and so on.
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 #define order_base_2(n)         ilog2(roundup_pow_of_two(n))
 

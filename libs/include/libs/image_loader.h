@@ -84,6 +84,11 @@ static inline void image_release(struct frame_buffer_image *image) {}
  * @return 恒为 VMM_ERR_NOTSUPP
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 static inline int image_draw(struct frame_buffer_info *info, const struct frame_buffer_image *image, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     return VMM_ERR_NOTSUPP;

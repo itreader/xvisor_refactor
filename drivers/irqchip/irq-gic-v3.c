@@ -1391,7 +1391,21 @@ static int __init gic_of_init(vmm_device_tree_node_t *node)
 out_unmap_rdist:
 
     for (i = 0; i < nr_redist_regions; i++) {
-        if (!rdist_regs[i].redist_base) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!rdist_regs[i].redist_base) {
             continue;
         }
 

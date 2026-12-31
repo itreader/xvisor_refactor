@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/clk-composite.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2013 NVIDIA CORPORATION.  All rights reserved.
  *
@@ -538,7 +542,21 @@ void clock_unregister_composite(struct clk *clk)
 
     hw = __clock_get_hw(clk);
 
-    if (!hw) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!hw) {
         return;
     }
 

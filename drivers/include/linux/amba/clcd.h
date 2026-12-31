@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/amba/clcd.h
+ * @brief 中文简要说明
+ */
 /*
  * linux/include/asm-arm/hardware/amba_clcd.h -- Integrator LCD panel.
  *
@@ -313,6 +317,20 @@ static inline void clcdfb_decode(struct clcd_fb *fb, struct clcd_regs *regs)
  * @param[in,out] var 待校验的时序参数，成功时对齐结果写回
  * @return 成功返回 0，参数不合法返回 `-EINVAL`
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int clcdfb_check(struct clcd_fb *fb, struct frame_buffer_var_screeninfo *var)
 {
     var->xres_virtual = var->xres = (var->xres + 15) & ~15;

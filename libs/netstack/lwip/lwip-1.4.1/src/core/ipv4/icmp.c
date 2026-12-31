@@ -319,6 +319,20 @@ void icmp_time_exceeded(struct pbuf *p, enum icmp_te_type t)
  *
  * @note 复制原始报文前未检查其实际长度是否达到 IP_HLEN+8 字节，短报文存在越界读取风险；且无论 type 为何都调用 snmp_inc_icmpouttimeexcds()，目的不可达报文会被错记为超时报文。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void icmp_send_response(struct pbuf *p, u8_t type, u8_t code)
 {
     struct pbuf          *q;

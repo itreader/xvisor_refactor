@@ -203,6 +203,20 @@ void arch_irq_disable(void)
  *       `FW_CFLAGS`（`tests/common/basic/Makefile.inc`）不带任何 `-O`
  *       选项，等价 `-O0`，故实际不会出问题。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_irq_wfi(void)
 {
     __asm("wfi\n");

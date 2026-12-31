@@ -347,10 +347,20 @@ vmm_share_memory_t *vmm_share_memory_create(const char *name, physical_size_t si
 }
 
 /**
- * @brief          初始化共享内存子系统
- *
- * @return         VMM_OK 表示成功
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_share_memory_init(void)
 {
     memset(&shmctrl, 0, sizeof(shmctrl));

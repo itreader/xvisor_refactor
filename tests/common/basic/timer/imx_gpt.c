@@ -326,6 +326,20 @@ int imx_gpt_irqhndl(uint32_t irq_no, struct pt_regs *regs)
  * @note `base` 为 `uint32_t`，寄存器访问又按 `(void *)` 指针拼接，
  *       在 64 位地址空间下只能访问低 4GB 的 MMIO，且不校验对齐。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int imx_gpt_init(uint32_t usecs, uint32_t base, uint32_t irq, uint32_t freerun)
 {
     uint32_t val;

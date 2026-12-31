@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/clkdev.h
+ * @brief 中文简要说明
+ */
 /*
  *  include/linux/clkdev.h
  *

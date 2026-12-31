@@ -567,14 +567,20 @@ err_t pbuf_free_callback(struct pbuf *p)
 }
 
 /**
- * @brief 在 tcpip 线程上下文中释放堆内存
- *
- * @details 以非阻塞方式投递 mem_free() 调用，供中断上下文安全释放内存。
- *
- * @param[in] m 待释放的堆内存指针
- *
- * @return ERR_OK 表示请求已入队，其他 err_t 表示入队失败
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 err_t mem_free_callback(void *m)
 {
     return tcpip_callback_with_block(mem_free, m, 0);

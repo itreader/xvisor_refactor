@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/leds.h
+ * @brief 中文简要说明
+ */
 /*
  * Driver model for leds and led triggers
  *

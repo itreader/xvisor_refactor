@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/serio/i8042.c
+ * @brief 中文简要说明
+ */
 /*
  *  i8042 keyboard and mouse controller driver for Linux
  *
@@ -2131,11 +2135,20 @@ err_platform_exit:
 }
 
 /**
- * @brief i8042 驱动模块卸载清理
- *
- * @details 依次注销 i8042 设备驱动、释放平台层资源，并把 panic_blink 还原为
- *          NULL，避免卸载后 panic 流程仍回调已失效的控制器代码。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit i8042_exit(void)
 {

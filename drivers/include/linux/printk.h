@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/printk.h
+ * @brief 中文简要说明
+ */
 #ifndef __KERNEL_PRINTK__
 #define __KERNEL_PRINTK__
 

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/phy/phy_device.c
+ * @brief 中文简要说明
+ */
 /*
  * drivers/net/phy/phy_device.c
  *
@@ -1507,10 +1511,20 @@ static int __init phy_init(void)
 }
 
 /**
- * @brief 模块退出入口，注销通用 PHY 驱动与 MDIO 总线
- *
- * @details 先注销通用 PHY 驱动，再退出 MDIO 总线子系统。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit phy_exit(void)
 {

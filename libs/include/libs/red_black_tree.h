@@ -112,16 +112,20 @@ static inline void rb_link_node(red_black_node_t *node, red_black_node_t *parent
     })
 
 /**
- * @brief 按后序方式安全遍历红黑树
- *
- * @param pos   用作循环游标的宿主结构体指针
- * @param n     用于临时保存下一项的宿主结构体指针
- * @param root  红黑树根结点
- * @param field 宿主结构体中 red_black_node_t 成员的字段名
- *
- * @details 后序即先子结点后父结点；因提前取好下一项，允许在循环体中删除
- *          当前项。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 #define red_black_tree_postorder_for_each_entry_safe(pos, n, root, field)                                                                            \
     for (pos = rb_entry_safe(rb_first_postorder(root), typeof(*pos), field);                                                                         \
          pos && ({                                                                                                                                   \

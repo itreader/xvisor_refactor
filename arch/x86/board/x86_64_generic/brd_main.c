@@ -291,8 +291,18 @@ int __init arch_board_final_init(void)
 }
 
 /**
- * @brief 打印板级信息（x86_64_generic 板级未实现，空函数）
- *
- * @param cdev 用于输出板级信息的字符设备（未使用）
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void arch_board_print_info(vmm_char_device_t *cdev) {}

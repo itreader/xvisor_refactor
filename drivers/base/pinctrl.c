@@ -1,3 +1,7 @@
+/**
+ * @file drivers/base/pinctrl.c
+ * @brief 中文简要说明
+ */
 /*
  * Driver core interface to the pinctrl subsystem.
  *
@@ -129,15 +133,20 @@ int vmm_platform_pinctrl_bind(vmm_device_t *dev)
 }
 
 /**
- * @brief 平台 pinctrl 子系统初始化钩子
- *
- * @details 当前实现为空操作，仅返回成功，用于占位以保持与设备核心的
- *          初始化接口一致。
- *
- * @param[in] dev 设备指针（本实现未使用）
- *
- * @return 恒为 VMM_OK
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 int vmm_platform_pinctrl_init(vmm_device_t *dev)
 {

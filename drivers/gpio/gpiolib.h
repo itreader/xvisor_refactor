@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpio/gpiolib.h
+ * @brief 中文简要说明
+ */
 /*
  * Internal GPIO functions.
  *
@@ -156,6 +160,20 @@ static inline int gpiochip_export(struct gpio_chip *chip)
 {
     return 0;
 }
+
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
 
 static inline void gpiochip_unexport(struct gpio_chip *chip) {}
 

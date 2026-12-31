@@ -1,24 +1,6 @@
 /**
- * Copyright (c) 2012 Anup Patel.
- * All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2, or (at your option)
- * any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
- *
- * @file arch_atomic.h
- * @author Anup Patel (anup@brainfault.org)
- * @brief generic interface for arch specific atomic operations
+ * @file arch/include/arch_atomic.h
+ * @brief 中文简要说明
  */
 #ifndef _ARCH_ATOMIC_H__
 #define _ARCH_ATOMIC_H__
@@ -67,7 +49,21 @@ static inline long arch_atomic_dec_if_positive(atomic_t *atom)
     return dec;
 }
 
-/** Add unless the number is already having given value */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 static inline int atomic_add_unless(atomic_t *atom, int a, int u)
 {
     int c, old;

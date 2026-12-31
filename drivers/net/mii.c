@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/mii.c
+ * @brief 中文简要说明
+ */
 /*
 
     mii.c: MII interface library
@@ -541,7 +545,21 @@ int generic_mii_ioctl(struct mii_if_info *mii_if,
                         (val & BMCR_FULLDPLX))
                     new_duplex = 1;
 
-                if (mii_if->full_duplex != new_duplex) {
+                /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (mii_if->full_duplex != new_duplex) {
                     duplex_changed = 1;
                     mii_if->full_duplex = new_duplex;
                 }

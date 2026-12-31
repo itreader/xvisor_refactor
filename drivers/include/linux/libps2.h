@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/libps2.h
+ * @brief 中文简要说明
+ */
 #ifndef _LIBPS2_H
 #define _LIBPS2_H
 

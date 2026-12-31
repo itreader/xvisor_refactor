@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinctrl-utils.h
+ * @brief 中文简要说明
+ */
 /*
  * Utils functions to implement the pincontrol driver.
  *

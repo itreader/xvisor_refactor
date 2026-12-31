@@ -210,6 +210,11 @@ long __lock arch_atomic_xchg(atomic_t *atom, long newval)
  * @details 用 ldrex 取值后 teq 比较 oldval，仅相等时才由 strexeq 写入 newval；
  *          不相等时 strex 不执行、状态位保持为 0，因此循环随即结束。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 long __lock arch_atomic_cmpxchg(atomic_t *atom, long oldval, long newval)
 {
     long previous, res;

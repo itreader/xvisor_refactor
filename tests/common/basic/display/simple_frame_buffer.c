@@ -253,7 +253,21 @@ void simple_frame_buffer_fdt_fixup(virtual_addr_t base, void *fdt_addr)
 
     mode_len = simple_frame_buffer_mode(base, mode, sizeof(mode));
 
-    if (!mode_len) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!mode_len) {
         return;
     }
 

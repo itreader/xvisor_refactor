@@ -1788,9 +1788,20 @@ int vmm_device_emulate_deinit_context(struct vmm_guest *guest)
 }
 
 /**
- * @brief 初始化设备模拟
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_device_emulate_init(void)
 {
     memset(&dectrl, 0, sizeof(dectrl));

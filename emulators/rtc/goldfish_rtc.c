@@ -465,7 +465,21 @@ static int __init goldfish_rtc_emulator_init(void)
     return vmm_device_emulate_register_emulator(&goldfish_rtc_emulator);
 }
 
-/** @brief 模块退出：注销 Goldfish RTC 模拟器 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 static void __exit goldfish_rtc_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&goldfish_rtc_emulator);

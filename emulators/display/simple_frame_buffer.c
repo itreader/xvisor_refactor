@@ -746,8 +746,20 @@ static int __init simple_frame_buffer_emulator_init(void)
 }
 
 /**
- * @brief          模块退出：从设备模拟框架注销简易帧缓冲模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit simple_frame_buffer_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&simple_frame_buffer_emulator);

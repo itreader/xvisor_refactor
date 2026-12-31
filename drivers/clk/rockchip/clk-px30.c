@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-px30.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2016 Rockchip Electronics Co. Ltd.
  * Author: Elaine <zhangqing@rock-chips.com>
@@ -951,7 +955,21 @@ static void __init px30_pmu_clock_init(struct device_node *np)
 
     reg_base = of_iomap(np, 0);
 
-    if (!reg_base) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!reg_base) {
         pr_err("%s: could not map cru pmu region\n", __func__);
         return;
     }

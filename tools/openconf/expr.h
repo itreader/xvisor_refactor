@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/expr.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  * Released under the terms of the GNU GPL v2.0.
@@ -413,6 +417,20 @@ static inline int expr_is_yes(struct expr *e)
  * @param[in] e 待判定的表达式，可为 NULL
  * @return 恰为常量 `n` 的叶子返回 1，否则返回 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int expr_is_no(struct expr *e)
 {
     return e && (e->type == E_SYMBOL && e->left.sym == &symbol_no);

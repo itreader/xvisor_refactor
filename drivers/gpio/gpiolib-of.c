@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpio/gpiolib-of.c
+ * @brief 中文简要说明
+ */
 /*
  * OF helpers for the GPIO API
  *
@@ -444,13 +448,20 @@ void of_gpiochip_add(struct gpio_chip *chip)
 }
 
 /**
- * @brief 解除 GPIO 芯片与设备树的关联
- *
- * @details 与 of_gpiochip_add() 配对：先 gpiochip_remove_pin_ranges() 清掉
- *      所有引脚范围映射，再 of_node_put() 释放芯片持有的设备节点引用。
- *
- * @param[in,out] chip 正在注销的 GPIO 芯片。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void of_gpiochip_remove(struct gpio_chip *chip)
 {

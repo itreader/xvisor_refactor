@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/clk-mux.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2011 Sascha Hauer, Pengutronix <s.hauer@pengutronix.de>
  * Copyright (C) 2011 Richard Zhao, Linaro <richard.zhao@linaro.org>
@@ -391,13 +395,20 @@ void clock_unregister_mux(struct clk *clk)
 EXPORT_SYMBOL_GPL(clock_unregister_mux);
 
 /**
- * @brief 按硬件描述注销选择器时钟并释放其上下文
- *
- * @details 从 hw 取回 clock_mux 容器，调 clock_hw_unregister 摘除框架侧对象后
- *          kfree 释放容器。调用方不得再引用 hw。
- *
- * @param[in] hw 要注销的时钟硬件描述
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void clock_hw_unregister_mux(struct clock_hw *hw)
 {
     struct clock_mux *mux;

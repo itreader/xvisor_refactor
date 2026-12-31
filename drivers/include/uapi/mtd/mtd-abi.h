@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/mtd/mtd-abi.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright © 1999-2010 David Woodhouse <dwmw2@infradead.org> et al.
  *

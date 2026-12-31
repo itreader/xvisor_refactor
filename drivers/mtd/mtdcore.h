@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mtd/mtdcore.h
+ * @brief 中文简要说明
+ */
 /*
  * These are exported solely for the purpose of mtd_blockdevs.c and mtdchar.c.
  * You should not use them for _anything_ else.

@@ -2790,11 +2790,20 @@ static int __init vfs_init(void)
 }
 
 /**
- * @brief 退出 VFS 模块
- *
- * @details 注销块设备事件通知客户端并释放 fd 位图。不负责释放仍存在的
- *          挂载点与 vnode。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit vfs_exit(void)
 {
     vmm_block_device_unregister_client(&m_vfs_control.bdev_client);

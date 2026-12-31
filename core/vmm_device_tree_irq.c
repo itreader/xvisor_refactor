@@ -323,7 +323,21 @@ uint32_t vmm_device_tree_irq_parse_map(vmm_device_tree_node_t *dev, int index)
         hirq = vmm_device_tree_irq_create_mapping(&oirq);
     }
 
-    if (oirq.np != NULL) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (oirq.np != NULL) {
         vmm_device_tree_dref_node(oirq.np);
     }
 

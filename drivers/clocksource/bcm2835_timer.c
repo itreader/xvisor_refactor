@@ -258,7 +258,21 @@ static int __init bcm2835_clock_chip_init(vmm_device_tree_node_t *node)
 
     bcc = vmm_zalloc(sizeof(struct bcm2835_clock_chip));
 
-    if (!bcc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!bcc) {
         return VMM_ERR_NOMEM;
     }
 

@@ -119,10 +119,20 @@ int vmm_block_partition_manager_unregister(struct vmm_block_partition_manager *m
 struct vmm_block_partition_manager *vmm_block_partition_manager_get(int num);
 
 /**
- * @brief 获取分区管理器的数量
- *
- * @return 已注册的分区管理器数量
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 uint32_t vmm_block_partition_manager_count(void);
 
 #endif /* __VMM_BLOCKPART_H_ */

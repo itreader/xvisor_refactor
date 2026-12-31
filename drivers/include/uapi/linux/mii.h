@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/mii.h
+ * @brief 中文简要说明
+ */
 /*
  * linux/mii.h: definitions for MII-compatible transceivers
  * Originally drivers/net/sunhme.h.

@@ -592,7 +592,21 @@ void vmx_vcpu_exit(struct vcpu_hw_context *context)
     }
 
     if (unlikely(_exit_reason.bits.vm_entry_failure)) {
-        switch (_exit_reason.bits.reason) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (_exit_reason.bits.reason) {
             case 33:
                 X86_DEBUG_LOG(vtx_intercept, LVL_ERR, "VM Entry failed due to invalid guest state.\n");
                 break;

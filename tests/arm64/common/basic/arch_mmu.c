@@ -204,6 +204,20 @@ void arch_mmu_setup(void)
  *       是否开启完全取决于 hypervisor 给出的初始 `SCTLR_EL1`。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_mmu_cleanup(void)
 {
     /* TODO: For now nothing to do here. */

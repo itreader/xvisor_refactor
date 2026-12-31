@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pinctrl/devinfo.h
+ * @brief 中文简要说明
+ */
 /*
  * Per-device information from the pin control system.
  * This is the stuff that get included into the device

@@ -171,6 +171,20 @@ err_t netifapi_netif_set_addr(struct netif *netif, ip_addr_t *ipaddr, ip_addr_t 
  * @note 只适用于只有一个 netif 参数的函数；消息位于调用者栈上，
  *       依赖 TCPIP_NETIFAPI 同步等待。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 err_t netifapi_netif_common(struct netif *netif, netifapi_void_fn voidfunc, netifapi_errt_fn errtfunc)
 {
     struct netifapi_msg msg;

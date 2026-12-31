@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/gpio/machine.h
+ * @brief 中文简要说明
+ */
 #ifndef __LINUX_GPIO_MACHINE_H
 #define __LINUX_GPIO_MACHINE_H
 

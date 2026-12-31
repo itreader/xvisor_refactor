@@ -921,7 +921,21 @@ err_t ip_frag(struct pbuf *p, struct netif *netif, ip_addr_t *dest)
          */
         header = pbuf_alloc(PBUF_LINK, 0, PBUF_RAM);
 
-        if (header != NULL) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (header != NULL) {
             pbuf_chain(header, rambuf);
             netif->output(netif, header, dest);
             IPFRAG_STATS_INC(ip_frag.xmit);

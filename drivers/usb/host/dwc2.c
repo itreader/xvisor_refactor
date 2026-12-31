@@ -2286,11 +2286,20 @@ static int __init dwc2_driver_init(void)
 }
 
 /**
- * @brief DWC2 驱动模块卸载
- *
- * @details 从 VMM 设备驱动框架注销 dwc2_driver，已探测的设备会依次走 remove
- *      路径释放资源。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit dwc2_driver_exit(void)
 {

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/rk618/clk-regmap-composite.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2017 Rockchip Electronics Co. Ltd.
  *
@@ -485,7 +489,21 @@ struct clk *devm_clock_regmap_register_composite(
         composite->rate_hw->clk = clk;
     }
 
-    if (composite->gate_hw) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (composite->gate_hw) {
         composite->gate_hw->clk = clk;
     }
 

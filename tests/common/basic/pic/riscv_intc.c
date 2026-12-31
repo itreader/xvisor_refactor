@@ -197,6 +197,20 @@ int riscv_intc_unmask(uint32_t irq)
  * @note 会连带关闭 `sie.STIE`，因此若在不该关闭定时器的时机调用本函数，
  *       `timer/riscv_timer.c` 的周期事件会一起停止。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int riscv_intc_init(void)
 {
     csr_write(sie, 0);

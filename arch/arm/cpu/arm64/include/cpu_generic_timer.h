@@ -234,13 +234,20 @@ void generic_timer_regs_save(void *cntx);
 #define HAVE_GENERIC_TIMER_REGS_RESTORE
 
 /**
- * @brief 从定时器上下文恢复通用定时器硬件寄存器（汇编实现）
- *
- * @param cntx 通用定时器上下文指针，实际类型为 struct generic_timer_context *
- *
- * @details 依次把上下文中的 cntvoff、cntp_cval、cntv_cval、cntkctl、cntp_ctl、
- *          cntv_ctl 写回对应系统寄存器，恢复客户机定时器状态。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void generic_timer_regs_restore(void *cntx);
 
 #endif /* __CPU_GENERIC_TIMER_H__ */

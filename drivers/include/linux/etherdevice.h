@@ -68,7 +68,21 @@ static inline void print_mac_address_fmt(unsigned char *addr)
 {
     int i;
 
-    for (i = 0; i < 5; i++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < 5; i++) {
         vmm_printf("%02X:", addr[i]);
     }
 

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinctrl-sunxi-pins.h
+ * @brief 中文简要说明
+ */
 /*
  * Allwinner A1X SoCs pinctrl driver.
  *

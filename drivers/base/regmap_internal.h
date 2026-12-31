@@ -130,7 +130,21 @@ enum regmap_endian regmap_get_val_endian(vmm_device_t *dev, const struct regmap_
 
 static inline uint32_t regmap_get_offset(const struct regmap *map, uint32_t index)
 {
-    if (map->reg_stride_order >= 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (map->reg_stride_order >= 0) {
         return index << map->reg_stride_order;
     } else {
         return index * map->reg_stride;

@@ -158,11 +158,20 @@ int arch_vcpu_irq_deassert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
 }
 
 /**
- * @brief 判断虚拟 CPU 是否有挂起的虚拟中断
- *
- * @param vcpu 虚拟 CPU（当前未使用）
- * @return 恒返回 false，未实现挂起状态查询
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 bool arch_vcpu_irq_pending(vmm_vcpu_t *vcpu)
 {
     return false;

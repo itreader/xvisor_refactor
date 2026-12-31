@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mtd/devices/m25p80.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -1334,13 +1338,20 @@ struct spi_driver m25p80_driver = {
 };
 
 /**
- * @brief m25p80 驱动模块初始化
- *
- * @details 向 SPI 总线注册 m25p80_driver，由 SPI 核心在匹配到设备后回调
- *          m25p_probe。
- *
- * @return spi_register_driver 的返回值，0 表示成功
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static int __init m25p80_init(void)
 {

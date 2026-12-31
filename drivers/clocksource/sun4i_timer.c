@@ -347,6 +347,20 @@ static int aw_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
  *         或映射/注册失败的错误码
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init aw_timer_clock_chip_init(vmm_device_tree_node_t *node)
 {
     int                   rc;

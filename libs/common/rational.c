@@ -1,3 +1,7 @@
+/**
+ * @file libs/common/rational.c
+ * @brief 中文简要说明
+ */
 // SPDX-License-Identifier: GPL-2.0
 /**
  * Copyright (c) 2018 Anup Patel.
@@ -74,7 +78,21 @@ void rational_best_approximation(
             break;
         }
 
-        if (d == 0) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (d == 0) {
             break;
         }
 

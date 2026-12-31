@@ -1484,7 +1484,21 @@ out_ids_cleanup:
 out_iounmap:
 
     for (i = 0; i < private->num_mmios; i++) {
-        if (private->mmios[i].va) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (private->mmios[i].va) {
             vmm_device_tree_regunmap_release(node, (virtual_addr_t) private->mmios[i].va, i);
         }
     }

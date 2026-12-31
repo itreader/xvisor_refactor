@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/ethernet/smsc/smc91x.h
+ * @brief 中文简要说明
+ */
 /*------------------------------------------------------------------------
  . smc91x.h - macros for SMSC's 91C9x/91C1xx single-chip Ethernet device.
  .
@@ -1284,7 +1288,21 @@ static const char *chip_ids[16] = {
             if (SMC_CAN_USE_DATACS && lp->datacs)                                                                                                    \
                 __ioaddr = lp->datacs;                                                                                                               \
             SMC_outsl(__ioaddr, DATA_REG(lp), __ptr, __len >> 2);                                                                                    \
-            if (__len & 2) {                                                                                                                         \
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (__len & 2) {                                                                                                                         \
                 __ptr += (__len & ~3);                                                                                                               \
                 SMC_outw(*((uint16_t *)__ptr), ioaddr, DATA_REG(lp));                                                                                \
             }                                                                                                                                        \

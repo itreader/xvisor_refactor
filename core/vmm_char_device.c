@@ -243,10 +243,20 @@ uint32_t vmm_char_device_count(void)
 }
 
 /**
- * @brief          初始化字符设备框架（注册字符设备类）
- *
- * @return         VMM_OK 表示成功；其它为错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_char_device_init(void)
 {
     return vmm_device_driver_register_class(&char_device_class);

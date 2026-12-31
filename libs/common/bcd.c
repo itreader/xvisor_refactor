@@ -59,6 +59,11 @@ unsigned bcd2bin(unsigned char val)
  *       合法的 BCD 码。属代码现状，本批仅登记不改。
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 unsigned char bin2bcd(unsigned val)
 {
     return (udiv32(val, 10) << 4) + umod32(val, 10);

@@ -389,13 +389,20 @@ err_t ip_output_hinted(struct pbuf *p, struct ip_addr *src, struct ip_addr *dest
 
 #if IP_DEBUG
 /**
- * @brief 以十六进制形式打印 IPv6 首部各字段
- *
- * @details 依次输出版本/流量类别/流标签、负载长度/下一首部/跳数限制、
- *          源地址与目的地址，供调试使用。
- *
- * @param[in] p 报文，payload 指向 IPv6 首部
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void ip_debug_print(struct pbuf *p)
 {

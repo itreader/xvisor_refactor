@@ -2185,7 +2185,21 @@ int __mmc_sd_attach(struct mmc_host *host)
     block_device->dev.parent = host->dev;
     block_device->flags      = VMM_BLOCK_DEVICE_RW;
 
-    if (card->read_bl_len < card->write_bl_len) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (card->read_bl_len < card->write_bl_len) {
         block_device->block_size = card->write_bl_len;
     } else {
         block_device->block_size = card->read_bl_len;

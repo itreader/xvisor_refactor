@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinmux.c
+ * @brief 中文简要说明
+ */
 /*
  * Core driver for the pin muxing portions of the pin control subsystem
  *
@@ -1200,6 +1204,20 @@ EXPORT_SYMBOL_GPL(pinmux_generic_remove_function);
  *
  * @param[in] pctldev pin controller 设备
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void pinmux_generic_free_functions(pinctrl_device_t *pctldev)
 {
     struct radix_tree_iter iter;

@@ -1676,10 +1676,20 @@ int vmm_guest_address_space_init(struct vmm_guest *guest)
 }
 
 /**
- * @brief 反初始化客户机地址空间
- * @param guest 指向客户机结构体的指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_guest_address_space_deinit(struct vmm_guest *guest)
 {
     int                                  rc;

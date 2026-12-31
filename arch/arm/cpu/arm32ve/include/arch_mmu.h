@@ -116,6 +116,11 @@ struct cpu_mmu_at_test_result {
  *
  * @note 本函数为未完成实现（TODO），不执行真实地址转换测试
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 static inline void cpu_mmu_at_test_exec(
     physical_addr_t s2_table_pa, bool s1_avail, physical_addr_t s1_table_pa, virtual_addr_t addr, bool write, struct cpu_mmu_at_test_result *tp)
 {

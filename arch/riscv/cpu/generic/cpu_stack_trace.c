@@ -134,13 +134,20 @@ static int save_trace(struct stackframe *frame, void *d)
 }
 
 /**
- * @brief 保存当前调用栈的栈回溯信息
- *
- * @param trace 输出栈回溯结构
- *
- * @details 以当前栈指针和帧地址初始化起始帧，返回地址取本函数执行
- *          后的位置，然后遍历栈帧并记录返回地址。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void arch_save_stack_trace(struct stack_trace *trace)
 {
     struct stack_trace_data data;

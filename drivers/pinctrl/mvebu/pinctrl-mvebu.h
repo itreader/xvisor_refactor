@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/mvebu/pinctrl-mvebu.h
+ * @brief 中文简要说明
+ */
 /*
  * Marvell MVEBU pinctrl driver
  *

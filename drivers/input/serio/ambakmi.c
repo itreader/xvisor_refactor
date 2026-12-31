@@ -435,6 +435,20 @@ static int __init amba_kmi_driver_init(void)
  *       属代码现状，本批仅登记不改。
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void __exit amba_kmi_driver_exit(void)
 {
     vmm_device_driver_unregister_driver(&amba_kmi_driver);

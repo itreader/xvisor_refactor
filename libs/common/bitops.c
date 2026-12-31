@@ -301,7 +301,21 @@ uint64_t find_last_bit(const uint64_t *addr, uint64_t size)
     while (words) {
         tmp = addr[--words];
 
-        if (tmp) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (tmp) {
         found:
             return words * BITS_PER_LONG + __fls(tmp);
         }

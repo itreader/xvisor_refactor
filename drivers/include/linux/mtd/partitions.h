@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mtd/partitions.h
+ * @brief 中文简要说明
+ */
 /*
  * MTD partitioning layer definitions
  *

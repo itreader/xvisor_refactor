@@ -672,7 +672,21 @@ int __init vmm_host_ram_init(virtual_addr_t hkbase)
         bank->res.flags = VMM_IORESOURCE_MEM | VMM_IORESOURCE_BUSY;
         rc              = vmm_request_resource(&vmm_hostmem_resource, &bank->res);
 
-        if (rc != 0) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc != 0) {
             return rc;
         }
 

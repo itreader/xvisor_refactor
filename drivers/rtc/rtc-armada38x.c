@@ -884,10 +884,20 @@ static int __init armada38x_rtc_init(void)
 }
 
 /**
- * @brief 驱动模块退出
- *
- * @details 从设备驱动框架注销 armada38x_rtc_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit armada38x_rtc_exit(void)
 {

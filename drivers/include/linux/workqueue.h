@@ -77,12 +77,20 @@ static inline int queue_delayed_work(struct workqueue_struct *wait_queue, struct
 }
 
 /**
- * @brief 由内层 work_struct 指针还原外层 delayed_work
- *
- * @param[in] work 工作对象指针，必须是某个 delayed_work 的 work 成员地址
- *
- * @return 对应的延迟工作指针
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline struct delayed_work *to_delayed_work(struct work_struct *work)
 {
     return container_of(work, struct delayed_work, work);

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/of_gpio.h
+ * @brief 中文简要说明
+ */
 /*
  * OF helpers for the GPIO API
  *
@@ -228,6 +232,20 @@ static inline int of_get_named_gpio(struct device_node *np, const char *propname
  * @return 成功时返回可直接用于通用 GPIO 接口的编号，失败时返回相应的负错误码。
  * @note  转发到带标志输出的取号接口，属性名固定为 gpios 且标志输出指针置为空。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int of_get_gpio(struct device_node *np, int index)
 {
     return of_get_gpio_flags(np, index, NULL);

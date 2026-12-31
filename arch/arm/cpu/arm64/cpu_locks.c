@@ -241,12 +241,20 @@ int __lock arch_read_trylock(arch_rwlock_t *lock)
 }
 
 /**
- * @brief 释放读写锁的读锁
- *
- * 以独占加载/保留存储循环将读者计数原子减 1。
- *
- * @param lock 读写锁结构指针
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __lock arch_read_unlock(arch_rwlock_t *lock)
 {
     uint32_t tmp, tmp2;

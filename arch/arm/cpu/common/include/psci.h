@@ -1,37 +1,6 @@
 /**
- * Copyright (c) 2014 Anup Patel.
- * All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2, or (at your option)
- * any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
- *
- * @file psci.h
- * @author Anup Patel (anup@brainfault.org)
- * @brief Power State and Coordination Interface (PSCI) header
- *
- * The source has been largely adapted from:
- * linux-xxx/include/uapi/linux/psci.h
- *
- * ARM Power State and Coordination Interface (PSCI) header
- *
- * This header holds common PSCI defines and macros shared
- * by: ARM kernel, ARM64 kernel, KVM ARM/ARM64 and user space.
- *
- * Copyright (C) 2014 Linaro Ltd.
- * Author: Anup Patel <anup.patel@linaro.org>
- *
- * The original code is licensed under the GPL.
+ * @file arch/arm/cpu/common/include/psci.h
+ * @brief 中文简要说明
  */
 
 #ifndef __PSCI_H

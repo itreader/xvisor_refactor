@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/lxdialog/checklist.c
+ * @brief 中文简要说明
+ */
 /*
  *  checklist.c -- implements the checklist box
  *  ORIGINAL AUTHOR: Savio Lam (lam836@cs.cuhk.hk)
@@ -289,7 +293,21 @@ do_resize:
         if (i < max_choice || key == KEY_UP || key == KEY_DOWN || key == '+' || key == '-') {
             if (key == KEY_UP || key == '-') {
                 if (!choice) {
-                    if (!scroll) {
+                    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!scroll) {
                         continue;
                     }
 

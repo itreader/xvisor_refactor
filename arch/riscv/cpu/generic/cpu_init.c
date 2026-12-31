@@ -605,10 +605,20 @@ int __init arch_cpu_final_init(void)
 }
 
 /**
- * @brief CPU 初始化入口
- *
- * @details 初始化 VMM；该函数不会返回。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __init cpu_init(void)
 {
     /* 初始化 VMM（此后 API 才可用） */

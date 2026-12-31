@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/spinlock.h
+ * @brief 中文简要说明
+ */
 #ifndef __LINUX_SPINLOCK_H
 #define __LINUX_SPINLOCK_H
 

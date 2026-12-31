@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/video/edid.h
+ * @brief 中文简要说明
+ */
 /*
  * Modified by Jean Guyomarc'h for Xvisor
  *

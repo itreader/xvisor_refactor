@@ -623,11 +623,20 @@ extern void vmm_scheduler_preempt_enable(void);
 #endif
 
 /**
- * @brief 释放自旋锁或读写锁并恢复中断标志，但不操作抢占计数
- *
- * @param lock 锁指针
- * @param flags 之前保存的中断标志
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 #if defined(CONFIG_SMP)
 #define vmm_spin_unlock_irq_restore_lite(lock, flags)                                                                                                \
     do {                                                                                                                                             \

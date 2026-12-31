@@ -796,7 +796,21 @@ int ide_initialize(struct ide_host_controller *controller)
 
             controller->ide_drives[count].block_size = 512;
 
-            if (type == IDE_ATAPI) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (type == IDE_ATAPI) {
                 /* CDROM have block size of 2048 */
                 controller->ide_drives[count].block_size = 2048;
                 /* Force 650MB */

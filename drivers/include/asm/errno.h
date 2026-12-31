@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/errno.h
+ * @brief 中文简要说明
+ */
 #ifndef _ASM_ERRNO_H
 #define _ASM_ERRNO_H
 

@@ -1405,7 +1405,21 @@ void svm_dump_guest_state(struct vcpu_hw_context *context)
     for (i = 0; i < 32; i++) {
         val = context->vmcb->rflags & (0x1UL << i);
 
-        switch (val) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (val) {
             case X86_EFLAGS_CF:
                 vmm_printf("CF ");
                 break;

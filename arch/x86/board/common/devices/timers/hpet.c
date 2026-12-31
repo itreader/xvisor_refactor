@@ -701,7 +701,21 @@ int __init hpet_clocksource_init(timer_id_t timer_id, const char *chip_name)
 
     hpet_write_main_counter(timer, 0);
 
-    if (t1 != t2 && t2 > t1) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (t1 != t2 && t2 > t1) {
         vmm_printf("Yes.\n");
     } else {
         vmm_panic("No.\n");

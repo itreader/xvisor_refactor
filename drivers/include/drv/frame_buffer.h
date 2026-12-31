@@ -913,6 +913,20 @@ void fb_set_suspend(struct frame_buffer_info *info, int state);
  * @param[in] info 帧缓冲设备信息
  * @return 需要按大端计算返回真
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline bool fb_be_math(struct frame_buffer_info *info)
 {
 #ifdef CONFIG_FB_FOREIGN_ENDIAN

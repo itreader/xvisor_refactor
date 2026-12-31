@@ -197,7 +197,21 @@ int clock_bulk_enable(int num_clocks, const struct clock_bulk_data *clks)
     for (i = 0; i < num_clocks; i++) {
         ret = clock_enable(clks[i].clk);
 
-        if (ret) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret) {
             vmm_lerror(__func__, "Failed to enable clk '%s': %d\n", clks[i].id, ret);
             goto err;
         }

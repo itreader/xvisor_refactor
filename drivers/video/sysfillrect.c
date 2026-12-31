@@ -435,7 +435,21 @@ void sys_fillrect(struct frame_buffer_info *p, const struct frame_buffer_fillrec
                 break;
         }
 
-        while (height--) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (height--) {
             dst += udiv32(dst_idx, bits);
             dst_idx &= (bits - 1);
             r    = umod32(dst_idx, bpp);

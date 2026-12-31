@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_disp.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2005-2013 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -2526,6 +2530,20 @@ EXPORT_SYMBOL(ipu_reset_disp_panel);
  *
  * @param[in] ipu IPU 控制器上下文
  */
+
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
 
 void ipu_disp_init(struct ipu_soc *ipu)
 {

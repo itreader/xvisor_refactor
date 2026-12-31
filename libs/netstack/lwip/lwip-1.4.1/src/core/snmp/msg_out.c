@@ -698,7 +698,21 @@ static u16_t snmp_varbind_list_enc(struct snmp_varbind_root *root, struct pbuf *
         snmp_asn1_enc_length(p, ofs, vb->vlen);
         ofs += vb->vlenlen;
 
-        switch (vb->value_type) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (vb->value_type) {
             case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG):
                 sint_ptr = (s32_t *)vb->value;
                 snmp_asn1_enc_s32t(p, ofs, vb->vlen, *sint_ptr);

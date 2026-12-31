@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/rk618/clk-rk618.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2017 Rockchip Electronics Co. Ltd.
  *
@@ -747,12 +751,20 @@ static int rk618_cru_probe(struct platform_device *pdev)
 }
 
 /**
- * @brief CRU 平台设备移除。
- *
- * 注销设备树时钟提供者；时钟与内存均由 devm 机制随设备释放。
- * @param pdev CRU 平台设备。
- * @return 恒返回 0。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int rk618_cru_remove(struct platform_device *pdev)
 {
     of_clock_del_provider(pdev->dev.of_node);

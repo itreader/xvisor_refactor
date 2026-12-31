@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/versatile/clk-icst.c
+ * @brief 中文简要说明
+ */
 /*
  * Driver for the ICST307 VCO clock found in the ARM Reference designs.
  * We wrap the custom interface from <asm/hardware/icst.h> into the generic
@@ -212,7 +216,21 @@ struct clk *icst_clock_register(struct device *dev, const struct clock_icst_desc
 
     pclone = kmemdup(desc->params, sizeof(*pclone), GFP_KERNEL);
 
-    if (!pclone) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!pclone) {
         pr_err("could not clone ICST params\n");
         return ERR_PTR(-ENOMEM);
     }

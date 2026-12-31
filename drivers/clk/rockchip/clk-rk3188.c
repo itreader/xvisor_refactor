@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-rk3188.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2014 MundoReader S.L.
  * Author: Heiko Stuebner <heiko@sntech.de>
@@ -834,7 +838,21 @@ static void __init rk3188_clock_init(struct device_node *np)
 
         rate = pll->rate_table;
 
-        while (rate->rate > 0) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (rate->rate > 0) {
             rate->nb = 1;
             rate++;
         }

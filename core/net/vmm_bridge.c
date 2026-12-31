@@ -434,9 +434,20 @@ int __init vmm_bridge_init(void)
 }
 
 /**
- * @brief 网桥子系统退出
- * @return 编号值
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __exit vmm_bridge_exit(void)
 {
     vmm_netswitch_policy_unregister(&bridge);

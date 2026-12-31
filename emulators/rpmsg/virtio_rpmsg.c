@@ -840,10 +840,20 @@ static int __init virtio_rpmsg_init(void)
 }
 
 /**
- * @brief          模块退出：注销 virtio_rpmsg VirtIO 模拟器
- *
- * @details        注销结果未向上传递；由 VMM_DECLARE_MODULE 的 MODULE_EXIT 引用。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit virtio_rpmsg_exit(void)
 {
     vmm_virtio_unregister_emulator(&virtio_rpmsg);

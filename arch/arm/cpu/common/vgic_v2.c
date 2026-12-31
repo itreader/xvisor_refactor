@@ -397,7 +397,21 @@ void vgic_v2_remove(struct vgic_ops *ops, struct vgic_params *params)
 
     node = vmm_device_tree_find_matching(NULL, vgic_host_match);
 
-    if (!node) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!node) {
         return;
     }
 

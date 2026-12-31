@@ -252,7 +252,21 @@ physical_size_t vminfo_ram_size(virtual_addr_t base, uint32_t bank)
 {
     uint32_t ms, ls;
 
-    if (4 <= bank) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (4 <= bank) {
         return 0;
     }
 

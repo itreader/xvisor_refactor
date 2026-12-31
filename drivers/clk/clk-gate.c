@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/clk-gate.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2010-2011 Canonical Ltd <jeremy.kerr@canonical.com>
  * Copyright (C) 2011-2012 Mike Turquette, Linaro Ltd <mturquette@linaro.org>
@@ -307,13 +311,20 @@ void clock_unregister_gate(struct clk *clk)
 EXPORT_SYMBOL_GPL(clock_unregister_gate);
 
 /**
- * @brief 按硬件描述注销门控时钟并释放其上下文
- *
- * @details 从 hw 取回 clock_gate 容器，调 clock_hw_unregister 摘除框架侧对象后
- *          kfree 释放容器。调用方不得再引用 hw。
- *
- * @param[in] hw 要注销的时钟硬件描述
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void clock_hw_unregister_gate(struct clock_hw *hw)
 {
     struct clock_gate *gate;

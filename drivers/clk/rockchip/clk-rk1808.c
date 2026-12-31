@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-rk1808.c
+ * @brief 中文简要说明
+ */
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2018 Fuzhou Rockchip Electronics Co., Ltd
@@ -948,7 +952,21 @@ static void __init rk1808_clock_init(struct device_node *np)
 
     reg_base = of_iomap(np, 0);
 
-    if (!reg_base) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!reg_base) {
         pr_err("%s: could not map cru region\n", __func__);
         return;
     }

@@ -2657,7 +2657,21 @@ int __init vmm_device_tree_init(void)
     nidtable_cnt      = udiv64(nidtable_sz, sizeof(*tnide));
     dtree_ctrl.nidtbl = vmm_zalloc(nidtable_cnt * sizeof(*tnide));
 
-    if (!dtree_ctrl.nidtbl) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!dtree_ctrl.nidtbl) {
         return VMM_ERR_NOMEM;
     }
 

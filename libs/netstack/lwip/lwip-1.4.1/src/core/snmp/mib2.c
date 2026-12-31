@@ -4729,7 +4729,21 @@ static void snmp_set_value(struct obj_def *od, u16_t len, void *value)
     LWIP_ASSERT("invalid id", (od->id_inst_ptr[0] >= 0) && (od->id_inst_ptr[0] <= 0xff));
     id = (u8_t)od->id_inst_ptr[0];
 
-    if (id == 30) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (id == 30) {
         /* snmpEnableAuthenTraps */
         /* @todo @fixme: which kind of pointer is 'value'? s32_t or u8_t??? */
         u8_t *ptr                  = (u8_t *)value;

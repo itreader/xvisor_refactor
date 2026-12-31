@@ -141,11 +141,20 @@ int ida_simple_get(struct ida *ida, uint32_t start, uint32_t end, unsigned gfp_m
 }
 
 /**
- * @brief 释放 IDA 中指定的 ID
- *
- * @param[in,out] ida 目标 IDA
- * @param[in] id 待释放的 ID
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void ida_simple_remove(struct ida *ida, uint32_t id)
 {

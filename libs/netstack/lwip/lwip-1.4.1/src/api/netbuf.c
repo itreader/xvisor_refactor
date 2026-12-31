@@ -265,12 +265,20 @@ s8_t netbuf_next(struct netbuf *buf)
 }
 
 /**
- * @brief 把 netbuf 的当前分片指针复位到链首
- *
- * @details 令 buf->ptr = buf->p，使后续 netbuf_data() 重新从第一个分片开始读取。
- *
- * @param[in,out] buf 目标 netbuf
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void netbuf_first(struct netbuf *buf)
 {
     LWIP_ERROR("netbuf_free: invalid buf", (buf != NULL), return;);

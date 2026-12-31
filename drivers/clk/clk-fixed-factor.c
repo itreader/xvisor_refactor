@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/clk-fixed-factor.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2011 Sascha Hauer, Pengutronix <s.hauer@pengutronix.de>
  *
@@ -288,6 +292,20 @@ EXPORT_SYMBOL_GPL(clock_hw_unregister_fixed_factor);
  *       失败会让 clock_hw_register 以内存不足收场，错误码与真实原因不符。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void __init of_fixed_factor_clock_setup(struct device_node *node)
 {
     struct clk *clk;

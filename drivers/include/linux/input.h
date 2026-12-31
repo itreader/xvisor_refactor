@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/input.h
+ * @brief 中文简要说明
+ */
 #ifndef _INPUT_H
 #define _INPUT_H
 

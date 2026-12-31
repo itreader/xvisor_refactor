@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/vga.h
+ * @brief 中文简要说明
+ */
 #ifndef _ASM_VGA_H
 #define _ASM_VGA_H
 

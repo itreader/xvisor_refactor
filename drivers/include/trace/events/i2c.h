@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/trace/events/i2c.h
+ * @brief 中文简要说明
+ */
 #ifndef _EVENTS_I2C_H_
 #define _EVENTS_I2C_H_
 

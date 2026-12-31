@@ -596,6 +596,20 @@ int basic_snprintf(char *out, uint32_t out_sz, const char *format, ...)
  * @note `libfdt_env.h` 把 `printf` 宏定义成本函数，因此 `basic_main.c` 与
  *       libfdt 代码里出现的 `printf()` 实际都走串口输出。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int basic_printf(const char *format, ...)
 {
     va_list args;

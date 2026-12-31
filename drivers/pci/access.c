@@ -948,7 +948,21 @@ int pcie_capability_clear_and_set_dword(struct pci_dev *dev, int pos, uint32_t c
 
     ret = pcie_capability_read_dword(dev, pos, &val);
 
-    if (!ret) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!ret) {
         val &= ~clear;
         val |= set;
         ret = pcie_capability_write_dword(dev, pos, val);

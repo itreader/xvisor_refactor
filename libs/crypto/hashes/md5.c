@@ -241,6 +241,20 @@ void md5_final(uint8_t digest[16], struct md5_context *ctx)
  * @param[in,out] buf 4 个 32 位链值，进入时为旧状态，返回时为新状态
  * @param[in] in 16 个 32 位消息字，须已是主机序
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void md5_transform(uint32_t buf[4], uint32_t in[16])
 {
     register uint32_t a, b, c, d;

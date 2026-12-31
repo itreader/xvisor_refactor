@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/synaptics.c
+ * @brief 中文简要说明
+ */
 /*
  * Synaptics TouchPad PS/2 mouse driver
  *
@@ -2267,10 +2271,20 @@ int synaptics_init(struct psmouse *psmouse)
 }
 
 /**
- * @brief 未启用 Synaptics 支持时的能力查询桩
- *
- * @return 恒为 false
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 bool synaptics_supported(void)
 {

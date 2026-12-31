@@ -243,12 +243,20 @@ static inline void io_page_table_tlb_sync(struct io_page_table *iop)
 }
 
 /**
- * @brief 某种页表格式的分配与释放回调集合
- *
- * 成员说明：
- * - alloc：按 cfg 分配一套页表；
- * - free：释放 iop 关联的页表。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 struct io_page_table_init_fns {
     struct io_page_table *(*alloc)(struct io_page_table_cfg *cfg, void *cookie);
     void (*free)(struct io_page_table *iop);

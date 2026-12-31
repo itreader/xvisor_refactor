@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pinctrl/pinconf-generic.h
+ * @brief 中文简要说明
+ */
 /*
  * Interface the generic pinconfig portions of the pinctrl subsystem
  *

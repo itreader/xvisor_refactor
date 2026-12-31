@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/frame_buffer.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_FB_H
 #define _LINUX_FB_H
 

@@ -1010,10 +1010,20 @@ int vmm_vkeycode2vkey(int vkeycode)
 VMM_ERR_XPORT_SYMBOL(vmm_vkeycode2vkey);
 
 /**
- * @brief vkey2vkeycode
- * @param vkey 虚拟键值
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_vkey2vkeycode(int vkey)
 {
     if ((-1 < vkey) && (vkey < VMM_VKEY_MAX)) {

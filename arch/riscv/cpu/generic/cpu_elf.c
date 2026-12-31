@@ -87,7 +87,12 @@ int arch_elf_apply_relocate(
  * @param mod 目标模块
  * @return 当前实现不支持附加重定位，恒返回 VMM_ERR_NOEXEC
  */
-#ifdef CONFIG_64BIT
+#/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+ifdef CONFIG_64BIT
 int arch_elf_apply_relocate_add(
     struct elf64_shdr *sechdrs,
 #else

@@ -326,6 +326,20 @@ VMM_ERR_XPORT_SYMBOL(fb_default_cmap);
  * @return 无
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void fb_invert_cmaps(void)
 {
     unsigned i;

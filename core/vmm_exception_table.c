@@ -172,12 +172,20 @@ const struct vmm_exception_table_entry *vmm_exception_table_search(uint64_t addr
 }
 
 /**
- * @brief          初始化内核异常表（空实现）
- *
- * @return         始终返回 VMM_OK
- *
- * @note           未使能 ARCH_HAS_EXCEPTION_TABLE 时无需处理
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_exception_table_init(void)
 {
     /* Do nothing */

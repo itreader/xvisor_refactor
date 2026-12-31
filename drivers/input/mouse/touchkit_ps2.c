@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/mouse/touchkit_ps2.c
+ * @brief 中文简要说明
+ */
 /* ----------------------------------------------------------------------------
  * touchkit_ps2.c  --  Driver for eGalax TouchKit PS/2 Touchscreens
  *
@@ -133,7 +137,21 @@ int touchkit_ps2_detect(struct psmouse *psmouse, bool set_properties)
         return -ENODEV;
     }
 
-    if (set_properties) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (set_properties) {
         dev->evbit[0]                    = BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
         dev->keybit[BIT_WORD(BTN_MOUSE)] = 0;
         dev->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);

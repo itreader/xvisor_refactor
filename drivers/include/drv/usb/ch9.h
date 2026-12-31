@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/drv/usb/ch9.h
+ * @brief 中文简要说明
+ */
 /*
  * This file holds USB constants and structures that are needed for
  * USB device APIs.  These are used by the USB device model, which is
@@ -683,7 +687,21 @@ static inline int usb_ss_max_streams(const struct usb_ss_ep_comp_descriptor *com
 
     max_streams = comp->bmAttributes & 0x1f;
 
-    if (!max_streams) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!max_streams) {
         return 0;
     }
 

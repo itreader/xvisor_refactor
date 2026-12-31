@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/of_mdio.h
+ * @brief 中文简要说明
+ */
 /*
  * OF helpers for the MDIO (Ethernet PHY) API
  *

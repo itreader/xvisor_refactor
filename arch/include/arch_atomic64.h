@@ -1,24 +1,6 @@
 /**
- * Copyright (c) 2013 Jean-Christophe Dubois.
- * All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2, or (at your option)
- * any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * au64 with this program; if not, write to the Free Software
- * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
- *
- * @file arch_atomic64.h
- * @author Jean-Christophe Dubois (jcd@tribudubois.net)
- * @brief generic interface for arch specific 64 bits atomic operations
+ * @file arch/include/arch_atomic64.h
+ * @brief 中文简要说明
  */
 #ifndef _ARCH_ATOMIC64_H__
 #define _ARCH_ATOMIC64_H__

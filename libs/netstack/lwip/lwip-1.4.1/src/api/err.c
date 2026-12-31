@@ -72,7 +72,12 @@ static const char *err_strerr[] = {
  * @note 未做范围检查：err 为正数或小于 ERR_IF 时 -err 会越界访问 err_strerr，
  *       属代码现状，本批仅登记不改。
  */
-const char *lwip_strerr(err_t err)
+const char */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+lwip_strerr(err_t err)
 {
     return err_strerr[-err];
 }

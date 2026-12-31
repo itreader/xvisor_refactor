@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinctrl-rockchip.c
+ * @brief 中文简要说明
+ */
 /*
  * Pinctrl driver for Rockchip SoCs
  *
@@ -6734,6 +6738,20 @@ static vmm_driver_t rockchip_pinctrl_driver = {
  * @note 模块退出回调（MODULE_EXIT）为空，驱动没有注销路径。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init rockchip_pinctrl_drv_register(void)
 {
 #if 0

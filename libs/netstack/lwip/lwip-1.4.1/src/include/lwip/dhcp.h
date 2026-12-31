@@ -1,4 +1,6 @@
-/** @file
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/dhcp.h
+ * @brief 中文简要说明
  */
 
 #ifndef __LWIP_DHCP_H__

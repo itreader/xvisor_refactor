@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mtd/mtdcore.c
+ * @brief 中文简要说明
+ */
 /*
  * Core registration and callback routines for MTD
  * drivers and users.
@@ -1887,11 +1891,20 @@ err_reg:
 }
 
 /**
- * @brief 清理 MTD 子系统
- *
- * @details 依次清理 MTD 字符设备层并注销 mtd 设备类；proc 节点与后备设备
- *          信息的销毁代码当前位于 \#if 0 中，不会执行。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void __exit cleanup_mtd(void)
 {

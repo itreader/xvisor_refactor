@@ -60,12 +60,20 @@ void *basic_malloc(size_t size)
 }
 
 /**
- * @brief 初始化堆（把分配游标复位到堆底）
- *
- * @details 将 `heap_curr` 指向链接脚本提供的 `_heap_start`，必须在任何
- *          `basic_malloc()` 调用之前由 `basic_init()` 执行一次；重复调用会把
- *          游标重新拉回堆底，等效于丢弃此前所有分配。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void basic_heap_init(void)
 {
     heap_curr = &_heap_start;

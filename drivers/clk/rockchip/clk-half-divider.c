@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-half-divider.c
+ * @brief 中文简要说明
+ */
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2018 Fuzhou Rockchip Electronics Co., Ltd
@@ -297,7 +301,21 @@ struct clk *rockchip_clock_register_halfdiv(
     if (div_width > 0) {
         div = kzalloc(sizeof(*div), GFP_KERNEL);
 
-        if (!div) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!div) {
             goto err_div;
         }
 

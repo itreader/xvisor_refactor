@@ -133,6 +133,20 @@ void arch_start_linux_prep(uint64_t kernel_addr, uint64_t fdt_addr, uint64_t ini
  *       ARM32 AAPCS 下 64 位实参按寄存器对分配，DTB 地址未必真的落在 r2；
  *       详见 `linux_entry_t` 的说明。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_start_linux_jump(uint64_t kernel_addr, uint64_t fdt_addr, uint64_t initrd_addr, uint64_t initrd_size)
 {
     /* Jump to Linux Kernel

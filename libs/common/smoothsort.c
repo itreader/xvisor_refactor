@@ -320,7 +320,21 @@ int libsort_smoothsort(void *base, size_t r, size_t N, int (*do_less)(void *m, s
 
         DEBUG(("loop1 q=%zu: b=%u p=%s\n", q, s.b, binary(s.p)));
 
-        if (s.b <= 1) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (s.b <= 1) {
             while ((s.p & 1) == 0) {
                 stretch_up(&s);
             }

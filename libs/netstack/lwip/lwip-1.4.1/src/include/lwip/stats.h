@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/stats.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2001-2004 Swedish Institute of Computer Science.
  * All rights reserved.
@@ -155,7 +159,12 @@ void stats_init(void);
 #define STATS_INC_USED(x, y)                                                                                                                         \
     do {                                                                                                                                             \
         lwip_stats.x.used += y;                                                                                                                      \
-        if (lwip_stats.x.max < lwip_stats.x.used) {                                                                                                  \
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+if (lwip_stats.x.max < lwip_stats.x.used) {                                                                                                  \
             lwip_stats.x.max = lwip_stats.x.used;                                                                                                    \
         }                                                                                                                                            \
     } while (0)

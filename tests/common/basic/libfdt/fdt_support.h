@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/fdt_support.h
+ * @brief 中文简要说明
+ */
 /*
  * (C) Copyright 2007
  * Gerald Van Baren, Custom IDEAS, vanbaren@cideas.com
@@ -198,6 +202,20 @@ static inline int fdt_status_okay_by_alias(void *fdt, const char *alias)
  * @return `fdt_set_status_by_alias` 的返回值：0 成功，负值为路径解析
  *         或属性写入的错误码
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int fdt_status_disabled_by_alias(void *fdt, const char *alias)
 {
     return fdt_set_status_by_alias(fdt, alias, FDT_STATUS_DISABLED, 0);

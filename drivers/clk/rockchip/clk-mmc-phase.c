@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-mmc-phase.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2014 Google, Inc
  * Author: Alexandru M Stan <amstan@chromium.org>
@@ -332,7 +336,21 @@ struct clk *rockchip_clock_register_mmc(const char *name, const char *const *par
     mmc_clock->clock_rate_change_nb.notifier_call = &rockchip_mmc_clock_rate_notify;
     ret                                           = clock_notifier_register(clk, &mmc_clock->clock_rate_change_nb);
 
-    if (ret) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret) {
         goto err_notifier;
     }
 

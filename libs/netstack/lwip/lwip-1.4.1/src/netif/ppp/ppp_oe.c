@@ -1454,6 +1454,20 @@ pppoe_ifattach_hook(void *arg, struct pbuf **mp, struct netif *ifp, int dir)
  * @param[in] sc      PPPoE 会话控制块
  * @param[in] message 结束原因，仅用于调试日志
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void pppoe_clear_softc(struct pppoe_softc *sc, const char *message)
 {
     LWIP_UNUSED_ARG(message);

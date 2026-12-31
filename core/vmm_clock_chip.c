@@ -438,11 +438,20 @@ static vmm_cpu_hotplug_notify_t clockchip_cpu_hotplug = {
 };
 
 /**
- * @brief          初始化时钟芯片管理器
- *
- * @return         VMM_OK 表示初始化成功；否则返回 CPU 热插拔
- *                 通知器注册的错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_clock_chip_init(void)
 {
     const struct vmm_device_tree_nodeid *clock_chip_matches;

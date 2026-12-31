@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/versatile/clk-icst.h
+ * @brief 中文简要说明
+ */
 #include <asm/hardware/icst.h>
 
 /**

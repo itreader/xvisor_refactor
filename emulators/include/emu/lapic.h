@@ -1,3 +1,7 @@
+/**
+ * @file emulators/include/emu/lapic.h
+ * @brief 中文简要说明
+ */
 /*
  *  APIC support - internal interfaces
  *

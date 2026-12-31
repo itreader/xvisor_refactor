@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/of_net.h
+ * @brief 中文简要说明
+ */
 /*
  * OF helpers for network devices.
  *

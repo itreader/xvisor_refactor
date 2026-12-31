@@ -293,7 +293,21 @@ int __init vmm_profiler_init(void)
 {
     pctrl.stat = vmm_zalloc(sizeof(struct vmm_profiler_stat) * kallsyms_num_syms);
 
-    if (pctrl.stat == NULL) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (pctrl.stat == NULL) {
         return VMM_ERR_FAIL;
     }
 

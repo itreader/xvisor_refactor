@@ -418,10 +418,20 @@ static vmm_command_t help_cmd = {
 };
 
 /**
- * @brief          初始化命令管理器
- *
- * @return         VMM_OK 表示初始化成功；否则返回注册内置命令的错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_command_manager_init(void)
 {
     memset(&cmctrl, 0, sizeof(cmctrl));

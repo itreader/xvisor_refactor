@@ -253,7 +253,21 @@ static inline bool dmi_match(enum dmi_field f, const char *str)
  * @param[in] list 以空结尾的 dmi_system_id 表，本实现未使用
  * @return 恒为 NULL，表示没有条目命中
  */
-static inline const struct dmi_system_id *dmi_first_match(const struct dmi_system_id *list)
+static inline const struct dmi_system_id */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+dmi_first_match(const struct dmi_system_id *list)
 {
     return NULL;
 }

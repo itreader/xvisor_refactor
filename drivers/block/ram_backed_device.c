@@ -485,10 +485,20 @@ static int __init ram_backed_device_driver_init(void)
 }
 
 /**
- * @brief RAM 后备块设备驱动模块卸载
- *
- * @details 从设备驱动框架注销 ram_backed_device_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit ram_backed_device_driver_exit(void)
 {

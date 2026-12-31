@@ -490,10 +490,20 @@ struct pci_bus *pci_bus_get(struct pci_bus *bus)
 EXPORT_SYMBOL(pci_bus_get);
 
 /**
- * @brief 减少总线的设备引用计数
- *
- * @param[in] bus 目标总线，可为 NULL
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void pci_bus_put(struct pci_bus *bus)
 {
     if (bus) {

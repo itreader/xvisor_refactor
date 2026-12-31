@@ -223,7 +223,21 @@ void early_dump_pci_devices(void)
 
                 early_dump_pci_device(bus, slot, func);
 
-                if (func == 0) {
+                /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (func == 0) {
                     type = read_pci_config_byte(bus, slot, func, PCI_HEADER_TYPE);
 
                     if (!(type & 0x80)) {

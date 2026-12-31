@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/drv/reset.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -185,12 +189,20 @@ static inline struct reset_control *devm_reset_control_get_optional(vmm_device_t
 }
 
 /**
- * @brief 未启用复位控制器时按设备树节点取复位控制句柄的桩
- *
- * @param[in] node 目标设备节点，本实现未使用
- * @param[in] id   复位信号标识，本实现未使用
- * @return 恒为 `VMM_ERR_RR_PTR(VMM_ERR_NOSYS)`
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline struct reset_control *of_reset_control_get(vmm_device_tree_node_t *node, const char *id)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOSYS);

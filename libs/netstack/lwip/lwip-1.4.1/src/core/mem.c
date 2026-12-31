@@ -707,7 +707,21 @@ void *mem_malloc(mem_size_t size)
  *       只分配回绕后的大小，而 memset() 仍按 size_t 计算长度，可能越界清零。
  *       属代码现状，本批仅登记不改。
  */
-void *mem_calloc(mem_size_t count, mem_size_t size)
+void */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+mem_calloc(mem_size_t count, mem_size_t size)
 {
     void *p;
 

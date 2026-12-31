@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/time.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_TIME_H
 #define _LINUX_TIME_H
 

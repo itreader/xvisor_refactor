@@ -372,12 +372,20 @@ bool fifo_getelement(struct fifo *f, uint32_t index, void *dst)
 }
 
 /**
- * @brief 获取 FIFO 队列中已存的元素个数
- *
- * @param[in] f 目标队列
- *
- * @return 已存元素个数; f 为 NULL 时返回 0
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 uint32_t fifo_avail(struct fifo *f)
 {

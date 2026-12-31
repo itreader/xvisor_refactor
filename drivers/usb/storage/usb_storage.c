@@ -718,11 +718,20 @@ static int __init usb_storage_init(void)
 }
 
 /**
- * @brief USB 存储驱动模块卸载
- *
- * @details 从 USB 核心注销 usb_storage 驱动，之后不再有新的接口被 probe；
- *      已连接的接口会由 USB 核心依次触发 disconnect 释放。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit usb_storage_exit(void)
 {

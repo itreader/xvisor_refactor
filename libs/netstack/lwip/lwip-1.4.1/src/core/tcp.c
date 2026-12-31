@@ -1898,7 +1898,21 @@ s16_t tcp_pcbs_sane(void)
         LWIP_ASSERT("tcp_pcbs_sane: active pcb->state != TIME-WAIT", pcb->state != TIME_WAIT);
     }
 
-    for (pcb = tcp_tw_pcbs; pcb != NULL; pcb = pcb->next) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (pcb = tcp_tw_pcbs; pcb != NULL; pcb = pcb->next) {
         LWIP_ASSERT("tcp_pcbs_sane: tw pcb->state == TIME-WAIT", pcb->state == TIME_WAIT);
     }
 

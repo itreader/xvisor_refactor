@@ -479,18 +479,20 @@ static void glue(drawfn_line16_555_, NAME)(struct vmm_surface *s, void *opaque, 
 }
 
 /**
- * @brief RGB444 真彩色行绘制函数（模板生成：drawfn_line12_<字节序>_<分量序>_<位深>）
- * @details 每轮从 32 位源字中连续解出两个 4-4-4 像素：三段各以掩码 0xF 提取并
- *          左移 4 位补齐到 8 位精度，解完 MSB 后右移 8 位跳过该半字高 4 位的
- *          填充 0（即低 12 位为像素、高 4 位填充），经 rgb_to_pixel<SURFACE_BITS>()
- *          合成目标格式写入；SWAP_WORDS 时先翻转字节序。
- * @param s 目标帧缓冲表面 [in]
- * @param opaque 调色板指针 [in]，真彩色格式不使用
- * @param d 目标行写指针 [in,out]，由 COPY_PIXEL 依目标位深前移
- * @param src 源行读指针 [in,out]，每轮前进 4 字节
- * @param width 剩余像素宽度 [in]，每轮减 2，小于等于 0 时结束
- * @param deststep 目标行跨距 [in]，本实现未使用
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void glue(drawfn_line12_, NAME)(struct vmm_surface *s, void *opaque, uint8_t *d, const uint8_t *src, int width, int deststep)
 {
     /* RGB444 格式：每个半字的高 4 位恒为填充 0 */

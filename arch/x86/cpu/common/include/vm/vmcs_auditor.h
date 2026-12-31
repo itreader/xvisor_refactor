@@ -1923,17 +1923,20 @@ BOOLEAN CheckVMXState(
     UINT32 _cr0_suppmask_1, UINT32 _cr4_suppmask_0, UINT32 _cr4_suppmask_1);
 
 /**
- * @brief 审计当前 VMCS 配置是否可用于 VM 进入
- *
- * 从 VMX 能力 MSR 读取各执行/退出/进入控制支持位与 CR0/CR4 固定位
- * 掩码，分配 VMCS 缓存副本并读入宿主状态，最后调用 CheckVMXState()
- * 完成字段校验。
- *
- * @param IsVMResume 指示校验的进入方式（VMLAUNCH 或 VMRESUME）语义的标志
- * @param RevisionID VMCS 修订标识符
- * @param VMXON_Pointer 当前处理器的 VMXON 区域物理地址
- * @return 校验通过时返回 CheckVMXState() 的结果；VMCS 缓存分配失败返回 VMM_ERR_FAIL
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int audit_vmcs(BOOLEAN IsVMResume, UINT64 RevisionID, UINT64 VMXON_Pointer);
 
 #endif /* __VMCS_AUDITOR_H */

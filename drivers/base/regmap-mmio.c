@@ -575,7 +575,21 @@ VMM_ERR_XPORT_SYMBOL(__regmap_init_mmio_clock);
  * @return 成功返回 regmap 指针；失败返回错误码指针
  */
 
-struct regmap *__devm_regmap_init_mmio_clock(vmm_device_t *dev, const char *clock_id, void *regs, const struct regmap_config *config)
+struct regmap */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+__devm_regmap_init_mmio_clock(vmm_device_t *dev, const char *clock_id, void *regs, const struct regmap_config *config)
 {
     struct regmap_mmio_context *ctx;
 

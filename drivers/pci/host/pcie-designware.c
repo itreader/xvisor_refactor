@@ -459,16 +459,20 @@ int dw_pcie_setup_rc(struct dw_pcie_rp *pp)
 }
 
 /**
- * @brief DWC PCIe 主机初始化
- *
- * 主机控制器驱动的初始化入口，完成以下工作：
- * 1. 设置 RC (链路宽度、BAR 清除、iATU)
- * 2. 启动链路训练
- * 3. 等待链路建立
- *
- * @param pp  Root Port 上下文
- * @return 0 成功, 负数错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int dw_pcie_host_init(struct dw_pcie_rp *pp)
 {
     struct dw_pcie *pci = to_dw_pcie_from_pp(pp);

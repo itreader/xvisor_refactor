@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/bcm2835/clk-bcm2835.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2010 Broadcom
  * Copyright (C) 2012 Stephen Warren
@@ -81,7 +85,21 @@ void __init bcm2835_init_clocks(void)
 
     ret = clock_register_clockdev(clk, NULL, "20215000.uart");
 
-    if (ret) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret) {
         pr_err("uart1_pclk alias not registered\n");
     }
 }

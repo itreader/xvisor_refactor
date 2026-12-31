@@ -166,6 +166,20 @@ static inline uint32_t rgb_to_pixel32(uint32_t r, uint32_t g, uint32_t b)
  * @param b 8 位蓝色分量
  * @return 打包后的 32 位像素值
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline uint32_t rgb_to_pixel32bgr(uint32_t r, uint32_t g, uint32_t b)
 {
     return (b << 16) | (g << 8) | r;

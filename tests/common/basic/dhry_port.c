@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/dhry_port.c
+ * @brief 中文简要说明
+ */
 /*
  ****************************************************************************
  *
@@ -191,6 +195,20 @@ void dhry_printi(int val)
  * @note 传给 `basic_ulonglong2str()` 的 `(uint64_t)val` 是与形参同类型的
  *       空转换，不改变任何语义。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void dhry_printl(uint64_t val)
 {
     char tmp[128];

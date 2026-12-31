@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/mconf.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  * Released under the terms of the GNU GPL v2.0.
@@ -1434,7 +1438,21 @@ int main(int ac, char **av)
 
     end_dialog(saved_x, saved_y);
 
-    switch (res) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (res) {
         case 0:
             if (conf_write(filename)) {
                 fprintf(

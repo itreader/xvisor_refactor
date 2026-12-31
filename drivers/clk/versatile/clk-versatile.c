@@ -69,6 +69,11 @@ static const struct clock_icst_desc __initdata versatile_osc4_desc = {
  * @note icst_clock_register 的返回值未检查，注册失败时会把错误指针交给
  *       clock_register_clockdev。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 void __init versatile_clock_init(void *sysbase)
 {
     struct clk *clk;

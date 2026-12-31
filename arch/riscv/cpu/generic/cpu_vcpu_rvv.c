@@ -265,7 +265,21 @@ void cpu_vcpu_rvv_dump_regs(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
     for (vregn = 0; vregn < 32; vregn++) {
         vmm_cdev_printf(cdev, "            v%02d=0x", vregn);
         vreg = private->rvv.v + vregn * private->rvv.vlenb;
-        for (i = 0; i < private->rvv.vlenb; i++) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < private->rvv.vlenb; i++) {
             vmm_cdev_printf(cdev, "%02x", vreg[i]);
         }
         vmm_cdev_printf(cdev, "\n");

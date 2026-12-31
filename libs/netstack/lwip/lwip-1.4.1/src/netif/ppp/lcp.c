@@ -2263,12 +2263,20 @@ static void lcp_echo_lowerup(int unit)
 }
 
 /**
- * @brief 停止 LCP echo 保活检测。
- *
- * @details 若定时器正在运行，则注销 LcpEchoTimeout 并清除运行标志。
- *
- * @param[in] unit PPP 单元号
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void lcp_echo_lowerdown(int unit)
 {
     fsm *f = &lcp_fsm[unit];

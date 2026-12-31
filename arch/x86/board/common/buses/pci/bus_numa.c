@@ -219,7 +219,21 @@ void update_res(struct pci_root_info *info, resource_size_t start, resource_size
         common_start = max(res->start, start);
         common_end   = min(res->end, end);
 
-        if (common_start > common_end + 1) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (common_start > common_end + 1) {
             continue;
         }
 

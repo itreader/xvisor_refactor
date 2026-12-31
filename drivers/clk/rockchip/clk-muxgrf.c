@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-muxgrf.c
+ * @brief 中文简要说明
+ */
 /*
  *
  * This software is licensed under the terms of the GNU General Public
@@ -144,7 +148,21 @@ struct clk *rockchip_clock_register_muxgrf(
 
     muxgrf_clock = kmalloc(sizeof(*muxgrf_clock), GFP_KERNEL);
 
-    if (!muxgrf_clock) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!muxgrf_clock) {
         return ERR_PTR(-ENOMEM);
     }
 

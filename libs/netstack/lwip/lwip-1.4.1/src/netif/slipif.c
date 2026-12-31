@@ -553,7 +553,21 @@ void slipif_received_bytes(struct netif *netif, u8_t *data, u8_t len)
     LWIP_ASSERT("netif != NULL", (netif != NULL));
     LWIP_ASSERT("netif->state != NULL", (netif->state != NULL));
 
-    for (i = 0; i < len; i++, rxdata++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < len; i++, rxdata++) {
         slipif_rxbyte_enqueue(netif, *rxdata);
     }
 }

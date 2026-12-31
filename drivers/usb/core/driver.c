@@ -530,7 +530,21 @@ static int usb_bus_remove(vmm_device_t *dev)
     intf = to_usb_interface(dev);
     udrv = to_usb_driver(dev->driver);
 
-    if (udrv->disconnect) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (udrv->disconnect) {
         udrv->disconnect(intf);
         err = VMM_OK;
     } else {

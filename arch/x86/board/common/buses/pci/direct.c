@@ -453,6 +453,20 @@ void __init pci_direct_init(int type)
  *
  * @return 1 表示 Type 1 机制可用，2 表示 Type 2 机制可用，0 表示均不可用
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int __init pci_direct_probe(void)
 {
     if ((pci_probe & PCI_PROBE_CONF1) == 0) {

@@ -1,6 +1,6 @@
 /**
- * @file
- * Abstract Syntax Notation One (ISO 8824, 8825) codec.
+ * @file libs/netstack/lwip/lwip-1.4.1/src/include/lwip/snmp_asn1.h
+ * @brief 中文简要说明
  */
 
 /*

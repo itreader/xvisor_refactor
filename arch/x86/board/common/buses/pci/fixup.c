@@ -694,9 +694,20 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_ATI, 0x4385, sb600_hpet_quirk);
  * Match off the LPC and svid/sdid (older kernels lose the bridge subvendor)
  */
 /**
- * @brief Twinhead H12Y 修正（fixup）：保留危险内存区域，避免访问导致死机
- * @param dev 指向 Intel LPC 接口设备的指针
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void twinhead_reserve_killing_zone(struct pci_dev *dev)
 {
     if (dev->subsystem_vendor == 0x14FF && dev->subsystem_device == 0xA003) {

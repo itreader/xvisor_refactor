@@ -436,7 +436,21 @@ int pci_dev_present(const struct pci_device_id *ids)
     while (ids->vendor || ids->subvendor || ids->class_mask) {
         found = pci_get_dev_by_id(ids, NULL);
 
-        if (found) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (found) {
             pci_dev_put(found);
             return 1;
         }

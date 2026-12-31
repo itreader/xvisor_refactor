@@ -334,6 +334,20 @@ static inline void arch_gic_write_irouter(uint64_t val, volatile void *addr)
  * @param addr 目标寄存器地址（低 32 位所在地址，高 32 位来自 addr + 4）
  * @return 由两次 32 位读拼装出的 64 位寄存器值
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline uint64_t arch_gic_read_typer(volatile void *addr)
 {
     uint64_t val;

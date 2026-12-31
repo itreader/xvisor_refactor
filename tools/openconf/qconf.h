@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/qconf.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2002 Roman Zippel <zippel@linux-m68k.org>
  * Released under the terms of the GNU GPL v2.0.
@@ -228,7 +232,21 @@ class ConfigItem : public QListViewItem
 
     QString text(colIdx idx) const { return Parent::text(listView()->mapIdx(idx)); }
 
-    void setPixmap(colIdx idx, const QPixmap &pm) { Parent::setPixmap(listView()->mapIdx(idx), pm); }
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+void setPixmap(colIdx idx, const QPixmap &pm) { Parent::setPixmap(listView()->mapIdx(idx), pm); }
 
     const QPixmap *pixmap(colIdx idx) const { return Parent::pixmap(listView()->mapIdx(idx)); }
 

@@ -300,6 +300,11 @@
  *
  * @note 应在使用任何协议栈接口之前调用且只调用一次，否则 PCB 链表与内存池状态未就绪。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 void lwip_init(void)
 {
     /* Modules initialization */

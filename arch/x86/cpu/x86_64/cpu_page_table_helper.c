@@ -529,7 +529,21 @@ int mmu_map_page(struct page_table_ctrl *ctrl, struct page_table *page_table, ph
 
     vmm_spin_lock_irq_save(&page_table->table_lock, flags);
 
-    if (pgt->bits.present) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (pgt->bits.present) {
         vmm_spin_unlock_irq_restore(&page_table->table_lock, flags);
         return VMM_ERR_FAIL;
     }

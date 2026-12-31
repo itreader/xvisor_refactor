@@ -234,6 +234,11 @@ uint64_t __lock arch_atomic64_xchg(atomic64_t *atom, uint64_t newval)
  *
  * @details 通过 ldrexd 与条件 strexdeq 实现，独占写回因竞争失败时重试。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 uint64_t __lock arch_atomic64_cmpxchg(atomic64_t *atom, uint64_t oldval, uint64_t newval)
 {
     uint64_t previous;

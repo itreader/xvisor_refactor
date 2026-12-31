@@ -1,32 +1,6 @@
 /**
- * Copyright (c) 2018 Anup Patel.
- * All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
- *
- * @file arm-smmu-regs.h
- * @author Anup Patel (anup@brainfault.org)
- * @brief register defines for ARM SMMU v1/v2
- *
- * The source has been adapted from Linux
- * drivers/iommu/arm-smmu-regs.h
- *
- * IOMMU API for ARM architected SMMU implementations.
- *
- * Copyright (C) 2013 ARM Limited
- *
- * The original code is licensed under the GPL.
+ * @file drivers/iommu/arm-smmu-regs.h
+ * @brief 中文简要说明
  */
 
 #ifndef _ARM_SMMU_REGS_H

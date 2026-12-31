@@ -286,10 +286,20 @@ static int __init mutex6_init(void)
 }
 
 /**
- * @brief 注销 mutex6 测试
- *
- * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit mutex6_exit(void)
 {
     wboxtest_unregister(&mutex6);

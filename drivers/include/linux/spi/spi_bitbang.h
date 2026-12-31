@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/spi/spi_bitbang.h
+ * @brief 中文简要说明
+ */
 #ifndef __SPI_BITBANG_H
 #define __SPI_BITBANG_H
 

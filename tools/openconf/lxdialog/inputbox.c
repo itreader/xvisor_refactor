@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/lxdialog/inputbox.c
+ * @brief 中文简要说明
+ */
 /*
  *  inputbox.c -- implements the input box
  *  ORIGINAL AUTHOR: Savio Lam (lam836@cs.cuhk.hk)
@@ -273,7 +277,21 @@ do_resize:
             case TAB:
             case KEY_DOWN:
             case KEY_RIGHT:
-                switch (button) {
+                /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (button) {
                     case -1:
                         button = 0; /* Indicates "OK" button is selected */
                         print_buttons(dialog, height, width, 0);

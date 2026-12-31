@@ -80,7 +80,21 @@ static int vcpu_sbi_base_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t func_
     return ret;
 }
 
-/** @brief SBI base 扩展的操作集定义 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 const struct cpu_vcpu_sbi_extension vcpu_sbi_base = {
     .name        = "base",
     .extid_start = SBI_EXT_BASE,

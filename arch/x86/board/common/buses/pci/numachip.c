@@ -210,7 +210,21 @@ int __init pci_numachip_init(void)
        Northbridges, which starts at device number 0x18 */
     ret = raw_pci_read(0, 0, PCI_DEVFN(0x18, 0), 0x60, sizeof(val), &val);
 
-    if (ret) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret) {
         goto out;
     }
 

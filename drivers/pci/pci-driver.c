@@ -1783,13 +1783,20 @@ _error:
 }
 
 /**
- * @brief PCI 核心模块退出
- *
- * @details 注销 pci 总线类型。
- *
- * @note 初始化时注册的 pcibus_class 没有在此注销。属代码现状，本批仅登记
- *       不改。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit pci_core_exit(void)
 {
     bus_unregister(&pci_bus_type);

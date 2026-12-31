@@ -832,7 +832,21 @@ int cpu_vcpu_emulate_store(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uin
             break;
     };
 
-    if (!rc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!rc) {
         /* Next instruction */
         regs->pc += (il) ? 4 : 2;
 

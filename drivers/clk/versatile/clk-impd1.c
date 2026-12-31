@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/versatile/clk-impd1.c
+ * @brief 中文简要说明
+ */
 /*
  * Clock driver for the ARM Integrator/IM-PD1 board
  * Copyright (C) 2012-2013 Linus Walleij
@@ -250,7 +254,21 @@ void integrator_impd1_clock_exit(uint32_t id)
     int                 i;
     struct impd1_clock *imc;
 
-    if (id > 3) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (id > 3) {
         return;
     }
 

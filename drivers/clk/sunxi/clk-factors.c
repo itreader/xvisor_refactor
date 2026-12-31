@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/sunxi/clk-factors.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2013 Emilio López <emilio@elopez.com.ar>
  *
@@ -188,11 +192,20 @@ static int clock_factors_set_rate(struct clock_hw *hw, uint64_t rate, uint64_t p
 }
 
 /**
- * @brief 因子时钟对外的操作集
- *
- * 只实现频率反算、取整与设频；没有 prepare、enable 与父源操作，门控与父源
- * 完全由父时钟决定。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 const struct clock_ops clock_factors_ops = {
     .recalc_rate = clock_factors_recalc_rate,
     .round_rate  = clock_factors_round_rate,

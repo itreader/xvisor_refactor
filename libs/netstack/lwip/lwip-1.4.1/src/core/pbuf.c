@@ -1230,7 +1230,21 @@ u16_t pbuf_strstr(struct pbuf *p, const char *substr)
 
     substr_len = strlen(substr);
 
-    if (substr_len >= 0xFFFF) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (substr_len >= 0xFFFF) {
         return 0xFFFF;
     }
 

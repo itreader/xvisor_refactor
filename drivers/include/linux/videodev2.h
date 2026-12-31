@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/videodev2.h
+ * @brief 中文简要说明
+ */
 #ifndef __LINUX_VIDEODEV2_H
 #define __LINUX_VIDEODEV2_H
 

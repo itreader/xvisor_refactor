@@ -554,6 +554,20 @@ int vmm_vcpu_irq_init(vmm_vcpu_t *vcpu)
  *
  * @note           停止并释放 WFI 超时事件以及中断描述数组
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int vmm_vcpu_irq_deinit(vmm_vcpu_t *vcpu)
 {
     /* 合法性检查 */

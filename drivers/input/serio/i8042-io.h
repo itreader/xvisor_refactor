@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/serio/i8042-io.h
+ * @brief 中文简要说明
+ */
 #ifndef _I8042_IO_H
 #define _I8042_IO_H
 
@@ -186,6 +190,20 @@ static inline int i8042_platform_init(void)
  *       同样未生效，两端恰好对称，不构成实际泄漏，但也意味着平台资源生命周期在
  *       本配置下完全未受管理。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline void i8042_platform_exit(void)
 {
 #if 0

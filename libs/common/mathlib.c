@@ -349,7 +349,21 @@ uint64_t gcd(uint64_t a, uint64_t b)
         b          = t;
     }
 
-    if (!b) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!b) {
         return a;
     }
 

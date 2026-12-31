@@ -109,7 +109,21 @@ static uint64_t vcpu_sbi_nacl_probe(vmm_vcpu_t *vcpu)
     return riscv_isa_extension_available(riscv_private(vcpu)->isa, h) ? 1 : 0;
 }
 
-/** @brief SBI NACL 扩展的操作集定义 */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 const struct cpu_vcpu_sbi_extension vcpu_sbi_nacl = {
     .name        = "nacl",
     .extid_start = SBI_EXT_NACL,

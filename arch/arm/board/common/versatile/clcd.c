@@ -288,12 +288,20 @@ int versatile_clcd_setup_dma(struct clcd_fb *fb, uint64_t framesize)
 }
 
 /**
- * @brief 移除 CLCD 时释放其帧缓冲占用的页
- *
- * @param fb 待移除的 CLCD 帧缓冲设备
- *
- * @details 按 fix.smem_len 换算页数后释放 screen_base 处的宿主页。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void versatile_clcd_remove(struct clcd_fb *fb)
 {
     vmm_host_free_pages((virtual_addr_t)fb->fb.screen_base, VMM_SIZE_TO_PAGE(fb->fb.fix.smem_len));

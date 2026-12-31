@@ -434,8 +434,20 @@ static int __init l2x0_cc_emulator_init(void)
 }
 
 /**
- * @brief 模块退出：从设备仿真框架注销 L2X0 模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit l2x0_cc_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&l2x0_cc_emulator);

@@ -132,12 +132,20 @@ static inline uint8_t arch_readb(void *addr)
 }
 
 /**
- * @brief 向 MMIO 地址写入一个 8 位寄存器
- *
- * @details 与 `arch_writel()` 同构，访问宽度为 `uint8_t`。
- * @param[in] data 待写入的 8 位值
- * @param[in] addr MMIO 地址
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void arch_writeb(uint8_t data, void *addr)
 {
     __io_bw();

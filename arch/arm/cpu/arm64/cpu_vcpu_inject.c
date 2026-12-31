@@ -347,6 +347,20 @@ int cpu_vcpu_inject_pabt(vmm_vcpu_t *vcpu, arch_regs_t *regs)
  *          （is_pabt = FALSE）注入 addr。
  * @return 参数为空返回 VMM_ERR_FAIL，否则返回底层注入结果（VMM_OK）
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_inject_dabt(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr)
 {
     /* Sanity checks */

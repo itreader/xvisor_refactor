@@ -237,6 +237,20 @@ void MD5Final(unsigned char hash[], MD5_CTX *mdContext)
  * @param[in,out] buf 4 个 32 位链接变量。
  * @param[in]     in  16 个 32 位输入字（已按小端序组装）。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void Transform(u32_t *buf, u32_t *in)
 {
     u32_t a = buf[0], b = buf[1], c = buf[2], d = buf[3];

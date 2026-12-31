@@ -629,7 +629,21 @@ int Elf32_Shdr_Write16(Elf32_File *elf, Elf32_Shdr *shdr, Elf32_Addr addr, Elf32
     int    is_cpu_le = Elf32_Is_CPU_LE();
     size_t bytcnt;
 
-    if (!elf || !shdr) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!elf || !shdr) {
         return -1;
     }
 

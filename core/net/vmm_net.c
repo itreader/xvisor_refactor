@@ -108,9 +108,20 @@ net_init_done:
 }
 
 /**
- * @brief 网络子系统退出清理
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit vmm_net_exit(void)
 {
     vmm_bridge_exit();

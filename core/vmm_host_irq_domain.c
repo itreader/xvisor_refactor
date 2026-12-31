@@ -641,9 +641,20 @@ void vmm_host_irq_domain_remove(struct vmm_host_irq_domain *domain)
 }
 
 /**
- * @brief 初始化主机中断域
- * @return 中断处理结果
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_host_irq_domain_init(void)
 {
     memset(&idctrl, 0, sizeof(struct vmm_host_irq_domain_ctrl));

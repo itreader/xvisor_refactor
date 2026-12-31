@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/notifier.h
+ * @brief 中文简要说明
+ */
 /*
  *  Routines to manage notifier chains for passing status changes to any
  *  interested routines. We need this instead of hard coded call lists so

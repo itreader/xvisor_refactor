@@ -35,7 +35,12 @@
  * @param[in] pa 宿主物理地址
  * @return 转换成功返回对应虚拟地址指针，失败返回 NULL
  */
-static inline void *phys_to_virt(physical_addr_t pa)
+static inline void */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+phys_to_virt(physical_addr_t pa)
 {
     int            rc = VMM_OK;
     virtual_addr_t va = 0;

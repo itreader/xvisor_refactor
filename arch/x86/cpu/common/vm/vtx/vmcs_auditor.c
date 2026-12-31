@@ -2274,7 +2274,21 @@ BOOLEAN CheckVMXState(
     Bit64u qualification    = VMENTER_ERR_NO_ERROR;
     Bit32u state_load_error = VMenterLoadCheckGuestState(pVm, &qualification, VMXON_Pointer, RevisionID);
 
-    if (state_load_error) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (state_load_error) {
         vmm_printf("\nVMEXIT: Guest State Checks Failed");
         VMexit(VMX_VMEXIT_VMENTRY_FAILURE_GUEST_STATE | (1 << 31), qualification);
     }

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/v4l2-subdev.h
+ * @brief 中文简要说明
+ */
 /*
  * V4L2 subdev userspace API
  *

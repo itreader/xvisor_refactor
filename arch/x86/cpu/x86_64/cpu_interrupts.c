@@ -434,7 +434,21 @@ int do_generic_int_handler(int intno, arch_regs_t *regs)
         if (regs->rdi == GUEST_HALT_SW_CODE) {
             guest = (struct vmm_guest *)regs->rsi;
             vmm_manager_guest_halt(guest);
-        } else if (regs->rdi == GUEST_VM_EXIT_SW_CODE) {
+        } /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+else if (regs->rdi == GUEST_VM_EXIT_SW_CODE) {
             context = (struct vcpu_hw_context *)regs->rsi;
 
             vmm_scheduler_irq_enter(regs, TRUE);

@@ -302,7 +302,21 @@ ethernetif_init(struct netif *netif)
 
     ethernetif = mem_malloc(sizeof(struct ethernetif));
 
-    if (ethernetif == NULL) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ethernetif == NULL) {
         LWIP_DEBUGF(NETIF_DEBUG, ("ethernetif_init: out of memory\n"));
         return ERR_MEM;
     }

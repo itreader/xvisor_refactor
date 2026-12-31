@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/devicetree.h
+ * @brief 中文简要说明
+ */
 /*
  * Internal interface to pinctrl device tree integration
  *
@@ -109,6 +113,20 @@ static inline int pinctrl_count_index_with_args(const struct device_node *np, co
  * @param[out] out_args  输出用的 phandle 参数结构，本桩不写入
  * @return 恒返回 `-ENODEV`（本构建无设备树支持）
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int pinctrl_parse_index_with_args(const struct device_node *np, const char *list_name, int index, struct of_phandle_args *out_args)
 {
     return -ENODEV;

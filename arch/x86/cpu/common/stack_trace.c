@@ -126,7 +126,21 @@ void arch_save_stack_trace_regs(struct arch_regs *regs, struct stack_trace *trac
 {
     dump_trace(regs, NULL, 0, &save_stack_ops, trace);
 
-    if (trace->nr_entries < trace->max_entries) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (trace->nr_entries < trace->max_entries) {
         trace->entries[trace->nr_entries++] = 0UL;
     }
 }

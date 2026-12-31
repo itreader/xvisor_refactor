@@ -660,9 +660,20 @@ int vmm_dma_heap_print_state(vmm_char_device_t *cdev)
 }
 
 /**
- * @brief 初始化DMA堆
- * @return 状态值
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_dma_heap_init(void)
 {
     int rc;

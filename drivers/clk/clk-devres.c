@@ -218,7 +218,21 @@ struct clk *devm_get_clock_from_child(vmm_device_t *dev, vmm_device_tree_node_t 
 
     ptr = vmm_device_resource_alloc(devm_clock_release, sizeof(*ptr));
 
-    if (!ptr) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!ptr) {
         return VMM_ERR_RR_PTR(VMM_ERR_NOMEM);
     }
 

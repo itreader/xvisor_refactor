@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/devicetree.c
+ * @brief 中文简要说明
+ */
 /*
  * Device tree integration for the pin control subsystem
  *
@@ -614,7 +618,21 @@ int pinctrl_parse_index_with_args(const struct device_node *np, const char *list
 
     error = pinctrl_copy_args(np, list, index, nr_cells, nr_elem, out_args);
 
-    if (error) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (error) {
         return error;
     }
 

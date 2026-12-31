@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/smc91x.h
+ * @brief 中文简要说明
+ */
 #ifndef __SMC91X_H__
 #define __SMC91X_H__
 

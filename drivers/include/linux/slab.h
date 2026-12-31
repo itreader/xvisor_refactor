@@ -145,7 +145,21 @@ static inline void *krealloc(const void *p, size_t new_size, uint32_t flags)
 
     ret = vmm_malloc(new_size);
 
-    if (ret && p) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret && p) {
         memcpy(ret, p, ks);
     }
 

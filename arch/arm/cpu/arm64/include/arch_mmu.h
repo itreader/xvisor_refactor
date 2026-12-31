@@ -152,7 +152,21 @@ static inline void cpu_mmu_at_test_exec(
 
     tp->fault = (par & 0x01) ? TRUE : FALSE;
 
-    if (tp->fault) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (tp->fault) {
         tp->fault_s2 = (par & 0x200) ? TRUE : FALSE;
 
         switch ((par >> 1) & 0x3f) {

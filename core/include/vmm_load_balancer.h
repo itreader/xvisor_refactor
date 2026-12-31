@@ -108,14 +108,20 @@ int vmm_load_balancer_register_algo(struct vmm_load_balancer_algo *lbalgo);
 int vmm_load_balancer_unregister_algo(struct vmm_load_balancer_algo *lbalgo);
 
 /**
- * @brief 初始化负载均衡器
- *
- * @return 成功返回 VMM_OK；线程创建失败返回 VMM_ERR_FAIL；其它为线程
- *         亲和性设置或启动错误码
- *
- * @details 初始化互斥锁、算法链表和完成量，创建负载均衡线程并将其绑定到
- *          当前 CPU。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_load_balancer_init(void);
 
 #endif /* __VMM_LOADBAL_H__ */

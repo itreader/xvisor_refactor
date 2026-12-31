@@ -1,3 +1,7 @@
+/**
+ * @file emulators/timer/hpet.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2014 Himanshu Chauhan
  * All rights reserved.
@@ -1029,8 +1033,20 @@ static int __init hpet_emulator_init(void)
 }
 
 /**
- * @brief 模块退出，注销 HPET 模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit hpet_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&hpet_emulator);

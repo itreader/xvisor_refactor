@@ -451,7 +451,21 @@ int vexpress_config_write(struct vexpress_config_func *func, int offset, uint32_
     };
     int status = vexpress_config_schedule(&trans);
 
-    if (status == VEXPRESS_CONFIG_STATUS_WAIT) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (status == VEXPRESS_CONFIG_STATUS_WAIT) {
         status = vexpress_config_wait(&trans);
     }
 

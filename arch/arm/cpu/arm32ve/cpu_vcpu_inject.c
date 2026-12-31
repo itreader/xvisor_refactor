@@ -183,13 +183,20 @@ int cpu_vcpu_inject_pabt(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 }
 
 /**
- * @brief 向虚拟 CPU 注入数据中止（Data Abort）异常
- *
- * @param vcpu 虚拟 CPU 指针
- * @param regs 虚拟 CPU 当前寄存器组
- * @param addr 触发数据中止的访问地址，写入 DFAR
- * @return 返回 __cpu_vcpu_inject_abt 的结果
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_inject_dabt(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr)
 {
     return __cpu_vcpu_inject_abt(vcpu, regs, FALSE, addr);

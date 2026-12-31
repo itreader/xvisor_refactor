@@ -90,12 +90,20 @@ void ip_addr_set(struct ip_addr *dest, struct ip_addr *src)
 }
 
 /**
- * @brief 判断地址是否为未指定（全零）IPv6 地址
- *
- * @param[in] addr 待检查的 IPv6 地址
- *
- * @return addr 为 NULL 或四个 32 位字全为 0 时返回 1，否则返回 0
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 u8_t ip_addr_isany(struct ip_addr *addr)
 {

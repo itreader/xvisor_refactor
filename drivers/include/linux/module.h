@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/module.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_MODULE_H
 #define _LINUX_MODULE_H
 

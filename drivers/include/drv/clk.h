@@ -1024,13 +1024,21 @@ static inline struct clk *of_clock_get_by_name(vmm_device_tree_node_t *np, const
     return VMM_ERR_RR_PTR(VMM_ERR_NOENT);
 }
 
-/** *
- * @brief 未启用设备树或通用时钟框架时向提供方取时钟的桩
- *
- * @param[in] clkspec 解析后的时钟说明符，本实现未使用
- *
- * @return 恒为 VMM_ERR_RR_PTR(VMM_ERR_NOENT)，调用方须按错误指针处理
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline struct clk *of_clock_get_from_provider(struct vmm_device_tree_phandle_args *clkspec)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOENT);

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/processor.h
+ * @brief 中文简要说明
+ */
 #ifndef _ASM_PROCESSOR_H
 #define _ASM_PROCESSOR_H
 

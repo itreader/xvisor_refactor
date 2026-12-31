@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/gpio/consumer.h
+ * @brief 中文简要说明
+ */
 #ifndef __LINUX_GPIO_CONSUMER_H
 #define __LINUX_GPIO_CONSUMER_H
 
@@ -783,10 +787,20 @@ static inline int gpiod_sysfs_set_active_low(struct gpio_desc *desc, int value)
 }
 
 /**
- * @brief 未启用 sysfs 支持时撤销导出的空桩。
- * @param[in] desc 待取消导出的描述符；本实现不使用。
- * @note 空桩，函数体为空，什么都不做。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline void gpiod_unexport(struct gpio_desc *desc) {}
 
 #endif /* CONFIG_GPIOLIB && CONFIG_GPIO_SYSFS */

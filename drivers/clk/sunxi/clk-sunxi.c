@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/sunxi/clk-sunxi.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2013 Emilio López
  *
@@ -1896,11 +1900,20 @@ static void __init sunxi_clock_protect(void)
 }
 
 /**
- * @brief 全志平台的时钟初始化入口
- *
- * 依次按匹配表注册因子时钟、简单分频器、带输出分频的 PLL、选择器与门控，
- * 最后调用 sunxi_clock_protect 使能关键系统时钟。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __init sunxi_init_clocks(void)
 {
     /* Register factor clocks */

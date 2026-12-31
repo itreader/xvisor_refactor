@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/core.c
+ * @brief 中文简要说明
+ */
 /*
  * Core driver for the pin control subsystem
  *
@@ -3369,6 +3373,20 @@ EXPORT_SYMBOL_GPL(devm_pinctrl_unregister);
  *
  * @return 恒为 0
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init pinctrl_init(void)
 {
     pr_info("initialized pinctrl subsystem\n");

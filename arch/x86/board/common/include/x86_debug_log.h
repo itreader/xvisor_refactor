@@ -1,32 +1,6 @@
 /**
- * Copyright (c) 2022 Himanshu Chauhan.
- * All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2, or (at your option)
- * any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
- *
- * @file x86_debug_log.h
- * @author Himanshu Chauhan (hchauhan@xvisor-x86.org)
- * @brief Header file for addings logs for debugging.
- *
- * This is different then STDIO logging facilities. This debug log
- * facility can be used sub-system wise where each subsystem can
- * have a different log level. This can stop the clutter printed
- * on console when all subsystem use the same log levels.
- *
- * TODO: Make this a wrapper to vmm_stdio logging so that color
- * coding can be used, if required.
+ * @file arch/x86/board/common/include/x86_debug_log.h
+ * @brief 中文简要说明
  */
 
 #ifndef __X86_DEBUG_LOG_H

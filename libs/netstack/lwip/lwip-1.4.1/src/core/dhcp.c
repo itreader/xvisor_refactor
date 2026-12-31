@@ -2029,13 +2029,20 @@ static void dhcp_delete_msg(struct dhcp *dhcp)
 }
 
 /**
- * @brief 在 DHCP 选项末尾追加 END 选项并补齐填充字节。
- *
- * @details 先写入 DHCP_OPTION_END，然后在不超出选项区容量的前提下补 0，直到
- *          长度不小于 DHCP_MIN_OPTIONS_LEN 且按 4 字节对齐。
- *
- * @param[in] dhcp 要追加结束符的 DHCP 结构
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void dhcp_option_trailer(struct dhcp *dhcp)
 {
     LWIP_ERROR("dhcp_option_trailer: dhcp != NULL", (dhcp != NULL), return;);

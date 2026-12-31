@@ -442,7 +442,21 @@ void sys_copyarea(struct frame_buffer_info *p, const struct frame_buffer_copyare
             bitcpy_rev(p, dst, dst_idx, src, src_idx, bits, width * p->var.bits_per_pixel);
         }
     } else {
-        while (height--) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (height--) {
             dst += dst_idx >> (ffs(bits) - 1);
             dst_idx &= (bytes - 1);
             src += src_idx >> (ffs(bits) - 1);

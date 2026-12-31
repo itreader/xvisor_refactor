@@ -1818,6 +1818,20 @@ static int __init gic_emulator_init(void)
  * @note           注销返回的错误码在此被丢弃；已实例化的 GIC 状态需由
  *                 上层设备拆除流程单独释放。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static void __exit gic_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&gic_emulator);

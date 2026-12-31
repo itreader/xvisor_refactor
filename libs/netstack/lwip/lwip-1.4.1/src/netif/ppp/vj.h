@@ -1,3 +1,7 @@
+/**
+ * @file libs/netstack/lwip/lwip-1.4.1/src/netif/ppp/vj.h
+ * @brief 中文简要说明
+ */
 /*
  * Definitions for tcp compression routines.
  *

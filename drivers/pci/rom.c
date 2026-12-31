@@ -289,7 +289,21 @@ void pci_cleanup_rom(struct pci_dev *pdev)
  */
 void __iomem *pci_platform_rom(struct pci_dev *pdev, size_t *size)
 {
-    if (pdev->rom && pdev->romlen) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (pdev->rom && pdev->romlen) {
         *size = pdev->romlen;
         return phys_to_virt((phys_addr_t)pdev->rom);
     }

@@ -250,10 +250,20 @@ int vmm_get_option(char **str, int *pint)
 }
 
 /**
- * @brief          解析早期启动命令行参数
- *
- * @param[in]      cmdline 命令行字符串
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __init vmm_parse_early_options(const char *cmdline)
 {
     vmm_init_printf("early_params: %s\n", cmdline);

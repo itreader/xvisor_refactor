@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mmc/core/slot-gpio.c
+ * @brief 中文简要说明
+ */
 /*
  * Generic GPIO card-detect helper
  *
@@ -328,7 +332,21 @@ void mmc_gpio_free_cd(struct mmc_host *host)
         return;
     }
 
-    if (host->slot.cd_irq >= 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (host->slot.cd_irq >= 0) {
         vmm_host_irq_unregister(host->slot.cd_irq, host);
         host->slot.cd_irq = -EINVAL;
     }

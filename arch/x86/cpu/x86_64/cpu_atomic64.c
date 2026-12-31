@@ -155,6 +155,20 @@ uint64_t __lock arch_atomic64_xchg(atomic64_t *atom, uint64_t newval)
  * @details 通过约束 "0"(oldval) 把期望值放入累加器，使用 LOCK 前缀的
  *          cmpxchgq 指令完成 64 位比较交换，比较结果反映在标志位上。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 uint64_t __lock arch_atomic64_cmpxchg(atomic64_t *atom, uint64_t oldval, uint64_t newval)
 {
     long ret;

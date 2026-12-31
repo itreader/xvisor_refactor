@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/v4l2-mediabus.h
+ * @brief 中文简要说明
+ */
 /*
  * Media Bus API header
  *

@@ -777,8 +777,20 @@ static int __init pci_emulator_core_init(void)
 }
 
 /**
- * @brief PCI设备模拟核心模块退出
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit pci_emulator_core_exit(void) {}
 
 VMM_DECLARE_MODULE(MODULE_DESC, MODULE_AUTHOR, MODULE_LICENSE, MODULE_IPRIORITY, MODULE_INIT, MODULE_EXIT);

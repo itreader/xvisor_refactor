@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/rational.h
+ * @brief 中文简要说明
+ */
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * rational fractions

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/v4l2-dv-timings.h
+ * @brief 中文简要说明
+ */
 /*
  * V4L2 DV timings header.
  *

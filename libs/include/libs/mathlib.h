@@ -319,9 +319,20 @@ static inline uint64_t muldiv64(uint64_t a, uint32_t b, uint32_t c)
 }
 
 /**
- * Compute the Greatest Common Divisor of two numbers.
- *
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 uint64_t gcd(uint64_t a, uint64_t b);
 

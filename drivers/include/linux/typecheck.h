@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/typecheck.h
+ * @brief 中文简要说明
+ */
 #ifndef TYPECHECK_H_INCLUDED
 #define TYPECHECK_H_INCLUDED
 

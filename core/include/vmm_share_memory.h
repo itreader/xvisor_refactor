@@ -233,10 +233,20 @@ static inline void vmm_share_memory_set_private(vmm_share_memory_t *share_memory
 }
 
 /**
- * @brief 初始化共享内存子系统
- *
- * @return 始终返回 VMM_OK
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_share_memory_init(void);
 
 #endif

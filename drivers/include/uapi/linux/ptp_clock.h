@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/linux/ptp_clock.h
+ * @brief 中文简要说明
+ */
 /*
  * PTP 1588 clock support - user space interface
  *

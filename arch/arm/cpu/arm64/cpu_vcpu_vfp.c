@@ -206,14 +206,20 @@ no_vfp_for_vcpu:
 }
 
 /**
- * @brief 反初始化虚拟 CPU 的 VFP 上下文
- *
- * @param vcpu 待去初始化浮点上下文的虚拟 CPU（当前未实现，未使用）
- *
- * @return 固定返回 VMM_OK
- *
- * @details VFP 上下文内嵌在虚拟 CPU 私有区中，无需释放资源，当前无实际工作。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int cpu_vcpu_vfp_deinit(vmm_vcpu_t *vcpu)
 {
     /* For now nothing to do here. */

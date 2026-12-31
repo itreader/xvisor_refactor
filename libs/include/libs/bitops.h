@@ -906,13 +906,20 @@ static inline int __test_and_change_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * @brief 测试指定比特位是否置位
- *
- * @param[in] nr   位号
- * @param[in] addr 位图起始地址
- *
- * @return 该位为 1 返回 1，为 0 返回 0
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline int test_bit(int nr, const volatile uint64_t *addr)
 {
     return 1UL & (addr[BIT_WORD(nr)] >> (nr & (BITS_PER_LONG - 1)));

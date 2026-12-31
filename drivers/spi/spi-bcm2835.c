@@ -1,3 +1,7 @@
+/**
+ * @file drivers/spi/spi-bcm2835.c
+ * @brief 中文简要说明
+ */
 /*
  * Driver for Broadcom BCM2835 SPI Controllers
  *
@@ -631,8 +635,20 @@ static int __init bcm_spi_init(void)
 }
 
 /**
- * @brief 模块退出：注销 BCM2835 SPI 控制器驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit bcm_spi_exit(void)
 {

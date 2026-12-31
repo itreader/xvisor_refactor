@@ -1,3 +1,7 @@
+/**
+ * @file drivers/spi/spi-bitbang.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -617,14 +621,20 @@ int spi_bitbang_start(struct spi_bitbang *bitbang)
 EXPORT_SYMBOL_GPL(spi_bitbang_start);
 
 /**
- * @brief 停止 bitbang 控制器并注销 SPI master
- *
- * @details 调用 spi_unregister_master 注销 bitbang->master。
- *
- * @param[in] bitbang 驱动私有结构
- *
- * @return 恒为 0
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int spi_bitbang_stop(struct spi_bitbang *bitbang)
 {
     spi_unregister_master(bitbang->master);

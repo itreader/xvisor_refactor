@@ -878,10 +878,20 @@ static int __init virtio_host_block_init(void)
 }
 
 /**
- * @brief VirtIO 块设备驱动模块卸载
- *
- * @details 从 VirtIO 宿主框架注销 virtio_host_block_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit virtio_host_block_exit(void)
 {

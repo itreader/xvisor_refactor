@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/clk/bcm2835.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2010 Broadcom
  *

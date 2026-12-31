@@ -81,6 +81,11 @@ extern uint8_t _start_secondary_nopen;
  * @details 先取次级核启动代码 _start_secondary_nopen 的物理地址作为入口点，
  *          再以逻辑 CPU 对应的硬件 ID（smp_logical_map）调用 psci_cpu_on。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
 static int __init psci_smp_boot(uint32_t cpu)
 {
     int             rc;

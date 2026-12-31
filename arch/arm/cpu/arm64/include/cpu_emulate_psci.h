@@ -144,11 +144,20 @@ static inline void emulate_psci_set_pc(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint
 }
 
 /**
- * @brief 读取虚拟 CPU 的 MPIDR 亲和度标识
- *
- * @param vcpu 目标虚拟 CPU
- * @return 其私有上下文中的 mpidr_el1 值
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline uint64_t emulate_psci_get_mpidr(vmm_vcpu_t *vcpu)
 {
     return arm_private(vcpu)->sysregs.mpidr_el1;

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/versatile/clk-realview.c
+ * @brief 中文简要说明
+ */
 /*
  * Clock driver for the ARM RealView boards
  * Copyright (C) 2012 Linus Walleij
@@ -91,7 +95,21 @@ void __init realview_clock_init(void __iomem *sysbase, bool is_pb1176)
     clock_register_clockdev(clk, NULL, "fpga:mmc0");
     clock_register_clockdev(clk, NULL, "dev:ssp0");
 
-    if (is_pb1176) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (is_pb1176) {
         /*
          * UART3 is on the dev chip in PB1176
          * UART4 only exists in PB1176

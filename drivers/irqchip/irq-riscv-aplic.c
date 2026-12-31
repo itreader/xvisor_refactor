@@ -855,10 +855,20 @@ static int __init aplic_init(void)
 }
 
 /**
- * @brief 驱动模块卸载入口
- *
- * @details 从设备模型注销 aplic_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit aplic_exit(void)
 {
     vmm_device_driver_unregister_driver(&aplic_driver);

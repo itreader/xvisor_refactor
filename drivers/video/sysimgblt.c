@@ -346,7 +346,21 @@ void sys_imageblit(struct frame_buffer_info *p, const struct frame_buffer_image 
     }
 
     if (image->depth == 1) {
-        if (p->fix.visual == FB_VISUAL_TRUECOLOR || p->fix.visual == FB_VISUAL_DIRECTCOLOR) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (p->fix.visual == FB_VISUAL_TRUECOLOR || p->fix.visual == FB_VISUAL_DIRECTCOLOR) {
             fgcolor = ((uint32_t *)(p->pseudo_palette))[image->fg_color];
             bgcolor = ((uint32_t *)(p->pseudo_palette))[image->bg_color];
         } else {

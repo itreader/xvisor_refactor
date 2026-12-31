@@ -427,11 +427,20 @@ static inline uint32_t mmu_stage2_current_vmid(void)
 }
 
 /**
- * @brief 将硬件的第二阶段页表切换为指定页表
- *
- * @param page_table 新的第二阶段页表指针，提供硬件标签与页表物理地址
- * @return 切换成功返回 VMM_OK，否则返回架构层实现的错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline int mmu_stage2_change_page_table(struct mmu_page_table *page_table)
 {
     return arch_mmu_stage2_change_page_table(mmu_page_table_has_hw_tag(page_table), mmu_page_table_hw_tag(page_table), page_table->table_phy_addr);

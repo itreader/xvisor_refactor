@@ -1,3 +1,7 @@
+/**
+ * @file drivers/video/mxcldb.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2012-2013 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -1175,8 +1179,20 @@ static int __init ldb_init(void)
 }
 
 /**
- * @brief 模块退出入口：从 VMM 注销 LDB 平台驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit ldb_uninit(void)
 {

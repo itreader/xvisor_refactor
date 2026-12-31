@@ -482,7 +482,21 @@ void memp_free(memp_t type, void *mem)
     struct memp *memp;
     SYS_ARCH_DECL_PROTECT(old_level);
 
-    if (mem == NULL) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (mem == NULL) {
         return;
     }
 

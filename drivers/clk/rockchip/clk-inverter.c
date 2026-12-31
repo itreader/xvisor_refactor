@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-inverter.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2015 Heiko Stuebner <heiko@sntech.de>
  *
@@ -149,7 +153,21 @@ struct clk *rockchip_clock_register_inverter(
 
     inv_clock = kmalloc(sizeof(*inv_clock), GFP_KERNEL);
 
-    if (!inv_clock) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!inv_clock) {
         return NULL;
     }
 

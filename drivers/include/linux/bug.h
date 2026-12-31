@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/bug.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_BUG_H
 #define _LINUX_BUG_H
 

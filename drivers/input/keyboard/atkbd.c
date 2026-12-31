@@ -1,3 +1,7 @@
+/**
+ * @file drivers/input/keyboard/atkbd.c
+ * @brief 中文简要说明
+ */
 /*
  * AT and PS/2 keyboard driver
  *
@@ -2233,10 +2237,20 @@ static int __init atkbd_init(void)
 }
 
 /**
- * @brief 模块卸载：注销 serio 驱动
- *
- * @details 调用 serio_unregister_driver 注销 atkbd_drv。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit atkbd_exit(void)
 {

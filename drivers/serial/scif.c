@@ -942,8 +942,20 @@ static int __init scif_driver_init(void)
 }
 
 /**
- * @brief 模块退出：注销 SCIF 设备驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit scif_driver_exit(void)
 {

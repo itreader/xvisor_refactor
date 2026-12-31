@@ -1,3 +1,7 @@
+/**
+ * @file tools/openconf/lxdialog/util.c
+ * @brief 中文简要说明
+ */
 /*
  *  util.c
  *  ORIGINAL AUTHOR: Savio Lam (lam836@cs.cuhk.hk)
@@ -997,11 +1001,20 @@ int item_is_selected(void)
 }
 
 /**
- * @brief 判断当前条目的标签是否等于给定字符
- *
- * @param[in] tag 待比较的标签字符
- * @return item_cur->node.tag 与之相等时返回 1，否则返回 0
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int item_is_tag(char tag)
 {
     return (item_cur->node.tag == tag);

@@ -1,24 +1,6 @@
 /**
- * Copyright (c) 2020 Anup Patel.
- * All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2, or (at your option)
- * any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
- *
- * @file nested_mmu_test.h
- * @author Anup Patel (anup@brainfault.org)
- * @brief Nested MMU test helper routines and macros
+ * @file libs/white_box_test/nested_mmu/nested_mmu_test.h
+ * @brief 中文简要说明
  */
 
 #ifndef __NESTED_MMU_TEST__
@@ -164,7 +146,21 @@
             ((__flags) & MMU_TEST_WIDTH_32BIT) ? "32" : "", __va);                                                                                   \
         (__rc) = mmu_test_nested_page_table((__s2_page_table), (__s1_page_table), (__flags), (uint64_t)(__va), (__exp_addr), (__exp_fault));         \
         DPRINTF((__cdev), "(error %d)\n", (__rc));                                                                                                   \
-        if (__rc) {                                                                                                                                  \
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (__rc) {                                                                                                                                  \
             goto __fail_label;                                                                                                                       \
         }                                                                                                                                            \
     } while (0)

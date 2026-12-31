@@ -1282,7 +1282,21 @@ int __init lapic_timer_init(void)
     lapic_sys_timer_ops.sys_cc_init   = &lapic_clock_chip_init;
     lapic_sys_timer_ops.sys_cs_init   = &lapic_clocksource_init;
 
-    if (!apic_setup_done) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!apic_setup_done) {
         vmm_printf("%s: LAPIC setup is not done yet!\n", __func__);
         return VMM_ERR_FAIL;
     }

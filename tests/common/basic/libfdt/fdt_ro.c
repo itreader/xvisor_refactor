@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/fdt_ro.c
+ * @brief 中文简要说明
+ */
 /*
  * libfdt - Flat Device Tree manipulation
  * Copyright (C) 2006 David Gibson, IBM Corporation.
@@ -1089,7 +1093,21 @@ int fdt_node_offset_by_compatible(const void *fdt, int startoffset, const char *
 
         if ((err < 0) && (err != -FDT_ERR_NOTFOUND)) {
             return err;
-        } else if (err == 0) {
+        } /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+else if (err == 0) {
             return offset;
         }
     }

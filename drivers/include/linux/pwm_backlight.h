@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/pwm_backlight.h
+ * @brief 中文简要说明
+ */
 /*
  * Generic PWM backlight driver data - see drivers/video/backlight/pwm_bl.c
  */

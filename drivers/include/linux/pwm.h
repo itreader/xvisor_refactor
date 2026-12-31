@@ -281,7 +281,21 @@ struct pwm_lookup {
 
 #if CONFIG_PWM
 void pwm_add_table(struct pwm_lookup *table, size_t num);
-#else
+#/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+else
 static inline void pwm_add_table(struct pwm_lookup *table, size_t num) {}
 #endif
 

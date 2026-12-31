@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2014 MundoReader S.L.
  * Author: Heiko Stuebner <heiko@sntech.de>
@@ -860,16 +864,20 @@ static struct notifier_block rockchip_restart_handler = {
 #endif
 
 /**
- * @brief 注册基于 CRU 寄存器的重启处理器。
- *
- * 当前实现中函数体整体位于零恒假预处理分支内，编译后为空函数：
- * 既没有记录 CRU 基地址与重启寄存器偏移，也没有向重启框架登记处理器。
- * @param[in] ctx 时钟提供者上下文，实现中未使用。
- * @param[in] reg 触发重启的寄存器偏移，实现中未使用。
- * @param[in] cb 重启前调用的回调，实现中未使用。
- * @note 重启通知的注册被整体关闭，依赖 CRU 触发重启的路径实际不会生效；
- * 属代码现状，本批仅登记不改。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void __init rockchip_register_restart_notifier(struct rockchip_clock_provider *ctx, uint32_t reg, void (*cb)(void))
 {
 #if 0

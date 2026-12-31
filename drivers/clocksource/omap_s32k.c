@@ -65,6 +65,20 @@ static vmm_clocksource_t s32k_clock_src = {
  * @return VMM_OK 表示成功，否则为映射或注册失败的错误码
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int __init s32k_clocksource_init(vmm_device_tree_node_t *node)
 {
     int            rc;

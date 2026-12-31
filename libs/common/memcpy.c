@@ -319,7 +319,21 @@ void *memcpy(void *dest, const void *src, size_t count)
     uint8_t *dst8 = (uint8_t *)dest;
     uint8_t *src8 = (uint8_t *)src;
 
-    if (count < 8) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (count < 8) {
         COPY_REMAINING(count);
         return dest;
     }

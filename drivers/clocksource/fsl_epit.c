@@ -535,7 +535,21 @@ static int __init epit_clock_chip_init(vmm_device_tree_node_t *node)
 #ifdef CONFIG_SMP
     rc = vmm_host_irq_set_affinity(hirq, vmm_cpumask_of(vmm_smp_processor_id()), true);
 
-    if (rc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc) {
         goto irq_fail;
     }
 

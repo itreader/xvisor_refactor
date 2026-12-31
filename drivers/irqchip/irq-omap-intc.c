@@ -314,14 +314,20 @@ static int __init intc_init(vmm_device_tree_node_t *node, uint32_t nr_irqs)
 }
 
 /**
- * @brief OMAP3 中断控制器设备树探测入口
- *
- * @details 以 INTC_OMAP3_NR_IRQS（96）作为中断数量调用 intc_init。
- *
- * @param[in] node "ti,omap3-intc" 节点
- *
- * @return 同 intc_init 的返回值
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int __init intc_init_dt(vmm_device_tree_node_t *node)
 {
     return intc_init(node, INTC_OMAP3_NR_IRQS);

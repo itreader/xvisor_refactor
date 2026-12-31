@@ -1,3 +1,7 @@
+/**
+ * @file emulators/include/emu/apic_common.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) Himanshu Chauhan
  *

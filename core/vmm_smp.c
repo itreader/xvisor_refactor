@@ -513,11 +513,20 @@ static vmm_cpu_hotplug_notify_t smp_async_ipi_cpu_hotplug = {
 };
 
 /**
- * @brief          初始化异步 IPI 子系统
- *
- * @return         VMM_OK 表示注册成功；否则返回 CPU 热插拔
- *                 通知器注册的错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_smp_async_ipi_init(void)
 {
     /* 注册 CPU 热插拔通知器 */

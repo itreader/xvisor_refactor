@@ -1,4 +1,7 @@
-/**************************************/
+/**
+ * @file libs/video_terminal_emulate/video_terminal_emulate_font_7x14.c
+ * @brief 中文简要说明
+ */
 /* this file adapted from font_8x16.c */
 /* by Jurriaan Kalkman 05-2005        */
 /**************************************/

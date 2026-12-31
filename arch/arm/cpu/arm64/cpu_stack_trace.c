@@ -129,10 +129,20 @@ static int save_trace(struct stackframe *frame, void *d)
 }
 
 /**
- * @brief 采集当前 CPU 的调用栈回溯，按 trace->skip 跳过前若干帧后填入 trace->entries
- *
- * @param trace 输出参数，接收回溯结果的栈回溯结构（含跳过帧数、条目数组与容量）
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void arch_save_stack_trace(struct stack_trace *trace)
 {
     struct stack_trace_data data;

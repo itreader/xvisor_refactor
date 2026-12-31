@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/of_net.c
+ * @brief 中文简要说明
+ */
 /*
  * OF helpers for network devices.
  *
@@ -75,7 +79,21 @@ int of_get_phy_mode(struct device_node *np)
  *
  * @note 返回的指针指向设备树属性内部存储，调用者不应修改或释放。
  */
-const void *of_get_mac_address(struct device_node *np)
+const void */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+of_get_mac_address(struct device_node *np)
 {
     const uint8_t *pp;
     uint32_t       length = 0;

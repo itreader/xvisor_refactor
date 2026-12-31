@@ -87,7 +87,12 @@ static inline struct regmap *syscon_regmap_lookup_by_pdevname(const char *s)
  * @param[in] property 存放 phandle 的属性名，本实现未使用
  * @return 恒为 `VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP)`
  */
-static inline struct regmap *syscon_regmap_lookup_by_phandle(vmm_device_tree_node_t *np, const char *property)
+static inline struct regmap */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+syscon_regmap_lookup_by_phandle(vmm_device_tree_node_t *np, const char *property)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP);
 }

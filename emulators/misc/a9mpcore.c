@@ -571,11 +571,20 @@ static int __init a9mpcore_emulator_init(void)
 }
 
 /**
- * @brief          模块退出：注销 A9 MPCore 私有外设模拟器
- *
- * @details        将 a9mpcore_emulator 从模拟设备_emulator 链表摘除，
- *                 注销结果未向上传递；由 VMM_DECLARE_MODULE 的 MODULE_EXIT 引用。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit a9mpcore_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&a9mpcore_emulator);

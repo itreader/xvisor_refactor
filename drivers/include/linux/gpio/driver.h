@@ -222,7 +222,12 @@ void              gpiochip_free_own_desc(struct gpio_desc *desc);
  * @param[in] desc GPIO 描述符
  * @return 对应的 `struct gpio_chip *`；`CONFIG_GPIOLIB` 关闭时返回 `ERR_PTR(-ENODEV)`
  */
-static inline struct gpio_chip *gpiod_to_chip(const struct gpio_desc *desc)
+static inline struct gpio_chip */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+gpiod_to_chip(const struct gpio_desc *desc)
 {
     /* GPIO can never have been requested */
     WARN_ON(1);

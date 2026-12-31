@@ -979,10 +979,20 @@ void pcibios_disable_device(struct pci_dev *dev)
 }
 
 /**
- * @brief 查询扩展配置空间（256 字节以上）是否可访问
- *
- * @return 已注册 raw_pci_ext_ops 时返回 1，否则返回 0
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int pci_ext_cfg_avail(void)
 {
     if (raw_pci_ext_ops) {

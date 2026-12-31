@@ -338,7 +338,21 @@ int cpu_enable_vm_extensions(struct cpuinfo_x86 *cpuinfo)
  */
 void cpu_boot_vcpu(struct vcpu_hw_context *context)
 {
-    for (;;) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (;;) {
         context->vcpu_run(context);
     }
 }

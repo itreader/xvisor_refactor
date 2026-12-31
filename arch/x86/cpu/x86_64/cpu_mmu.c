@@ -646,12 +646,20 @@ mmu_init_error:
 }
 
 /**
- * @brief 从核初始化宿主地址空间
- *
- * 从核复用主核建立的页表控制块，当前无需额外操作。
- *
- * @return 固定返回 VMM_OK
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __cpuinit arch_cpu_addr_space_secondary_init(void)
 {
     /* FIXME: For now nothing to do here. */

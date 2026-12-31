@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/fdt_sw.c
+ * @brief 中文简要说明
+ */
 /*
  * libfdt - Flat Device Tree manipulation
  * Copyright (C) 2006 David Gibson, IBM Corporation.
@@ -482,7 +486,21 @@ int fdt_finish(void *fdt)
         offset = nextoffset;
     }
 
-    if (nextoffset < 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (nextoffset < 0) {
         return nextoffset;
     }
 

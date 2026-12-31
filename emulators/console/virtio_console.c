@@ -612,8 +612,20 @@ static int __init virtio_console_init(void)
 }
 
 /**
- * @brief          模块退出：注销 VirtIO 控制台模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit virtio_console_exit(void)
 {
     vmm_virtio_unregister_emulator(&virtio_console);

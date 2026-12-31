@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/fdt_strerror.c
+ * @brief 中文简要说明
+ */
 /*
  * libfdt - Flat Device Tree manipulation
  * Copyright (C) 2006 David Gibson, IBM Corporation.
@@ -117,7 +121,21 @@ const char *fdt_strerror(int errval)
     } else if (errval > -FDT_ERRTABSIZE) {
         const char *s = fdt_errtable[-errval].str;
 
-        if (s) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (s) {
             return s;
         }
     }

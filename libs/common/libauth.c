@@ -335,7 +335,21 @@ int authenticate_user(const char *user, char *passwd)
 
     if (get_user_hash(user, (uint8_t *)&match_against, sizeof(match_against)) == VMM_OK) {
         for (i = 0; i < HASH_LEN; i++) {
-            if (match_against[i] != passwd_sig[i]) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (match_against[i] != passwd_sig[i]) {
                 return VMM_ERR_FAIL;
             }
         }

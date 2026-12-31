@@ -194,10 +194,20 @@ error:
 }
 
 /**
- * @brief INITRD 驱动卸载
- *
- * @details 销毁初始化阶段创建的 INITRD RAM 后备块设备。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit initrd_driver_exit(void)
 {

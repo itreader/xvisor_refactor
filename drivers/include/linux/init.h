@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/init.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_INIT_H_
 #define _LINUX_INIT_H_
 

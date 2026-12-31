@@ -330,7 +330,21 @@ int generic_timer_init(uint32_t usecs, uint32_t irq)
 {
     timer_freq = arch_read_cntfrq();
 
-    if (timer_freq == 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (timer_freq == 0) {
         /* Assume 100 Mhz clock if cntfrq_el0 not programmed */
         timer_freq = 100000000;
     }

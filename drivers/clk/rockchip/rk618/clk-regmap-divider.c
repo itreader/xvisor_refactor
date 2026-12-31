@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/rk618/clk-regmap-divider.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2017 Rockchip Electronics Co. Ltd.
  *
@@ -146,7 +150,21 @@ struct clk *devm_clock_regmap_register_divider(
 
     divider = devm_kzalloc(dev, sizeof(*divider), GFP_KERNEL);
 
-    if (!divider) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!divider) {
         return ERR_PTR(-ENOMEM);
     }
 

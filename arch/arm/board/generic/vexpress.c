@@ -157,13 +157,20 @@ static int __init vexpress_early_init(vmm_device_tree_node_t *node)
 }
 
 /**
- * @brief VExpress 板级 final 阶段初始化
- *
- * @param node 匹配到的设备树节点（当前未使用）
- * @return 始终返回 VMM_OK
- *
- * @details 该板没有需要在 final 阶段完成的额外工作。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int __init vexpress_final_init(vmm_device_tree_node_t *node)
 {
     /* Nothing to do here. */

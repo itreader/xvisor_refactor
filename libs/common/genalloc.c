@@ -803,7 +803,21 @@ struct gen_pool *of_get_named_gen_pool(vmm_device_tree_node_t *np, const char *p
 
     vmm_device_tree_dref_node(np_pool);
 
-    if (!found) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!found) {
         return NULL;
     }
 

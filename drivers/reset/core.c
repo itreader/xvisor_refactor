@@ -1,3 +1,7 @@
+/**
+ * @file drivers/reset/core.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2013 Philipp Zabel, Pengutronix
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -356,15 +360,20 @@ struct reset_control *devm_reset_control_get(struct device *dev, const char *id)
 EXPORT_SYMBOL_GPL(devm_reset_control_get);
 
 /**
- * @brief 对设备执行一次复位
- *
- * @details 获取设备的第 0 条复位线并触发复位，随后立即释放句柄，适用于只有
- *          一条专用复位线的设备。
- *
- * @param[in] dev 待复位的设备
- *
- * @return 0 表示复位成功；否则为获取句柄或执行复位返回的错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int device_reset(struct device *dev)
 {
     struct reset_control *rstc;

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/err.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_ERR_H
 #define _LINUX_ERR_H
 

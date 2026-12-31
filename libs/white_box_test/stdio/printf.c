@@ -135,10 +135,20 @@ static int __init wb_printf_init(void)
 }
 
 /**
- * @brief 注销 printf 测试
- *
- * @details 模块退出时从 "stdio" 测试组移除测试描述符。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit wb_printf_exit(void)
 {
     wboxtest_unregister(&wb_printf);

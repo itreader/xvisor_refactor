@@ -1348,7 +1348,21 @@ err_t ethernet_input(struct pbuf *p, struct netif *netif)
     if (type == PP_HTONS(ETHTYPE_VLAN)) {
         struct eth_vlan_hdr *vlan = (struct eth_vlan_hdr *)(((char *)ethhdr) + SIZEOF_ETH_HDR);
 
-        if (p->len <= SIZEOF_ETH_HDR + SIZEOF_VLAN_HDR) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (p->len <= SIZEOF_ETH_HDR + SIZEOF_VLAN_HDR) {
             /* a packet with only an ethernet/vlan header (or less) is not valid for us */
             ETHARP_STATS_INC(etharp.proterr);
             ETHARP_STATS_INC(etharp.drop);

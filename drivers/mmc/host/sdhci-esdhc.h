@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mmc/host/sdhci-esdhc.h
+ * @brief 中文简要说明
+ */
 /*
  * Freescale eSDHC controller driver generics for OF and pltfm.
  *

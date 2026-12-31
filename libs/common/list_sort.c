@@ -172,7 +172,21 @@ void list_mergesort(void *private, double_list_t *head, int (*cmp)(void *private
     }
 
     for (lev = 0; lev < max_lev; lev++) {
-        if (part[lev]) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (part[lev]) {
             list = merge(private, cmp, part[lev], list);
         }
     }

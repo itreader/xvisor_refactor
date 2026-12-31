@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -138,14 +142,20 @@ struct clk *__init imx_obtain_fixed_clock(const char *name, uint64_t rate)
 #define CSCMR1_FIXUP 0x00600000
 
 /**
- * @brief 在 CCM_CSCMR1 的写编码与读编码之间互换
- *
- * 对调用者给出的寄存器值就地异或 CSCMR1_FIXUP，翻转第 21、22 位，从而把
- * 分频字段的写值映射成读值（或反向映射）。函数无返回值，末尾的 return
- * 只是显式结束。
- *
- * @param[in,out] val 指向待换算的寄存器值，换算结果原地写回
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void imx_cscmr1_fixup(uint32_t *val)
 {
     *val ^= CSCMR1_FIXUP;

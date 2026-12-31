@@ -534,6 +534,20 @@ size_t sg_copy_from_buffer(struct scatterlist *sgl, uint32_t nents, void *buf, s
  *
  * @return 实际拷贝的字节数
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 size_t sg_copy_to_buffer(struct scatterlist *sgl, uint32_t nents, void *buf, size_t buflen)
 {
     return sg_copy_buffer(sgl, nents, buf, buflen, 1);

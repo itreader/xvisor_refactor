@@ -453,10 +453,20 @@ static void __init clocksource_nidtable_found(vmm_device_tree_node_t *node, cons
 }
 
 /**
- * @brief          初始化时钟源子系统
- *
- * @return         VMM_OK 表示初始化成功；否则返回架构初始化错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __init vmm_clocksource_init(void)
 {
     int rc;

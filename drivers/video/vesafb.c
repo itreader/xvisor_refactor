@@ -726,13 +726,20 @@ static int __init vesafb_init(void)
 }
 
 /**
- * @brief 模块退出入口
- *
- * @details 从设备驱动框架注销 @c vesafb_driver，已绑定设备会先触发
- *          @c vesafb_remove。
- *
- * @return 无
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit vesafb_exit(void)
 {

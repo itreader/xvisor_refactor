@@ -448,7 +448,21 @@ static inline struct pinctrl *devm_pinctrl_get_select(vmm_device_t *dev, const c
  * @param[in] dev 设备
  * @return 透传 devm_pinctrl_get_select() 的结果
  */
-static inline struct pinctrl *devm_pinctrl_get_select_default(vmm_device_t *dev)
+static inline struct pinctrl */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+devm_pinctrl_get_select_default(vmm_device_t *dev)
 {
     return devm_pinctrl_get_select(dev, PINCTRL_STATE_DEFAULT);
 }

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_pixel_clk.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2008-2014 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -469,7 +473,21 @@ struct clk *clock_register_gate_pix_clock(
 
     gate = kzalloc(sizeof(struct clock_di_gate), GFP_KERNEL);
 
-    if (!gate) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!gate) {
         return ERR_PTR(-ENOMEM);
     }
 

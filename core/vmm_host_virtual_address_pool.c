@@ -301,7 +301,21 @@ int __init vmm_host_virtual_address_pool_init(virtual_addr_t base, virtual_size_
 
     rc = buddy_allocator_init(&vpctrl.ba, (void *)hkbase, hksize, base, size, VIRTUAL_ADDR_POOL_MIN_BIN, VIRTUAL_ADDR_POOL_MAX_BIN);
 
-    if (rc != 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc != 0) {
         return rc;
     }
 

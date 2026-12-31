@@ -291,6 +291,20 @@ static inline int pinconf_generic_device_tree_node_to_map_pin(
  * @param[in,out] num_maps  当前已填映射数，解析后递增
  * @return 成功返回 0，失败返回负错误码
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int pinconf_generic_device_tree_node_to_map_all(
     pinctrl_device_t *pctldev, vmm_device_tree_node_t *np_config, struct pinctrl_map **map, unsigned *num_maps)
 {

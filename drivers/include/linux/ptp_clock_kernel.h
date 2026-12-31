@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/ptp_clock_kernel.h
+ * @brief 中文简要说明
+ */
 /*
  * PTP 1588 clock support
  *

@@ -668,7 +668,12 @@ void mmc_free_host(struct mmc_host *host);
  * @param[in] host MMC 主控制器实例
  * @return 指向私有数据区的指针，恒非 NULL（不校验 host）
  */
-static inline void *mmc_private(struct mmc_host *host)
+static inline void */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+mmc_private(struct mmc_host *host)
 {
     return (void *)&host->private;
 }

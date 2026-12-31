@@ -2335,12 +2335,20 @@ static const struct file_operations gpiolib_operations = {
 };
 
 /**
- * @brief 在 debugfs 中创建 GPIO 状态节点
- *
- * 创建 `/sys/kernel/debug/gpio`，其内容由 gpiolib_dump() 生成。
- *
- * @return 恒为 0
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static int __init gpiolib_debugfs_init(void)
 {
     /* /sys/kernel/debug/gpio */

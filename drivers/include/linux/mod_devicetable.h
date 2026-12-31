@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mod_devicetable.h
+ * @brief 中文简要说明
+ */
 /*
  * Device tables which are exported to userspace via
  * scripts/mod/file2alias.c.  You must keep that file in sync with this

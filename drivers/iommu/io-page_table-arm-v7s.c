@@ -1227,8 +1227,20 @@ static int __init arm_v7s_selftest_init(void)
 }
 
 /**
- * @brief 自检模块退出入口，无任何清理动作
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit arm_v7s_selftest_exit(void)
 {

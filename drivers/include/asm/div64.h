@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/asm/div64.h
+ * @brief 中文简要说明
+ */
 #ifndef _ASM_DIV64_H
 #define _ASM_DIV64_H
 

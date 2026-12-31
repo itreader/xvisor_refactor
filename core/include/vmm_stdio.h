@@ -492,15 +492,20 @@ long vmm_stdio_loglevel(void);
 void vmm_stdio_change_loglevel(long loglevel);
 
 /**
- * @brief 初始化标准IO子系统
- *
- * @return arch_default_terminal_init() 的错误码（非 0 时）；
- *         否则返回 VMM_OK
- *
- * @note 初始化控制结构、日志级别（CONFIG_LOG_LEVEL）和自旋锁，
- *       将当前设备置为 NULL，并在默认终端就绪后回放早期缓冲区中
- *       的字符。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_stdio_init(void);
 
 #endif

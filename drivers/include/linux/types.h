@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/types.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_TYPES_H
 #define _LINUX_TYPES_H
 

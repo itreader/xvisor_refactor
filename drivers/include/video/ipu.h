@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/video/ipu.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2005-2013 Freescale Semiconductor, Inc.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.

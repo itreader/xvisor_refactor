@@ -177,11 +177,20 @@ static int __init smp_spin_table_cpu_boot(uint32_t cpu)
 }
 
 /**
- * @brief 从 CPU 启动后的 spin-table 收尾处理
- *
- * @details 把 pen_release 写为 MPIDR_INVALID，告知主 CPU 本 CPU 已离开
- *          pen（启动等待点），主 CPU 据此判定启动成功。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __cpuinit smp_spin_table_cpu_postboot(void)
 {
     /* Let the primary processor know we're out of the pen. */

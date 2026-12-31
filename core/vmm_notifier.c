@@ -379,14 +379,20 @@ int __vmm_raw_notifier_call(struct vmm_raw_notifier_chain *nc, uint64_t val, voi
 }
 
 /**
- * @brief          调用原始通知器链上的所有通知器
- *
- * @param[in]      nc  原始通知器链指针
- * @param[in]      val 事件值
- * @param[in]      v   事件上下文指针
- *
- * @return         最后一个被调用回调的返回值（NOTIFY_*）
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_raw_notifier_call(struct vmm_raw_notifier_chain *nc, uint64_t val, void *v)
 {
     return __vmm_raw_notifier_call(nc, val, v, -1, NULL);

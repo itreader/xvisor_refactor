@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/i8042.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_I8042_H
 #define _LINUX_I8042_H
 
@@ -84,11 +88,20 @@ static inline int i8042_install_filter(bool (*filter)(unsigned char data, unsign
 }
 
 /**
- * @brief 未启用 i8042 驱动时卸载输入过滤回调的桩
- *
- * @param[in] filter 待卸载的回调，本实现未使用
- * @return 恒为 `-ENODEV`
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static inline int i8042_remove_filter(bool (*filter)(unsigned char data, unsigned char str, struct serio *serio))
 {
     return -ENODEV;

@@ -1306,7 +1306,21 @@ int __init vmm_iommu_init(void)
 
     ret = vmm_device_driver_register_class(&iommuctrl_class);
 
-    if (ret != 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret != 0) {
         return ret;
     }
 

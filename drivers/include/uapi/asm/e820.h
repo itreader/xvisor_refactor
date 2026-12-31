@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/uapi/asm/e820.h
+ * @brief 中文简要说明
+ */
 #ifndef _UAPI_ASM_X86_E820_H
 #define _UAPI_ASM_X86_E820_H
 #define E820MAP 0x2d0 /* our map */

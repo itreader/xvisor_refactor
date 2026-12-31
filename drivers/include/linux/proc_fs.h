@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/proc_fs.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_PROC_FS_H
 #define _LINUX_PROC_FS_H
 

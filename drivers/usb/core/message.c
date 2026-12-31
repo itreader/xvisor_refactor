@@ -672,6 +672,20 @@ VMM_ERR_XPORT_SYMBOL(usb_get_class_descriptor);
  * @return VMM_OK 表示清除成功；否则为控制传输的错误码。
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int usb_clear_halt(struct usb_device *dev, uint32_t pipe)
 {
     int result;

@@ -615,7 +615,21 @@ int input_mt_get_slot_by_key(input_device_t *dev, int key)
         }
     }
 
-    for (s = mt->slots; s != mt->slots + mt->num_slots; s++) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (s = mt->slots; s != mt->slots + mt->num_slots; s++) {
         if (!input_mt_is_active(s)) {
             s->key = key;
             return s - mt->slots;

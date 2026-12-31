@@ -125,6 +125,20 @@ void arch_start_linux_prep(uint64_t kernel_addr, uint64_t fdt_addr, uint64_t ini
  *       满足内核要求；调用者在此之后仍留有 `for (;;) { }` 兜底，
  *       正常情况下不会执行到。属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_start_linux_jump(uint64_t kernel_addr, uint64_t fdt_addr, uint64_t initrd_addr, uint64_t initrd_size)
 {
     /* Jump to Linux Kernel

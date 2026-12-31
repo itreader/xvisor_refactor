@@ -2045,7 +2045,21 @@ int __init vmm_manager_init(void)
 
     m_vmm_manager.guest_work_array = vmm_zalloc(CONFIG_MAX_GUEST_COUNT * sizeof(*m_vmm_manager.guest_work_array));
 
-    if (!m_vmm_manager.guest_work_array) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!m_vmm_manager.guest_work_array) {
         vmm_free(m_vmm_manager.guest_avail_array);
         vmm_free(m_vmm_manager.guest_array);
         vmm_free(m_vmm_manager.vcpu_avail_array);

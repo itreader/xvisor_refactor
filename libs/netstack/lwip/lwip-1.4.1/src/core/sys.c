@@ -62,7 +62,21 @@ void sys_msleep(u32_t ms)
         sys_sem_t delaysem;
         err_t     err = sys_sem_new(&delaysem, 0);
 
-        if (err == ERR_OK) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (err == ERR_OK) {
             sys_arch_sem_wait(&delaysem, ms);
             sys_sem_free(&delaysem);
         }

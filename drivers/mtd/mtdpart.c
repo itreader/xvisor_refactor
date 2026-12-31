@@ -1,3 +1,7 @@
+/**
+ * @file drivers/mtd/mtdpart.c
+ * @brief 中文简要说明
+ */
 /*
  * Simple MTD partitioning layer
  *
@@ -1244,14 +1248,20 @@ int mtd_is_partition(const struct mtd_info *mtd)
 EXPORT_SYMBOL_GPL(mtd_is_partition);
 
 /**
- * @brief 取得设备所在的整片 flash 容量
- *
- * @details 非分区设备直接返回自身大小；分区设备返回其主设备的容量。
- *
- * @param[in] mtd MTD 设备（分区或主设备）
- *
- * @return 整片 flash 的字节数
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 uint64_t mtd_get_device_size(const struct mtd_info *mtd)
 {
     if (!mtd_is_partition(mtd)) {

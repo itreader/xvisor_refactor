@@ -1,3 +1,7 @@
+/**
+ * @file drivers/spi/spi-imx.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -1404,8 +1408,20 @@ static int __init spi_imx_driver_init(void)
 }
 
 /**
- * @brief 模块退出：注销 i.MX SPI 控制器驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit spi_imx_driver_exit(void)
 {

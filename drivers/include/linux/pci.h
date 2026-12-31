@@ -2595,5 +2595,19 @@ static inline bool pci_is_dev_assigned(struct pci_dev *pdev)
     return (pdev->dev_flags & PCI_DEVICE_FLAGS_ASSIGNED) == PCI_DEVICE_FLAGS_ASSIGNED;
 }
 
-/** @} */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 #endif /* LINUX_PCI_H */

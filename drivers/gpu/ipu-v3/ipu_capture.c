@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_capture.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2008-2014 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -995,7 +999,21 @@ void _ipu_csi_wait4eof(struct ipu_soc *ipu, ipu_channel_t channel)
     init_completion(&ipu->csi_comp);
     ret = ipu_request_irq(ipu, irq, csi_irq_handler, 0, NULL, ipu);
 
-    if (ret < 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ret < 0) {
         dev_err(ipu->dev, "CSI irq %d in use\n", irq);
         return;
     }

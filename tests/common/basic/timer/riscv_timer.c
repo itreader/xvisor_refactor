@@ -334,7 +334,21 @@ int riscv_timer_init(uint32_t usecs, uint64_t freq)
 {
     timer_freq = freq;
 
-    if (timer_freq == 0) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (timer_freq == 0) {
         /* Assume 10 Mhz clock */
         timer_freq = 10000000;
     }

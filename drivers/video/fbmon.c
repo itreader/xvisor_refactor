@@ -1925,7 +1925,21 @@ int fb_validate_mode(const struct frame_buffer_var_screeninfo *var, struct frame
         vtotal /= 2;
     }
 
-    if (var->vmode & FB_VMODE_DOUBLE) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (var->vmode & FB_VMODE_DOUBLE) {
         vtotal *= 2;
     }
 

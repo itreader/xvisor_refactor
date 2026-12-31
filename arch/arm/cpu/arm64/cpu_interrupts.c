@@ -294,13 +294,20 @@ void do_hyp_fiq(arch_regs_t *regs)
 }
 
 /**
- * @brief 每个 CPU 的中断入口初始化
- *
- * @return 固定返回 VMM_OK
- *
- * @details 把 VBAR_EL2 指向 cpu_entry.S 中定义的宿主异常向量表
- *          vectors[]，使本 CPU 后续在 EL2 产生的异常都进入该表。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int __cpuinit arch_cpu_irq_setup(void)
 {
     extern uint32_t vectors[];

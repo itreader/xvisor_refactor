@@ -3561,11 +3561,20 @@ int __init mxcfb_init(void)
 }
 
 /**
- * @brief 模块退出入口：注销帧缓冲驱动
- *
- * @details 调用 @c vmm_device_driver_unregister_driver 注销
- *           @c mxcfb_driver。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void mxcfb_exit(void)
 {
     vmm_device_driver_unregister_driver(&mxcfb_driver);

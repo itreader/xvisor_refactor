@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/platform_data/mmc-esdhc-imx.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2010 Wolfram Sang <w.sang@pengutronix.de>
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.

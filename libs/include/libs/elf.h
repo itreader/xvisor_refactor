@@ -1,3 +1,7 @@
+/**
+ * @file libs/include/libs/elf.h
+ * @brief 中文简要说明
+ */
 #ifndef _LINUX_ELF_H
 #define _LINUX_ELF_H
 

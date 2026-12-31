@@ -23,7 +23,12 @@
  * @param[in] index  reg 元组索引
  * @return 成功返回映射后的 IO 地址，失败返回 NULL
  */
-static inline void __iomem *of_iomap(struct device_node *device, int index)
+static inline void __iomem */**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+of_iomap(struct device_node *device, int index)
 {
     virtual_addr_t reg_addr;
     int            ret = 0;

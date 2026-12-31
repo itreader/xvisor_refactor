@@ -1155,7 +1155,21 @@ void __exit vmm_netswitch_exit(void)
 
     rc = vmm_device_driver_unregister_class(c);
 
-    if (rc) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (rc) {
         vmm_printf("Failed to unregister %s class", VMM_NETSWITCH_CLASS_NAME);
         return;
     }

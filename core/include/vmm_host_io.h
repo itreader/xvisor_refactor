@@ -842,6 +842,20 @@ static inline void vmm_out_be64(volatile uint64_t *addr, uint64_t data)
 #define vmm_setbits_8(addr, set)               vmm_setbits(8, addr, set)
 /** @brief 8 位寄存器：先清除再设置指定位 */
 #define vmm_clrsetbits_8(addr, clear, set)     vmm_clrsetbits(8, addr, clear, set)
-/** @} */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 
 #endif /* __VMM_HOST_IO_H_ */

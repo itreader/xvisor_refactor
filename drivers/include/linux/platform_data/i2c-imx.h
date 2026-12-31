@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/platform_data/i2c-imx.h
+ * @brief 中文简要说明
+ */
 /*
  * i2c.h - i.MX I2C driver header file
  *

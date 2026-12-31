@@ -1,3 +1,7 @@
+/**
+ * @file drivers/video/mxc_edid.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2016 Open Wide
  * Copyright (C) 2016 Institut de Recherche Technologique SystemX
@@ -1032,7 +1036,21 @@ int mxc_edid_read(struct i2c_adapter *adp, unsigned short addr, unsigned char *e
             }
         }
 
-        for (i = 1; i <= extblknum; i++) {
+        /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 1; i <= extblknum; i++) {
             /* edid ext block parsing */
             mxc_edid_parse_ext_block(edid + i * EDID_LENGTH, cfg, &fbi->monspecs);
         }

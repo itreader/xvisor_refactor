@@ -576,10 +576,20 @@ u32_t sys_now(void)
 }
 
 /**
- * @brief 初始化 lwIP 的 OS 适配层
- *
- * @details 初始化全局线程链表及其保护自旋锁。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void sys_init(void)
 {

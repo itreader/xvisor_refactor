@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/mdio.c
+ * @brief 中文简要说明
+ */
 /*
  * mdio.c: Generic support for MDIO-compatible transceivers
  * Copyright 2006-2009 Solarflare Communications Inc.
@@ -523,7 +527,21 @@ int mdio_mii_ioctl(const struct mdio_if_info *mdio,
         return -EINVAL;
     }
 
-    if (cmd == SIOCGMIIREG) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (cmd == SIOCGMIIREG) {
         int rc = mdio->mdio_read(mdio->dev, prtad, devad, addr);
 
         if (rc < 0)

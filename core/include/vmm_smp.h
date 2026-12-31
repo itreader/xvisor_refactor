@@ -220,10 +220,20 @@ int vmm_smp_ipi_sync_call(
 int vmm_smp_sync_ipi_init(void);
 
 /**
- * @brief 初始化异步 IPI 子系统
- *
- * @return VMM_OK 表示成功；其它为 CPU 热插拔通知器注册错误码
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_smp_async_ipi_init(void);
 
 #endif /* __VMM_SMP_H__ */

@@ -603,7 +603,21 @@ err_t snmp_asn1_enc_raw(struct pbuf *p, u16_t ofs, u16_t raw_len, u8_t *raw)
             msg_ptr = (u8_t *)p->payload;
             msg_ptr += ofs - base;
 
-            while (raw_len > 1) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (raw_len > 1) {
                 /* copy raw_len - 1 octets */
                 raw_len--;
                 *msg_ptr = *raw;

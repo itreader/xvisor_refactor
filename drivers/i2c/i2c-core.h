@@ -1,3 +1,7 @@
+/**
+ * @file drivers/i2c/i2c-core.h
+ * @brief 中文简要说明
+ */
 /*
  * i2c-core.h - interfaces internal to the I2C framework
  *

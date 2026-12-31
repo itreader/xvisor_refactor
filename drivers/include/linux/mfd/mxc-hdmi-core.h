@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/mfd/mxc-hdmi-core.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2016 Open Wide
  * Copyright (c) 2016 Institut de Recherche Technologique SystemX

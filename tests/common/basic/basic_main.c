@@ -1279,7 +1279,21 @@ void basic_main(void)
         }
     }
 
-    while (1) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+while (1) {
         basic_puts("basic# ");
 
         basic_gets(line, BASIC_MAX_CMD_STR_SIZE, '\n');

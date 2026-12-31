@@ -1,3 +1,7 @@
+/**
+ * @file drivers/gpu/ipu-v3/ipu_param_mem.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright 2005-2013 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
@@ -1226,7 +1230,21 @@ static inline void _ipu_ch_param_set_bandmode(struct ipu_soc *ipu, uint32_t ch, 
  */
 static inline bool _ipu_ch_param_bad_alpha_pos(uint32_t pixel_fmt)
 {
-    switch (pixel_fmt) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (pixel_fmt) {
         case IPU_PIX_FMT_BGRA32:
         case IPU_PIX_FMT_BGR32:
         case IPU_PIX_FMT_RGBA32:

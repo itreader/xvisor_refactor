@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/eth.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2015 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -79,7 +83,21 @@ struct net_device *alloc_etherdev_mqs(int sizeof_private, uint32_t txqs, uint32_
 
     ndev = alloc_etherdev(sizeof_private);
 
-    if (!ndev) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (!ndev) {
         return NULL;
     }
 

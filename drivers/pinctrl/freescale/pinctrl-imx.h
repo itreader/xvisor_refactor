@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/freescale/pinctrl-imx.h
+ * @brief 中文简要说明
+ */
 /*
  * IMX pinmux core definitions
  *

@@ -1102,6 +1102,20 @@ static void __unused vmx_dump_sel2(char *name, uint32_t lim)
  * @param context 虚拟 CPU 硬件上下文（当前实现中未使用该参数，
  *                字段读取均针对本逻辑处理器的当前 VMCS）
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void vmcs_dump(struct vcpu_hw_context *context)
 {
     uint64_t x;

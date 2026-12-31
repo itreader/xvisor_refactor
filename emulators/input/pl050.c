@@ -562,8 +562,20 @@ static int __init pl050_emulator_init(void)
 }
 
 /**
- * @brief          模块退出：从设备模拟框架注销 PL050 模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit pl050_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&pl050_emulator);

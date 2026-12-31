@@ -636,7 +636,21 @@ void vgic_v3_remove(struct vgic_ops *ops, struct vgic_params *params)
         return;
     }
 
-    if (vgicp.vcpu_mapped) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (vgicp.vcpu_mapped) {
         vmm_device_tree_regunmap(node, vgicp.vcpu_va, 3);
         vgicp.vcpu_mapped = FALSE;
     }

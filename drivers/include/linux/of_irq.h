@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/of_irq.h
+ * @brief 中文简要说明
+ */
 #ifndef __OF_IRQ_H
 #define __OF_IRQ_H
 

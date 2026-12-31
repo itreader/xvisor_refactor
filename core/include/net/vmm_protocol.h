@@ -432,6 +432,20 @@ static inline bool ipv4_is_zeronet(const uint8_t *addr)
  * @return 0 表示成功（含 0.0.0.0/8 未写入 mask 的情况）；
  *         -1 表示地址不属于 A/B/C 类（如多播地址）
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static inline int ipv4_class_netmask(const uint8_t *addr, uint8_t *mask)
 {
     if (!ipv4_is_zeronet(addr)) {

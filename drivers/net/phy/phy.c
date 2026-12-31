@@ -1,3 +1,7 @@
+/**
+ * @file drivers/net/phy/phy.c
+ * @brief 中文简要说明
+ */
 /*
  * drivers/net/phy/phy.c
  *
@@ -1370,14 +1374,20 @@ int phy_ethtool_set_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol)
 EXPORT_SYMBOL(phy_ethtool_set_wol);
 
 /**
- * @brief 读取 PHY 的唤醒（WoL）配置（未编译）
- *
- * @details 该函数位于 @c \#if 0 中，当前不参与编译；驱动实现 get_wol 时
- *          调用它填充 @p wol，否则不做任何操作。
- *
- * @param[in] phydev 目标 PHY 设备
- * @param[out] wol 用于输出唤醒配置
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 void phy_ethtool_get_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol)
 {

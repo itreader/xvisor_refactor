@@ -79,6 +79,20 @@ void arch_start_linux_prep(uint64_t kernel_addr, uint64_t fdt_addr, uint64_t ini
  * @param[in] initrd_addr  initrd 起始地址；当前未使用
  * @param[in] initrd_size  initrd 字节数；当前未使用
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void arch_start_linux_jump(uint64_t kernel_addr, uint64_t fdt_addr, uint64_t initrd_addr, uint64_t initrd_size)
 {
     csr_write(sip, 0);

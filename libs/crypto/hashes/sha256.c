@@ -215,7 +215,21 @@ void sha256_final(sha256_digest_t digest, struct sha256_context *ctx)
 
     // Since this implementation uses little endian byte ordering and SHA uses big endian,
     // reverse all the bytes when copying the final state to the output hash.
-    for (i = 0; i < 4; ++i) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+for (i = 0; i < 4; ++i) {
         hash[i]      = (ctx->state[0] >> (24 - i * 8)) & 0x000000ff;
         hash[i + 4]  = (ctx->state[1] >> (24 - i * 8)) & 0x000000ff;
         hash[i + 8]  = (ctx->state[2] >> (24 - i * 8)) & 0x000000ff;

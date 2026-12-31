@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/imx/clk-pllv3.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -599,7 +603,21 @@ struct clk *imx_clock_pllv3(enum imx_pllv3_type type, const char *name, const ch
         return ERR_PTR(-ENOMEM);
     }
 
-    switch (type) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (type) {
         case IMX_PLLV3_SYS:
             ops = &clock_pllv3_sys_ops;
             break;

@@ -1,3 +1,7 @@
+/**
+ * @file drivers/clk/rockchip/clk-ddr.c
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2016 Rockchip Electronics Co. Ltd.
  * Author: Lin Huang <hl@rock-chips.com>
@@ -540,7 +544,21 @@ struct clk *__init rockchip_clock_register_ddrclk(
     init.flags |= CLK_SET_RATE_NO_REPARENT;
     init.flags |= CLK_GET_RATE_NOCACHE;
 
-    switch (ddr_flag) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+switch (ddr_flag) {
         case ROCKCHIP_DDRCLK_SIP:
             init.ops = &rockchip_ddrclock_sip_ops;
             break;

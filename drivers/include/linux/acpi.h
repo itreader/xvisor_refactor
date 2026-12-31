@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/acpi.h
+ * @brief 中文简要说明
+ */
 /*
  * acpi.h - ACPI Interface
  *
@@ -1142,7 +1146,21 @@ void acpi_handle_printk(const char *level, acpi_handle handle,
  *       属工具现状，本批仅登记不改。
  */
 
-static inline __printf(3, 4) void acpi_handle_printk(const char *level, void *handle, const char *fmt, ...) {}
+static inline __printf(3, 4) /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+void acpi_handle_printk(const char *level, void *handle, const char *fmt, ...) {}
 #endif /* !CONFIG_ACPI */
 
 #if defined(CONFIG_ACPI) && defined(CONFIG_DYNAMIC_DEBUG)

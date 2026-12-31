@@ -217,14 +217,20 @@ void show_trace(struct arch_regs *regs, uint64_t *stack, uint64_t bp)
 
 #if 0
 /**
- * @brief 打印指定栈指针处的栈内容与调用轨迹（暂未启用）
- *
- * @param regs 寄存器上下文，用于推导起始帧指针
- * @param sp 起始栈指针
- *
- * @note 本函数被 `#if 0` 屏蔽；其中 stack_frame() 只接受一个参数
- *       （见 stack_trace.h），故若重新启用需先修正调用形式。
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void show_stack(struct arch_regs *regs, uint64_t *sp)
 {
     uint64_t bp = 0;

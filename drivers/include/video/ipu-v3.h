@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/video/ipu-v3.h
+ * @brief 中文简要说明
+ */
 /*
  * Copyright (c) 2010 Sascha Hauer <s.hauer@pengutronix.de>
  * Copyright (C) 2011-2013 Freescale Semiconductor, Inc.
@@ -726,6 +730,11 @@ int32_t ipu_csi_enable_mclk(struct ipu_soc *ipu, int src, bool flag, bool wait);
  * @param[in] flag 真为使能，假为关闭
  * @param[in] wait 是否等待生效
  * @return 下层 `ipu_csi_enable_mclk()` 的返回值
+ */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
 static inline int32_t ipu_csi_enable_mclock_if(struct ipu_soc *ipu, int src, uint32_t csi, bool flag, bool wait)
 {

@@ -181,7 +181,21 @@ static int __init aclint_swi_init(vmm_device_tree_node_t *node)
         {
             vmm_smp_map_hwid(cpu, &thart_id);
 
-            if (thart_id != hart_id) {
+            /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (thart_id != hart_id) {
                 continue;
             }
 

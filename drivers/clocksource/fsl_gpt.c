@@ -107,6 +107,20 @@ static uint64_t gpt_clock_src_read(vmm_clocksource_t *cs)
  * @return VMM_OK 表示成功，否则为读取频率、映射或注册失败的错误码
  */
 
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 static int __init gpt_clocksource_init(vmm_device_tree_node_t *node)
 {
     int                     rc;

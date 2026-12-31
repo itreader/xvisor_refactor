@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinconf.c
+ * @brief 中文简要说明
+ */
 /*
  * Core driver for the pin config portions of the pin control subsystem
  *
@@ -1097,6 +1101,20 @@ static const struct file_operations pinconf_dbg_pinconfig_fops = {
  * @param[in] devroot 本设备在 debugfs 下的目录 dentry
  * @param[in] pctldev 该目录对应的 pin controller 设备
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 void pinconf_init_device_debugfs(struct dentry *devroot, pinctrl_device_t *pctldev)
 {
     debugfs_create_file("pinconf-pins", S_IFREG | S_IRUGO, devroot, pctldev, &pinconf_pins_ops);

@@ -226,12 +226,20 @@ int vmm_wall_clock_set_timeofday(vmm_time_value_t *tv, vmm_timezone_t *tz);
 int vmm_wall_clock_get_timeofday(vmm_time_value_t *tv, vmm_timezone_t *tz);
 
 /**
- * @brief 初始化壁钟子系统
- *
- * 系统时间与时区均清零，并记录当前定时器时间戳。
- *
- * @return VMM_OK 表示成功
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 int vmm_wall_clock_init(void);
 
 #endif

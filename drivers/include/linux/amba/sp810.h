@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/linux/amba/sp810.h
+ * @brief 中文简要说明
+ */
 /*
  * ARM PrimeXsys System Controller SP810 header file
  *

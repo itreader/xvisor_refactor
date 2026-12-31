@@ -814,8 +814,20 @@ static int __init virtio_block_init(void)
 }
 
 /**
- * @brief          模块退出入口，注销 VirtIO 块设备模拟器
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 static void __exit virtio_block_exit(void)
 {
     vmm_virtio_unregister_emulator(&virtio_block);

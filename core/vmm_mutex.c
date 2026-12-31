@@ -256,6 +256,20 @@ int vmm_mutex_lock(vmm_mutex_t *mut)
  *
  * @note           超时后返回 VMM_ERR_TIMEDOUT 并放弃本次获取
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int vmm_mutex_lock_timeout(vmm_mutex_t *mut, uint64_t *timeout)
 {
     return mutex_lock_common(mut, timeout);

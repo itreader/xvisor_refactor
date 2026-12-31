@@ -1452,8 +1452,20 @@ static int __init bgpio_driver_init(void)
 }
 
 /**
- * @brief 驱动退出入口：注销通用 GPIO 驱动
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 
 static void __exit bgpio_driver_exit(void)
 {

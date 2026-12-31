@@ -503,7 +503,21 @@ int fb_find_mode_cvt(struct fb_videomode *mode, int margins, int rb)
         }
     }
 
-    if (cvt.flags & FB_CVT_FLAG_MARGINS) {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (cvt.flags & FB_CVT_FLAG_MARGINS) {
         cvt.h_margin = (cvt.xres * 18) / 1000;
         cvt.h_margin &= ~(FB_CVT_CELLSIZE - 1);
         cvt.v_margin = (udiv32(cvt.yres, cvt.interlace) * 18) / 1000;

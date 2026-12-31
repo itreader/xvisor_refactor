@@ -1,3 +1,7 @@
+/**
+ * @file drivers/pinctrl/pinconf.h
+ * @brief 中文简要说明
+ */
 /*
  * Internal interface between the core pin control system and the
  * pin config portions
@@ -222,6 +226,20 @@ static inline void pinconf_generic_dump_config(pinctrl_device_t *pctldev, struct
 #endif
 
 #if defined(CONFIG_GENERIC_PINCONF) && defined(CONFIG_OF)
-/** @brief 从设备树节点的 pinctrl- 属性解析出通用配置数组（实现在 `pinconf-generic.c`） */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+
 int pinconf_generic_parse_device_tree_config(struct device_node *np, pinctrl_device_t *pctldev, uint64_t **configs, uint32_t *nconfigs);
 #endif

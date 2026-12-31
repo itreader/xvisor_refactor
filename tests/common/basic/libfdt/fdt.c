@@ -1,3 +1,7 @@
+/**
+ * @file tests/common/basic/libfdt/fdt.c
+ * @brief 中文简要说明
+ */
 /*
  * libfdt - Flat Device Tree manipulation
  * Copyright (C) 2006 David Gibson, IBM Corporation.
@@ -375,6 +379,20 @@ const char *_fdt_find_string(const char *strtab, int tabsize, const char *s)
  *       `memmove()` 按 `fdt_totalsize()` 写入，可能溢出调用者的缓冲区。
  *       属代码现状，本批仅登记不改。
  */
+/**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
 int fdt_move(const void *fdt, void *buf, int bufsize)
 {
     FDT_CHECK_HEADER(fdt);

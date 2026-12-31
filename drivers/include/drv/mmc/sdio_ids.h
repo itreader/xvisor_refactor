@@ -1,3 +1,7 @@
+/**
+ * @file drivers/include/drv/mmc/sdio_ids.h
+ * @brief 中文简要说明
+ */
 /*
  * SDIO Classes, Interface Types, Manufacturer IDs, etc.
  */

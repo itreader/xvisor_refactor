@@ -1,3 +1,7 @@
+/**
+ * @file drivers/base/iomap.c
+ * @brief 中文简要说明
+ */
 /*
  * Implement the default iomap interfaces
  *
@@ -520,14 +524,20 @@ EXPORT_SYMBOL(ioport_unmap);
 
 #ifdef CONFIG_PCI
 /**
- * @brief 释放 PCI 设备的 I/O 映射
- *
- * @details 通过 IO_COND 判断地址类别：PIO 区间无需处理，MMIO 区间调用
- *          iounmap 解除映射。
- *
- * @param[in] dev PCI 设备（本实现未使用）
- * @param[in] addr 待释放的地址
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void pci_iounmap(struct pci_dev *dev, void __iomem *addr)
 {
     IO_COND(addr, /* nothing */, iounmap(addr));

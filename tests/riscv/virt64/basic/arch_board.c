@@ -782,7 +782,21 @@ char arch_board_serial_getc(void)
 {
     char ch = uart8250_getc(VIRT_UART0, 0, 1);
 
-    if (ch == '\r') {
+    /**
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
+ */
+
+
+
+
+
+
+
+
+
+if (ch == '\r') {
         ch = '\n';
     }
 

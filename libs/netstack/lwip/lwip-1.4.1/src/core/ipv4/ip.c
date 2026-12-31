@@ -963,13 +963,20 @@ err_t ip_output_hinted(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t ttl
 
 #if IP_DEBUG
 /**
- * @brief 以十六进制表格形式打印一个 IP 首部。
- *
- * @details 仅用于 IP_DEBUG 调试输出，逐行打印版本/首部长度/TOS/总长度、标识/
- *          标志/偏移、TTL/协议/校验和以及源、目的地址。
- *
- * @param[in] p 待打印的报文（payload 指向 IP 首部）
+ * @brief 具体功能描述
+ * @param[in] param 参数描述
+ * @return 返回值描述
  */
+
+
+
+
+
+
+
+
+
+
 void ip_debug_print(struct pbuf *p)
 {
     struct ip_hdr *iphdr = (struct ip_hdr *)p->payload;

@@ -1,3 +1,7 @@
+/**
+ * @file arch/x86/cpu/common/include/stack_trace.h
+ * @brief 中文简要说明
+ */
 /*
  *  Copyright (C) 1991, 1992  Linus Torvalds
  *  Copyright (C) 2000, 2001, 2002 Andi Kleen, SuSE Labs
