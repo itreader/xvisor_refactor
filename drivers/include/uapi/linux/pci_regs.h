@@ -585,9 +585,21 @@
 #define PCI_EXP_LNKCAP2_SLS_2_5GB         0x00000002 /* Supported Speed 2.5GT/s */
 #define PCI_EXP_LNKCAP2_SLS_5_0GB         0x00000004 /* Supported Speed 5.0GT/s */
 #define PCI_EXP_LNKCAP2_SLS_8_0GB         0x00000008 /* Supported Speed 8.0GT/s */
+#define PCI_EXP_LNKCAP2_SLS_16GB          0x00000010 /* Supported Speed 16GT/s (PCIe Gen 4) */
+#define PCI_EXP_LNKCAP2_SLS_32GB          0x00000020 /* Supported Speed 32GT/s (PCIe Gen 5) */
 #define PCI_EXP_LNKCAP2_CROSSLINK         0x00000100 /* Crosslink supported */
 #define PCI_EXP_LNKCTL2                   48         /* Link Control 2 */
+#define PCI_EXP_LNKCTL2_TLS               0x000f     /* Target Link Speed */
+#define PCI_EXP_LNKCTL2_TLS_2_5GT         0x0001     /* Target Link Speed 2.5GT/s */
+#define PCI_EXP_LNKCTL2_TLS_5_0GT         0x0002     /* Target Link Speed 5.0GT/s */
+#define PCI_EXP_LNKCTL2_TLS_8_0GT         0x0003     /* Target Link Speed 8.0GT/s */
+#define PCI_EXP_LNKCTL2_TLS_16GT          0x0004     /* Target Link Speed 16GT/s */
+#define PCI_EXP_LNKCTL2_TLS_32GT          0x0005     /* Target Link Speed 32GT/s */
+#define PCI_EXP_LNKCTL2_ENTER_COMP        0x0010     /* Enter Compliance */
+#define PCI_EXP_LNKCTL2_TX_MARGIN         0x0380     /* Transmit Margin */
+#define PCI_EXP_LNKCTL2_HAS_SPEED         0x0400     /* Hardware Autonomous Speed Disable */
 #define PCI_EXP_LNKSTA2                   50         /* Link Status 2 */
+#define PCI_EXP_LNKSTA2_TLS               0x000f     /* Current Link Speed */
 #define PCI_EXP_SLTCAP2                   52         /* Slot Capabilities 2 */
 #define PCI_EXP_SLTCTL2                   56         /* Slot Control 2 */
 #define PCI_EXP_SLTSTA2                   58         /* Slot Status 2 */
@@ -624,7 +636,13 @@
 #define PCI_EXT_CAP_ID_SECPCI             0x19 /* Secondary PCIe Capability */
 #define PCI_EXT_CAP_ID_PMUX               0x1A /* Protocol Multiplexing */
 #define PCI_EXT_CAP_ID_PASID              0x1B /* Process Address Space ID */
-#define PCI_EXT_CAP_ID_MAX                PCI_EXT_CAP_ID_PASID
+#define PCI_EXT_CAP_ID_LNR                0x1C /* Lane Margining at the Receiver */
+#define PCI_EXT_CAP_ID_DPC                0x1D /* Downstream Port Containment */
+#define PCI_EXT_CAP_ID_L1SS               0x1E /* L1 PM Substates */
+#define PCI_EXT_CAP_ID_PTM                0x1F /* Precision Time Measurement */
+#define PCI_EXT_CAP_ID_DVSEC              0x23 /* Designated Vendor-Specific */
+#define PCI_EXT_CAP_ID_VF_RESBAR          0x24 /* VF Resizable BAR */
+#define PCI_EXT_CAP_ID_MAX                PCI_EXT_CAP_ID_DVSEC
 
 #define PCI_EXT_CAP_DSN_SIZEOF            12
 #define PCI_EXT_CAP_MCAST_ENDPOINT_SIZEOF 40

@@ -18,7 +18,9 @@
  *
  * @file imx_ccm.c
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief i.MX6 CCM emulator.
+ * @brief i.MX6 CCM（时钟控制模块）模拟器
+ * @details 用影子寄存器数组模拟 CCM：读返回影子值，写按掩码更新
+ *          （掩码置位的位保持旧值），复位时恢复预置的复位值表。
  */
 
 #include <vmm_device_emulate.h>
@@ -34,9 +36,15 @@
 #define MODULE_INIT           imx_ccm_emulator_init
 #define MODULE_EXIT           imx_ccm_emulator_exit
 
+/** @name ANADIG DIGPROG 寄存器偏移
+ * @{ */
 #define ANADIG_DIGPROG        0x260
 #define ANADIG_DIGPROG_IMX6SL 0x280
+/** @} */
 
+/**
+ * @brief CCM 寄存器复位值表（按 4 字节寄存器号索引）
+ */
 static const uint32_t reg_reset[] = {
     /* 0x00 */
     0x040116FF, 0x00000000, 0x00000010, 0x00000100,
@@ -60,12 +68,25 @@ static const uint32_t reg_reset[] = {
     0xFFFFFFFF, 0x00000000, /* RESERVED */
     0xFFFFFFFF};
 
+/**
+ * @brief CCM 模拟器状态（typedef 别名 ccm_t）
+ */
 typedef struct ccm_t {
-    uint32_t       regs[sizeof(reg_reset) / sizeof(reg_reset[0])];
+    uint32_t       regs[sizeof(reg_reset) / sizeof(reg_reset[0])]; /**< 影子寄存器数组 */
     /* Add reg masks? */
-    vmm_spinlock_t lock;
+    vmm_spinlock_t lock;                                           /**< 寄存器访问自旋锁 */
 } ccm_t;
 
+/**
+ * @brief CCM 寄存器读回调
+ * @details 将字节偏移右移 2 位换算为寄存器号，在持锁下读取影子值。
+ * @note 未校验 reg 是否越出 regs 数组范围。
+ * @param edev 模拟设备实例指针（in：取其 private 状态）
+ * @param offset 寄存器字节偏移（in）
+ * @param dst 读取结果输出指针（out）
+ * @param size 访问宽度（未使用）
+ * @return 恒为 VMM_OK
+ */
 static int imx_ccm_emulator_read(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst, uint32_t size)
 {
     ccm_t   *ccm = edev->private;
@@ -78,6 +99,17 @@ static int imx_ccm_emulator_read(vmm_emulate_device_t *edev, physical_addr_t off
     return VMM_OK;
 }
 
+/**
+ * @brief CCM 寄存器写回调
+ * @details 掩码语义为"保持位"：regmask 置 1 的位保留旧值，置 0 的位写入 regval。
+ * @note 未校验 reg 是否越界，也未处理字节级写（整字更新）。
+ * @param edev 模拟设备实例指针（in：取其 private 状态）
+ * @param offset 寄存器字节偏移（in）
+ * @param regmask 保持掩码（in：置 1 的位不变）
+ * @param regval 待写入值（in）
+ * @param size 访问宽度（未使用）
+ * @return 恒为 VMM_OK
+ */
 static int imx_ccm_emulator_write(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t regmask, uint32_t regval, uint32_t size)
 {
     ccm_t   *ccm = edev->private;
@@ -93,6 +125,12 @@ static int imx_ccm_emulator_write(vmm_emulate_device_t *edev, physical_addr_t of
     return VMM_OK;
 }
 
+/**
+ * @brief CCM 复位回调
+ * @details 打印复位信息并在持锁下把影子寄存器恢复为 reg_reset 表内容。
+ * @param edev 模拟设备实例指针（in：取其 private 状态）
+ * @return 恒为 VMM_OK
+ */
 static int imx_ccm_emulator_reset(vmm_emulate_device_t *edev)
 {
     ccm_t *ccm = edev->private;
@@ -104,6 +142,14 @@ static int imx_ccm_emulator_reset(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
+/**
+ * @brief CCM 设备探测回调
+ * @details 分配 ccm_t，初始化影子寄存器为复位值表并初始化自旋锁。
+ * @param guest 关联的客户机实例（未使用）
+ * @param edev 模拟设备实例指针（out：绑定 private）
+ * @param eid 匹配的设备树节点 ID（未使用）
+ * @return 成功返回 VMM_OK；内存分配失败返回 VMM_ERR_NOMEM
+ */
 static int imx_ccm_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     ccm_t *ccm = NULL;
@@ -122,6 +168,12 @@ static int imx_ccm_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t 
     return VMM_OK;
 }
 
+/**
+ * @brief CCM 设备移除回调
+ * @note 释放 private 但未将其置空（edev->private 成为悬空指针）。
+ * @param edev 模拟设备实例指针（in：释放其 private）
+ * @return 恒为 VMM_OK
+ */
 static int imx_ccm_emulator_remove(vmm_emulate_device_t *edev)
 {
     vmm_free(edev->private);
@@ -140,11 +192,18 @@ VMM_DECLARE_EMULATOR_SIMPLE(
     imx_ccm_emulator, "imx_ccm", imx_ccm_emuid_table, VMM_DEVICE_EMULATE_LITTLE_ENDIAN, imx_ccm_emulator_probe, imx_ccm_emulator_remove,
     imx_ccm_emulator_reset, NULL, imx_ccm_emulator_read, imx_ccm_emulator_write);
 
+/**
+ * @brief 模块初始化：注册 CCM 模拟器
+ * @return 返回 vmm_device_emulate_register_emulator() 的结果
+ */
 static int __init imx_ccm_emulator_init(void)
 {
     return vmm_device_emulate_register_emulator(&imx_ccm_emulator);
 }
 
+/**
+ * @brief 模块退出：注销 CCM 模拟器
+ */
 static void __exit imx_ccm_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&imx_ccm_emulator);

@@ -18,7 +18,7 @@
  *
  * @file vmm_waitqueue.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 孤儿VCPU（或线程）等待队列实现
+ * @brief 等待队列（Wait Queue）实现
  */
 
 #include <arch_cpu_irq.h>
@@ -27,9 +27,11 @@
 #include <vmm_waitqueue.h>
 
 /**
- * @brief 获取等待队列的数量
- * @param wait_queue 等待队列指针
- * @return 数量值
+ * @brief          获取等待队列上的等待者数量
+ *
+ * @param[in]      wait_queue 等待队列指针
+ *
+ * @return         当前等待者（VCPU）数量
  */
 uint32_t vmm_waitqueue_count(vmm_wait_queue_t *wait_queue)
 {
@@ -39,16 +41,19 @@ uint32_t vmm_waitqueue_count(vmm_wait_queue_t *wait_queue)
 }
 
 /**
- * @brief 等待队列私有结构，保存等待条件和关联VCPU
+ * @brief 等待队列私有结构，保存所属等待队列与唤醒定时器事件
  */
 struct vmm_waitqueue_priv {
-    vmm_wait_queue_t  *wait_queue; /**< 等待队列 */
-    vmm_timer_event_t *ev; /**< 事件 */
+    vmm_wait_queue_t  *wait_queue; /**< 所属等待队列 */
+    vmm_timer_event_t *ev;         /**< 唤醒定时器事件（仅带超时等待时创建） */
 };
 
 /**
- * @brief 等待队列超时等待
- * @param event 定时器事件
+ * @brief          等待超时的定时器事件回调
+ *
+ * @param[in]      event 定时器事件（private 字段保存待唤醒的 VCPU）
+ *
+ * @note           超出等待时间后由定时器上下文触发，唤醒处于等待的 VCPU
  */
 static void waitqueue_timeout(vmm_timer_event_t *event)
 {
@@ -57,10 +62,14 @@ static void waitqueue_timeout(vmm_timer_event_t *event)
     vmm_waitqueue_wake(vcpu);
 }
 
-/* NOTE: Must be called with wait_queue->lock held */
 /**
- * @brief 等待队列 清理
- * @param vcpu 指向VCPU结构体的指针
+ * @brief          VCPU 清理回调：将 VCPU 从等待队列中移除
+ *
+ * @param[in]      vcpu 待清理的 VCPU 指针
+ *
+ * @note           调用者必须持有 wait_queue->lock；
+ *                 停止超时定时器、移出队列并递减等待计数，
+ *                 清理后将 wait_queue_cleanup 置空以保证只执行一次
  */
 static void waitqueue_cleanup(vmm_vcpu_t *vcpu)
 {
@@ -68,7 +77,7 @@ static void waitqueue_cleanup(vmm_vcpu_t *vcpu)
     vmm_timer_event_t         *ev;
     struct vmm_waitqueue_priv *p = vcpu->wait_queue_private;
 
-    /* Sanity checks */
+    /* 合法性检查 */
     if (!p || !p->wait_queue) {
         return;
     }
@@ -77,7 +86,7 @@ static void waitqueue_cleanup(vmm_vcpu_t *vcpu)
     ev         = p->ev;
 
     /* Stop timer event if started */
-    if (ev) {
+    if (ev != NULL) {
         vmm_timer_event_stop(ev);
     }
 
@@ -85,7 +94,7 @@ static void waitqueue_cleanup(vmm_vcpu_t *vcpu)
     list_del_init(&vcpu->wait_queue_head);
 
     /* Decrement VCPU count in waitqueue */
-    if (wait_queue->vcpu_count) {
+    if (wait_queue->vcpu_count != 0U) {
         wait_queue->vcpu_count--;
     }
 
@@ -93,24 +102,30 @@ static void waitqueue_cleanup(vmm_vcpu_t *vcpu)
     vcpu->wait_queue_cleanup = NULL;
 }
 
-/* NOTE: Must be called with wait_queue->lock held */
 /**
- * @brief   等待队列 休眠
- * @param wait_queue 等待队列指针
- * @param timeout_nsecs 时间值（纳秒）
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          在当前 VCPU 上休眠等待，直至被唤醒或超时
+ *
+ * @param[in]      wait_queue    等待队列指针
+ * @param[in,out]  timeout_nsecs 超时时间指针，单位纳秒：
+ *                               输入为相对超时时间（为 0 时立即返回 VMM_ERR_TIMEDOUT）；
+ *                               成功返回时被更新为剩余时间，已超时则置为 0；
+ *                               NULL 表示无限期等待
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_TIMEDOUT 表示已超时；其它为错误码
+ *
+ * @note           调用者必须持有 wait_queue->lock；本函数须在孤儿（orphan）
+ *                 上下文中调用；超时由内部定时器事件触发（到期回调唤醒 VCPU）
  */
 int __vmm_waitqueue_sleep(vmm_wait_queue_t *wait_queue, uint64_t *timeout_nsecs)
 {
-    int                       rc  = VMM_OK;
-    uint64_t now = 0;
-    uint64_t expiry = 0;
+    int                       rc     = VMM_OK;
+    uint64_t                  now    = 0;
+    uint64_t                  expiry = 0;
     vmm_vcpu_t               *vcpu;
     vmm_timer_event_t         wake_event;
-    struct vmm_waitqueue_priv p = {.wait_queue = wait_queue,
-                                   .ev = NULL};
+    struct vmm_waitqueue_priv p = {.wait_queue = wait_queue, .ev = NULL};
 
-    /* Sanity checks */
+    /* 合法性检查 */
     BUG_ON(!wait_queue);
     BUG_ON(!vmm_scheduler_orphan_context());
 
@@ -118,40 +133,40 @@ int __vmm_waitqueue_sleep(vmm_wait_queue_t *wait_queue, uint64_t *timeout_nsecs)
         return VMM_ERR_TIMEDOUT;
     }
 
-    /* Get current VCPU */
-    vcpu             = vmm_scheduler_current_vcpu();
+    /* 获取当前 VCPU */
+    vcpu                     = vmm_scheduler_current_vcpu();
 
-    /* Update VCPU waitqueue context */
+    /* 更新 VCPU 的等待队列上下文 */
     vcpu->wait_queue_lock    = &wait_queue->lock;
     vcpu->wait_queue_private = &p;
 
-    /* Add VCPU to waitqueue */
+    /* 将 VCPU 加入等待队列 */
     list_add_tail(&vcpu->wait_queue_head, &wait_queue->vcpu_list);
 
-    /* Increment VCPU count in waitqueue */
+    /* 递增等待队列的 VCPU 计数 */
     wait_queue->vcpu_count++;
 
-    /* If timeout is required then create timer event */
-    if (timeout_nsecs) {
+    /* 需要超时时创建定时器事件 */
+    if (timeout_nsecs != NULL) {
         INIT_TIMER_EVENT(&wake_event, &waitqueue_timeout, vcpu);
         p.ev = &wake_event;
         vmm_timer_event_start2(&wake_event, *timeout_nsecs, &expiry);
     }
 
-    /* Update waitqueue cleanup callback */
+    /* 设置等待队列清理回调 */
     vcpu->wait_queue_cleanup = waitqueue_cleanup;
 
-    /* Try to Pause VCPU */
-    rc               = vmm_scheduler_state_change(vcpu, VMM_VCPU_STATE_PAUSED);
+    /* 尝试暂停 VCPU */
+    rc                       = vmm_scheduler_state_change(vcpu, VMM_VCPU_STATE_PAUSED);
 
-    /* Set VCPU waitqueue context to NULL */
+    /* 清除 VCPU 的等待队列上下文 */
     vcpu->wait_queue_lock    = NULL;
     vcpu->wait_queue_private = NULL;
 
-    /* VCPU Wokeup successfully */
+    /* VCPU 成功唤醒 */
     if (rc == VMM_OK) {
-        /* If timeout was used then update error code */
-        if (timeout_nsecs) {
+        /* 若使用了超时，更新剩余时间与错误码 */
+        if (timeout_nsecs != NULL) {
             now            = vmm_timer_timestamp();
             *timeout_nsecs = (now > expiry) ? 0 : (expiry - now);
 
@@ -165,58 +180,70 @@ int __vmm_waitqueue_sleep(vmm_wait_queue_t *wait_queue, uint64_t *timeout_nsecs)
 }
 
 /**
- * @brief 等待队列 休眠
- * @param wait_queue 等待队列指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          在等待队列上无限期休眠，直至被唤醒
+ *
+ * @param[in]      wait_queue 等待队列指针
+ *
+ * @return         VMM_OK 表示成功；其它为错误码
+ *
+ * @note           须在孤儿（orphan）上下文中调用；进入前自动加锁
  */
 int vmm_waitqueue_sleep(vmm_wait_queue_t *wait_queue)
 {
     int rc;
 
-    /* Sanity checks */
+    /* 合法性检查 */
     BUG_ON(!wait_queue);
 
-    /* Lock waitqueue */
+    /* 加锁等待队列 */
     vmm_spin_lock_irq(&wait_queue->lock);
 
-    /* Put VCPU to sleep without timeout */
+    /* 无超时地休眠 VCPU */
     rc = __vmm_waitqueue_sleep(wait_queue, NULL);
 
-    /* Unlock waitqueue */
+    /* 解锁等待队列 */
     vmm_spin_unlock_irq(&wait_queue->lock);
 
     return rc;
 }
 
 /**
- * @brief 在等待队列上休眠指定超时时间
- * @param wait_queue 等待队列指针
- * @param timeout_usecs 时间值（纳秒）
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          在等待队列上休眠，直至被唤醒或超时
+ *
+ * @param[in]      wait_queue    等待队列指针
+ * @param[in,out]  timeout_usecs 超时时间指针，单位纳秒：
+ *                               输入为相对超时时间（为 0 时立即返回 VMM_ERR_TIMEDOUT）；
+ *                               成功返回时被更新为剩余时间，已超时则置为 0
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_TIMEDOUT 表示已超时；其它为错误码
+ *
+ * @note           须在孤儿（orphan）上下文中调用；进入前自动加锁
  */
 int vmm_waitqueue_sleep_timeout(vmm_wait_queue_t *wait_queue, uint64_t *timeout_usecs)
 {
     int rc;
 
-    /* Sanity checks */
+    /* 合法性检查 */
     BUG_ON(!wait_queue);
 
-    /* Lock waitqueue */
+    /* 加锁等待队列 */
     vmm_spin_lock_irq(&wait_queue->lock);
 
-    /* Put VCPU to sleep with timeout */
+    /* 带超时地休眠 VCPU */
     rc = __vmm_waitqueue_sleep(wait_queue, timeout_usecs);
 
-    /* Unlock waitqueue */
+    /* 解锁等待队列 */
     vmm_spin_unlock_irq(&wait_queue->lock);
 
     return rc;
 }
 
 /**
- * @brief 强制从等待队列中移除等待项
- * @param vcpu 指向VCPU结构体的指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          将 VCPU 强制从其所在的等待队列中移除
+ *
+ * @param[in]      vcpu 目标 VCPU 指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 VCPU 未在等待队列中
  */
 int vmm_waitqueue_forced_remove(vmm_vcpu_t *vcpu)
 {
@@ -224,36 +251,40 @@ int vmm_waitqueue_forced_remove(vmm_vcpu_t *vcpu)
     vmm_wait_queue_t          *wait_queue;
     struct vmm_waitqueue_priv *p = vcpu->wait_queue_private;
 
-    /* Sanity check */
+    /* 合法性检查 */
     if (!p || !p->wait_queue) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     wait_queue = p->wait_queue;
 
-    /* Lock waitqueue */
+    /* 加锁等待队列 */
     vmm_spin_lock_irq_save(&wait_queue->lock, flags);
 
-    /* Cleanup waitqueue */
-    if (vcpu->wait_queue_cleanup) {
+    /* 执行等待队列清理 */
+    if (vcpu->wait_queue_cleanup != NULL) {
         vcpu->wait_queue_cleanup(vcpu);
     }
 
-    /* Set VCPU waitqueue context to NULL */
+    /* 清除 VCPU 的等待队列上下文 */
     vcpu->wait_queue_lock    = NULL;
     vcpu->wait_queue_private = NULL;
 
-    /* Unlock waitqueue */
+    /* 解锁等待队列 */
     vmm_spin_unlock_irq_restore(&wait_queue->lock, flags);
 
     return VMM_OK;
 }
 
 /**
- * @brief   等待队列 唤醒
- * @param wait_queue 等待队列指针
- * @param vcpu 指向VCPU结构体的指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          唤醒等待队列上的指定 VCPU（内部接口）
+ *
+ * @param[in]      wait_queue 等待队列指针
+ * @param[in]      vcpu       待唤醒的 VCPU 指针
+ *
+ * @return         VMM_OK 表示成功；其它为调度器状态切换错误码
+ *
+ * @note           调用者必须持有 wait_queue->lock
  */
 static int __vmm_waitqueue_wake(vmm_wait_queue_t *wait_queue, vmm_vcpu_t *vcpu)
 {
@@ -261,9 +292,11 @@ static int __vmm_waitqueue_wake(vmm_wait_queue_t *wait_queue, vmm_vcpu_t *vcpu)
 }
 
 /**
- * @brief 等待队列 唤醒
- * @param vcpu 指向VCPU结构体的指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          唤醒等待队列上的指定 VCPU
+ *
+ * @param[in]      vcpu 待唤醒的 VCPU 指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数无效或 VCPU 不在等待
  */
 int vmm_waitqueue_wake(vmm_vcpu_t *vcpu)
 {
@@ -272,99 +305,109 @@ int vmm_waitqueue_wake(vmm_vcpu_t *vcpu)
     vmm_wait_queue_t          *wait_queue;
     struct vmm_waitqueue_priv *p = vcpu->wait_queue_private;
 
-    /* Sanity checks */
+    /* 合法性检查 */
     if (!vcpu || vcpu->is_normal || !p || !p->wait_queue) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     wait_queue = p->wait_queue;
 
-    /* Lock waitqueue */
+    /* 加锁等待队列 */
     vmm_spin_lock_irq_save(&wait_queue->lock, flags);
 
-    /* Try to wake VCPU */
+    /* 尝试唤醒 VCPU */
     rc = __vmm_waitqueue_wake(wait_queue, vcpu);
 
-    /* Unlock waitqueue */
+    /* 解锁等待队列 */
     vmm_spin_unlock_irq_restore(&wait_queue->lock, flags);
 
     return rc;
 }
 
 /**
- * @brief   唤醒等待队列中的首个等待者
- * @param wait_queue 等待队列指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          唤醒等待队列中的首个等待者（内部接口）
+ *
+ * @param[in]      wait_queue 等待队列指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_NOENT 表示队列为空；其它为错误码
+ *
+ * @note           调用者必须持有 wait_queue->lock
  */
 int __vmm_waitqueue_wakefirst(vmm_wait_queue_t *wait_queue)
 {
     vmm_vcpu_t *vcpu;
 
-    /* Sanity checks */
+    /* 合法性检查 */
     BUG_ON(!wait_queue);
 
-    /* We should have atleast one VCPU in waitqueue list */
-    if (list_empty(&wait_queue->vcpu_list)) {
+    /* 等待队列中应至少有一个 VCPU */
+    if (list_empty(&wait_queue->vcpu_list) != 0) {
         return VMM_ERR_NOENT;
     }
 
-    /* Get first VCPU from waitqueue list */
+    /* 取等待队列中的首个 VCPU */
     vcpu = list_entry(list_first(&wait_queue->vcpu_list), vmm_vcpu_t, wait_queue_head);
 
-    /* Try to Resume VCPU */
+    /* 尝试恢复 VCPU */
     return __vmm_waitqueue_wake(wait_queue, vcpu);
 }
 
 /**
- * @brief 唤醒等待队列中的首个等待者
- * @param wait_queue 等待队列指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          唤醒等待队列中的首个等待者
+ *
+ * @param[in]      wait_queue 等待队列指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_NOENT 表示队列为空；其它为错误码
  */
 int vmm_waitqueue_wakefirst(vmm_wait_queue_t *wait_queue)
 {
     int         rc;
     irq_flags_t flags;
 
-    /* Sanity checks */
+    /* 合法性检查 */
     BUG_ON(!wait_queue);
 
-    /* Lock waitqueue */
+    /* 加锁等待队列 */
     vmm_spin_lock_irq_save(&wait_queue->lock, flags);
 
-    /* Wakeup first VCPU from waitqueue list */
+    /* 唤醒等待队列中的首个 VCPU */
     rc = __vmm_waitqueue_wakefirst(wait_queue);
 
-    /* Unlock waitqueue */
+    /* 解锁等待队列 */
     vmm_spin_unlock_irq_restore(&wait_queue->lock, flags);
 
     return rc;
 }
 
 /**
- * @brief   唤醒等待队列中的所有等待者
- * @param wait_queue 等待队列指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          唤醒等待队列中的所有等待者（内部接口）
+ *
+ * @param[in]      wait_queue 等待队列指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_NOENT 表示队列为空；其它为错误码
+ *
+ * @note           调用者必须持有 wait_queue->lock
  */
 int __vmm_waitqueue_wakeall(vmm_wait_queue_t *wait_queue)
 {
     int         rc;
-    vmm_vcpu_t *vcpu = NULL;
+    vmm_vcpu_t *vcpu  = NULL;
     vmm_vcpu_t *nvcpu = NULL;
 
-    /* Sanity checks */
+    /* 合法性检查 */
     BUG_ON(!wait_queue);
 
-    /* We should have atleast one VCPU in waitqueue list */
-    if (list_empty(&wait_queue->vcpu_list)) {
+    /* 等待队列中应至少有一个 VCPU */
+    if (list_empty(&wait_queue->vcpu_list) != 0) {
         return VMM_ERR_NOENT;
     }
 
-    /* Try resume every VCPU till empty */
+    /* 依次恢复所有 VCPU，直至队列为空 */
     list_for_each_entry_safe(vcpu, nvcpu, &wait_queue->vcpu_list, wait_queue_head)
     {
-        /* Try to Resume VCPU */
+        /* 尝试恢复 VCPU */
         if ((rc = __vmm_waitqueue_wake(wait_queue, vcpu))) {
-            /* Return Failure */
+            /* 返回失败 */
             return rc;
         }
     }
@@ -373,25 +416,27 @@ int __vmm_waitqueue_wakeall(vmm_wait_queue_t *wait_queue)
 }
 
 /**
- * @brief 唤醒等待队列中的所有等待者
- * @param wait_queue 等待队列指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          唤醒等待队列中的所有等待者
+ *
+ * @param[in]      wait_queue 等待队列指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_NOENT 表示队列为空；其它为错误码
  */
 int vmm_waitqueue_wakeall(vmm_wait_queue_t *wait_queue)
 {
     int         rc;
     irq_flags_t flags;
 
-    /* Sanity checks */
+    /* 合法性检查 */
     BUG_ON(!wait_queue);
 
-    /* Lock waitqueue */
+    /* 加锁等待队列 */
     vmm_spin_lock_irq_save(&wait_queue->lock, flags);
 
-    /* Wake every first VCPU till empty */
+    /* 唤醒所有 VCPU，直至队列为空 */
     rc = __vmm_waitqueue_wakeall(wait_queue);
 
-    /* Unlock waitqueue */
+    /* 解锁等待队列 */
     vmm_spin_unlock_irq_restore(&wait_queue->lock, flags);
 
     return rc;

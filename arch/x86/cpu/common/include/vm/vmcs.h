@@ -1,4 +1,4 @@
-/*
+/**
  * vmcs.h: VMCS related definitions
  * Copyright (c) 2004, Intel Corporation.
  *
@@ -15,124 +15,192 @@
  * this program; if not, write to the Free Software Foundation, Inc., 59 Temple
  * Place - Suite 330, Boston, MA 02111-1307 USA.
  *
+ * @file vmcs.h
+ * @brief Intel VMX 的 VMCS 结构、字段编码与执行控制位定义
+ *
+ * @details 定义 VMCS/VMXON 区域布局、MSR 载入表结构、各类执行控制位
+ *          （pin-based、CPU-based、VM-entry、VM-exit、secondary）与
+ *          EPT/VPID 能力位，并给出 enum vmcs_field 字段编码表以及
+ *          VMCS 创建、装载、字段设置与转储等接口。定义形式取自
+ *          Linux/KVM 的 VMX 头文件。
  */
+
 #ifndef __VMCS_H__
 #define __VMCS_H__
 
 #include <cpu_vm.h>
 #include <vmm_types.h>
 
+/**
+ * @brief VMCS 区域头部
+ *
+ * @details 后跟长度由 IA32_VMX_BASIC 决定的数据区，因此 data 使用零长数组。
+ */
 struct vmcs {
-    uint32_t      revision_id;
-    uint32_t      abort_id;
+    uint32_t      revision_id; /**< VMCS 修订标识符，须与 MSR 报告值一致 */
+    uint32_t      abort_id;    /**< VM-abort 原因编码 */
     unsigned char data[0]; /* vmcs size is read from MSR */
 };
 
+/**
+ * @brief VMX 的 MSR 载入/存储表项
+ *
+ * @details 按 IA32_VMX_BASIC 规定的格式排布，供 VM-entry 载入 MSR 列表
+ *          与 VM-exit 存储/载入 MSR 列表使用。
+ */
 struct vmx_msr_entry {
-    uint32_t index;
-    uint32_t mbz;
-    uint64_t data;
+    uint32_t index;  /**< MSR 编号 */
+    uint32_t mbz;    /**< 必须为 0 的保留字段 */
+    uint64_t data;   /**< 写入该 MSR 的值，或 VM-exit 时读回的值 */
 };
 
+/** @name 宿主 MSR 保存区中各 MSR 的下标
+ * @{
+ */
 enum {
-    VMX_INDEX_MSR_LSTAR = 0,
-    VMX_INDEX_MSR_STAR,
-    VMX_INDEX_MSR_SYSCALL_MASK,
+    VMX_INDEX_MSR_LSTAR = 0,           /**< IA32_LSTAR（syscall 入口地址） */
+    VMX_INDEX_MSR_STAR,                /**< IA32_STAR（syscall 段选择子对） */
+    VMX_INDEX_MSR_SYSCALL_MASK,        /**< IA32_FMASK（syscall 清零的标志位） */
 
-    VMX_MSR_COUNT
+    VMX_MSR_COUNT                      /**< 保存的 MSR 数量 */
 };
+/** @} */
 
+/** @brief 宿主 syscall 相关 MSR 值的保存区 */
 struct vmx_msr_state {
-    uint64_t flags;
-    uint64_t msrs[VMX_MSR_COUNT];
+    uint64_t flags;                    /**< 保留的状态标志 */
+    uint64_t msrs[VMX_MSR_COUNT];      /**< 按 VMX_INDEX_MSR_* 索引的 MSR 值 */
 };
 
+/**
+ * @brief VMCS 的软件侧状态位
+ *
+ * @details 由 vcpu_hw_context::vmcs_state 组合使用，记录该 VMCS 是否已
+ *          启动、是否已激活、是否为本逻辑处理器的当前 VMCS。
+ */
 typedef enum {
-    VMCS_STATE_LAUNCHED = (0x1 << 0),
-    VMCS_STATE_ACTIVE   = (0x1 << 1),
-    VMCS_STATE_CURRENT  = (0x1 << 2),
+    VMCS_STATE_LAUNCHED = (0x1 << 0),  /**< 已执行过 VMLAUNCH，可用 VMRESUME */
+    VMCS_STATE_ACTIVE   = (0x1 << 1),  /**< 已 VMPTRLD 装载，处于活跃状态 */
+    VMCS_STATE_CURRENT  = (0x1 << 2),  /**< 当前处理器的 current VMCS */
 } vmcs_state_t;
 
-#define CPU_BASED_VIRTUAL_INTR_PENDING        0x00000004
-#define CPU_BASED_USE_TSC_OFFSETING           0x00000008
-#define CPU_BASED_HLT_EXITING                 0x00000080
-#define CPU_BASED_INVLPG_EXITING              0x00000200
-#define CPU_BASED_MWAIT_EXITING               0x00000400
-#define CPU_BASED_RDPMC_EXITING               0x00000800
-#define CPU_BASED_RDTSC_EXITING               0x00001000
-#define CPU_BASED_CR3_LOAD_EXITING            0x00008000
-#define CPU_BASED_CR3_STORE_EXITING           0x00010000
-#define CPU_BASED_CR8_LOAD_EXITING            0x00080000
-#define CPU_BASED_CR8_STORE_EXITING           0x00100000
-#define CPU_BASED_TPR_SHADOW                  0x00200000
-#define CPU_BASED_VIRTUAL_NMI_PENDING         0x00400000
-#define CPU_BASED_MOV_DR_EXITING              0x00800000
-#define CPU_BASED_UNCOND_IO_EXITING           0x01000000
-#define CPU_BASED_ACTIVATE_IO_BITMAP          0x02000000
-#define CPU_BASED_MONITOR_TRAP_FLAG           0x08000000
-#define CPU_BASED_ACTIVATE_MSR_BITMAP         0x10000000
-#define CPU_BASED_MONITOR_EXITING             0x20000000
-#define CPU_BASED_PAUSE_EXITING               0x40000000
-#define CPU_BASED_ACTIVATE_SECONDARY_CONTROLS 0x80000000
+/** @name CPU-based（primary）执行控制位
+ * @{
+ */
+#define CPU_BASED_VIRTUAL_INTR_PENDING        0x00000004 /**< 虚拟中断挂起拦截 */
+#define CPU_BASED_USE_TSC_OFFSETING           0x00000008 /**< 启用 TSC 偏移 */
+#define CPU_BASED_HLT_EXITING                 0x00000080 /**< HLT 触发 VM EXIT */
+#define CPU_BASED_INVLPG_EXITING              0x00000200 /**< INVLPG 触发 VM EXIT */
+#define CPU_BASED_MWAIT_EXITING               0x00000400 /**< MWAIT 触发 VM EXIT */
+#define CPU_BASED_RDPMC_EXITING               0x00000800 /**< RDPMC 触发 VM EXIT */
+#define CPU_BASED_RDTSC_EXITING               0x00001000 /**< RDTSC 触发 VM EXIT */
+#define CPU_BASED_CR3_LOAD_EXITING            0x00008000 /**< 写 CR3 触发 VM EXIT */
+#define CPU_BASED_CR3_STORE_EXITING           0x00010000 /**< 读 CR3 触发 VM EXIT */
+#define CPU_BASED_CR8_LOAD_EXITING            0x00080000 /**< 读 CR8 触发 VM EXIT */
+#define CPU_BASED_CR8_STORE_EXITING           0x00100000 /**< 写 CR8 触发 VM EXIT */
+#define CPU_BASED_TPR_SHADOW                  0x00200000 /**< 启用 TPR 影子 */
+#define CPU_BASED_VIRTUAL_NMI_PENDING         0x00400000 /**< 虚拟 NMI 挂起 */
+#define CPU_BASED_MOV_DR_EXITING              0x00800000 /**< 访问调试寄存器触发 VM EXIT */
+#define CPU_BASED_UNCOND_IO_EXITING           0x01000000 /**< 无条件 I/O 拦截 */
+#define CPU_BASED_ACTIVATE_IO_BITMAP          0x02000000 /**< 启用 I/O 拦截位图 */
+#define CPU_BASED_MONITOR_TRAP_FLAG           0x08000000 /**< 启用监控陷阱标志 MTF */
+#define CPU_BASED_ACTIVATE_MSR_BITMAP         0x10000000 /**< 启用 MSR 拦截位图 */
+#define CPU_BASED_MONITOR_EXITING             0x20000000 /**< MONITOR 触发 VM EXIT */
+#define CPU_BASED_PAUSE_EXITING               0x40000000 /**< PAUSE 触发 VM EXIT */
+#define CPU_BASED_ACTIVATE_SECONDARY_CONTROLS 0x80000000 /**< 启用二级执行控制 */
+/** @} */
+/** @brief IA32_VMX_PROCBASED_CTLS 允许的一级执行控制位掩码 */
 extern uint32_t vmx_cpu_based_exec_control;
 
-#define PIN_BASED_EXT_INTR_MASK    0x00000001
-#define PIN_BASED_NMI_EXITING      0x00000008
-#define PIN_BASED_VIRTUAL_NMIS     0x00000020
-#define PIN_BASED_PREEMPTION_TIMER 0x00000040
-#define PIN_BASED_PROCESS_INTRS    0x00000080
+/** @name Pin-based 执行控制位
+ * @{
+ */
+#define PIN_BASED_EXT_INTR_MASK    0x00000001 /**< 外部中断触发 VM EXIT */
+#define PIN_BASED_NMI_EXITING      0x00000008 /**< NMI 触发 VM EXIT */
+#define PIN_BASED_VIRTUAL_NMIS     0x00000020 /**< 启用虚拟 NMI */
+#define PIN_BASED_PREEMPTION_TIMER 0x00000040 /**< 启用 VMX 抢占定时器 */
+#define PIN_BASED_PROCESS_INTRS    0x00000080 /**< 处理投递式中断（Posted Interrupts） */
+/** @} */
+/** @brief IA32_VMX_PINBASED_CTLS 允许的引脚级执行控制位掩码 */
 extern uint32_t vmx_pin_based_exec_control;
 
-#define VM_EXIT_SAVE_DBG_CTRL         0x00000004
-#define VM_EXIT_IA32E_MODE            0x00000200
-#define VM_EXIT_LOAD_PERF_GLOBAL_CTRL 0x00001000
-#define VM_EXIT_ACK_INTR_ON_EXIT      0x00008000
-#define VM_EXIT_SAVE_GUEST_PAT        0x00040000
-#define VM_EXIT_LOAD_HOST_PAT         0x00080000
-#define VM_EXIT_SAVE_GUEST_EFER       0x00100000
-#define VM_EXIT_LOAD_HOST_EFER        0x00200000
-#define VM_EXIT_SAVE_PREEMPT_TIMER    0x00400000
-#define VM_EXIT_CLEAR_BNDCFGS         0x00800000
-#define VM_EXIT_CONCEAL_VMX_PT        0x01000000
+/** @name VM-exit 控制位
+ * @{
+ */
+#define VM_EXIT_SAVE_DBG_CTRL         0x00000004 /**< VM-exit 保存调试控制寄存器 */
+#define VM_EXIT_IA32E_MODE            0x00000200 /**< VM-exit 后宿主进入 IA-32e 模式 */
+#define VM_EXIT_LOAD_PERF_GLOBAL_CTRL 0x00001000 /**< VM-exit 载入 IA32_PERF_GLOBAL_CTRL */
+#define VM_EXIT_ACK_INTR_ON_EXIT      0x00008000 /**< VM-exit 时应答中断 */
+#define VM_EXIT_SAVE_GUEST_PAT        0x00040000 /**< VM-exit 保存客户机 PAT */
+#define VM_EXIT_LOAD_HOST_PAT         0x00080000 /**< VM-exit 载入宿主 PAT */
+#define VM_EXIT_SAVE_GUEST_EFER       0x00100000 /**< VM-exit 保存客户机 EFER */
+#define VM_EXIT_LOAD_HOST_EFER        0x00200000 /**< VM-exit 载入宿主 EFER */
+#define VM_EXIT_SAVE_PREEMPT_TIMER    0x00400000 /**< VM-exit 保存抢占定时器值 */
+#define VM_EXIT_CLEAR_BNDCFGS         0x00800000 /**< VM-exit 清零 IA32_BNDCFGS */
+#define VM_EXIT_CONCEAL_VMX_PT        0x01000000 /**< VM-exit 隐藏 VMX 对处理器跟踪的影响 */
+/** @} */
+/** @brief IA32_VMX_EXIT_CTLS 允许的 VM-exit 控制位掩码 */
 extern uint32_t vmx_vmexit_control;
 
-#define VM_ENTRY_LOAD_DEBUG_CONTROLS   0x00000004
-#define VM_ENTRY_IA32E_MODE            0x00000200
-#define VM_ENTRY_SMM                   0x00000400
-#define VM_ENTRY_DEACT_DUAL_MONITOR    0x00000800
-#define VM_ENTRY_LOAD_PERF_GLOBAL_CTRL 0x00002000
-#define VM_ENTRY_LOAD_GUEST_PAT        0x00004000
-#define VM_ENTRY_LOAD_GUEST_EFER       0x00008000
-#define VM_ENTRY_LOAD_GUEST_BNDCFGS    0x00010000
-#define VM_ENTRY_CONCEAL_VMX_PT        0x00020000
+/** @name VM-entry 控制位
+ * @{
+ */
+#define VM_ENTRY_LOAD_DEBUG_CONTROLS   0x00000004 /**< VM-entry 载入调试控制寄存器 */
+#define VM_ENTRY_IA32E_MODE            0x00000200 /**< 客户机运行于 IA-32e 模式 */
+#define VM_ENTRY_SMM                   0x00000400 /**< 以 SMM 方式进入客户机 */
+#define VM_ENTRY_DEACT_DUAL_MONITOR    0x00000800 /**< 进入后退出双监视器处理 */
+#define VM_ENTRY_LOAD_PERF_GLOBAL_CTRL 0x00002000 /**< VM-entry 载入 IA32_PERF_GLOBAL_CTRL */
+#define VM_ENTRY_LOAD_GUEST_PAT        0x00004000 /**< VM-entry 载入客户机 PAT */
+#define VM_ENTRY_LOAD_GUEST_EFER       0x00008000 /**< VM-entry 载入客户机 EFER */
+#define VM_ENTRY_LOAD_GUEST_BNDCFGS    0x00010000 /**< VM-entry 载入 IA32_BNDCFGS */
+#define VM_ENTRY_CONCEAL_VMX_PT        0x00020000 /**< VM-entry 隐藏 VMX 对处理器跟踪的影响 */
+/** @} */
+/** @brief IA32_VMX_ENTRY_CTLS 允许的 VM-entry 控制位掩码 */
 extern uint32_t vmx_vmentry_control;
 
-#define SECONDARY_EXEC_VIRTUALIZE_APIC_ACCESSES 0x00000001
-#define SECONDARY_EXEC_ENABLE_EPT               0x00000002
-#define SECONDARY_EXEC_ENABLE_RDTSCP            0x00000008
-#define SECONDARY_EXEC_ENABLE_VPID              0x00000020
-#define SECONDARY_EXEC_WBINVD_EXITING           0x00000040
-#define SECONDARY_EXEC_UNRESTRICTED_GUEST       0x00000080
-#define SECONDARY_EXEC_PAUSE_LOOP_EXITING       0x00000400
+/** @name Secondary（二级）执行控制位
+ * @{
+ */
+#define SECONDARY_EXEC_VIRTUALIZE_APIC_ACCESSES 0x00000001 /**< 虚拟化 APIC 访问 */
+#define SECONDARY_EXEC_ENABLE_EPT               0x00000002 /**< 启用 EPT */
+#define SECONDARY_EXEC_ENABLE_RDTSCP            0x00000008 /**< RDTSCP 触发 VM EXIT */
+#define SECONDARY_EXEC_ENABLE_VPID              0x00000020 /**< 启用 VPID */
+#define SECONDARY_EXEC_WBINVD_EXITING           0x00000040 /**< WBINVD 触发 VM EXIT */
+#define SECONDARY_EXEC_UNRESTRICTED_GUEST       0x00000080 /**< 允许非保护模式客户机 */
+#define SECONDARY_EXEC_PAUSE_LOOP_EXITING       0x00000400 /**< 启用 PAUSE 循环退出 */
+/** @} */
+/** @brief IA32_VMX_PROCBASED_CTLS2 允许的二级执行控制位掩码 */
 extern uint32_t vmx_secondary_exec_control;
 
+/** @brief VM-exit 指令信息字段是否报告 INS/OUTS 细节（来自 IA32_VMX_MISC） */
 extern uint8_t cpu_has_vmx_ins_outs_instr_info;
 
-#define VMX_EPT_WALK_LENGTH_4_SUPPORTED                  0x00000040
-#define VMX_EPT_MEMORY_TYPE_UC                           0x00000100
-#define VMX_EPT_MEMORY_TYPE_WB                           0x00004000
-#define VMX_EPT_SUPERPAGE_2MB                            0x00010000
-#define VMX_EPT_SUPERPAGE_1GB                            0x00020000
-#define VMX_EPT_INVEPT_INSTRUCTION                       0x00100000
-#define VMX_EPT_INVEPT_SINGLE_CONTEXT                    0x02000000
-#define VMX_EPT_INVEPT_ALL_CONTEXT                       0x04000000
+/** @name IA32_VMX_EPT_VPID_CAP 中与 EPT 相关的能力位
+ * @{
+ */
+#define VMX_EPT_WALK_LENGTH_4_SUPPORTED                  0x00000040 /**< 支持 4 级 EPT 页表遍历 */
+#define VMX_EPT_MEMORY_TYPE_UC                           0x00000100 /**< EPT 支持 UC 内存类型 */
+#define VMX_EPT_MEMORY_TYPE_WB                           0x00004000 /**< EPT 支持 WB 内存类型 */
+#define VMX_EPT_SUPERPAGE_2MB                            0x00010000 /**< EPT 支持 2MB 大页 */
+#define VMX_EPT_SUPERPAGE_1GB                            0x00020000 /**< EPT 支持 1GB 大页 */
+#define VMX_EPT_INVEPT_INSTRUCTION                       0x00100000 /**< 支持 INVEPT 指令 */
+#define VMX_EPT_INVEPT_SINGLE_CONTEXT                    0x02000000 /**< 支持单上下文 INVEPT */
+#define VMX_EPT_INVEPT_ALL_CONTEXT                       0x04000000 /**< 支持全上下文 INVEPT */
+/** @} */
 
-#define VMX_VPID_INVVPID_INSTRUCTION                     0x100000000ULL
-#define VMX_VPID_INVVPID_INDIVIDUAL_ADDR                 0x10000000000ULL
-#define VMX_VPID_INVVPID_SINGLE_CONTEXT                  0x20000000000ULL
-#define VMX_VPID_INVVPID_ALL_CONTEXT                     0x40000000000ULL
-#define VMX_VPID_INVVPID_SINGLE_CONTEXT_RETAINING_GLOBAL 0x80000000000ULL
+/** @name IA32_VMX_EPT_VPID_CAP 中与 VPID 相关的能力位
+ * @{
+ */
+#define VMX_VPID_INVVPID_INSTRUCTION                     0x100000000ULL /**< 支持 INVVPID 指令 */
+#define VMX_VPID_INVVPID_INDIVIDUAL_ADDR                 0x10000000000ULL /**< 支持按地址失效 */
+#define VMX_VPID_INVVPID_SINGLE_CONTEXT                  0x20000000000ULL /**< 支持单上下文失效 */
+#define VMX_VPID_INVVPID_ALL_CONTEXT                     0x40000000000ULL /**< 支持全上下文失效 */
+#define VMX_VPID_INVVPID_SINGLE_CONTEXT_RETAINING_GLOBAL 0x80000000000ULL /**< 支持单上下文保留全局项失效 */
+/** @} */
 
+/** @name 由能力掩码派生的 VMX 特性判定宏
+ * @{
+ */
 #define cpu_has_wbinvd_exiting                           (vmx_secondary_exec_control & SECONDARY_EXEC_WBINVD_EXITING)
 #define cpu_has_vmx_virtualize_apic_accesses             (vmx_secondary_exec_control & SECONDARY_EXEC_VIRTUALIZE_APIC_ACCESSES)
 #define cpu_has_vmx_tpr_shadow                           (vmx_cpu_based_exec_control & CPU_BASED_TPR_SHADOW)
@@ -146,14 +214,27 @@ extern uint8_t cpu_has_vmx_ins_outs_instr_info;
 #define cpu_has_vmx_unrestricted_guest                   (vmx_secondary_exec_control & SECONDARY_EXEC_UNRESTRICTED_GUEST)
 #define vmx_unrestricted_guest(v)                        ((v)->arch.hvm_vmx.secondary_exec_control & SECONDARY_EXEC_UNRESTRICTED_GUEST)
 #define cpu_has_vmx_ple                                  (vmx_secondary_exec_control & SECONDARY_EXEC_PAUSE_LOOP_EXITING)
+/** @} */
 
 /* GUEST_INTERRUPTIBILITY_INFO flags. */
-#define VMX_INTR_SHADOW_STI                              0x00000001
-#define VMX_INTR_SHADOW_MOV_SS                           0x00000002
-#define VMX_INTR_SHADOW_SMI                              0x00000004
-#define VMX_INTR_SHADOW_NMI                              0x00000008
+/** @name 客户机可屏蔽性信息标志位
+ * @{
+ */
+#define VMX_INTR_SHADOW_STI                              0x00000001 /**< STI 造成的中断遮蔽 */
+#define VMX_INTR_SHADOW_MOV_SS                           0x00000002 /**< MOV SS 造成的中断遮蔽 */
+#define VMX_INTR_SHADOW_SMI                              0x00000004 /**< SMM 造成的中断遮蔽 */
+#define VMX_INTR_SHADOW_NMI                              0x00000008 /**< NMI 造成的中断遮蔽 */
+/** @} */
 
 /* VMCS field encodings. */
+/**
+ * @brief VMCS 字段编码
+ *
+ * @details 编码位段含义见 vmcs_auditor.h：低 16 位为字段编号，
+ *          11:10 表示字段类型（控制/只读/客户机状态/宿主状态），
+ *          14:13 表示字段宽度（16/64/32/自然宽度），奇数编码表示 64 位
+ *          字段的高半部分。作为 VMREAD/VMWRITE 的操作数。
+ */
 enum vmcs_field {
     VIRTUAL_PROCESSOR_ID             = 0x00000000,
     GUEST_ES_SELECTOR                = 0x00000800,
@@ -309,25 +390,95 @@ enum vmcs_field {
     HOST_RSP                         = 0x00006c14,
     HOST_RIP                         = 0x00006c16,
 };
+/** @} */
 
-#define VMCS_VPID_WIDTH       16
+/** @name VMCS 附加常量
+ * @{
+ */
+#define VMCS_VPID_WIDTH       16       /**< VPID 字段的有效位宽（16 位） */
 
-#define GUEST_ACTIVITY_ACTIVE 0
-#define GUEST_ACTIVITY_HLT    1
+#define GUEST_ACTIVITY_ACTIVE 0        /**< 客户机活动状态：正常运行 */
+#define GUEST_ACTIVITY_HLT    1        /**< 客户机活动状态：HLT 停机等待 */
+/** @} */
 
+/** @brief 虚拟 CPU 硬件上下文类型的前置声明，定义见 cpu_vm.h */
 struct vcpu_hw_context;
 
+/**
+ * @brief 读取 VMX 能力 MSR 并缓存宿主 VMX 特性
+ *
+ * 依次读取 IA32_VMX_BASIC、IA32_VMX_MISC、各控制 MSR 与
+ * IA32_VMX_EPT_VPID_CAP，保存 VMCS 修订标识、VMXON 区域页数，
+ * 并填写本文件中各 vmx_* 控制位掩码全局变量。
+ *
+ * @note IA32_VMX_MISC 未报告“无限制客户机”位时直接 vmm_panic()
+ */
 extern void         vmx_detect_capability(void);
+/**
+ * @brief 校验 VMX_BASIC 约束后创建一块 VMCS
+ *
+ * @return 成功返回已写入 revision_id 的 VMCS 指针，任一校验不通过返回 NULL
+ */
 extern struct vmcs *create_vmcs(void);
+/**
+ * @brief 获取本逻辑处理器上处于 current 状态的 VMCS
+ *
+ * @param phys 输出参数，非空时回填当前 VMCS 的物理地址，可为 NULL
+ * @return 成功返回当前 VMCS 的虚拟地址指针，无当前 VMCS 或无法映射时返回 NULL
+ */
 extern struct vmcs *current_vmcs(physical_addr_t *phys);
+/**
+ * @brief 分配并清零 VMXON 区域
+ *
+ * @return 成功返回 VMXON 区域的虚拟地址指针，内存分配失败返回 NULL
+ */
 void               *alloc_vmx_on_region(void);
+/**
+ * @brief 为虚拟 CPU 设置 VMCS 执行控制字段、截获表与 EPT
+ *
+ * @param context 虚拟 CPU 硬件上下文，接收截获表与 EPT 信息
+ * @return 全部设置成功返回 VMM_OK，EPT 建立失败返回相应错误码
+ */
 extern int          vmx_set_control_params(struct vcpu_hw_context *context);
+/**
+ * @brief 把 VMCS 客户机状态置为 MBR 引导启动状态（当前仓库仅有声明）
+ *
+ * @param context 虚拟 CPU 硬件上下文
+ */
 extern void         vmx_set_vm_to_mbr_start_state(struct vcpu_hw_context *context);
+/**
+ * @brief 保存当前宿主栈指针到 VMCS 的 HOST_RSP 字段
+ *
+ * @param context 虚拟 CPU 硬件上下文（实现中未使用该参数）
+ */
 extern void         vmx_save_host_state(struct vcpu_hw_context *context);
+/**
+ * @brief 把 VMCS 客户机状态置为复位（上电）初始状态
+ *
+ * @param context 虚拟 CPU 硬件上下文，同步更新客户机 CR0-CR3 影子值
+ */
 extern void         vmx_set_vm_to_powerup_state(struct vcpu_hw_context *context);
+/**
+ * @brief 打印当前 VMCS 的客户机状态、宿主状态与控制字段
+ *
+ * @param context 虚拟 CPU 硬件上下文（实现中未使用该参数，
+ *                字段读取均针对本逻辑处理器的当前 VMCS）
+ */
 void                vmcs_dump(struct vcpu_hw_context *context);
 
+/**
+ * @brief VMX 汇编出口：VM EXIT 处理入口（当前代码树中仅有声明）
+ *
+ * @note 未找到对应实现与调用点；实际 VM EXIT 由 vtx/intercept.c 的
+ *       退出处理流程承担。
+ */
 extern void vmx_asm_vmexit_handler(void);
+/**
+ * @brief VMX 汇编入口：VMLAUNCH/VMRESUME 进入客户机（当前代码树中仅有声明）
+ *
+ * @note 未找到对应实现与调用点；进入客户机实际由 vtx/vmx.c 的
+ *       __vmcs_run() 内联汇编完成。
+ */
 extern void vmx_asm_vmentry(void);
 
 #endif /* __VMCS_H__ */

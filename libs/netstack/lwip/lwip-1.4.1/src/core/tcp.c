@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file tcp.c
+ * @brief TCP 公共功能：控制块管理、连接建立/关闭与定时器。
+ *
  * Transmission Control Protocol for IP
  *
  * This file contains common functions for the TCP implementation, such as functinos
@@ -111,7 +113,11 @@ static u8_t  tcp_timer_ctr;
 static u16_t tcp_new_port(void);
 
 /**
- * Initialize this module.
+ * @brief 初始化 TCP 模块。
+ *
+ * @details 仅在开启 LWIP_RANDOMIZE_INITIAL_LOCAL_PORTS 且提供 LWIP_RAND 时，
+ *          用随机数初始化本地端口分配游标 tcp_port 并保证落在
+ *          TCP_LOCAL_PORT_RANGE_START..TCP_LOCAL_PORT_RANGE_END 范围内。
  */
 void tcp_init(void)
 {
@@ -121,7 +127,10 @@ void tcp_init(void)
 }
 
 /**
- * Called periodically to dispatch TCP timers.
+ * @brief TCP 定时器入口，需每 250 ms 调用一次。
+ *
+ * @details 每次调用 tcp_fasttmr()；再通过内部计数器每两次调用一次
+ *          tcp_slowtmr()，即慢定时器周期为 500 ms。
  */
 void tcp_tmr(void)
 {
@@ -136,20 +145,23 @@ void tcp_tmr(void)
 }
 
 /**
- * Closes the TX side of a connection held by the PCB.
- * For tcp_close(), a RST is sent if the application didn't receive all data
- * (tcp_recved() not called for all data passed to recv callback).
+ * @brief 关闭连接的发送方向（tcp_close/tcp_shutdown 的公共实现）。
  *
- * Listening pcbs are freed and may not be referenced any more.
- * Connection pcbs are freed if not yet connected and may not be referenced
- * any more. If a connection is established (at least SYN received or in
- * a closing state), the connection is closed, and put in a closing state.
- * The pcb is then automatically freed in tcp_slowtmr(). It is therefore
- * unsafe to reference it.
+ * @details 当 rst_on_unacked_data 非 0、连接处于 ESTABLISHED/CLOSE_WAIT 且仍
+ *          有未被应用取走的数据（refused_data 非空或 rcv_wnd 未恢复满）时，
+ *          发送 RST、清空队列并移出活动表：ESTABLISHED 转入 TIME_WAIT 并挂到
+ *          TIME-WAIT 表，CLOSE_WAIT 直接释放 pcb。否则按状态处理：CLOSED
+ *          释放 pcb；LISTEN 从监听表移除并释放监听 pcb；SYN_SENT 直接释放；
+ *          SYN_RCVD/ESTABLISHED/CLOSE_WAIT 发送 FIN 并分别进入
+ *          FIN_WAIT_1/LAST_ACK；其余已关闭状态不再处理。成功关闭后调用
+ *          tcp_output() 尽量把 FIN 发出。
  *
- * @param pcb the tcp_pcb to close
- * @return ERR_OK if connection has been closed
- *         another err_t if closing failed and pcb is not freed
+ * @param[in,out] pcb                 要关闭的连接
+ * @param[in]     rst_on_unacked_data 是否对未取走的数据回 RST
+ *
+ * @return ERR_OK 表示已关闭或已进入关闭流程；否则为 tcp_send_fin() 的错误码
+ *
+ * @note 监听 pcb、未连接 pcb 会被直接释放，调用后不得再引用。
  */
 static err_t tcp_close_shutdown(struct tcp_pcb *pcb, u8_t rst_on_unacked_data)
 {
@@ -268,18 +280,15 @@ static err_t tcp_close_shutdown(struct tcp_pcb *pcb, u8_t rst_on_unacked_data)
 }
 
 /**
- * Closes the connection held by the PCB.
+ * @brief 关闭连接（优雅关闭，必要时对未读数据回 RST）。
  *
- * Listening pcbs are freed and may not be referenced any more.
- * Connection pcbs are freed if not yet connected and may not be referenced
- * any more. If a connection is established (at least SYN received or in
- * a closing state), the connection is closed, and put in a closing state.
- * The pcb is then automatically freed in tcp_slowtmr(). It is therefore
- * unsafe to reference it (unless an error is returned).
+ * @details 非 LISTEN 连接先置 TF_RXCLOSED 停止接收新数据，再调用
+ *          tcp_close_shutdown(pcb, 1)。监听 pcb 与未连接 pcb 会被释放；已建立
+ *          连接会进入关闭状态并在 tcp_slowtmr() 中最终释放。
  *
- * @param pcb the tcp_pcb to close
- * @return ERR_OK if connection has been closed
- *         another err_t if closing failed and pcb is not freed
+ * @param[in,out] pcb 要关闭的连接
+ *
+ * @return ERR_OK 表示关闭成功；否则 pcb 未被释放
  */
 err_t tcp_close(struct tcp_pcb *pcb)
 {
@@ -298,16 +307,19 @@ err_t tcp_close(struct tcp_pcb *pcb)
 }
 
 /**
- * Causes all or part of a full-duplex connection of this PCB to be shut down.
- * This doesn't deallocate the PCB unless shutting down both sides!
- * Shutting down both sides is the same as calling tcp_close, so if it succeds,
- * the PCB should not be referenced any more.
+ * @brief 关闭连接的一个或两个方向。
  *
- * @param pcb PCB to shutdown
- * @param shut_rx shut down receive side if this is != 0
- * @param shut_tx shut down send side if this is != 0
- * @return ERR_OK if shutdown succeeded (or the PCB has already been shut down)
- *         another err_t on error.
+ * @details LISTEN 状态返回 ERR_CONN。shut_rx 非 0 时置 TF_RXCLOSED，若同时
+ *          shut_tx 也非 0 则等同于 tcp_close_shutdown(pcb, 1)；否则释放
+ *          refused_data。仅 shut_tx 非 0 时，只有 SYN_RCVD、ESTABLISHED、
+ *          CLOSE_WAIT 状态允许关闭发送方向（调用 tcp_close_shutdown），其余
+ *          状态返回 ERR_CONN，以免把 pcb 直接销毁。
+ *
+ * @param[in,out] pcb     要关闭的连接
+ * @param[in]     shut_rx 非 0 表示关闭接收方向
+ * @param[in]     shut_tx 非 0 表示关闭发送方向
+ *
+ * @return ERR_OK 表示成功或已关闭；ERR_CONN 表示当前状态不允许该操作
  */
 err_t tcp_shutdown(struct tcp_pcb *pcb, int shut_rx, int shut_tx)
 {
@@ -351,12 +363,15 @@ err_t tcp_shutdown(struct tcp_pcb *pcb, int shut_rx, int shut_tx)
 }
 
 /**
- * Abandons a connection and optionally sends a RST to the remote
- * host.  Deletes the local protocol control block. This is done when
- * a connection is killed because of shortage of memory.
+ * @brief 放弃连接，可选发送 RST，并释放 pcb。
  *
- * @param pcb the tcp_pcb to abort
- * @param reset boolean to indicate whether a reset should be sent
+ * @details TIME_WAIT 状态的 pcb 直接从 TIME-WAIT 表移除并释放。其余状态先
+ *          保存 snd_nxt/rcv_nxt、错误回调及其参数，移出活动表并释放
+ *          unacked/unsent/ooseq 队列；reset 非 0 时发送 RST；随后释放 pcb 并
+ *          以 ERR_ABRT 调用错误回调，通知应用连接已终止。
+ *
+ * @param[in,out] pcb   要放弃的连接（不能是 LISTEN pcb）
+ * @param[in]     reset 非 0 表示向对端发送 RST
  */
 void tcp_abandon(struct tcp_pcb *pcb, int reset)
 {
@@ -411,14 +426,12 @@ void tcp_abandon(struct tcp_pcb *pcb, int reset)
 }
 
 /**
- * Aborts the connection by sending a RST (reset) segment to the remote
- * host. The pcb is deallocated. This function never fails.
+ * @brief 中止连接：发送 RST 并释放 pcb。
  *
- * ATTENTION: When calling this from one of the TCP callbacks, make
- * sure you always return ERR_ABRT (and never return ERR_ABRT otherwise
- * or you will risk accessing deallocated memory or memory leaks!
+ * @details 直接调用 tcp_abandon(pcb, 1)，因此函数不会失败。在 TCP 回调中调用
+ *          本函数后必须返回 ERR_ABRT，且不得再访问该 pcb。
  *
- * @param pcb the tcp pcb to abort
+ * @param[in,out] pcb 要中止的连接
  */
 void tcp_abort(struct tcp_pcb *pcb)
 {
@@ -426,18 +439,21 @@ void tcp_abort(struct tcp_pcb *pcb)
 }
 
 /**
- * Binds the connection to a local portnumber and IP address. If the
- * IP address is not given (i.e., ipaddr == NULL), the IP address of
- * the outgoing network interface is used instead.
+ * @brief 把连接绑定到本地地址和端口。
  *
- * @param pcb the tcp_pcb to bind (no check is done whether this pcb is
- *        already bound!)
- * @param ipaddr the local ip address to bind to (use IP_ADDR_ANY to bind
- *        to any local address
- * @param port the local port to bind to
- * @return ERR_USE if the port is already in use
- *         ERR_VAL if bind failed because the PCB is not in a valid state
- *         ERR_OK if bound
+ * @details 只允许在 CLOSED 状态绑定，否则返回 ERR_VAL。端口为 0 时调用
+ *          tcp_new_port() 自动分配，失败返回 ERR_BUF。随后遍历 bound、
+ *          listen、active、TIME-WAIT 各表（开启 SO_REUSE 且本 pcb 置了
+ *          SOF_REUSEADDR 时跳过 TIME-WAIT 表），若已有 pcb 占用相同端口且
+ *          本地地址相同或任一方为 ANY 则返回 ERR_USE（双方都置
+ *          SOF_REUSEADDR 时除外）。成功后保存地址与端口并挂到 bound 表。
+ *
+ * @param[in,out] pcb    要绑定的连接
+ * @param[in]     ipaddr 本地 IP 地址，ANY 表示任意地址
+ * @param[in]     port   本地端口，0 表示自动分配
+ *
+ * @return ERR_OK 表示绑定成功；ERR_USE 表示端口冲突；ERR_VAL 表示状态非法；
+ *         ERR_BUF 表示无可用本地端口
  */
 err_t tcp_bind(struct tcp_pcb *pcb, ip_addr_t *ipaddr, u16_t port)
 {
@@ -499,7 +515,16 @@ err_t tcp_bind(struct tcp_pcb *pcb, ip_addr_t *ipaddr, u16_t port)
 }
 #if LWIP_CALLBACK_API
 /**
- * Default accept callback if no accept callback is specified by the user.
+ * @brief 默认的 accept 回调：拒绝所有新连接。
+ *
+ * @details 未注册 accept 回调时使用，始终返回 ERR_ABRT，使 tcp_process()
+ *          中止新建立的连接。
+ *
+ * @param[in] arg 未使用
+ * @param[in] pcb 未使用
+ * @param[in] err 未使用
+ *
+ * @return 恒为 ERR_ABRT
  */
 static err_t tcp_accept_null(void *arg, struct tcp_pcb *pcb, err_t err)
 {
@@ -512,18 +537,21 @@ static err_t tcp_accept_null(void *arg, struct tcp_pcb *pcb, err_t err)
 #endif /* LWIP_CALLBACK_API */
 
 /**
- * Set the state of the connection to be LISTEN, which means that it
- * is able to accept incoming connections. The protocol control block
- * is reallocated in order to consume less memory. Setting the
- * connection to LISTEN is an irreversible process.
+ * @brief 把 pcb 置为 LISTEN 状态，转换为更省内存的监听 pcb。
  *
- * @param pcb the original tcp_pcb
- * @param backlog the incoming connections queue limit
- * @return tcp_pcb used for listening, consumes less memory.
+ * @details 只允许 CLOSED 状态，否则返回 NULL；已是 LISTEN 则原样返回。开启
+ *          SO_REUSE 且置了 SOF_REUSEADDR 时，先检查同一本地地址/端口是否已有
+ *          监听 pcb，冲突返回 NULL。随后分配 tcp_pcb_listen，复制回调参数、
+ *          端口、优先级、套接字选项（并置 SOF_ACCEPTCONN）、TTL、TOS 和本地
+ *          地址；把原 pcb 从 bound 表移除并释放；默认 accept 设为
+ *          tcp_accept_null，初始化 backlog（0 时取 1），最后挂入监听表。
  *
- * @note The original tcp_pcb is freed. This function therefore has to be
- *       called like this:
- *             tpcb = tcp_listen(tpcb);
+ * @param[in] pcb     原连接 pcb，函数成功后即被释放
+ * @param[in] backlog 未完成连接队列上限
+ *
+ * @return 新的监听 pcb（更省内存）；状态非法、地址冲突或内存不足时返回 NULL
+ *
+ * @note 必须写成 pcb = tcp_listen_with_backlog(pcb, backlog)，不得再使用原 pcb。
  */
 struct tcp_pcb *tcp_listen_with_backlog(struct tcp_pcb *pcb, u8_t backlog)
 {
@@ -587,10 +615,17 @@ struct tcp_pcb *tcp_listen_with_backlog(struct tcp_pcb *pcb, u8_t backlog)
 }
 
 /**
- * Update the state that tracks the available window space to advertise.
+ * @brief 更新准备通告的接收窗口。
  *
- * Returns how much extra window would be advertised if we sent an
- * update now.
+ * @details 计算新的窗口右边界 rcv_nxt + rcv_wnd；若它比上次通告的右边界至少
+ *          前进 min(TCP_WND/2, mss)，则直接通告完整 rcv_wnd 并返回右边界
+ *          增量；否则若 rcv_nxt 已越过上次通告的右边界（对端越过通告窗口
+ *          发送），把通告窗口置 0；其余情况保持右边界不变并据此重算通告
+ *          窗口；后两种返回 0。
+ *
+ * @param[in,out] pcb 连接控制块
+ *
+ * @return 本次可额外通告的窗口字节数，0 表示暂不更新
  */
 u32_t tcp_update_rcv_ann_wnd(struct tcp_pcb *pcb)
 {
@@ -617,12 +652,15 @@ u32_t tcp_update_rcv_ann_wnd(struct tcp_pcb *pcb)
 }
 
 /**
- * This function should be called by the application when it has
- * processed the data. The purpose is to advertise a larger window
- * when the data has been processed.
+ * @brief 应用处理完数据后调用，用于扩大并通告接收窗口。
  *
- * @param pcb the tcp_pcb for which data is read
- * @param len the amount of bytes that have been read by the application
+ * @details 把 len 加回 rcv_wnd 并限制不超过 TCP_WND，调用
+ *          tcp_update_rcv_ann_wnd() 更新通告窗口；若右边界增量达到
+ *          TCP_WND_UPDATE_THRESHOLD，则立即置 ACK_NOW 并调用 tcp_output()
+ *          发送窗口更新。
+ *
+ * @param[in,out] pcb 连接控制块（不能是 LISTEN pcb）
+ * @param[in]     len 应用已处理的字节数
  */
 void tcp_recved(struct tcp_pcb *pcb, u16_t len)
 {
@@ -653,9 +691,12 @@ void tcp_recved(struct tcp_pcb *pcb, u16_t len)
 }
 
 /**
- * Allocate a new local TCP port.
+ * @brief 从本地端口范围中分配一个空闲 TCP 端口。
  *
- * @return a new (free) local TCP port number
+ * @details 从 tcp_port 游标处开始轮转，依次检查 bound、listen、active 和
+ *          TIME-WAIT 表中的 local_port；扫描次数超过端口范围大小即判定耗尽。
+ *
+ * @return 找到的空闲端口；端口耗尽时返回 0
  */
 static u16_t tcp_new_port(void)
 {
@@ -686,16 +727,24 @@ again:
 }
 
 /**
- * Connects to another host. The function given as the "connected"
- * argument will be called when the connection has been established.
+ * @brief 主动连接远端主机。
  *
- * @param pcb the tcp_pcb used to establish the connection
- * @param ipaddr the remote ip address to connect to
- * @param port the remote tcp port to connect to
- * @param connected callback function to call when connected (or on error)
- * @return ERR_VAL if invalid arguments are given
- *         ERR_OK if connect request has been sent
- *         other err_t values if connect request couldn't be sent
+ * @details 只允许 CLOSED 状态（否则 ERR_ISCONN），ipaddr 不能为 NULL。记录
+ *          远端地址与端口；本地地址为 ANY 时先选路，无路由返回 ERR_RTE，
+ *          否则用出口 netif 的地址作为本地地址；本地端口为 0 时自动分配，
+ *          失败返回 ERR_BUF。开启 SO_REUSE 且置了 SOF_REUSEADDR 时检查
+ *          active/TIME-WAIT 表中是否存在相同五元组，冲突返回 ERR_USE。随后
+ *          初始化序号、窗口、MSS、cwnd、ssthresh 和 connected 回调，入队 SYN；
+ *          成功后把状态置为 SYN_SENT、从 bound 表移除（若已预绑定）、挂入活动
+ *          表、更新 SNMP 计数并立即 tcp_output()。
+ *
+ * @param[in,out] pcb       要发起连接的 pcb
+ * @param[in]     ipaddr    远端 IP 地址
+ * @param[in]     port      远端 TCP 端口
+ * @param[in]     connected 连接建立或失败时的回调
+ *
+ * @return ERR_OK 表示 SYN 已发出；ERR_VAL/ERR_ISCONN/ERR_RTE/ERR_BUF/ERR_USE
+ *         分别表示参数非法、状态非法、无路由、无可用端口和五元组冲突
  */
 err_t tcp_connect(struct tcp_pcb *pcb, ip_addr_t *ipaddr, u16_t port, tcp_connected_fn connected)
 {
@@ -805,11 +854,18 @@ err_t tcp_connect(struct tcp_pcb *pcb, ip_addr_t *ipaddr, u16_t port, tcp_connec
 }
 
 /**
- * Called every 500 ms and implements the retransmission timer and the timer that
- * removes PCBs that have been in TIME-WAIT for enough time. It also increments
- * various timers such as the inactivity timer in each PCB.
+ * @brief TCP 慢定时器，每 500 ms 调用一次。
  *
- * Automatically called from tcp_tmr().
+ * @details 递增 tcp_ticks 与 tcp_timer_ctr，遍历活动 pcb（已在本轮处理过的
+ *          跳过）：达到 SYN 或数据最大重传次数时标记删除；否则处理 persist
+ *          退避探测，或在重传定时器到期时按退避表加倍 RTO、收缩
+ *          ssthresh/cwnd 并调用 tcp_rexmit_rto()；再处理 FIN_WAIT_2 超时
+ *          （仅已关闭接收方向时）、KEEPALIVE 探测与超时（超时则删除并回
+ *          RST）、乱序队列长期不活跃时丢弃、SYN_RCVD 与 LAST_ACK 超时。需要
+ *          删除的 pcb 会先 purge、移出链表、按需回 RST、释放内存并以
+ *          ERR_ABRT 调用错误回调；回调改变了活动链表时重新开始遍历。未删除
+ *          的 pcb 递增 polltmr，到期调用 poll 回调并在成功时 tcp_output()。
+ *          最后遍历 TIME-WAIT 表，超过 2*MSL 的 pcb 被 purge 并释放。
  */
 void tcp_slowtmr(void)
 {
@@ -1064,10 +1120,12 @@ tcp_slowtmr_start:
 }
 
 /**
- * Is called every TCP_FAST_INTERVAL (250 ms) and process data previously
- * "refused" by upper layer (application) and sends delayed ACKs.
+ * @brief TCP 快定时器，每 250 ms 调用一次。
  *
- * Automatically called from tcp_tmr().
+ * @details 递增 tcp_timer_ctr，遍历本轮尚未处理的活动 pcb：对置了
+ *          TF_ACK_DELAY 的连接立即发送延迟 ACK 并清除延迟/立即 ACK 标志；若
+ *          存在被应用拒收的数据则调用 tcp_process_refused_data() 再次尝试
+ *          上交。若回调改变了活动 pcb 链表，则从头重新遍历。
  */
 void tcp_fasttmr(void)
 {
@@ -1109,7 +1167,18 @@ tcp_fasttmr_start:
     }
 }
 
-/** Pass pcb->refused_data to the recv callback */
+/**
+ * @brief 再次尝试把被应用拒收的数据交给 recv 回调。
+ *
+ * @details 先取出并清空 pcb->refused_data（防止回调中释放 pcb 后继续访问），
+ *          调用 recv 回调：成功且该 pbuf 带 PBUF_FLAG_TCP_FIN 时，补回 FIN
+ *          占用的窗口并调用 closed 回调；回调返回 ERR_ABRT 时直接返回；
+ *          其余错误表示数据仍被拒收，重新挂回 pcb->refused_data。
+ *
+ * @param[in,out] pcb 连接控制块，refused_data 必须非空
+ *
+ * @return ERR_OK 表示数据已被接收或仍被拒收；ERR_ABRT 表示回调已中止连接
+ */
 err_t tcp_process_refused_data(struct tcp_pcb *pcb)
 {
     err_t        err;
@@ -1152,9 +1221,9 @@ err_t tcp_process_refused_data(struct tcp_pcb *pcb)
 }
 
 /**
- * Deallocates a list of TCP segments (tcp_seg structures).
+ * @brief 释放整条 tcp_seg 链表。
  *
- * @param seg tcp_seg list of TCP segments to free
+ * @param[in] seg 要释放的段链表，可为 NULL
  */
 void tcp_segs_free(struct tcp_seg *seg)
 {
@@ -1166,9 +1235,12 @@ void tcp_segs_free(struct tcp_seg *seg)
 }
 
 /**
- * Frees a TCP segment (tcp_seg structure).
+ * @brief 释放单个 tcp_seg 及其持有的 pbuf。
  *
- * @param seg single tcp_seg to free
+ * @details pbuf 非空时先 pbuf_free()（调试模式下把指针置 NULL），再把段结构
+ *          归还 MEMP_TCP_SEG 内存池；seg 为 NULL 时直接返回。
+ *
+ * @param[in] seg 要释放的段
  */
 void tcp_seg_free(struct tcp_seg *seg)
 {
@@ -1185,10 +1257,12 @@ void tcp_seg_free(struct tcp_seg *seg)
 }
 
 /**
- * Sets the priority of a connection.
+ * @brief 设置连接的优先级。
  *
- * @param pcb the tcp_pcb to manipulate
- * @param prio new priority
+ * @details 优先级用于内存紧张时 tcp_kill_prio() 选择要中止的连接。
+ *
+ * @param[in,out] pcb  连接控制块
+ * @param[in]     prio 新优先级
  */
 void tcp_setprio(struct tcp_pcb *pcb, u8_t prio)
 {
@@ -1197,11 +1271,14 @@ void tcp_setprio(struct tcp_pcb *pcb, u8_t prio)
 
 #if TCP_QUEUE_OOSEQ
 /**
- * Returns a copy of the given TCP segment.
- * The pbuf and data are not copied, only the pointers
+ * @brief 复制一个 tcp_seg（只复制结构，不复制 pbuf 数据）。
  *
- * @param seg the old tcp_seg
- * @return a copy of seg
+ * @details 从 MEMP_TCP_SEG 池分配新段，整体拷贝原段内容，并对 pbuf 调用
+ *          pbuf_ref() 增加引用，使两个段共享同一份数据。
+ *
+ * @param[in] seg 原段
+ *
+ * @return 新段；内存池耗尽时返回 NULL
  */
 struct tcp_seg *tcp_seg_copy(struct tcp_seg *seg)
 {
@@ -1221,8 +1298,17 @@ struct tcp_seg *tcp_seg_copy(struct tcp_seg *seg)
 
 #if LWIP_CALLBACK_API
 /**
- * Default receive callback that is called if the user didn't register
- * a recv callback for the pcb.
+ * @brief 默认的 recv 回调：丢弃数据并在对端关闭时关闭连接。
+ *
+ * @details 收到数据时调用 tcp_recved() 归还窗口并释放 pbuf；收到 NULL 且
+ *          err 为 ERR_OK（对端 FIN）时调用 tcp_close() 关闭连接。
+ *
+ * @param[in] arg 未使用
+ * @param[in,out] pcb 连接控制块
+ * @param[in] p   收到的数据，NULL 表示对端关闭
+ * @param[in] err 错误码
+ *
+ * @return ERR_OK，或 tcp_close() 的错误码
  */
 err_t tcp_recv_null(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 {
@@ -1240,10 +1326,13 @@ err_t tcp_recv_null(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 #endif /* LWIP_CALLBACK_API */
 
 /**
- * Kills the oldest active connection that has the same or lower priority than
- * 'prio'.
+ * @brief 中止优先级不高于给定值的最老活动连接。
  *
- * @param prio minimum priority
+ * @details 遍历活动 pcb，在 prio 不大于给定值且优先级最低（相同优先级取更
+ *          久未活动者）的连接中选出最老的一个，调用 tcp_abort() 释放，以便
+ *          为新连接腾出内存。
+ *
+ * @param[in] prio 可被中止连接的最高优先级
  */
 static void tcp_kill_prio(u8_t prio)
 {
@@ -1272,8 +1361,10 @@ static void tcp_kill_prio(u8_t prio)
 }
 
 /**
- * Kills the oldest connection that is in TIME_WAIT state.
- * Called from tcp_alloc() if no more connections are available.
+ * @brief 中止最老的 TIME-WAIT 连接。
+ *
+ * @details 遍历 TIME-WAIT 表选出停留时间最长的 pcb，调用 tcp_abort() 释放；
+ *          供 tcp_alloc() 在内存池耗尽时回收资源。
  */
 static void tcp_kill_timewait(void)
 {
@@ -1298,10 +1389,18 @@ static void tcp_kill_timewait(void)
 }
 
 /**
- * Allocate a new tcp_pcb structure.
+ * @brief 分配并初始化一个 tcp_pcb。
  *
- * @param prio priority for the new pcb
- * @return a new tcp_pcb that initially is in state CLOSED
+ * @details 先从 MEMP_TCP_PCB 池分配；失败时依次尝试回收最老的 TIME-WAIT
+ *          连接、中止优先级更低的活动连接后再分配，并修正内存池错误统计。
+ *          成功后清零整个结构，设置优先级、发送缓冲与队列长度、接收窗口与
+ *          通告窗口、TOS/TTL、初始 MSS（不超过 536）、RTO/SA/SV、rtime=-1、
+ *          cwnd=1、初始序号相关字段、活动定时器时间戳、默认 recv 回调和
+ *          KEEPALIVE 参数。新 pcb 处于 CLOSED 状态且不在任何链表中。
+ *
+ * @param[in] prio 新 pcb 的优先级
+ *
+ * @return 新建的 pcb；无法回收到内存时返回 NULL
  */
 struct tcp_pcb *tcp_alloc(u8_t prio)
 {
@@ -1382,16 +1481,13 @@ struct tcp_pcb *tcp_alloc(u8_t prio)
 }
 
 /**
- * Creates a new TCP protocol control block but doesn't place it on
- * any of the TCP PCB lists.
- * The pcb is not put on any list until binding using tcp_bind().
+ * @brief 创建一个普通优先级的 TCP 控制块。
  *
- * @internal: Maybe there should be a idle TCP PCB list where these
- * PCBs are put on. Port reservation using tcp_bind() is implemented but
- * allocated pcbs that are not bound can't be killed automatically if wanting
- * to allocate a pcb with higher prio (@see tcp_kill_prio())
+ * @details 等价于 tcp_alloc(TCP_PRIO_NORMAL)。新 pcb 处于 CLOSED 状态，未挂入
+ *          任何链表，需 tcp_bind()/tcp_connect()/tcp_listen_with_backlog()
+ *          后才能使用。
  *
- * @return a new tcp_pcb that initially is in state CLOSED
+ * @return 新建的 pcb；内存不足时返回 NULL
  */
 struct tcp_pcb *tcp_new(void)
 {
@@ -1399,11 +1495,12 @@ struct tcp_pcb *tcp_new(void)
 }
 
 /**
- * Used to specify the argument that should be passed callback
- * functions.
+ * @brief 设置传给各回调函数的用户参数。
  *
- * @param pcb tcp_pcb to set the callback argument
- * @param arg void pointer argument to pass to callback functions
+ * @details 对监听 pcb 和连接 pcb 均有效，写入 callback_arg。
+ *
+ * @param[in,out] pcb 连接或监听 pcb
+ * @param[in]     arg 用户参数
  */
 void tcp_arg(struct tcp_pcb *pcb, void *arg)
 {
@@ -1414,11 +1511,12 @@ void tcp_arg(struct tcp_pcb *pcb, void *arg)
 #if LWIP_CALLBACK_API
 
 /**
- * Used to specify the function that should be called when a TCP
- * connection receives data.
+ * @brief 注册接收数据回调。
  *
- * @param pcb tcp_pcb to set the recv callback
- * @param recv callback function to call for this pcb when data is received
+ * @details 仅在开启 LWIP_CALLBACK_API 时可用；要求不是 LISTEN pcb。
+ *
+ * @param[in,out] pcb  连接控制块
+ * @param[in]     recv 接收回调
  */
 void tcp_recv(struct tcp_pcb *pcb, tcp_recv_fn recv)
 {
@@ -1427,11 +1525,12 @@ void tcp_recv(struct tcp_pcb *pcb, tcp_recv_fn recv)
 }
 
 /**
- * Used to specify the function that should be called when TCP data
- * has been successfully delivered to the remote host.
+ * @brief 注册数据被对端确认后的发送完成回调。
  *
- * @param pcb tcp_pcb to set the sent callback
- * @param sent callback function to call for this pcb when data is successfully sent
+ * @details 仅在开启 LWIP_CALLBACK_API 时可用；要求不是 LISTEN pcb。
+ *
+ * @param[in,out] pcb  连接控制块
+ * @param[in]     sent 发送完成回调
  */
 void tcp_sent(struct tcp_pcb *pcb, tcp_sent_fn sent)
 {
@@ -1440,12 +1539,13 @@ void tcp_sent(struct tcp_pcb *pcb, tcp_sent_fn sent)
 }
 
 /**
- * Used to specify the function that should be called when a fatal error
- * has occured on the connection.
+ * @brief 注册致命错误回调。
  *
- * @param pcb tcp_pcb to set the err callback
- * @param err callback function to call for this pcb when a fatal error
- *        has occured on the connection
+ * @details 仅在开启 LWIP_CALLBACK_API 时可用；要求不是 LISTEN pcb。连接被
+ *          中止时会以 ERR_ABRT 等错误码调用该回调，此时 pcb 已被释放。
+ *
+ * @param[in,out] pcb 连接控制块
+ * @param[in]     err 错误回调
  */
 void tcp_err(struct tcp_pcb *pcb, tcp_err_fn err)
 {
@@ -1454,12 +1554,12 @@ void tcp_err(struct tcp_pcb *pcb, tcp_err_fn err)
 }
 
 /**
- * Used for specifying the function that should be called when a
- * LISTENing connection has been connected to another host.
+ * @brief 注册新连接到来时的 accept 回调。
  *
- * @param pcb tcp_pcb to set the accept callback
- * @param accept callback function to call for this pcb when LISTENing
- *        connection has been connected to another host
+ * @details 仅在开启 LWIP_CALLBACK_API 时可用，对监听 pcb 和连接 pcb 均有效。
+ *
+ * @param[in,out] pcb    监听或连接 pcb
+ * @param[in]     accept accept 回调
  */
 void tcp_accept(struct tcp_pcb *pcb, tcp_accept_fn accept)
 {
@@ -1470,10 +1570,15 @@ void tcp_accept(struct tcp_pcb *pcb, tcp_accept_fn accept)
 #endif /* LWIP_CALLBACK_API */
 
 /**
- * Used to specify the function that should be called periodically
- * from TCP. The interval is specified in terms of the TCP coarse
- * timer interval, which is called twice a second.
+ * @brief 注册周期轮询回调并设置轮询间隔。
  *
+ * @details 要求不是 LISTEN pcb；开启 LWIP_CALLBACK_API 时保存 poll 回调，
+ *          否则忽略回调参数。间隔以慢定时器周期（500 ms）为单位，由
+ *          tcp_slowtmr() 递增 polltmr 到期后调用。
+ *
+ * @param[in,out] pcb      连接控制块
+ * @param[in]     poll     轮询回调
+ * @param[in]     interval 轮询间隔（慢定时器周期数）
  */
 void tcp_poll(struct tcp_pcb *pcb, tcp_poll_fn poll, u8_t interval)
 {
@@ -1487,10 +1592,14 @@ void tcp_poll(struct tcp_pcb *pcb, tcp_poll_fn poll, u8_t interval)
 }
 
 /**
- * Purges a TCP PCB. Removes any buffered data and frees the buffer memory
- * (pcb->ooseq, pcb->unsent and pcb->unacked are freed).
+ * @brief 清空 pcb 上缓冲的数据和发送队列。
  *
- * @param pcb tcp_pcb to purge. The pcb itself is not deallocated!
+ * @details 仅对非 CLOSED、非 TIME-WAIT、非 LISTEN 的 pcb 动作：SYN_RCVD 时
+ *          找到对应监听 pcb 并递减 accepts_pending；释放 refused_data、ooseq、
+ *          unsent 和 unacked 队列，停止重传定时器（rtime = -1），并清除
+ *          unsent_oversize。pcb 本身不释放，状态也不改变。
+ *
+ * @param[in,out] pcb 要清空的 pcb
  */
 void tcp_pcb_purge(struct tcp_pcb *pcb)
 {
@@ -1555,10 +1664,14 @@ void tcp_pcb_purge(struct tcp_pcb *pcb)
 }
 
 /**
- * Purges the PCB and removes it from a PCB list. Any delayed ACKs are sent first.
+ * @brief 把 pcb 从指定链表移除并清空其队列。
  *
- * @param pcblist PCB list to purge.
- * @param pcb tcp_pcb to purge. The pcb itself is NOT deallocated!
+ * @details 先从 pcblist 摘除，再调用 tcp_pcb_purge()；若仍有延迟 ACK 且不是
+ *          TIME-WAIT/LISTEN，则置 ACK_NOW 立即输出；随后用断言确认各发送
+ *          队列已空，把状态置为 CLOSED，并校验 pcb 链表一致性。
+ *
+ * @param[in,out] pcblist 要摘除的链表头指针
+ * @param[in,out] pcb     要移除的 pcb（本身不释放）
  */
 void tcp_pcb_remove(struct tcp_pcb **pcblist, struct tcp_pcb *pcb)
 {
@@ -1586,9 +1699,12 @@ void tcp_pcb_remove(struct tcp_pcb **pcblist, struct tcp_pcb *pcb)
 }
 
 /**
- * Calculates a new initial sequence number for new connections.
+ * @brief 生成新的初始发送序号（ISS）。
  *
- * @return u32_t pseudo random sequence number
+ * @details 使用静态变量 iss（初值 6510）累加当前 tcp_ticks 后返回。该实现只
+ *          提供粗略的递增随机性，并非密码学安全的随机数。
+ *
+ * @return 新的 32 位初始序号
  */
 u32_t tcp_next_iss(void)
 {
@@ -1600,9 +1716,15 @@ u32_t tcp_next_iss(void)
 
 #if TCP_CALCULATE_EFF_SEND_MSS
 /**
- * Calcluates the effective send mss that can be used for a specific IP address
- * by using ip_route to determin the netif used to send to the address and
- * calculating the minimum of TCP_MSS and that netif's mtu (if set).
+ * @brief 根据出口接口 MTU 计算有效发送 MSS。
+ *
+ * @details 通过 ip_route() 找到发往 addr 的出口 netif；若其 MTU 非 0，则取
+ *          调用者给定 MSS 与 mtu - IP 头 - TCP 头 的较小值。
+ *
+ * @param[in] sendmss 期望的发送 MSS
+ * @param[in] addr     远端地址
+ *
+ * @return 实际可用的发送 MSS；无路由或 MTU 未知时原样返回 sendmss
  */
 u16_t tcp_eff_send_mss(u16_t sendmss, ip_addr_t *addr)
 {
@@ -1624,6 +1746,13 @@ u16_t tcp_eff_send_mss(u16_t sendmss, ip_addr_t *addr)
 }
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
 
+/**
+ * @brief 返回 TCP 状态对应的可读字符串。
+ *
+ * @param[in] s TCP 状态枚举值
+ *
+ * @return 指向静态状态名数组中的字符串
+ */
 const char *tcp_debug_state_str(enum tcp_state s)
 {
     return tcp_state_str[s];
@@ -1631,9 +1760,12 @@ const char *tcp_debug_state_str(enum tcp_state s)
 
 #if TCP_DEBUG || TCP_INPUT_DEBUG || TCP_OUTPUT_DEBUG
 /**
- * Print a tcp header for debugging purposes.
+ * @brief 以调试格式打印 TCP 头各字段。
  *
- * @param tcphdr pointer to a struct tcp_hdr
+ * @details 仅在任一 TCP 调试宏打开时编译，输出源/目的端口、序号、确认号、
+ *          头长度、标志、窗口、校验和与紧急指针。
+ *
+ * @param[in] tcphdr 指向 TCP 头
  */
 void tcp_debug_print(struct tcp_hdr *tcphdr)
 {
@@ -1657,9 +1789,9 @@ void tcp_debug_print(struct tcp_hdr *tcphdr)
 }
 
 /**
- * Print a tcp state for debugging purposes.
+ * @brief 以调试格式打印 TCP 状态。
  *
- * @param s enum tcp_state to print
+ * @param[in] s 要打印的状态
  */
 void tcp_debug_print_state(enum tcp_state s)
 {
@@ -1667,9 +1799,12 @@ void tcp_debug_print_state(enum tcp_state s)
 }
 
 /**
- * Print tcp flags for debugging purposes.
+ * @brief 以调试格式打印 TCP 标志位。
  *
- * @param flags tcp flags, all active flags are printed
+ * @details 依次输出所有置位的标志名称：FIN、SYN、RST、PSH、ACK、URG、ECE、
+ *          CWR。
+ *
+ * @param[in] flags TCP 标志位组合
  */
 void tcp_debug_print_flags(u8_t flags)
 {
@@ -1709,7 +1844,10 @@ void tcp_debug_print_flags(u8_t flags)
 }
 
 /**
- * Print all tcp_pcbs in every list for debugging purposes.
+ * @brief 以调试格式打印所有 TCP pcb 链表。
+ *
+ * @details 依次输出活动表、监听表和 TIME-WAIT 表中每个 pcb 的本地/远端端口、
+ *          snd_nxt、rcv_nxt 及状态。
  */
 void tcp_debug_print_pcbs(void)
 {
@@ -1743,7 +1881,12 @@ void tcp_debug_print_pcbs(void)
 }
 
 /**
- * Check state consistency of the tcp_pcb lists.
+ * @brief 校验 TCP pcb 链表状态的一致性。
+ *
+ * @details 用断言检查活动表中没有 CLOSED/LISTEN/TIME_WAIT 状态的 pcb，以及
+ *          TIME-WAIT 表中的 pcb 状态均为 TIME_WAIT。
+ *
+ * @return 恒为 1（断言失败时由断言机制处理）
  */
 s16_t tcp_pcbs_sane(void)
 {

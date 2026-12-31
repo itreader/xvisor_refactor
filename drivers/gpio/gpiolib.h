@@ -18,9 +18,11 @@
 enum of_gpio_flags;
 
 /**
- * struct acpi_gpio_info - ACPI GPIO specific information
- * @gpioint: if %true this GPIO is of type GpioInt otherwise type is GpioIo
- * @active_low: in case of @gpioint, the pin is active low
+ * @brief ACPI GPIO 资源的附加信息
+ *
+ * @details gpioint 为 true 表示该资源类型是 GpioInt（中断），否则为 GpioIo
+ *      （普通输入输出）；active_low 仅在 gpioint 为 true 时有意义，表示该
+ *      引脚低电平有效。
  */
 struct acpi_gpio_info {
     bool gpioint;
@@ -43,6 +45,19 @@ static inline void acpi_gpiochip_remove(struct gpio_chip *chip) {}
 static inline void acpi_gpiochip_request_interrupts(struct gpio_chip *chip) {}
 
 static inline void acpi_gpiochip_free_interrupts(struct gpio_chip *chip) {}
+
+/**
+ * @brief 未启用 ACPI 时按索引取 GPIO 描述符的桩实现
+ *
+ * @details 仅在 CONFIG_ACPI 未定义时编入，固定返回 ERR_PTR(-ENOSYS)，表示当前
+ *      系统不支持从 ACPI 资源表解析 GPIO，调用者须用 IS_ERR() 判断。
+ *
+ * @param[in] dev 拥有该 GPIO 资源的设备，本桩实现不使用。
+ * @param[in] index 资源索引，本桩实现不使用。
+ * @param[out] info ACPI GPIO 信息输出，本桩实现不写出。
+ *
+ * @return 恒为 ERR_PTR(-ENOSYS)。
+ */
 
 static inline struct gpio_desc *acpi_get_gpiod_by_index(struct device *dev, int index, struct acpi_gpio_info *info)
 {
@@ -83,8 +98,18 @@ struct gpio_desc {
 int  gpiod_request(struct gpio_desc *desc, const char *label);
 void gpiod_free(struct gpio_desc *desc);
 
-/*
- * Return the GPIO number of the passed descriptor relative to its chip
+/**
+ * @brief 计算描述符在其所属 GPIO 芯片内的硬件编号
+ *
+ * @details 利用描述符指针与 chip->desc[] 数组首地址的差值得到芯片内偏移，
+ *      即该 GPIO 在该芯片上的 hwnum。要求 chip->desc 指向连续数组且 desc
+ *      由 gpiochip_add() 为同一芯片分配。
+ *
+ * @param[in] desc GPIO 描述符，不能为 NULL 且必须属于 desc->chip。
+ *
+ * @return 描述符相对 chip->desc[0] 的索引，即硬件 GPIO 编号。
+ *
+ * @note 不做归属校验：若 desc 不属于 desc->chip，返回值无意义（可能为负）。
  */
 static int __maybe_unused gpio_chip_hwgpio(const struct gpio_desc *desc)
 {
@@ -115,6 +140,17 @@ int  gpiochip_export(struct gpio_chip *chip);
 void gpiochip_unexport(struct gpio_chip *chip);
 
 #else
+
+/**
+ * @brief 未启用 GPIO sysfs 时的导出桩实现
+ *
+ * @details CONFIG_GPIO_SYSFS 未定义时，gpiochip_add() 调用本桩函数导出芯片，
+ *      直接返回成功而不创建任何 sysfs 节点。
+ *
+ * @param[in] chip GPIO 芯片，本桩实现不使用。
+ *
+ * @return 恒为 0（成功）。
+ */
 
 static inline int gpiochip_export(struct gpio_chip *chip)
 {

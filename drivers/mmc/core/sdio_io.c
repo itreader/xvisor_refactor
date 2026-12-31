@@ -63,6 +63,22 @@
 #define DPRINTF(msg...)
 #endif
 
+/**
+ * @brief 在指定主机上执行一次 SDIO 直接读写（CMD52）
+ * @details 按 SDIO 规范组装 SD_IO_RW_DIRECT 命令参数：bit31 为读写方向，
+ *          bit28 起为功能号，bit27 为 RAW 标志（仅写且需要回读时置位），
+ *          bit9 起为寄存器地址，低 8 位为写入数据。命令使用 R1 响应。
+ *          发送成功后，非 SPI 模式下会解析 R5 响应中的错误位并转换为
+ *          对应的 VMM 错误码；SPI 模式认为主机驱动已报告错误，不再检查。
+ *          若需要回读，则从响应中取出数据字节（SPI 取 bit15:8，否则取低 8 位）。
+ * @param[in] host 目标 MMC 主机
+ * @param[in] write 非 0 表示写，0 表示读
+ * @param[in] fn SDIO 功能号，取值 0 到 7
+ * @param[in] addr 功能内寄存器地址，必须位于 17 位地址空间内
+ * @param[in] in 要写入的数据字节（读操作时被忽略）
+ * @param[out] out 非 NULL 时用于返回读取到的数据字节
+ * @return VMM_OK 表示成功，否则返回命令发送错误或 R5 响应解析出的错误码
+ */
 static int mmc_io_rw_direct_host(struct mmc_host *host, int write, unsigned fn, unsigned addr, uint8_t in, uint8_t *out)
 {
     struct mmc_cmd cmd = {0};
@@ -128,12 +144,47 @@ finish:
     return err;
 }
 
+/**
+ * @brief 对 SDIO 卡执行一次直接读写（CMD52）
+ * @details 以卡对象携带的主机为参数，直接转发给 mmc_io_rw_direct_host 完成
+ *          命令组包、发送与 R5 响应解析。
+ * @param[in] card 目标 SDIO 卡
+ * @param[in] write 非 0 表示写，0 表示读
+ * @param[in] fn SDIO 功能号，取值 0 到 7
+ * @param[in] addr 功能内寄存器地址
+ * @param[in] in 要写入的数据字节（读操作时被忽略）
+ * @param[out] out 非 NULL 时用于返回读取到的数据字节
+ * @return VMM_OK 表示成功，否则返回底层命令执行错误码
+ */
 int mmc_io_rw_direct(struct mmc_card *card, int write, unsigned fn, unsigned addr, uint8_t in, uint8_t *out)
 {
     BUG_ON(!card);
     return mmc_io_rw_direct_host(card->host, write, fn, addr, in, out);
 }
 
+/**
+ * @brief 对 SDIO 卡执行一次扩展读写（CMD53）
+ * @details 组装 SD_IO_RW_EXTENDED 命令：bit31 为方向，bit28 起为功能号，
+ *          bit26 为地址自增标志，bit9 起为地址；blocks 为 0 时按字节模式
+ *          在低 9 位填写字节数（512 字节编码为 0），否则置 bit27 并在低
+ *          9 位填写块数。数据阶段通过 struct mmc_data 描述缓冲区、块大小
+ *          与方向，块数至少为 1。
+ *          传输结束后，若未启用自动 CMD12、非 SPI 且多块传输，则补发
+ *          CMD12 停止传输；CMD12 成功时直接结束并跳过状态查询，失败则
+ *          与非 SPI 模式下的 R5 错误位一起累积到返回值中。最后通过
+ *          mmc_send_status 等待卡进入就绪状态。
+ * @param[in] card 目标 SDIO 卡
+ * @param[in] write 非 0 表示写，0 表示读
+ * @param[in] fn SDIO 功能号，取值 0 到 7
+ * @param[in] addr 功能内起始地址
+ * @param[in] incr_addr 非 0 表示传输过程中地址自动递增
+ * @param[in,out] buf 数据缓冲区，写操作时作为源，读操作时作为目的
+ * @param[in] blocks 块数，0 表示字节模式
+ * @param[in] blksz 字节模式下的字节数或块模式下的块大小
+ * @return VMM_OK 表示成功，否则返回命令、数据或状态查询的错误码
+ * @note 返回值由多处错误累积而成，可能出现多个错误码按位或的结果，
+ *       属代码现状，本批仅登记不改。
+ */
 int mmc_io_rw_extended(struct mmc_card *card, int write, unsigned fn, unsigned addr, int incr_addr, uint8_t *buf, unsigned blocks, unsigned blksz)
 {
     struct mmc_cmd  cmd     = {0};
@@ -237,6 +288,14 @@ finish:
     return err;
 }
 
+/**
+ * @brief 复位 SDIO 卡
+ * @details 按 SDIO 简化规范 2.0 的 4.4 节，先读取 CCCR 的 ABORT 寄存器，
+ *          读取失败时以 0x08 作为初始值，否则在读出值上置位 0x08
+ *          （RES 位），再写回同一寄存器以触发复位。
+ * @param[in] host 目标 MMC 主机
+ * @return VMM_OK 表示写寄存器成功，否则返回读写命令的错误码
+ */
 int sdio_reset(struct mmc_host *host)
 {
     int     ret;
@@ -257,11 +316,13 @@ int sdio_reset(struct mmc_host *host)
 }
 
 /**
- *  sdio_enable_func - enables a SDIO function for usage
- *  @func: SDIO function to enable
- *
- *  Powers up and activates a SDIO function so that register
- *  access is possible.
+ * @brief 使能一个 SDIO 功能
+ * @details 先读取 CCCR 的 IOEx 寄存器并置位该功能的使能位，再写回；
+ *          随后在 func->enable_timeout 毫秒的超时窗口内轮询 IORx 寄存器，
+ *          直到对应功能位被硬件置起表示上电完成。轮询期间一旦读寄存器
+ *          失败立即返回；超时则返回 VMM_ERR_TIME。
+ * @param[in] func 要使其能的 SDIO 功能
+ * @return VMM_OK 表示功能已就绪，否则返回寄存器访问错误或 VMM_ERR_TIME
  */
 int sdio_enable_func(struct sdio_func *func)
 {
@@ -290,7 +351,7 @@ int sdio_enable_func(struct sdio_func *func)
 
     timeout = jiffies + msecs_to_jiffies(func->enable_timeout);
 
-    while (1) {
+    for (;;) {
         ret = mmc_io_rw_direct(func->card, 0, 0, SDIO_CCCR_IORx, 0, &reg);
 
         if (ret) {
@@ -320,11 +381,13 @@ err:
 VMM_ERR_XPORT_SYMBOL(sdio_enable_func);
 
 /**
- *  sdio_disable_func - disable a SDIO function
- *  @func: SDIO function to disable
- *
- *  Powers down and deactivates a SDIO function. Register access
- *  to this function will fail until the function is reenabled.
+ * @brief 禁用一个 SDIO 功能
+ * @details 读取 CCCR 的 IOEx 寄存器，清除该功能对应的使能位后写回，
+ *          使该功能下电，之后对其寄存器的访问将失败，直至重新使能。
+ * @param[in] func 要禁用的 SDIO 功能
+ * @return VMM_OK 表示成功，否则统一返回 VMM_ERR_IO
+ * @note 失败路径丢弃了底层实际错误码而统一返回 VMM_ERR_IO，
+ *       属代码现状，本批仅登记不改。
  */
 int sdio_disable_func(struct sdio_func *func)
 {
@@ -362,23 +425,16 @@ err:
 VMM_ERR_XPORT_SYMBOL(sdio_disable_func);
 
 /**
- *  sdio_set_block_size - set the block size of an SDIO function
- *  @func: SDIO function to change
- *  @blksz: new block size or 0 to use the default.
- *
- *  The default block size is the largest supported by both the function
- *  and the host, with a maximum of 512 to ensure that arbitrarily sized
- *  data transfer use the optimal (least) number of commands.
- *
- *  A driver may call this to override the default block size set by the
- *  core. This can be used to set a block size greater than the maximum
- *  that reported by the card; it is the driver's responsibility to ensure
- *  it uses a value that the card supports.
- *
- *  Returns 0 on success, -EINVAL if the host does not support the
- *  requested block size, or -EIO (etc.) if one of the resultant FBR block
- *  size register writes failed.
- *
+ * @brief 设置 SDIO 功能的块大小
+ * @details 先校验请求值不超过主机支持的最大块大小；blksz 为 0 时取功能
+ *          自身最大块大小、主机最大块大小与 512 三者中的最小值作为默认值。
+ *          随后将该值拆成低字节与高字节，分别写入该功能 FBR 的块大小
+ *          寄存器（偏移 SDIO_FBR_BLKSIZE 与加 1 的地址）。全部写成功后
+ *          更新 func->cur_blocksize。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] blksz 新的块大小，0 表示使用默认值
+ * @return VMM_OK 表示成功；块大小超过主机能力时返回 VMM_ERR_INVALID，
+ *         否则返回 FBR 寄存器写入的错误码
  */
 int sdio_set_block_size(struct sdio_func *func, unsigned blksz)
 {
@@ -411,8 +467,14 @@ int sdio_set_block_size(struct sdio_func *func, unsigned blksz)
 
 VMM_ERR_XPORT_SYMBOL(sdio_set_block_size);
 
-/*
- * Calculate the maximum byte mode transfer size
+/**
+ * @brief 计算字节模式单次传输允许的最大字节数
+ * @details 以主机最大块大小为上限，若卡带有 MMC_QUIRK_BLKSZ_FOR_BYTE_MODE
+ *          则再受当前块大小限制，否则受功能最大块大小限制；若卡带有
+ *          MMC_QUIRK_BROKEN_BYTE_MODE_512 则以 511 为上限，正常情况下
+ *          以 512（字节模式的上限）为上限。
+ * @param[in] func 目标 SDIO 功能
+ * @return 字节模式单次传输的最大字节数
  */
 static inline uint32_t sdio_max_byte_size(struct sdio_func *func)
 {
@@ -432,18 +494,17 @@ static inline uint32_t sdio_max_byte_size(struct sdio_func *func)
 }
 
 /**
- *  sdio_align_size - pads a transfer size to a more optimal value
- *  @func: SDIO function
- *  @size: original transfer size
- *
- *  Pads the original data size with a number of extra bytes in
- *  order to avoid controller bugs and/or performance hits
- *  (e.g. some controllers revert to PIO for certain sizes).
- *
- *  If possible, it will also adjust the size so that it can be
- *  handled in just a single request.
- *
- *  Returns the improved size, which might be unmodified.
+ * @brief 将 SDIO 传输长度调整为对控制器更优的取值
+ * @details 先用 mmc_align_data_size 让控制器有机会调整长度；若结果仍能
+ *          用一次字节模式传输完成则直接返回。当功能支持多块传输时，
+ *          若长度已按当前块大小对齐则返回；否则向上取整到块边界并再次
+ *          交控制器对齐，若仍为单请求则返回该值，否则把余数单独对齐，
+ *          在余数可一次字节传输完成时返回“整块部分加对齐后余数”。
+ *          不支持多块传输时，检查控制器能否接受最大字节块大小并按该
+ *          粒度补齐长度。所有尝试都不合适时返回原始长度。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] size 原始传输字节数
+ * @return 调整后的传输字节数，可能等于原始长度
  */
 uint32_t sdio_align_size(struct sdio_func *func, uint32_t size)
 {
@@ -531,8 +592,22 @@ uint32_t sdio_align_size(struct sdio_func *func, uint32_t size)
 
 VMM_ERR_XPORT_SYMBOL(sdio_align_size);
 
-/* Split an arbitrarily sized data transfer into several
- * IO_RW_EXTENDED commands. */
+/**
+ * @brief 把任意长度的 SDIO 数据传输拆分为若干 CMD53 命令
+ * @details 当功能支持多块传输且长度超过字节模式上限时，先以块模式发送：
+ *          每次取“剩余长度除以当前块大小”的块数，并受主机最大块数与
+ *          IO_RW_EXTENDED 的 511 块上限约束，逐次调用 mmc_io_rw_extended，
+ *          成功后推进缓冲区，地址自增模式下同时推进地址。
+ *          剩余不足一个块的部分改用字节模式发送，每次长度不超过
+ *          sdio_max_byte_size，以 blocks 为 0 调用 mmc_io_rw_extended。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] write 非 0 表示写，0 表示读
+ * @param[in] addr 功能内起始地址
+ * @param[in] incr_addr 非 0 表示地址随传输递增，0 表示固定地址（FIFO）
+ * @param[in,out] buf 数据缓冲区
+ * @param[in] size 需要传输的总字节数
+ * @return VMM_OK 表示全部传输成功，否则返回首个失败命令的错误码
+ */
 static int sdio_io_rw_ext_helper(struct sdio_func *func, int write, unsigned addr, int incr_addr, uint8_t *buf, unsigned size)
 {
     unsigned remainder = size;
@@ -594,14 +669,12 @@ static int sdio_io_rw_ext_helper(struct sdio_func *func, int write, unsigned add
 }
 
 /**
- *  sdio_readb - read a single byte from a SDIO function
- *  @func: SDIO function to access
- *  @addr: address to read
- *  @err_ret: optional status value from transfer
- *
- *  Reads a single byte from the address space of a given SDIO
- *  function. If there is a problem reading the address, 0xff
- *  is returned and @err_ret will contain the error code.
+ * @brief 从 SDIO 功能地址空间读取一个字节
+ * @details 通过 CMD52 读取 func->num 号功能中指定地址的寄存器。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] addr 要读取的地址
+ * @param[out] err_ret 非 NULL 时先清零，失败时写入错误码
+ * @return 读取到的字节；读取失败时返回 0xFF
  */
 uint8_t sdio_readb(struct sdio_func *func, uint32_t addr, int *err_ret)
 {
@@ -630,15 +703,13 @@ uint8_t sdio_readb(struct sdio_func *func, uint32_t addr, int *err_ret)
 VMM_ERR_XPORT_SYMBOL(sdio_readb);
 
 /**
- *  sdio_writeb - write a single byte to a SDIO function
- *  @func: SDIO function to access
- *  @b: byte to write
- *  @addr: address to write to
- *  @err_ret: optional status value from transfer
- *
- *  Writes a single byte to the address space of a given SDIO
- *  function. @err_ret will contain the status of the actual
- *  transfer.
+ * @brief 向 SDIO 功能地址空间写入一个字节
+ * @details 通过 CMD52 把字节 b 写入 func->num 号功能中指定地址的寄存器。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] b 要写入的字节
+ * @param[in] addr 要写入的地址
+ * @param[out] err_ret 非 NULL 时写入本次传输的错误码（成功为 0）
+ * @return 无
  */
 void sdio_writeb(struct sdio_func *func, uint8_t b, uint32_t addr, int *err_ret)
 {
@@ -656,17 +727,15 @@ void sdio_writeb(struct sdio_func *func, uint8_t b, uint32_t addr, int *err_ret)
 VMM_ERR_XPORT_SYMBOL(sdio_writeb);
 
 /**
- *  sdio_writeb_readb - write and read a byte from SDIO function
- *  @func: SDIO function to access
- *  @write_byte: byte to write
- *  @addr: address to write to
- *  @err_ret: optional status value from transfer
- *
- *  Performs a RAW (Read after Write) operation as defined by SDIO spec -
- *  single byte is written to address space of a given SDIO function and
- *  response is read back from the same address, both using single request.
- *  If there is a problem with the operation, 0xff is returned and
- *  @err_ret will contain the error code.
+ * @brief 写一个字节后立即回读同一地址（RAW 操作）
+ * @details 按 SDIO 规范以单条 CMD52 完成“读后写”语义：置位写方向与 RAW
+ *          标志，把 write_byte 写入指定地址，同时从响应中取回该地址的
+ *          数据。该函数未对 func 做空指针检查。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] write_byte 要写入的字节
+ * @param[in] addr 目标地址
+ * @param[out] err_ret 非 NULL 时写入本次传输的错误码
+ * @return 读取到的字节；失败时返回 0xFF
  */
 uint8_t sdio_writeb_readb(struct sdio_func *func, uint8_t write_byte, uint32_t addr, int *err_ret)
 {
@@ -689,14 +758,14 @@ uint8_t sdio_writeb_readb(struct sdio_func *func, uint8_t write_byte, uint32_t a
 VMM_ERR_XPORT_SYMBOL(sdio_writeb_readb);
 
 /**
- *  sdio_memcpy_fromio - read a chunk of memory from a SDIO function
- *  @func: SDIO function to access
- *  @dst: buffer to store the data
- *  @addr: address to begin reading from
- *  @count: number of bytes to read
- *
- *  Reads from the address space of a given SDIO function. Return
- *  value indicates if the transfer succeeded or not.
+ * @brief 从 SDIO 功能地址空间批量读取数据
+ * @details 以地址递增方式调用 sdio_io_rw_ext_helper，按块模式与字节模式
+ *          组合完成 count 字节的读取。
+ * @param[in] func 目标 SDIO 功能
+ * @param[out] dst 接收数据的缓冲区
+ * @param[in] addr 起始地址
+ * @param[in] count 要读取的字节数
+ * @return VMM_OK 表示成功，否则返回传输错误码
  */
 int sdio_memcpy_fromio(struct sdio_func *func, void *dst, uint32_t addr, int count)
 {
@@ -706,14 +775,14 @@ int sdio_memcpy_fromio(struct sdio_func *func, void *dst, uint32_t addr, int cou
 VMM_ERR_XPORT_SYMBOL(sdio_memcpy_fromio);
 
 /**
- *  sdio_memcpy_toio - write a chunk of memory to a SDIO function
- *  @func: SDIO function to access
- *  @addr: address to start writing to
- *  @src: buffer that contains the data to write
- *  @count: number of bytes to write
- *
- *  Writes to the address space of a given SDIO function. Return
- *  value indicates if the transfer succeeded or not.
+ * @brief 向 SDIO 功能地址空间批量写入数据
+ * @details 以地址递增方式调用 sdio_io_rw_ext_helper，按块模式与字节模式
+ *          组合完成 count 字节的写入。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] addr 起始地址
+ * @param[in] src 包含待写数据的缓冲区
+ * @param[in] count 要写入的字节数
+ * @return VMM_OK 表示成功，否则返回传输错误码
  */
 int sdio_memcpy_toio(struct sdio_func *func, uint32_t addr, void *src, int count)
 {
@@ -723,14 +792,14 @@ int sdio_memcpy_toio(struct sdio_func *func, uint32_t addr, void *src, int count
 VMM_ERR_XPORT_SYMBOL(sdio_memcpy_toio);
 
 /**
- *  sdio_readsb - read from a FIFO on a SDIO function
- *  @func: SDIO function to access
- *  @dst: buffer to store the data
- *  @addr: address of (single byte) FIFO
- *  @count: number of bytes to read
- *
- *  Reads from the specified FIFO of a given SDIO function. Return
- *  value indicates if the transfer succeeded or not.
+ * @brief 从 SDIO 功能的固定地址（FIFO）连续读取数据
+ * @details 以地址不自增方式调用 sdio_io_rw_ext_helper，适用于 FIFO 类
+ *          寄存器：所有数据都从同一地址读出。
+ * @param[in] func 目标 SDIO 功能
+ * @param[out] dst 接收数据的缓冲区
+ * @param[in] addr FIFO 寄存器地址
+ * @param[in] count 要读取的字节数
+ * @return VMM_OK 表示成功，否则返回传输错误码
  */
 int sdio_readsb(struct sdio_func *func, void *dst, uint32_t addr, int count)
 {
@@ -740,14 +809,14 @@ int sdio_readsb(struct sdio_func *func, void *dst, uint32_t addr, int count)
 VMM_ERR_XPORT_SYMBOL(sdio_readsb);
 
 /**
- *  sdio_writesb - write to a FIFO of a SDIO function
- *  @func: SDIO function to access
- *  @addr: address of (single byte) FIFO
- *  @src: buffer that contains the data to write
- *  @count: number of bytes to write
- *
- *  Writes to the specified FIFO of a given SDIO function. Return
- *  value indicates if the transfer succeeded or not.
+ * @brief 向 SDIO 功能的固定地址（FIFO）连续写入数据
+ * @details 以地址不自增方式调用 sdio_io_rw_ext_helper，适用于 FIFO 类
+ *          寄存器：所有数据都写入同一地址。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] addr FIFO 寄存器地址
+ * @param[in] src 包含待写数据的缓冲区
+ * @param[in] count 要写入的字节数
+ * @return VMM_OK 表示成功，否则返回传输错误码
  */
 int sdio_writesb(struct sdio_func *func, uint32_t addr, void *src, int count)
 {
@@ -757,14 +826,16 @@ int sdio_writesb(struct sdio_func *func, uint32_t addr, void *src, int count)
 VMM_ERR_XPORT_SYMBOL(sdio_writesb);
 
 /**
- *  sdio_readw - read a 16 bit integer from a SDIO function
- *  @func: SDIO function to access
- *  @addr: address to read
- *  @err_ret: optional status value from transfer
- *
- *  Reads a 16 bit integer from the address space of a given SDIO
- *  function. If there is a problem reading the address, 0xffff
- *  is returned and @err_ret will contain the error code.
+ * @brief 从 SDIO 功能地址空间读取一个 16 位整数
+ * @details 通过 sdio_memcpy_fromio 把 2 个字节读到 func->tmpbuf，再用
+ *          strncpy 复制到局部变量返回。代码中保留了按小端转换的 TODO，
+ *          当前未做字节序转换。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] addr 要读取的地址
+ * @param[out] err_ret 非 NULL 时先清零，失败时写入错误码
+ * @return 读取到的 16 位值；失败时返回 0xFFFF
+ * @note 使用 strncpy 拷贝二进制数据，遇到 0 字节会用 0 填充剩余字节，
+ *       且未做小端到 CPU 字节序的转换，属代码现状，本批仅登记不改。
  */
 uint16_t sdio_readw(struct sdio_func *func, uint32_t addr, int *err_ret)
 {
@@ -794,15 +865,14 @@ uint16_t sdio_readw(struct sdio_func *func, uint32_t addr, int *err_ret)
 VMM_ERR_XPORT_SYMBOL(sdio_readw);
 
 /**
- *  sdio_writew - write a 16 bit integer to a SDIO function
- *  @func: SDIO function to access
- *  @b: integer to write
- *  @addr: address to write to
- *  @err_ret: optional status value from transfer
- *
- *  Writes a 16 bit integer to the address space of a given SDIO
- *  function. @err_ret will contain the status of the actual
- *  transfer.
+ * @brief 向 SDIO 功能地址空间写入一个 16 位整数
+ * @details 把 b 转换为小端后放入 func->tmpbuf，再通过 sdio_memcpy_toio
+ *          写入 2 个字节。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] b 要写入的 16 位值
+ * @param[in] addr 要写入的地址
+ * @param[out] err_ret 非 NULL 时写入本次传输的错误码
+ * @return 无
  */
 void sdio_writew(struct sdio_func *func, uint16_t b, uint32_t addr, int *err_ret)
 {
@@ -820,15 +890,16 @@ void sdio_writew(struct sdio_func *func, uint16_t b, uint32_t addr, int *err_ret
 VMM_ERR_XPORT_SYMBOL(sdio_writew);
 
 /**
- *  sdio_readl - read a 32 bit integer from a SDIO function
- *  @func: SDIO function to access
- *  @addr: address to read
- *  @err_ret: optional status value from transfer
- *
- *  Reads a 32 bit integer from the address space of a given SDIO
- *  function. If there is a problem reading the address,
- *  0xffffffff is returned and @err_ret will contain the error
- *  code.
+ * @brief 从 SDIO 功能地址空间读取一个 32 位整数
+ * @details 通过 sdio_memcpy_fromio 把 4 个字节读到 func->tmpbuf，再用
+ *          strncpy 复制到局部变量返回。代码中保留了按小端转换的 TODO，
+ *          当前未做字节序转换。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] addr 要读取的地址
+ * @param[out] err_ret 非 NULL 时先清零，失败时写入错误码
+ * @return 读取到的 32 位值；失败时返回 0xFFFFFFFF
+ * @note 使用 strncpy 拷贝二进制数据，遇到 0 字节会用 0 填充剩余字节，
+ *       且未做小端到 CPU 字节序的转换，属代码现状，本批仅登记不改。
  */
 uint32_t sdio_readl(struct sdio_func *func, uint32_t addr, int *err_ret)
 {
@@ -858,15 +929,14 @@ uint32_t sdio_readl(struct sdio_func *func, uint32_t addr, int *err_ret)
 VMM_ERR_XPORT_SYMBOL(sdio_readl);
 
 /**
- *  sdio_writel - write a 32 bit integer to a SDIO function
- *  @func: SDIO function to access
- *  @b: integer to write
- *  @addr: address to write to
- *  @err_ret: optional status value from transfer
- *
- *  Writes a 32 bit integer to the address space of a given SDIO
- *  function. @err_ret will contain the status of the actual
- *  transfer.
+ * @brief 向 SDIO 功能地址空间写入一个 32 位整数
+ * @details 把 b 转换为小端后放入 func->tmpbuf，再通过 sdio_memcpy_toio
+ *          写入 4 个字节。
+ * @param[in] func 目标 SDIO 功能
+ * @param[in] b 要写入的 32 位值
+ * @param[in] addr 要写入的地址
+ * @param[out] err_ret 非 NULL 时写入本次传输的错误码
+ * @return 无
  */
 void sdio_writel(struct sdio_func *func, uint32_t b, uint32_t addr, int *err_ret)
 {
@@ -884,14 +954,13 @@ void sdio_writel(struct sdio_func *func, uint32_t b, uint32_t addr, int *err_ret
 VMM_ERR_XPORT_SYMBOL(sdio_writel);
 
 /**
- *  sdio_f0_readb - read a single byte from SDIO function 0
- *  @func: an SDIO function of the card
- *  @addr: address to read
- *  @err_ret: optional status value from transfer
- *
- *  Reads a single byte from the address space of SDIO function 0.
- *  If there is a problem reading the address, 0xff is returned
- *  and @err_ret will contain the error code.
+ * @brief 从 SDIO 功能 0 的地址空间读取一个字节
+ * @details 通过 CMD52 直接访问功能号 0（CCCR/FBR 所在功能）指定地址的
+ *          寄存器，用于读取卡级配置信息。
+ * @param[in] func 该卡上的任一 SDIO 功能，仅使用其 card 成员
+ * @param[in] addr 要读取的地址
+ * @param[out] err_ret 非 NULL 时先清零，失败时写入错误码
+ * @return 读取到的字节；读取失败时返回 0xFF
  */
 unsigned char sdio_f0_readb(struct sdio_func *func, uint32_t addr, int *err_ret)
 {
@@ -920,18 +989,18 @@ unsigned char sdio_f0_readb(struct sdio_func *func, uint32_t addr, int *err_ret)
 VMM_ERR_XPORT_SYMBOL(sdio_f0_readb);
 
 /**
- *  sdio_f0_writeb - write a single byte to SDIO function 0
- *  @func: an SDIO function of the card
- *  @b: byte to write
- *  @addr: address to write to
- *  @err_ret: optional status value from transfer
- *
- *  Writes a single byte to the address space of SDIO function 0.
- *  @err_ret will contain the status of the actual transfer.
- *
- *  Only writes to the vendor specific CCCR registers (0xF0 -
- *  0xFF) are permiited; @err_ret will be set to -EINVAL for *
- *  writes outside this range.
+ * @brief 向 SDIO 功能 0 的地址空间写入一个字节
+ * @details 设计意图是仅允许写厂商自定义的 CCCR 寄存器（0xF0 到 0xFF），
+ *          并借助 MMC_QUIRK_LENIENT_FN0 放宽该限制；实际条件表达式在
+ *          地址超出范围且卡带有 LENIENT_FN0 怪癖时才拒绝写入。通过
+ *          CMD52 以功能号 0 完成写操作。
+ * @param[in] func 该卡上的任一 SDIO 功能，仅使用其 card 成员
+ * @param[in] b 要写入的字节
+ * @param[in] addr 要写入的地址
+ * @param[out] err_ret 非 NULL 时写入 VMM_ERR_INVALID 或传输错误码
+ * @return 无
+ * @note 越界检查条件缺少取反，导致设置 LENIENT_FN0 时反而拒绝 0xF0 到
+ *       0xFF 之外的写入，与怪癖语义相反，属代码现状，本批仅登记不改。
  */
 void sdio_f0_writeb(struct sdio_func *func, unsigned char b, uint32_t addr, int *err_ret)
 {

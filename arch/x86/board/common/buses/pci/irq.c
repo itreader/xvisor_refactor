@@ -82,9 +82,16 @@ struct irq_router_handler {
 int (*pcibios_enable_irq)(struct pci_dev *dev)   = pirq_enable_irq;
 void (*pcibios_disable_irq)(struct pci_dev *dev) = pirq_disable_irq;
 
-/*
- *  Check passed address for the PCI IRQ Routing Table signature
- *  and perform checksum verification.
+/**
+ * @brief  检查传入地址处的 PCI IRQ 路由表
+ *
+ *  校验 PCI IRQ Routing Table 的签名与版本，确认表尺寸合法后
+ *  逐字节求和验证校验和。
+ *
+ * @param[in]  addr  待检查的路由表起始地址
+ *
+ * @return 校验通过返回路由表指针；签名、版本、尺寸或校验和
+ *         不合法时返回 NULL
  */
 
 static inline struct irq_routing_table *pirq_check_routing_table(uint8_t *addr)
@@ -113,8 +120,13 @@ static inline struct irq_routing_table *pirq_check_routing_table(uint8_t *addr)
     return NULL;
 }
 
-/*
- *  Search 0xf0000 -- 0xfffff for the PCI IRQ Routing Table.
+/**
+ * @brief  搜索 PCI IRQ 路由表
+ *
+ *  优先在 pirq_table_addr 指定地址处查找，失败后在 0xf0000--0xfffff
+ *  范围内以 16 字节步长逐一扫描。
+ *
+ * @return 找到返回路由表指针，未找到返回 NULL
  */
 
 static struct irq_routing_table *__init pirq_find_routing_table(void)
@@ -143,12 +155,14 @@ static struct irq_routing_table *__init pirq_find_routing_table(void)
     return NULL;
 }
 
-/*
- *  If we have a IRQ routing table, use it to search for peer host
- *  bridges.  It's a gross hack, but since there are no other known
- *  ways how to get a list of buses, we have to go this way.
+/**
+ * @brief 借助 PIRQ 路由表发现对等主桥上的总线
+ *
+ * @details 先按路由表的槽位条目收集出现过的总线号到 busmap，再对 1-255 中
+ *          出现在表内、且尚未被 pci_find_bus(0, i) 找到的总线逐个调用
+ *          pcibios_scan_root() 探测（即所谓 peer host bridge）；最后把
+ *          pcibios_last_bus 置为 -1，表示 BIOS 上报的末总线信息已用尽。
  */
-
 static void __init pirq_peer_trick(void)
 {
     struct irq_routing_table *rt = pirq_table;
@@ -190,6 +204,14 @@ static void __init pirq_peer_trick(void)
  *  Code for querying and setting of IRQ routes on various interrupt routers.
  */
 
+/**
+ * @brief  将指定中断设置为电平触发
+ *
+ *  通过 EISA 中断触发方式寄存器（0x4d0/0x4d1）把对应 IRQ 置为
+ *  电平触发；每个 IRQ 只处理一次，irq 不小于 16 时直接返回。
+ *
+ * @param[in]  irq  要设置为电平触发的中断号（0-15）
+ */
 void eisa_set_level_irq(uint32_t irq)
 {
     unsigned char   mask = 1 << (irq & 7);
@@ -215,6 +237,15 @@ void eisa_set_level_irq(uint32_t irq)
  * Common IRQ routing practice: nibbles in config space,
  * offset by some magic constant.
  */
+/**
+ * @brief  读取路由器配置空间中指定半字节（4 位）的 IRQ 路由值
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  offset  配置空间寄存器基偏移（魔术常数）
+ * @param[in]  nr      半字节编号，偶数取低 4 位，奇数取高 4 位
+ *
+ * @return 读取到的 4 位路由值
+ */
 static uint32_t read_config_nybble(struct pci_dev *router, unsigned offset, unsigned nr)
 {
     uint8_t  x;
@@ -224,6 +255,16 @@ static uint32_t read_config_nybble(struct pci_dev *router, unsigned offset, unsi
     return (nr & 1) ? (x >> 4) : (x & 0xf);
 }
 
+/**
+ * @brief  写入路由器配置空间中指定半字节（4 位）的 IRQ 路由值
+ *
+ *  读回原配置字节，按 nr 奇偶替换对应半字节后写回。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  offset  配置空间寄存器基偏移（魔术常数）
+ * @param[in]  nr      半字节编号，偶数写低 4 位，奇数写高 4 位
+ * @param[in]  val     要写入的 4 位路由值
+ */
 static void write_config_nybble(struct pci_dev *router, unsigned offset, unsigned nr, uint32_t val)
 {
     uint8_t  x;
@@ -239,6 +280,17 @@ static void write_config_nybble(struct pci_dev *router, unsigned offset, unsigne
  * This has been figured out from pirq tables, and it's not a pretty
  * picture.
  */
+/**
+ * @brief  查询 ALI 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  经 irqmap 转换配置偏移 0x48 处半字节的编码值。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-16，实际按 pirq-1 访问）
+ *
+ * @return 映射后的系统 IRQ 号，映射无效时返回 0
+ */
 static int pirq_ali_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     static const unsigned char irqmap[16] = {0, 9, 3, 10, 4, 5, 7, 6, 1, 11, 0, 12, 0, 14, 0, 15};
@@ -247,6 +299,18 @@ static int pirq_ali_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
     return irqmap[read_config_nybble(router, 0x48, pirq - 1)];
 }
 
+/**
+ * @brief  设置 ALI 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ *  将 irq 经 irqmap 编码后写入配置偏移 0x48 处的半字节。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-16，实际按 pirq-1 访问）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 写入成功返回 1；irq 无有效编码（映射值为 0）时返回 0
+ */
 static int pirq_ali_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     static const unsigned char irqmap[16] = {0, 8, 0, 2, 4, 5, 7, 6, 0, 1, 3, 9, 11, 0, 13, 15};
@@ -266,6 +330,17 @@ static int pirq_ali_set(struct pci_dev *router, struct pci_dev *dev, int pirq, i
  * The Intel PIIX4 pirq rules are fairly simple: "pirq" is
  * just a pointer to the config space.
  */
+/**
+ * @brief  查询 Intel PIIX4 路由器上指定 PIRQ 映射的系统 IRQ
+ *
+ *  PIIX4 的 pirq 值即为配置空间寄存器偏移，直接读取该字节。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    配置空间寄存器偏移（即 PIRQ 链接值）
+ *
+ * @return 寄存器值小于 16 时返回该值作为 IRQ 号，否则返回 0
+ */
 static int pirq_piix_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     uint8_t x;
@@ -274,6 +349,18 @@ static int pirq_piix_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
     return (x < 16) ? x : 0;
 }
 
+/**
+ * @brief  设置 Intel PIIX4 路由器上指定 PIRQ 映射到系统 IRQ
+ *
+ *  将 irq 直接写入以 pirq 为偏移的配置字节。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    配置空间寄存器偏移（即 PIRQ 链接值）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_piix_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     pci_write_config_byte(router, pirq, irq);
@@ -285,11 +372,33 @@ static int pirq_piix_set(struct pci_dev *router, struct pci_dev *dev, int pirq, 
  * but without the ugly irq number munging.
  * However, PIRQD is in the upper instead of lower 4 bits.
  */
+/**
+ * @brief  查询 VIA 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  半字节方式访问配置偏移 0x55；PIRQD 位于高 4 位，故链接 4
+ *  按编号 5 访问。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4）
+ *
+ * @return 读取到的 4 位路由值（即系统 IRQ 号）
+ */
 static int pirq_via_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     return read_config_nybble(router, 0x55, pirq == 4 ? 5 : pirq);
 }
 
+/**
+ * @brief  设置 VIA 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4，链接 4 按编号 5 访问）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_via_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     write_config_nybble(router, 0x55, pirq == 4 ? 5 : pirq, irq);
@@ -301,6 +410,17 @@ static int pirq_via_set(struct pci_dev *router, struct pci_dev *dev, int pirq, i
  * but without the ugly irq number munging.
  * However, for 82C586, nibble map is different .
  */
+/**
+ * @brief  查询 VIA 82C586 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  半字节方式访问配置偏移 0x55，但 nibble 编号需经 pirqmap 重排。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-5，实际按 pirqmap[pirq-1] 访问）
+ *
+ * @return 读取到的 4 位路由值（即系统 IRQ 号）
+ */
 static int pirq_via586_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     static const uint32_t pirqmap[5] = {3, 2, 5, 1, 1};
@@ -309,6 +429,16 @@ static int pirq_via586_get(struct pci_dev *router, struct pci_dev *dev, int pirq
     return read_config_nybble(router, 0x55, pirqmap[pirq - 1]);
 }
 
+/**
+ * @brief  设置 VIA 82C586 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-5，实际按 pirqmap[pirq-1] 访问）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_via586_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     static const uint32_t pirqmap[5] = {3, 2, 5, 1, 1};
@@ -323,6 +453,17 @@ static int pirq_via586_set(struct pci_dev *router, struct pci_dev *dev, int pirq
  * FIXME: pirqmap may be { 1, 0, 3, 2 },
  *    2+3 are both mapped to irq 9 on my system
  */
+/**
+ * @brief  查询 ITE 8330G 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  半字节方式访问配置偏移 0x43，nibble 编号经 pirqmap 映射。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4，实际按 pirqmap[pirq-1] 访问）
+ *
+ * @return 读取到的 4 位路由值（即系统 IRQ 号）
+ */
 static int pirq_ite_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     static const unsigned char pirqmap[4] = {1, 0, 2, 3};
@@ -331,6 +472,16 @@ static int pirq_ite_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
     return read_config_nybble(router, 0x43, pirqmap[pirq - 1]);
 }
 
+/**
+ * @brief  设置 ITE 8330G 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4，实际按 pirqmap[pirq-1] 访问）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_ite_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     static const unsigned char pirqmap[4] = {1, 0, 2, 3};
@@ -344,11 +495,32 @@ static int pirq_ite_set(struct pci_dev *router, struct pci_dev *dev, int pirq, i
  * OPTI: high four bits are nibble pointer..
  * I wonder what the low bits do?
  */
+/**
+ * @brief  查询 OPTI 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  PIRQ 值的高 4 位即半字节指针，访问配置偏移 0xb8。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（高 4 位为半字节编号）
+ *
+ * @return 读取到的 4 位路由值（即系统 IRQ 号）
+ */
 static int pirq_opti_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     return read_config_nybble(router, 0xb8, pirq >> 4);
 }
 
+/**
+ * @brief  设置 OPTI 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（高 4 位为半字节编号）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_opti_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     write_config_nybble(router, 0xb8, pirq >> 4, irq);
@@ -360,11 +532,32 @@ static int pirq_opti_set(struct pci_dev *router, struct pci_dev *dev, int pirq, 
  * 0x5C bits 7:4 is INTB bits 3:0 is INTA
  * 0x5D bits 7:4 is INTD bits 3:0 is INTC
  */
+/**
+ * @brief  查询 Cyrix 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  半字节方式访问配置偏移 0x5C，编号按 (pirq-1)^1 交换。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4）
+ *
+ * @return 读取到的 4 位路由值（即系统 IRQ 号）
+ */
 static int pirq_cyrix_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     return read_config_nybble(router, 0x5C, (pirq - 1) ^ 1);
 }
 
+/**
+ * @brief  设置 Cyrix 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4，按 (pirq-1)^1 访问）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_cyrix_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     write_config_nybble(router, 0x5C, (pirq - 1) ^ 1, irq);
@@ -436,6 +629,18 @@ static int pirq_cyrix_set(struct pci_dev *router, struct pci_dev *dev, int pirq,
 #define PIRQ_SIS_IRQ_DISABLE 0x80
 #define PIRQ_SIS_USB_ENABLE  0x40
 
+/**
+ * @brief  查询 SiS 85C503 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  链接值 1-4 会加上 0x40 换算成配置寄存器偏移；路由字节
+ *  bit7 为 1 表示映射被禁用。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4 或直接的寄存器偏移）
+ *
+ * @return 映射被禁用时返回 0，否则返回低 4 位的 IRQ 号
+ */
 static int pirq_sis_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     uint8_t x;
@@ -451,6 +656,18 @@ static int pirq_sis_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
     return (x & PIRQ_SIS_IRQ_DISABLE) ? 0 : (x & PIRQ_SIS_IRQ_MASK);
 }
 
+/**
+ * @brief  设置 SiS 85C503 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ *  irq 为 0 时置位 bit7 以禁用该路由。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4 或直接的寄存器偏移）
+ * @param[in]  irq     要映射到的系统 IRQ 号，0 表示禁用映射
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_sis_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     uint8_t x;
@@ -477,6 +694,17 @@ static int pirq_sis_set(struct pci_dev *router, struct pci_dev *dev, int pirq, i
  *       for the busbridge to the docking station.
  */
 
+/**
+ * @brief  查询 VLSI 82C534 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  半字节方式访问配置偏移 0x74；仅支持 PIRQ 1-8。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（越界时用于打印日志）
+ * @param[in]  pirq    PIRQ 链接值（1-8，实际按 pirq-1 访问）
+ *
+ * @return 读取到的 4 位路由值；pirq 大于 8 时打印日志并返回 0
+ */
 static int pirq_vlsi_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     WARN_ON_ONCE(pirq >= 9);
@@ -489,6 +717,16 @@ static int pirq_vlsi_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
     return read_config_nybble(router, 0x74, pirq - 1);
 }
 
+/**
+ * @brief  设置 VLSI 82C534 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（越界时用于打印日志）
+ * @param[in]  pirq    PIRQ 链接值（1-8，实际按 pirq-1 访问）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 写入成功返回 1；pirq 大于 8 时打印日志并返回 0
+ */
 static int pirq_vlsi_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     WARN_ON_ONCE(pirq >= 9);
@@ -513,12 +751,33 @@ static int pirq_vlsi_set(struct pci_dev *router, struct pci_dev *dev, int pirq, 
  * 0x00 for ACPI (SCI), 0x01 for USB, 0x02 for IDE0, 0x04 for IDE1,
  * and 0x03 for SMBus.
  */
+/**
+ * @brief  查询 ServerWorks 路由器上指定 PIRQ 映射的系统 IRQ
+ *
+ *  先向索引寄存器 0xc000 写入 pirq，再读重定向寄存器 0xc001。
+ *
+ * @param[in]  router  路由器 PCI 设备（本实现未使用，走 I/O 端口访问）
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 索引值（路由表 link 值，即 PCIIRQ 编号）
+ *
+ * @return 重定向寄存器低 4 位，即映射到的系统 IRQ 号
+ */
 static int pirq_serverworks_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     outb(pirq, 0xc00);
     return inb(0xc01) & 0xf;
 }
 
+/**
+ * @brief  设置 ServerWorks 路由器上指定 PIRQ 映射到系统 IRQ
+ *
+ * @param[in]  router  路由器 PCI 设备（本实现未使用，走 I/O 端口访问）
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 索引值，写入索引寄存器 0xc000
+ * @param[in]  irq     要映射到的系统 IRQ 号，写入重定向寄存器 0xc001
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_serverworks_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     outb(pirq, 0xc00);
@@ -534,6 +793,17 @@ static int pirq_serverworks_set(struct pci_dev *router, struct pci_dev *dev, int
  * offset 0x56 0-3 PIRQA  4-7  PIRQB
  * offset 0x57 0-3 PIRQC  4-7  PIRQD
  */
+/**
+ * @brief  查询 AMD756 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  半字节方式访问配置偏移 0x56，仅处理 PIRQ 1-4，并打印查询日志。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待查询的 PCI 设备（用于打印厂商/设备 ID 日志）
+ * @param[in]  pirq    PIRQ 链接值（1-4，实际按 pirq-1 访问）
+ *
+ * @return 读取到的系统 IRQ 号；pirq 超出 1-4 时返回 0
+ */
 static int pirq_amd756_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     uint8_t irq;
@@ -547,6 +817,18 @@ static int pirq_amd756_get(struct pci_dev *router, struct pci_dev *dev, int pirq
     return irq;
 }
 
+/**
+ * @brief  设置 AMD756 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ *  仅对 PIRQ 1-4 写入配置偏移 0x56 处的半字节，并打印设置日志。
+ *
+ * @param[in]  router  路由器 PCI 设备
+ * @param[in]  dev     待设置的 PCI 设备（用于打印厂商/设备 ID 日志）
+ * @param[in]  pirq    PIRQ 链接值（1-4 才实际写入，实际按 pirq-1 访问）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 恒返回 1（即使 pirq 超出 1-4 未写入）
+ */
 static int pirq_amd756_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     dev_info(&dev->dev, "AMD756: dev [%04x:%04x], router PIRQ %d set IRQ %d\n", dev->vendor, dev->devid, pirq, irq);
@@ -561,12 +843,35 @@ static int pirq_amd756_set(struct pci_dev *router, struct pci_dev *dev, int pirq
 /*
  * PicoPower PT86C523
  */
+/**
+ * @brief  查询 PicoPower PT86C523 路由器上指定 PIRQ 链接映射的系统 IRQ
+ *
+ *  先向端口 0x24 写入索引 0x10+(pirq-1)/2，再从端口 0x26 读对应半字节。
+ *
+ * @param[in]  router  路由器 PCI 设备（本实现未使用，走 I/O 端口访问）
+ * @param[in]  dev     待查询的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4）
+ *
+ * @return 读到的半字节路由值：奇数编号取高 4 位，偶数取低 4 位
+ */
 static int pirq_pico_get(struct pci_dev *router, struct pci_dev *dev, int pirq)
 {
     outb(0x10 + ((pirq - 1) >> 1), 0x24);
     return ((pirq - 1) & 1) ? (inb(0x26) >> 4) : (inb(0x26) & 0xf);
 }
 
+/**
+ * @brief  设置 PicoPower PT86C523 路由器上指定 PIRQ 链接映射到系统 IRQ
+ *
+ *  经端口 0x24 选择索引后，对端口 0x26 的字节做读改写。
+ *
+ * @param[in]  router  路由器 PCI 设备（本实现未使用，走 I/O 端口访问）
+ * @param[in]  dev     待设置的 PCI 设备（本实现未使用）
+ * @param[in]  pirq    PIRQ 链接值（1-4）
+ * @param[in]  irq     要映射到的系统 IRQ 号
+ *
+ * @return 恒返回 1（写入总是成功）
+ */
 static int pirq_pico_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     uint32_t x;
@@ -579,6 +884,20 @@ static int pirq_pico_set(struct pci_dev *router, struct pci_dev *dev, int pirq, 
 
 #ifdef CONFIG_PCI_BIOS
 
+/**
+ * @brief 通过 PCI BIOS 调用设置设备的 PIRQ 路由
+ *
+ * @details 由设备与所属桥取得其中断引脚号，再以桥设备、引脚索引 pin-1 和
+ *          目标 IRQ 调用 pcibios_set_irq_routing()，即让 BIOS 的
+ *          PCIBIOS_SET_PCI_HW_INT 服务改写路由寄存器。
+ *
+ * @param[in] router PIRQ 路由器设备（本实现未使用）
+ * @param[in] dev 待设置路由的 PCI 设备
+ * @param[in] pirq PIRQ 链接号（本实现未直接使用，引脚由设备配置空间推导）
+ * @param[in] irq 目标系统 IRQ 号
+ *
+ * @return BIOS 调用成功返回 1，失败返回 0
+ */
 static int pirq_bios_set(struct pci_dev *router, struct pci_dev *dev, int pirq, int irq)
 {
     struct pci_dev *bridge;
@@ -588,6 +907,18 @@ static int pirq_bios_set(struct pci_dev *router, struct pci_dev *dev, int pirq, 
 
 #endif
 
+/**
+ * @brief  探测 Intel 路由器并按设备 ID 填充 PIIX/ICH 的 get/set 回调
+ *
+ *  若系统中存在 440GX（其专有 PIRQ 路由器不使用）则直接失配；
+ *  匹配已知 PIIX/ICH 及 LPC 系列设备 ID 范围。
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int intel_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     static struct pci_device_id __initdata pirq_440gx[] = {
@@ -647,6 +978,8 @@ static __init int intel_router_probe(struct irq_router *r, struct pci_dev *route
             r->get  = pirq_piix_get;
             r->set  = pirq_piix_set;
             return 1;
+        default:
+            break;
     }
 
     if ((device >= PCI_DEVICE_ID_INTEL_5_3400_SERIES_LPC_MIN && device <= PCI_DEVICE_ID_INTEL_5_3400_SERIES_LPC_MAX) ||
@@ -662,6 +995,18 @@ static __init int intel_router_probe(struct irq_router *r, struct pci_dev *route
     return 0;
 }
 
+/**
+ * @brief  探测 VIA 路由器并按设备 ID 填充对应的 get/set 回调
+ *
+ *  对 82C586 兼容 ID 做错误 BIOS 上报的修正（依据路由器实际设备
+ *  ID 改写为 82C686/8235/8237），再匹配 586 或其它 VIA 南桥。
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（用于读取真实设备 ID 做修正）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int via_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     /* FIXME: We should move some of the quirk fixup stuff here */
@@ -694,6 +1039,8 @@ static __init int via_router_probe(struct irq_router *r, struct pci_dev *router,
                  */
                 device = PCI_DEVICE_ID_VIA_8237;
                 break;
+            default:
+                break;
         }
     }
 
@@ -715,11 +1062,22 @@ static __init int via_router_probe(struct irq_router *r, struct pci_dev *router,
             r->get  = pirq_via_get;
             r->set  = pirq_via_set;
             return 1;
+        default:
+            break;
     }
 
     return 0;
 }
 
+/**
+ * @brief  探测 VLSI 路由器（仅匹配 82C534）并填充 get/set 回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int vlsi_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     switch (device) {
@@ -728,11 +1086,22 @@ static __init int vlsi_router_probe(struct irq_router *r, struct pci_dev *router
             r->get  = pirq_vlsi_get;
             r->set  = pirq_vlsi_set;
             return 1;
+        default:
+            break;
     }
 
     return 0;
 }
 
+/**
+ * @brief  探测 ServerWorks 路由器（匹配 OSB4/CSB5）并填充 get/set 回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int serverworks_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     switch (device) {
@@ -742,11 +1111,22 @@ static __init int serverworks_router_probe(struct irq_router *r, struct pci_dev 
             r->get  = pirq_serverworks_get;
             r->set  = pirq_serverworks_set;
             return 1;
+        default:
+            break;
     }
 
     return 0;
 }
 
+/**
+ * @brief  探测 SiS 路由器（仅匹配 503 南桥）并填充 get/set 回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int sis_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     if (device != PCI_DEVICE_ID_SI_503) {
@@ -759,6 +1139,15 @@ static __init int sis_router_probe(struct irq_router *r, struct pci_dev *router,
     return 1;
 }
 
+/**
+ * @brief  探测 Cyrix/NatSemi 路由器（仅匹配 5520）并填充 get/set 回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int cyrix_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     switch (device) {
@@ -767,11 +1156,22 @@ static __init int cyrix_router_probe(struct irq_router *r, struct pci_dev *route
             r->get  = pirq_cyrix_get;
             r->set  = pirq_cyrix_set;
             return 1;
+        default:
+            break;
     }
 
     return 0;
 }
 
+/**
+ * @brief  探测 OPTI 路由器（仅匹配 82C700）并填充 get/set 回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int opti_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     switch (device) {
@@ -780,11 +1180,22 @@ static __init int opti_router_probe(struct irq_router *r, struct pci_dev *router
             r->get  = pirq_opti_get;
             r->set  = pirq_opti_set;
             return 1;
+        default:
+            break;
     }
 
     return 0;
 }
 
+/**
+ * @brief  探测 ITE 路由器（仅匹配 IT8330G）并填充 get/set 回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int ite_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     switch (device) {
@@ -793,11 +1204,22 @@ static __init int ite_router_probe(struct irq_router *r, struct pci_dev *router,
             r->get  = pirq_ite_get;
             r->set  = pirq_ite_set;
             return 1;
+        default:
+            break;
     }
 
     return 0;
 }
 
+/**
+ * @brief  探测 ALI 路由器（匹配 M1533/M1563）并填充 get/set 回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int ali_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     switch (device) {
@@ -807,11 +1229,22 @@ static __init int ali_router_probe(struct irq_router *r, struct pci_dev *router,
             r->get  = pirq_ali_get;
             r->set  = pirq_ali_set;
             return 1;
+        default:
+            break;
     }
 
     return 0;
 }
 
+/**
+ * @brief  探测 AMD 路由器并按设备 ID 设置 AMD756/766/768 名称与回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int amd_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     switch (device) {
@@ -836,6 +1269,15 @@ static __init int amd_router_probe(struct irq_router *r, struct pci_dev *router,
     return 1;
 }
 
+/**
+ * @brief  探测 PicoPower PT86C523 路由器并填充 get/set 回调
+ *
+ * @param[out] r       命中时填入名称与 get/set 回调的路由器描述符
+ * @param[in]  router  路由器 PCI 设备（本实现未使用）
+ * @param[in]  device  用于匹配的路由器设备 ID
+ *
+ * @return 匹配成功返回 1，否则返回 0
+ */
 static __init int pico_router_probe(struct irq_router *r, struct pci_dev *router, uint16_t device)
 {
     switch (device) {
@@ -850,6 +1292,8 @@ static __init int pico_router_probe(struct irq_router *r, struct pci_dev *router
             r->get  = pirq_pico_get;
             r->set  = pirq_pico_set;
             return 1;
+        default:
+            break;
     }
 
     return 0;
@@ -878,6 +1322,15 @@ static struct pci_dev   *pirq_router_dev;
  *  chipset" ?
  */
 
+/**
+ * @brief  依据 IRQ 路由表头声明的厂商/设备查找并探测 PIRQ 路由器
+ *
+ *  先在 pirq_routers[] 中按路由表声明的厂商探测，未命中则回退按
+ *  路由器设备自身的厂商/设备 ID 探测，结果同时记录到全局
+ *  pirq_router 与 pirq_router_dev。
+ *
+ * @param[out] r  填入探测到的路由器名称及 get/set 回调
+ */
 static void __init pirq_find_router(struct irq_router *r)
 {
     struct irq_routing_table  *rt = pirq_table;
@@ -927,6 +1380,15 @@ static void __init pirq_find_router(struct irq_router *r)
     /* The device remains referenced for the kernel lifetime */
 }
 
+/**
+ * @brief  在 IRQ 路由表中查找设备对应的路由表项
+ *
+ *  以总线号加 PCI 槽位号作为匹配条件遍历路由表所有表项。
+ *
+ * @param[in]  dev  要查找路由表项的 PCI 设备
+ *
+ * @return 找到返回对应的 irq_info 表项指针，否则返回 NULL
+ */
 static struct irq_info *pirq_get_info(struct pci_dev *dev)
 {
     struct irq_routing_table *rt      = pirq_table;
@@ -942,6 +1404,18 @@ static struct irq_info *pirq_get_info(struct pci_dev *dev)
     return NULL;
 }
 
+/**
+ * @brief  依据 PIRQ 路由表为 PCI 设备的中断引脚查找（并按需分配）系统 IRQ
+ *
+ *  读取设备中断引脚，经路由器 get/set 回调确定或写入 IRQ，处理
+ *  HP/Acer BIOS 已知问题，并把同一 PIRQ 上的其它设备一并更新。
+ *
+ * @param[in]      dev     待查找 IRQ 的 PCI 设备，命中后更新其 irq 字段
+ * @param[in]      assign  非 0 时允许在候选掩码内挑选空闲 IRQ 并写入路由器
+ *
+ * @return 成功路由返回 1；无中断引脚、使用 IO-APIC、无路由表、
+ *         表项缺失或找不到可用 IRQ 时返回 0
+ */
 static int pcibios_lookup_irq(struct pci_dev *dev, int assign)
 {
     uint8_t            pin;
@@ -1107,6 +1581,15 @@ static int pcibios_lookup_irq(struct pci_dev *dev, int assign)
     return 1;
 }
 
+/**
+ * @brief 修正 PCI 设备的中断号并统计 IRQ 使用惩罚值
+ *
+ * @details 第一轮遍历所有 PCI 设备：把超出 16 的非法 IRQ 清零；若某 IRQ 已被
+ *          PCI 设备占用则清除其 ISA 惩罚值，否则累加惩罚值，用于后续仲裁。
+ *          若 io_apic_assign_pci_irqs 为真（由 IO-APIC 统一分配），到此即返回；
+ *          否则再遍历一次，对已配置中断引脚但 irq 仍为 0 的设备调用
+ *          pcibios_lookup_irq() 从 PIRQ 路由表推断中断号并写回 dev->irq。
+ */
 void __init pcibios_fixup_irqs(void)
 {
     struct pci_dev *dev = NULL;
@@ -1162,6 +1645,15 @@ void __init pcibios_fixup_irqs(void)
  * Work around broken HP Pavilion Notebooks which assign USB to
  * IRQ 9 even though it is actually wired to IRQ 11
  */
+/**
+ * @brief  标记 HP Pavilion 笔记本 BIOS 的 USB IRQ 9 路由错误
+ *
+ *  首次匹配时置位 broken_hp_bios_irq9 并打印提示信息。
+ *
+ * @param[in]  d  触发本回调的 DMI 系统匹配信息（提供机型名称）
+ *
+ * @return 恒返回 0（不终止后续 DMI 表匹配）
+ */
 static int __init fix_broken_hp_bios_irq9(const struct dmi_system_id *d)
 {
     if (!broken_hp_bios_irq9) {
@@ -1175,6 +1667,15 @@ static int __init fix_broken_hp_bios_irq9(const struct dmi_system_id *d)
 /*
  * Work around broken Acer TravelMate 360 Notebooks which assign
  * Cardbus to IRQ 11 even though it is actually wired to IRQ 10
+ */
+/**
+ * @brief  标记 Acer TravelMate 360 笔记本 BIOS 的 Cardbus IRQ 路由错误
+ *
+ *  首次匹配时置位 acer_tm360_irqrouting 并打印提示信息。
+ *
+ * @param[in]  d  触发本回调的 DMI 系统匹配信息（提供机型名称）
+ *
+ * @return 恒返回 0（不终止后续 DMI 表匹配）
  */
 static int __init fix_acer_tm360_irqrouting(const struct dmi_system_id *d)
 {
@@ -1208,6 +1709,16 @@ static struct dmi_system_id __initdata pciirq_dmi_table[] = {
     {}
 };
 
+/**
+ * @brief PCI 中断路由初始化
+ *
+ * @details 无 raw_pci_ops 时直接返回；否则先应用 DMI 修正表，再在
+ *          0xF0000-0xFFFFF 及 BIOS 提供的地址中查找 PIRQ 路由表，找不到且允许
+ *          BIOS 中断扫描时通过 PCI BIOS 获取。取得路由表后：调用
+ *          pirq_peer_trick() 探测对等总线、识别 PIRQ 路由器，并按
+ *          exclusive_irqs 位图为未独占的 IRQ 增加惩罚值；若使用 IO-APIC 则丢弃
+ *          该路由表；最后在 pci=routeirq 时对所有设备调用 pirq_enable_irq()。
+ */
 void __init pcibios_irq_init(void)
 {
     DBG(KERN_DEBUG "PCI: IRQ init\n");
@@ -1267,6 +1778,15 @@ void __init pcibios_irq_init(void)
     }
 }
 
+/**
+ * @brief  对 ISA 中断施加惩罚值，降低其被分配给 PCI 设备的倾向
+ *
+ *  ISAPnP 设备上报的候选 IRQ 会累加惩罚：活跃中断加重罚，
+ *  非活跃加轻罚；仅 IRQ 0-15 有效。
+ *
+ * @param[in]  irq     ISA 中断号（超出 0-15 时不做处理）
+ * @param[in]  active  非 0 表示该中断正在使用，惩罚 +1000，否则 +100
+ */
 static void pirq_penalize_isa_irq(int irq, int active)
 {
     /*
@@ -1282,6 +1802,14 @@ static void pirq_penalize_isa_irq(int irq, int active)
     }
 }
 
+/**
+ * @brief  ISA 中断惩罚入口函数，当前直接转调 pirq_penalize_isa_irq()
+ *
+ *  ACPI 分支（acpi_penalize_isa_irq）已被禁用。
+ *
+ * @param[in]  irq     ISA 中断号
+ * @param[in]  active  非 0 表示该中断正在使用
+ */
 void pcibios_penalize_isa_irq(int irq, int active)
 {
 #ifdef CONFIG_ACPI
@@ -1295,6 +1823,15 @@ void pcibios_penalize_isa_irq(int irq, int active)
     pirq_penalize_isa_irq(irq, active);
 }
 
+/**
+ * @brief  使能 PCI 设备中断：先尝试 PIRQ 路由查找，失败后经
+ *         IO-APIC/BIOS 等途径补齐 dev->irq
+ *
+ * @param[in]  dev  要使能中断的 PCI 设备，成功时更新其 irq 字段
+ *
+ * @return 当前实现各分支均返回 0（成功）；找不到 IRQ 时仅打印
+ *         告警而不返回错误码
+ */
 static int pirq_enable_irq(struct pci_dev *dev)
 {
     uint8_t pin = 0;
@@ -1379,6 +1916,14 @@ static int pirq_enable_irq(struct pci_dev *dev)
     return 0;
 }
 
+/**
+ * @brief  判断设备当前是否应保留其中断映射（电源管理场景）
+ *
+ * @param[in]  dev  待检查的设备
+ *
+ * @return 启用 CONFIG_PM 时，设备处于 PM 准备或挂起流程中返回
+ *         true；其余情况（含未启用 CONFIG_PM）返回 false
+ */
 bool mp_should_keep_irq(struct device *dev)
 {
 #ifdef CONFIG_PM
@@ -1396,6 +1941,14 @@ bool mp_should_keep_irq(struct device *dev)
     return false;
 }
 
+/**
+ * @brief  关闭 PCI 设备中断：解除其 IO-APIC 中断映射并清零 irq
+ *
+ *  仅当使用 IO-APIC 分配、设备 IRQ 受管且已分配、且电源管理
+ *  不要求保留（mp_should_keep_irq 为假）时才执行解映射。
+ *
+ * @param[in]  dev  要关闭中断的 PCI 设备
+ */
 static void pirq_disable_irq(struct pci_dev *dev)
 {
     if (io_apic_assign_pci_irqs && !mp_should_keep_irq(&dev->dev) && dev->irq_managed && dev->irq) {

@@ -18,7 +18,15 @@
  *
  * @file arch_mmu_v6.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief source file for MMU functions
+ * @brief ARMv6 版 "basic" 客户机 MMU 测试实现
+ *
+ * @details 与 ARMv7 版（arch_mmu_v7.c）共用同一套 ARMv6/ARMv7 短描述符
+ *          测试逻辑：构造 L1 section 表 + L2 4KB 小页表，用真实数据异常
+ *          核对 DFSR/DFAR 来验证转换故障、DACR 域与 AP 权限矩阵；差异仅
+ *          在 `arch_mmu_setup()/arch_mmu_cleanup()` 需按 ARMv6 惯例连同
+ *          `SCTLR_V6_MASK`（bit 23）一起置位/清除。`board_arch` 为 v6 时
+ *          由 Makefile.inc 选入编译，位域定义同样取自本目录
+ *          `arm_defines.h`。
  */
 
 #include <arch_board.h>
@@ -26,13 +34,33 @@
 #include <arm_defines.h>
 #include <arm_inline_asm.h>
 
-uint32_t __attribute__((aligned(TTBL_L1TBL_SIZE))) l1[TTBL_L1TBL_SIZE / 4];
-uint32_t __attribute__((aligned(TTBL_L2TBL_SIZE))) l2[TTBL_L2TBL_SIZE / 4];
-uint32_t                                           l2_mapva;
+/* MMU 测试页表与测试区状态（仅本文件可见）。
+ * Doxygen 无法解析夹在类型与变量名之间的 __attribute__((aligned(...)))，
+ * 故这一段用 Doxygen 的条件注释从文档中隐去，各变量的说明保留在行尾普通注释里。 */
+/** @cond MMU_TEST_STATE */
+uint32_t __attribute__((aligned(TTBL_L1TBL_SIZE))) l1[TTBL_L1TBL_SIZE / 4]; /* L1 页表：16KB 对齐、4096 项，每项覆盖 1MB 的 section 或 coarse 页表窗口 */
+uint32_t __attribute__((aligned(TTBL_L2TBL_SIZE))) l2[TTBL_L2TBL_SIZE / 4]; /*  L2 小页表：1KB 对齐、256 项，物理基址即本数组地址，挂在 l2_mapva 的 coarse 表项下 */
+uint32_t                                           l2_mapva;                /**< L2 页表的虚拟映射基址（1MB 对齐），页级故障地址 = 表项下标<<12 + l2_mapva */
 
-uint32_t test_area_pa;
-uint32_t test_area_size;
+uint32_t test_area_pa;   /**< 测试数据区物理基址（复用代码段之后第二个额外 1MB 段，与 l2_mapva 同值，恒等映射） */
+uint32_t test_area_size; /**< 测试数据区大小，恒置为 1 个 section（0x100000），当前无读取者 */
+/** @endcond */
 
+/**
+ * @brief SWI（软件中断）测试路径：识别 `svc 0x1` 并把现场切回 Supervisor 模式
+ *
+ * @details `_software_interrupt` 入口（arch_entry_v6.S，lr 偏移 4）把
+ *          `lr_svc` 归一到 SVC 指令地址，因此 `regs->pc` 就是引发异常的
+ *          指令：读取该指令字、屏蔽高 8 位条件域后比较低 24 位 SWI 立即数。
+ *          立即数为 `0x1`（`ARM_MMU_TEST_SWITCH_TO_SUPER()` 的编码）时，
+ *          改写保存的 CPSR 模式域为 Supervisor、pc 前移 4 跳过该指令，
+ *          异常返回后测试代码恢复特权执行——用户模式权限用例即靠它返回；
+ *          其余立即数一律忽略。
+ * @param[in,out] regs 异常现场快照，本函数修改其 cpsr 模式域与 pc
+ *
+ * @note 立即数非 0x1 的 SVC 不会被跳过，异常返回后原地反复陷入；且仅识别
+ *       ARM 态指令编码。属代码现状，本批仅登记不改。
+ */
 void arm_mmu_syscall(struct pt_regs *regs)
 {
     uint32_t inst = 0x0;
@@ -46,15 +74,37 @@ void arm_mmu_syscall(struct pt_regs *regs)
     }
 }
 
-extern void _switch_to_user_mode(uint32_t, uint32_t);
+extern void _switch_to_user_mode(uint32_t, uint32_t); /**< 汇编入口：切入用户模式并切换 usr 栈（见 arch_entry_v6.S） */
 
-#define ARM_MMU_TEST_SWITCH_TO_USER()  _switch_to_user_mode(0x0, 0x0)
-#define ARM_MMU_TEST_SWITCH_TO_SUPER() asm("svc 0x1")
+/** @name 特权/用户模式切换测试宏
+ *  @{ */
+#define ARM_MMU_TEST_SWITCH_TO_USER()  _switch_to_user_mode(0x0, 0x0) /**< 调用汇编例程切入用户模式，两个实参仅为占位 */
+#define ARM_MMU_TEST_SWITCH_TO_SUPER() asm("svc 0x1")                 /**< 触发立即数 0x1 的 SVC，借 arm_mmu_syscall() 切回 Supervisor 模式 */
+/**@}*/
 
-uint32_t test_prefetch_abort_fs;
-uint32_t test_prefetch_abort_far;
-uint32_t test_prefetch_abort_result;
+/** @name 取指异常测试期望与结果
+ *  @{ */
+uint32_t test_prefetch_abort_fs;     /**< 期望的取指故障状态编码（ARMv6 长编码，6 位） */
+uint32_t test_prefetch_abort_far;    /**< 期望的取指故障地址（IFAR 值） */
+uint32_t test_prefetch_abort_result; /**< 命中期望时由处理程序置 1 的结果标志 */
+/**@}*/
 
+/**
+ * @brief 取指异常（Prefetch Abort）测试路径：比对 IFSR/IFAR 后跳过故障取指
+ *
+ * @details ARMv6 起取指故障采用长状态编码：从 IFSR 取 bit 10 的 FS4 与低
+ *          4 位 FS[3:0] 拼成 6 位故障码 `FS = (FS4 << 4) | FS[3:0]`，并读
+ *          IFAR 获取故障地址；当故障码和地址同时等于
+ *          `test_prefetch_abort_fs/test_prefetch_abort_far` 时置
+ *          `test_prefetch_abort_result = 1`。之后 `regs->pc += 4` 跳过故障
+ *          指令——入口已把 lr_ifabt 减 4，即现场 PC 指向被放弃取指的那条
+ *          指令，加 4 等于"跳过而非重试"。
+ * @param[in,out] regs 异常现场快照，本函数修改其 pc
+ *
+ * @note 期望值 test_prefetch_abort_fs/far 在本文件与其余测试代码中均从未
+ *       被赋值（恒 0，正常故障不可能命中），结果标志也无消费者，取指异常
+ *       核对实为休眠路径。属代码现状，本批仅登记不改。
+ */
 void arm_mmu_prefetch_abort(struct pt_regs *regs)
 {
     uint32_t ifsr, ifar, fs;
@@ -71,12 +121,32 @@ void arm_mmu_prefetch_abort(struct pt_regs *regs)
     regs->pc += 4;
 }
 
-uint32_t test_data_abort_fs;
-uint32_t test_data_abort_far;
-uint32_t test_data_abort_wnr;
-uint32_t test_data_abort_dom;
-uint32_t test_data_abort_result;
+/** @name 数据异常测试期望与结果
+ *  @{ */
+uint32_t test_data_abort_fs;     /**< 期望的数据故障状态编码（6 位：DFSR[10]<<4 | DFSR[3:0]） */
+uint32_t test_data_abort_far;    /**< 期望的数据故障地址（DFAR 值） */
+uint32_t test_data_abort_wnr;    /**< 期望的访问方向：1 写 0 读（DFSR[11]，ARMv6 起提供） */
+uint32_t test_data_abort_dom;    /**< 期望的故障域编号；当前实现仅用于自比对（见处理程序说明） */
+uint32_t test_data_abort_result; /**< 命中全部期望时由处理程序置 1 的结果标志，测试体据此记 pass/fail */
+/**@}*/
 
+/**
+ * @brief 数据异常（Data Abort）测试路径：核对 DFSR 故障码/DFAR/读写方向
+ *
+ * @details 从 DFSR 拼出 ARMv6 的 6 位长故障码 FS = (DFSR[10] << 4) |
+ *          DFSR[3:0]，取 DFSR[11] 得 WNR（1 写 0 读），从 DFAR 读故障
+ *          地址；域字段 DFSR[7:4] 因 QEMU 生成错误值（见 `#if 0` 处的
+ *          FIXME 注释）而不读取，改令 `dom = test_data_abort_dom` 绕过。
+ *          `fs`、`dfar`、`wnr`、`dom` 四项全部匹配期望才置
+ *          `test_data_abort_result = 1`；末尾 `regs->pc += 4` 跳过故障
+ *          访存指令——入口把 lr_dfabt 减 8 归一到该指令，加 4 表示放弃
+ *          体系结构惯例的"返回重试"，让测试计数继续推进。
+ * @param[in,out] regs 异常现场快照，本函数修改其 pc
+ *
+ * @note `dom` 由期望值直接赋值，`dom == test_data_abort_dom` 恒真，
+ *       域故障/权限故障的区分实际只剩 `fs` 编码一项。属代码现状，本批
+ *       仅登记不改。
+ */
 void arm_mmu_data_abort(struct pt_regs *regs)
 {
     uint32_t dfsr, dfar, fs, dom, wnr;
@@ -99,6 +169,41 @@ void arm_mmu_data_abort(struct pt_regs *regs)
     regs->pc += 4;
 }
 
+/**
+ * @brief 对一组空闲 L1 表项跑完 Section（1MB）级页表测试序列
+ *
+ * @details 使用两个处于故障态（未映射）的 L1 表项索引 free_sec0/free_sec1
+ *          （对应 VA = 索引 << 20）作为试验窗口，分四个阶段累加
+ *          total/pass/fail；期望故障经全局 `test_data_abort_*` 交给
+ *          `arm_mmu_data_abort()` 判定，再读回 `test_data_abort_result`：
+ *          - 阶段 1（未映射读写）：段首、段中（-4）、段尾（-4）三点先写
+ *            后读，期望段级转换故障 `DFSR_FS_TRANS_FAULT_SECTION`，写/读
+ *            场景分别期望 WNR=1/0（WNR 为 ARMv6 新增的 DFSR 核对项，
+ *            ARMv5 版测试没有这一维）；
+ *          - 阶段 2（别名读写）：两表项均以域 0（DOM_CHECKAP）、
+ *            AP=`TTBL_AP_SRW_URW`、C=1 的 section 描述符映射到同一物理
+ *            测试区 `test_area_pa`，交叉写 0xC001BABE/0xD00DFEED 校验
+ *            一致后清表并 `invalid_tlb()`；
+ *          - 阶段 3（域检查）：Client 域（0）配 AP=`TTBL_AP_S_U` 的
+ *            特权读写期望段级权限故障；Manager 域（1）绕过 AP、读写应
+ *            全部成功；NoAccess 域（2）读写期望段级域故障；
+ *          - 阶段 4（AP 权限矩阵）：按 ARMv6 section 的 AP[2:0] 编码验证
+ *            S_U/SRW_U/SRW_UR/SRW_URW/SR_U/SR_UR_DEPRICATED/SR_UR 七种
+ *            组合；3 位编码须拆为 AP2（bit 15）与 AP[1:0]（bits[11:10]）
+ *            两段写入，用户态用例通过 ARM_MMU_TEST_SWITCH_TO_USER()/
+ *            SUPER() 进出。
+ *          描述符位域均按本目录 `arm_defines.h` 拼装。
+ * @param[in] free_sec0 第一个空闲 L1 表项索引（主要测试窗口）
+ * @param[in] free_sec1 第二个空闲 L1 表项索引（与 free_sec0 别名同一物理区）
+ * @param[out] total 累加子检查点总数
+ * @param[out] pass 累加判定通过的子检查点数
+ * @param[out] fail 累加判定失败的子检查点数
+ *
+ * @note `tmp` 既是触发故障的读目标又充当页表模板，读回值不校验；阶段 4
+ *       的 4.5/4.6/4.7 先用 `TTBL_AP_SRW_U` 建表写入签名值、再重建为
+ *       AP2 拆分布局，属预期流程；TLB 作废一律用全局 `invalid_tlb()`，
+ *       未按 MVA 粒度。属代码现状，本批仅登记不改。
+ */
 static void arm_mmu_section_test_iter(uint32_t free_sec0, uint32_t free_sec1, uint32_t *total, uint32_t *pass, uint32_t *fail)
 {
     volatile uint32_t *test_ptr = NULL;
@@ -848,6 +953,39 @@ static void arm_mmu_section_test_iter(uint32_t free_sec0, uint32_t free_sec1, ui
     return;
 }
 
+/**
+ * @brief 对一组空闲 L2 表项执行小页（4KB）级页表测试序列
+ *
+ * @details 测试载体是挂在 L1 coarse 表项下的 4KB 页表 `l2[]`：页虚拟地址 =
+ *          表项索引 << 12 + `l2_mapva`。与 Section 测试同构地分四个阶段
+ *          累加 total/pass/fail，故障期望同样经 `test_data_abort_*` 全局
+ *          与 `arm_mmu_data_abort()` 交互，但期望编码换成页级：
+ *          - 阶段 1：未映射页的先写后读，期望
+ *            `DFSR_FS_TRANS_FAULT_PAGE`（ARMv6 长编码 7），与 Section 级
+ *            编码 5 区分页/段两级转换故障，写/读各核对一次 WNR；
+ *          - 阶段 2：两个空闲表项以 `TTBL_AP_SRW_URW` + C=1 +
+ *            `TTBL_L2TBL_TTE_TYPE_SMALL_XN`（小页且不可执行，数据测试不需
+ *            取指）映射到 `test_area_pa`，别名窗口交叉读写校验后清表并
+ *            `invalid_tlb()`；
+ *          - 阶段 3（域检查）：改写 `l2_mapva` 所在 L1 coarse 表项的域字段
+ *            （原值先存于 `tmp1`，各子项测完恢复），Client 域期望页级权限
+ *            故障、Manager 域应直接可读写、NoAccess 域期望
+ *            `DFSR_FS_DOMAIN_FAULT_PAGE`；
+ *          - 阶段 4（AP 权限矩阵）：小页表项用 ARMv6 的 AP2（bit 9）+
+ *            AP[1:0]（bits[5:4]）编码，逐一验证 7 种 AP 组合的特权/用户
+ *            许可；3 位编码组合以 `(值 & 0x4) >> 2` 与 `(值 & 0x3)` 拆分
+ *            写入，测试用户模式时经 ARM_MMU_TEST_SWITCH_TO_USER()/
+ *            SUPER() 进出。
+ * @param[in] free_page0 第一个空闲 L2 表项索引（主要测试窗口）
+ * @param[in] free_page1 第二个空闲 L2 表项索引（与 free_page0 别名到同一物理页）
+ * @param[out] total 累加子检查点总数
+ * @param[out] pass 累加判定通过的子检查点数
+ * @param[out] fail 累加判定失败的子检查点数
+ *
+ * @note 与 Section 测试一样用 `tmp` 兼任故障读接收与表项模板；阶段 3 恢复
+ *       L1 表项时只回写 `tmp1`，对 L2 表项单独清零后依赖 `invalid_tlb()`
+ *       全局作废，粒度粗但正确。属代码现状，本批仅登记不改。
+ */
 static void arm_mmu_page_test_iter(uint32_t free_page0, uint32_t free_page1, uint32_t *total, uint32_t *pass, uint32_t *fail)
 {
     volatile uint32_t *test_ptr = NULL;
@@ -1632,8 +1770,28 @@ static void arm_mmu_page_test_iter(uint32_t free_page0, uint32_t free_page1, uin
     return;
 }
 
-#define TEST_SECTION_COUNT 10
+#define TEST_SECTION_COUNT 10 /**< Section 测试套一次扫描收集并迭代的空闲 L1 表项个数 */
 
+/**
+ * @brief Section 级 MMU 测试套入口（`mmu_test` 命令调用）
+ *
+ * @details 先读 SCTLR 的 M 位：若 MMU 未开启则记 setup_required 并调用
+ *          `arch_mmu_setup()` 自建最小页表环境，结束时同样按需
+ *          `arch_mmu_cleanup()` 关闭，保证在裸机与已开 MMU 两种上下文下
+ *          都能自洽运行。随后清零 total/pass/fail，扫描整张 L1 表
+ *          （`TTBL_L1TBL_SIZE / 4` 项）收集表项类型为
+ *          `TTBL_L1TBL_TTE_TYPE_FAULT` 的空闲下标，凑满
+ *          `TEST_SECTION_COUNT`（10）个即停；最后对第 i 个空闲表项调用
+ *          `arm_mmu_section_test_iter()`，配对窗口取其环形下一项
+ *          （i+1 mod 10）以覆盖双别名场景。
+ * @param[out] total 本套子检查点总数（由迭代函数累加）
+ * @param[out] pass 判定通过的子检查点数
+ * @param[out] fail 判定失败的子检查点数；`fail == 0` 即 ARMv6 Section
+ *                  语义全部符合预期，`arch_mmu_page_test()` 同理
+ *
+ * @note 若空闲表项不足 10 个，`free_sec[]` 的剩余元素未初始化即被当作
+ *       表项下标使用，可能越界访问页表。属代码现状，本批仅登记不改。
+ */
 void arch_mmu_section_test(uint32_t *total, uint32_t *pass, uint32_t *fail)
 {
     int      setup_required = 0;
@@ -1679,8 +1837,27 @@ void arch_mmu_section_test(uint32_t *total, uint32_t *pass, uint32_t *fail)
     return;
 }
 
-#define TEST_PAGE_COUNT 10
+#define TEST_PAGE_COUNT 10 /**< 页级测试套一次扫描收集并迭代的空闲 L2 表项个数 */
 
+/**
+ * @brief 小页级 MMU 测试套入口（`mmu_test` 命令调用）
+ *
+ * @details 流程与 `arch_mmu_section_test()` 相同：按需 `arch_mmu_setup()`
+ *          补齐 MMU 环境、清零统计，然后扫描整张 L2 表
+ *          （`TTBL_L2TBL_SIZE / 4` 项）收集类型为
+ *          `TTBL_L2TBL_TTE_TYPE_FAULT` 的空闲页表项，凑满
+ *          `TEST_PAGE_COUNT`（10）个即停，对相邻环形配对调用
+ *          `arm_mmu_page_test_iter()`。区别在于测试对象是 4KB 小页描述
+ *          符（AP2/AP[1:0]、C、XN 位域与故障编码均为页级），且故障地址
+ *          受 `l2_mapva` 基址约束。
+ * @param[out] total 本套子检查点总数（由迭代函数累加）
+ * @param[out] pass 判定通过的子检查点数
+ * @param[out] fail 判定失败的子检查点数
+ *
+ * @note 同样存在空闲项不足 10 个时 `free_page[]` 读未初始化的风险；
+ *       L2 表整体只有 256 项，若已被 `arch_mmu_setup()` 之外的测试占用
+ *       过多则更容易触发。属代码现状，本批仅登记不改。
+ */
 void arch_mmu_page_test(uint32_t *total, uint32_t *pass, uint32_t *fail)
 {
     int      setup_required = 0;
@@ -1726,6 +1903,12 @@ void arch_mmu_page_test(uint32_t *total, uint32_t *pass, uint32_t *fail)
     return;
 }
 
+/**
+ * @brief 查询 MMU 地址转换是否开启
+ *
+ * @details 读取 SCTLR 并测试 M 位（bit 0）。
+ * @return M 位置位返回 TRUE，否则返回 FALSE
+ */
 bool arch_mmu_is_enabled(void)
 {
     uint32_t sctlr = read_sctlr();
@@ -1737,9 +1920,37 @@ bool arch_mmu_is_enabled(void)
     return FALSE;
 }
 
-extern uint8_t _code_start;
-extern uint8_t _code_end;
+extern uint8_t _code_start; /**< 链接脚本 firmware.ld 给出的代码段起始地址符号 */
+extern uint8_t _code_end;   /**< 链接脚本 firmware.ld 给出的代码段结束地址符号 */
 
+/**
+ * @brief 构造 "basic" 客户机在 ARMv6 上的最小可用翻译环境并开启 MMU
+ *
+ * @details SCTLR.M 已置位时直接返回。否则依次：清空 `l2[]`、`l1[]`；以
+ *          "域号=DOM_CHECKAP（域 0）、AP=`TTBL_AP_SRW_URW`、C=1、section
+ *          类型"为代码段模板，把覆盖 [_code_start, _code_end] 的所有 1MB
+ *          段映射为恒等段，代码不在 0 地址时补映射 0x0 的异常向量段；再
+ *          在代码段之后额外映射两个 1MB 段——第一个留给测试写数据，第二
+ *          个的段号 `sec_end` 同时用作 L2 页表的虚拟基址 `l2_mapva`、L1
+ *          coarse 表项落点和数据测试区物理基址 `test_area_pa`（恒等映射）；
+ *          外设映射把模板 C 位清除并置 `TTBL_L1TBL_TTE_XN_MASK`（按本目录
+ *          `arm_defines.h` 的位定义），按 arch_board_iosection_count()/
+ *          addr() 枚举的每个 IO 段建立不可执行、不可缓存的 section；
+ *          L2 表所在段用 `TTBL_L1TBL_TTE_TYPE_L2TBL` coarse 表项指向物理
+ *          地址 `&l2`。最后写 DACR：域 0=Client（校验 AP）、域 1=Manager
+ *          （绕过 AP）、域 2=NoAccess（一律拒绝）——页表项宏
+ *          DOM_CHECKAP/BYPASSAP/NOACCESS 同时充当域编号，使测试只需改写
+ *          表项域字段即可切换 DACR 语义；写 TTBR0=`&l1` 后在原有 SCTLR
+ *          值上叠加 `SCTLR_V6_MASK | SCTLR_M_MASK` 写回。这是与 ARMv7 版
+ *          唯一的流程差异：bit 23 属 ARMv6 世代核的实现位（如 ARM926EJ-S
+ *          的 WR 写缓冲使能），该时代惯例随 MMU 一并开启。
+ *
+ * @note 本测试只用 TTBR0 单表翻译，未触碰 TTBCR 与辅助控制寄存器，沿用
+ *       复位/hypervisor 已配置值，与 arch/arm/cpu/arm32ve 的完整初始化
+ *       不同；另 IO 段用的 `TTBL_L1TBL_TTE_XN_MASK` 与 v5 的 `REQ` 位
+ *       同为 0x10，其 section 位域位置以测试头文件定义为准。属代码现状，
+ *       本批仅登记不改。
+ */
 void arch_mmu_setup(void)
 {
     uint32_t s, sec, sec_tmpl = 0x0, sec_start = 0x0, sec_end = 0x0;
@@ -1824,6 +2035,18 @@ void arch_mmu_setup(void)
     return;
 }
 
+/**
+ * @brief 关闭本文件 arch_mmu_setup() 开启的 MMU（ARMv6）
+ *
+ * @details 先读回 SCTLR，若 M 位本已为 0 则直接返回；否则连同 setup 时置
+ *          位的 `SCTLR_V6_MASK`（bit 23，ARMv6 世代核的实现位）一起清除
+ *          M 位并写回，不触碰其他控制位。页表内容（l1/l2、l2_mapva、
+ *          test_area_pa）与 DACR/TTBR0 均保留，下次 setup 会重建。
+ *
+ * @note 依赖代码/栈地址恒等映射的假设，关 M 后当前执行流地址不变；未
+ *       做 TLB/缓存的全局清理，残留表项可能在下次开启后短期被复用。
+ *       属代码现状，本批仅登记不改。
+ */
 void arch_mmu_cleanup(void)
 {
     uint32_t sctlr = read_sctlr();

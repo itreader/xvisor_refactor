@@ -18,7 +18,7 @@
  *
  * @file vmm_share_memory.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 共享内存子系统源文件
+ * @brief 共享内存（Share Memory）子系统实现
  */
 
 #include <libs/stringlib.h>
@@ -34,20 +34,22 @@
  * @brief 共享内存控制结构，管理跨客户机的共享内存段
  */
 struct vmm_share_memory_ctrl {
-    vmm_mutex_t   lock; /**< 自旋锁 */
-    double_list_t share_memory_list; /**< share_memory_list成员 */
+    vmm_mutex_t   lock;              /**< 保护共享内存链表的互斥锁 */
+    double_list_t share_memory_list; /**< 已创建的共享内存段链表 */
 };
 
 static struct vmm_share_memory_ctrl shmctrl;
 
 /**
- * @brief 从共享内存区域读取数据
- * @param share_memory 共享内存结构体指针
- * @param off 偏移量
- * @param dst 目标缓冲区指针
- * @param len 大小
- * @param cacheable 是否可缓存标志
- * @return 成功返回实际读取的字节数，失败返回0
+ * @brief          从共享内存段读取数据
+ *
+ * @param[in]      share_memory 共享内存段指针
+ * @param[in]      off          共享内存段内的字节偏移
+ * @param[out]     dst          目标缓冲区指针
+ * @param[in]      len          读取的字节数
+ * @param[in]      cacheable    是否按可缓存方式访问
+ *
+ * @return         实际读取的字节数；参数无效或越界时返回 0
  */
 uint32_t vmm_share_memory_read(vmm_share_memory_t *share_memory, physical_addr_t off, void *dst, uint32_t len, bool cacheable)
 {
@@ -63,13 +65,15 @@ uint32_t vmm_share_memory_read(vmm_share_memory_t *share_memory, physical_addr_t
 }
 
 /**
- * @brief 向共享内存区域写入数据
- * @param share_memory 共享内存结构体指针
- * @param off 偏移量
- * @param src 源设备树节点
- * @param len 大小
- * @param cacheable 是否可缓存标志
- * @return 成功返回实际写入的字节数，失败返回0
+ * @brief          向共享内存段写入数据
+ *
+ * @param[in]      share_memory 共享内存段指针
+ * @param[in]      off          共享内存段内的字节偏移
+ * @param[in]      src          源缓冲区指针
+ * @param[in]      len          写入的字节数
+ * @param[in]      cacheable    是否按可缓存方式访问
+ *
+ * @return         实际写入的字节数；参数无效或越界时返回 0
  */
 uint32_t vmm_share_memory_write(vmm_share_memory_t *share_memory, physical_addr_t off, void *src, uint32_t len, bool cacheable)
 {
@@ -85,13 +89,15 @@ uint32_t vmm_share_memory_write(vmm_share_memory_t *share_memory, physical_addr_
 }
 
 /**
- * @brief 设置共享内存区域的数据
- * @param share_memory 共享内存结构体指针
- * @param off 偏移量
- * @param byte 字节值
- * @param len 大小
- * @param cacheable 是否可缓存标志
- * @return 成功返回实际设置的字节数，失败返回0
+ * @brief          用指定字节填充共享内存段
+ *
+ * @param[in]      share_memory 共享内存段指针
+ * @param[in]      off          共享内存段内的字节偏移
+ * @param[in]      byte         填充字节值
+ * @param[in]      len          填充的字节数
+ * @param[in]      cacheable    是否按可缓存方式访问
+ *
+ * @return         实际填充的字节数；参数无效或越界时返回 0
  */
 uint32_t vmm_share_memory_set(vmm_share_memory_t *share_memory, physical_addr_t off, uint8_t byte, uint32_t len, bool cacheable)
 {
@@ -107,9 +113,13 @@ uint32_t vmm_share_memory_set(vmm_share_memory_t *share_memory, physical_addr_t 
 }
 
 /**
- * @brief 遍历共享内存中的条目
- * @param (*iter 指针参数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          遍历所有共享内存段
+ *
+ * @param[in]      iter    迭代回调（返回非 0 时提前结束遍历）
+ * @param[in]      private 传递给回调的私有数据
+ *
+ * @return         VMM_OK 表示遍历完成；VMM_ERR_INVALID 表示 iter 为空；
+ *                 否则返回提前结束时的回调返回值
  */
 int vmm_share_memory_iterate(int (*iter)(vmm_share_memory_t *, void *), void *private)
 {
@@ -126,7 +136,7 @@ int vmm_share_memory_iterate(int (*iter)(vmm_share_memory_t *, void *), void *pr
     {
         rc = iter(share_memory, private);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -137,16 +147,18 @@ int vmm_share_memory_iterate(int (*iter)(vmm_share_memory_t *, void *), void *pr
 }
 
 /**
- * @brief 获取共享内存条目的数量
- * @param share_memory 共享内存结构体指针
- * @param private 私有数据指针
- * @return 数量值
+ * @brief          迭代回调：累计共享内存段数量
+ *
+ * @param[in]      share_memory 当前迭代到的共享内存段（未使用）
+ * @param[in,out]  private       指向计数变量的指针
+ *
+ * @return         恒为 VMM_OK
  */
 static int share_memory_count(vmm_share_memory_t *share_memory, void *private)
 {
     uint32_t *cntp = private;
 
-    if (cntp) {
+    if (cntp != NULL) {
         (*cntp)++;
     }
 
@@ -154,8 +166,9 @@ static int share_memory_count(vmm_share_memory_t *share_memory, void *private)
 }
 
 /**
- * @brief 获取共享内存的数量
- * @return 数量值
+ * @brief          获取已创建的共享内存段数量
+ *
+ * @return         共享内存段数量
  */
 uint32_t vmm_share_memory_count(void)
 {
@@ -168,15 +181,19 @@ uint32_t vmm_share_memory_count(void)
  * @brief 共享内存查找上下文，用于按名称搜索共享内存段
  */
 struct share_memory_find_data {
-    const char         *name; /**< 名称 */
-    vmm_share_memory_t *share_memory; /**< 共享内存 */
+    const char         *name;         /**< 待查找的共享内存段名称 */
+    vmm_share_memory_t *share_memory; /**< 查找到的共享内存段（已持有引用） */
 };
 
 /**
- * @brief 按名称查找共享内存区域
- * @param share_memory 共享内存结构体指针
- * @param private 私有数据指针
- * @return 数量值
+ * @brief          迭代回调：按名称查找共享内存段
+ *
+ * @param[in]      share_memory 当前迭代到的共享内存段
+ * @param[in,out]  private       查找上下文（名称与查找结果）
+ *
+ * @return         恒为 VMM_OK
+ *
+ * @note           命中时将增加该共享内存段的引用计数
  */
 static int share_memory_find_byname(vmm_share_memory_t *share_memory, void *private)
 {
@@ -185,7 +202,7 @@ static int share_memory_find_byname(vmm_share_memory_t *share_memory, void *priv
     if (!data->share_memory) {
         if (!strncmp(share_memory->name, data->name, sizeof(share_memory->name))) {
             vmm_share_memory_ref(share_memory);
-            data->share_memory = share_memory; /**< 共享内存 */
+            data->share_memory = share_memory;
         }
     }
 
@@ -193,16 +210,19 @@ static int share_memory_find_byname(vmm_share_memory_t *share_memory, void *priv
 }
 
 /**
- * @brief 按名称查找共享内存区域
- * @param name 目标对象的名称
- * @return 成功返回匹配的对象指针，未找到返回NULL
+ * @brief          按名称查找共享内存段
+ *
+ * @param[in]      name 待查找的名称
+ *
+ * @return         共享内存段指针（已增加引用计数，调用者负责 dref）；
+ *                 未找到返回 NULL
  */
 vmm_share_memory_t *vmm_share_memory_find_byname(const char *name)
 {
     struct share_memory_find_data data;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     data.name         = name;
@@ -212,8 +232,9 @@ vmm_share_memory_t *vmm_share_memory_find_byname(const char *name)
 }
 
 /**
- * @brief 增加共享内存的引用计数
- * @param share_memory 共享内存结构体指针
+ * @brief          增加共享内存段的引用计数
+ *
+ * @param[in]      share_memory 共享内存段指针（为空时直接返回）
  */
 void vmm_share_memory_ref(vmm_share_memory_t *share_memory)
 {
@@ -225,8 +246,11 @@ void vmm_share_memory_ref(vmm_share_memory_t *share_memory)
 }
 
 /**
- * @brief 释放共享内存
- * @param ref 引用计数结构体指针
+ * @brief          共享内存段引用计数归零后的释放回调
+ *
+ * @param[in]      ref 嵌入在共享内存段中的引用计数结构指针
+ *
+ * @note           从全局链表移除该段，归还物理内存并释放结构体
  */
 static void __share_memory_free(struct xref *ref)
 {
@@ -242,23 +266,30 @@ static void __share_memory_free(struct xref *ref)
 }
 
 /**
- * @brief 减少共享内存的引用计数
- * @param share_memory 共享内存结构体指针
+ * @brief          减少共享内存段的引用计数
+ *
+ * @param[in]      share_memory 共享内存段指针（为空时直接返回）
+ *
+ * @note           计数归零时释放该共享内存段
  */
 void vmm_share_memory_dref(vmm_share_memory_t *share_memory)
 {
-    if (share_memory) {
+    if (share_memory != NULL) {
         xref_put(&share_memory->ref_count, __share_memory_free);
     }
 }
 
 /**
- * @brief 创建共享内存
- * @param name 目标对象的名称
- * @param size 数据大小（字节数）
- * @param align_order 阶数
- * @param private 私有数据指针
- * @return 成功返回新创建的节点指针，失败返回NULL
+ * @brief          创建共享内存段
+ *
+ * @param[in]      name        共享内存段名称
+ * @param[in]      size        请求的大小（字节，向上取整到页）
+ * @param[in]      align_order 物理内存对齐阶（2^align_order 字节）
+ * @param[in]      private     调用者私有数据
+ *
+ * @return         成功返回共享内存段指针；失败返回错误指针（用 VMM_IS_ERR 判定）
+ *
+ * @note           名称重复时返回 VMM_ERR_EXIST
  */
 vmm_share_memory_t *vmm_share_memory_create(const char *name, physical_size_t size, uint32_t align_order, void *private)
 {
@@ -316,8 +347,9 @@ vmm_share_memory_t *vmm_share_memory_create(const char *name, physical_size_t si
 }
 
 /**
- * @brief 初始化共享内存
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化共享内存子系统
+ *
+ * @return         VMM_OK 表示成功
  */
 int __init vmm_share_memory_init(void)
 {

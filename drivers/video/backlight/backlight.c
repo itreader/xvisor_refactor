@@ -44,9 +44,23 @@ static const char *const backlight_types[] = {
 #endif
 
 #if defined(CONFIG_FB) || (defined(CONFIG_FB_MODULE) && defined(CONFIG_BACKLIGHT_CLASS_DEVICE_MODULE))
-/* This callback gets called when something important happens inside a
- * framebuffer driver. We're looking if that important event is blanking,
- * and if it is and necessary, we're switching backlight power as well ...
+/**
+ * @brief 帧缓冲消隐事件回调：联动开关背光电源状态
+ *
+ * @details 只处理 @c FB_EVENT_BLANK 与 @c FB_EVENT_CONBLANK，其它事件
+ *          立即返回。通过 @c container_of 从通知块取回背光设备并持有
+ *          @c ops_lock；仅当驱动存在且（未提供 @c check_fb 或它对当前
+ *          framebuffer 返回真）时才处理。取消消隐且该 fb 尚未点亮时置
+ *          @c fb_bl_on[node]，在 @c use_count 自增后由 0 变 1 时清除
+ *          @c BL_CORE_FBBLANK 并刷新硬件；消隐且该 fb 处于点亮状态时清
+ *          标志，在 @c use_count 减到 0 时置 @c BL_CORE_FBBLANK 并刷新。
+ *          多个 framebuffer 共享一个背光时以计数避免提前关灯。
+ *
+ * @param[in] self 通知块，内嵌于 @c struct backlight_device
+ * @param[in] event 帧缓冲事件类型
+ * @param[in] data 指向 @c struct fb_event 的事件数据
+ *
+ * @return 恒为 0（不拦截事件）
  */
 static int fb_notifier_callback(struct notifier_block *self, uint64_t event, void *data)
 {
@@ -91,6 +105,17 @@ static int fb_notifier_callback(struct notifier_block *self, uint64_t event, voi
     return 0;
 }
 
+/**
+ * @brief 注册帧缓冲通知回调（启用 CONFIG_FB 时）
+ *
+ * @details 清零通知块、设置回调为 @c fb_notifier_callback，并挂入
+ *          framebuffer 通知链，使消隐事件可驱动背光。
+ *
+ * @param[in] bd 背光设备
+ *
+ * @return 0 表示注册成功；否则为通知链注册失败的错误码
+ */
+
 static int backlight_register_fb(struct backlight_device *bd)
 {
     memset(&bd->fb_notif, 0, sizeof(bd->fb_notif));
@@ -99,18 +124,50 @@ static int backlight_register_fb(struct backlight_device *bd)
     return fb_register_client(&bd->fb_notif);
 }
 
+/**
+ * @brief 从帧缓冲通知链注销背光回调（启用 CONFIG_FB 时）
+ *
+ * @param[in] bd 背光设备
+ */
+
 static void backlight_unregister_fb(struct backlight_device *bd)
 {
     fb_unregister_client(&bd->fb_notif);
 }
 #else
+/**
+ * @brief 未启用 CONFIG_FB 时的空实现
+ *
+ * @details 不注册任何回调，直接返回成功；与之配对的注销函数体为空。
+ *
+ * @param[in] bd 背光设备（未使用）
+ *
+ * @return 恒为 0
+ */
+
 static inline int backlight_register_fb(struct backlight_device *bd)
 {
     return 0;
 }
 
+/**
+ * @brief 未启用帧缓冲时注销 sysfs 关联的空实现
+ *
+ * @param[in] bd 背光设备，未使用
+ */
 static inline void backlight_unregister_fb(struct backlight_device *bd) {}
 #endif /* CONFIG_FB */
+
+/**
+ * @brief 向上层通告背光状态变化（当前为空实现）
+ *
+ * @details 原实现通过 @c kobject_uevent_env 与 @c sysfs_notify 通知用户态，
+ *          相关代码被 @c “#if 0” 屏蔽，因此函数体为空：既不产生 uevent，
+ *          也不调用 sysfs 通知。@p bd 与 @p reason 均未被使用。
+ *
+ * @param[in] bd 背光设备（未使用）
+ * @param[in] reason 更新原因（未使用）
+ */
 
 static void backlight_generate_event(struct backlight_device *bd, enum backlight_update_reason reason)
 {
@@ -138,6 +195,19 @@ static void backlight_generate_event(struct backlight_device *bd, enum backlight
 }
 
 #if 0
+/**
+ * @brief 读取背光电源属性
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译；逻辑为把
+ *          @c props.power 以十进制写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t bl_power_show(struct device *dev, struct device_attribute *attr,
                              char *buf)
 {
@@ -145,6 +215,22 @@ static ssize_t bl_power_show(struct device *dev, struct device_attribute *attr,
 
     return sprintf(buf, "%d\n", bd->props.power);
 }
+
+/**
+ * @brief 写入背光电源属性
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译；逻辑为解析十进制/
+ *          十六进制数，持锁后若驱动存在且电源值发生变化则更新属性并刷新
+ *          硬件，成功返回 @p count；无驱动时返回 @c -ENXIO。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[in] buf 用户输入字符串
+ * @param[in] count 输入长度
+ *
+ * @return @p count 表示成功；@c -ENXIO 表示背光驱动已注销；
+ *         其余为解析错误
+ */
 
 static ssize_t bl_power_store(struct device *dev, struct device_attribute *attr,
                               const char *buf, size_t count)
@@ -178,6 +264,19 @@ static ssize_t bl_power_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_RW(bl_power);
 
+/**
+ * @brief 读取当前亮度属性
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译；逻辑为把
+ *          @c props.brightness 以十进制写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t brightness_show(struct device *dev,
                                struct device_attribute *attr, char *buf)
 {
@@ -185,6 +284,23 @@ static ssize_t brightness_show(struct device *dev,
 
     return sprintf(buf, "%d\n", bd->props.brightness);
 }
+
+/**
+ * @brief 写入亮度属性并立即刷新硬件
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译；逻辑为解析数值，
+ *          持锁后在驱动存在时校验是否超过 @c max_brightness：超过返回
+ *          @c -EINVAL，否则更新并刷新，返回 @p count；之后无论成功与否都
+ *          调用 @c backlight_generate_event 通告用户态。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[in] buf 用户输入字符串
+ * @param[in] count 输入长度
+ *
+ * @return @p count 表示成功；@c -EINVAL 表示超出最大亮度；
+ *         @c -ENXIO 表示驱动已注销；其余为解析错误
+ */
 
 static ssize_t brightness_store(struct device *dev,
                                 struct device_attribute *attr, const char *buf, size_t count)
@@ -221,6 +337,20 @@ static ssize_t brightness_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(brightness);
 
+/**
+ * @brief 读取背光类型名称
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译；逻辑为以
+ *          @c props.type 为下标从 @c backlight_types 取出 “raw/platform/
+ *          firmware” 字符串写入缓冲区，因此要求 type 已在合法范围内。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t type_show(struct device *dev, struct device_attribute *attr,
                          char *buf)
 {
@@ -230,6 +360,19 @@ static ssize_t type_show(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_RO(type);
 
+/**
+ * @brief 读取最大亮度属性
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译；逻辑为把
+ *          @c props.max_brightness 以十进制写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t max_brightness_show(struct device *dev,
                                    struct device_attribute *attr, char *buf)
 {
@@ -238,6 +381,20 @@ static ssize_t max_brightness_show(struct device *dev,
     return sprintf(buf, "%d\n", bd->props.max_brightness);
 }
 static DEVICE_ATTR_RO(max_brightness);
+
+/**
+ * @brief 查询并返回硬件中的实际亮度
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译；逻辑为持锁后若
+ *          驱动存在且实现 @c get_brightness，则把读回值格式化进缓冲区，
+ *          否则返回 @c -ENXIO。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数；无驱动或无 @c get_brightness 时返回 @c -ENXIO
+ */
 
 static ssize_t actual_brightness_show(struct device *dev,
                                       struct device_attribute *attr, char *buf)
@@ -260,6 +417,18 @@ static DEVICE_ATTR_RO(actual_brightness);
 static vmm_class_t *backlight_class;
 
 #ifdef CONFIG_PM_SLEEP
+/**
+ * @brief 系统挂起时按需标记背光挂起并刷新硬件
+ *
+ * @details 持 @c ops_lock 后检查驱动是否存在且 @c options 含
+ *          @c BL_CORE_SUSPENDRESUME：满足则置 @c BL_CORE_SUSPENDED 并调用
+ *          @c backlight_update_status，由驱动决定低功耗亮度；否则不做处理。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 恒为 0
+ */
+
 static int backlight_suspend(struct device *dev)
 {
     struct backlight_device *bd = to_backlight_device(dev);
@@ -275,6 +444,17 @@ static int backlight_suspend(struct device *dev)
 
     return 0;
 }
+
+/**
+ * @brief 系统恢复时清除背光挂起标志并刷新硬件
+ *
+ * @details 与 @c backlight_suspend 对称：驱动存在且支持挂起恢复时清除
+ *          @c BL_CORE_SUSPENDED 并刷新硬件，恢复原亮度。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 恒为 0
+ */
 
 static int backlight_resume(struct device *dev)
 {
@@ -298,6 +478,15 @@ static SIMPLE_DEVICE_PM_OPS(backlight_class_dev_pm_ops, backlight_suspend,
                             backlight_resume);
 #endif /* 0 */
 
+/**
+ * @brief 设备引用计数归零时释放背光设备内存
+ *
+ * @details 通过 @c to_backlight_device 由内嵌的 @c dev 反推背光设备并
+ *          @c kfree；该函数由设备模型在 @c device_unregister 后调用。
+ *
+ * @param[in] dev 内嵌于背光设备的设备对象
+ */
+
 static void bl_device_release(struct device *dev)
 {
     struct backlight_device *bd = to_backlight_device(dev);
@@ -317,12 +506,14 @@ ATTRIBUTE_GROUPS(bl_device);
 #endif /* 0 */
 
 /**
- * backlight_force_update - tell the backlight subsystem that hardware state
- *   has changed
- * @bd: the backlight device to update
+ * @brief 硬件状态被动变化后同步软件亮度缓存
  *
- * Updates the internal state of the backlight in response to a hardware event,
- * and generate a uevent to notify userspace
+ * @details 持锁后若驱动存在且实现 @c get_brightness，则用它读回的值覆盖
+ *          @c props.brightness；随后解锁并调用 @c backlight_generate_event
+ *          通告（当前该函数为空实现，不会产生 uevent）。
+ *
+ * @param[in] bd 背光设备
+ * @param[in] reason 更新原因，原样传给事件通告函数
  */
 void backlight_force_update(struct backlight_device *bd, enum backlight_update_reason reason)
 {
@@ -339,17 +530,23 @@ void backlight_force_update(struct backlight_device *bd, enum backlight_update_r
 EXPORT_SYMBOL(backlight_force_update);
 
 /**
- * backlight_device_register - create and register a new object of
- *   backlight_device class.
- * @name: the name of the new object(must be the same as the name of the
- *   respective framebuffer device).
- * @parent: a pointer to the parent device
- * @devdata: an optional pointer to be stored for private driver use. The
- *   methods may retrieve it by using bl_get_data(bd).
- * @ops: the backlight operations structure.
+ * @brief 创建并注册一个背光设备
  *
- * Creates and registers new backlight device. Returns either an
- * ERR_PTR() or a pointer to the newly allocated device.
+ * @details 分配并清零背光设备，初始化 @c update_lock 与 @c ops_lock，设置
+ *          设备类、父设备、release 回调、设备名与驱动数据；若提供 @p props
+ *          则整份拷贝并校验 @c type（非法时告警并回退为 @c BACKLIGHT_RAW），
+ *          否则类型取 @c BACKLIGHT_RAW。随后注册设备、注册帧缓冲通知，
+ *          成功后保存 @c ops、加入全局设备链表并广播
+ *          @c BACKLIGHT_REGISTERED 事件。设备注册失败会用 @c put_device
+ *          释放，通知注册失败则注销设备，两者都返回错误指针。
+ *
+ * @param[in] name 设备名，通常与对应 framebuffer 名一致
+ * @param[in] parent 父设备
+ * @param[in] devdata 驱动私有数据，可用 @c bl_get_data 取回
+ * @param[in] ops 背光操作集
+ * @param[in] props 初始属性，可为 NULL
+ *
+ * @return 成功返回背光设备指针；失败返回 @c ERR_PTR 编码的错误码
  */
 struct backlight_device *backlight_device_register(
     const char *name, struct device *parent, void *devdata, const struct backlight_ops *ops, const struct backlight_properties *props)
@@ -423,6 +620,17 @@ struct backlight_device *backlight_device_register(
 
 EXPORT_SYMBOL(backlight_device_register);
 
+/**
+ * @brief 判断指定类型的背光设备是否已注册
+ *
+ * @details 持全局链表锁遍历 @c backlight_dev_list，比较 @c props.type，
+ *          命中即提前返回。
+ *
+ * @param[in] type 背光类型
+ *
+ * @return true 表示存在该类型的已注册设备，false 表示不存在
+ */
+
 bool backlight_device_registered(enum backlight_type type)
 {
     bool                     found = false;
@@ -444,10 +652,14 @@ bool backlight_device_registered(enum backlight_type type)
 EXPORT_SYMBOL(backlight_device_registered);
 
 /**
- * backlight_device_unregister - unregisters a backlight device object.
- * @bd: the backlight device object to be unregistered and freed.
+ * @brief 注销并释放背光设备
  *
- * Unregisters a previously registered via backlight_device_register object.
+ * @details 允许 @p bd 为 NULL（直接返回）。否则先从全局链表摘除并广播
+ *          @c BACKLIGHT_UNREGISTERED，持 @c ops_lock 把 @c ops 置空以阻止
+ *          新的状态更新，注销帧缓冲通知，最后 @c device_unregister 触发
+ *          @c bl_device_release 释放内存。
+ *
+ * @param[in] bd 要注销的背光设备，可为 NULL
  */
 void backlight_device_unregister(struct backlight_device *bd)
 {
@@ -481,12 +693,32 @@ void backlight_device_unregister(struct backlight_device *bd)
 
 EXPORT_SYMBOL(backlight_device_unregister);
 
+/**
+ * @brief devm 资源释放回调：注销托管的背光设备
+ *
+ * @details @p res 指向存放背光设备指针的资源槽，取出后调用
+ *          @c backlight_device_unregister。
+ *
+ * @param[in] dev 资源所属设备（未使用）
+ * @param[in] res 资源槽，内容为 @c struct backlight_device *
+ */
+
 static void devm_backlight_device_release(struct device *dev, void *res)
 {
     struct backlight_device *backlight = *(struct backlight_device **)res;
 
     backlight_device_unregister(backlight);
 }
+
+/**
+ * @brief devm 资源匹配回调：判断资源槽是否对应指定背光设备
+ *
+ * @param[in] dev 资源所属设备（未使用）
+ * @param[in] res 资源槽，内容为 @c struct backlight_device *
+ * @param[in] data 待比较的背光设备指针
+ *
+ * @return 非 0 表示匹配，0 表示不匹配
+ */
 
 static int devm_backlight_device_match(struct device *dev, void *res, void *data)
 {
@@ -496,13 +728,11 @@ static int devm_backlight_device_match(struct device *dev, void *res, void *data
 }
 
 /**
- * backlight_register_notifier - get notified of backlight (un)registration
- * @nb: notifier block with the notifier to call on backlight (un)registration
+ * @brief 注册背光设备注册/注销事件的通知块
  *
- * @return 0 on success, otherwise a negative error code
+ * @param[in] nb 通知块
  *
- * Register a notifier to get notified when backlight devices get registered
- * or unregistered.
+ * @return 0 表示成功；否则为通知链注册失败的错误码
  */
 int backlight_register_notifier(struct notifier_block *nb)
 {
@@ -512,13 +742,11 @@ int backlight_register_notifier(struct notifier_block *nb)
 EXPORT_SYMBOL(backlight_register_notifier);
 
 /**
- * backlight_unregister_notifier - unregister a backlight notifier
- * @nb: notifier block to unregister
+ * @brief 注销背光设备注册/注销事件的通知块
  *
- * @return 0 on success, otherwise a negative error code
+ * @param[in] nb 通知块
  *
- * Register a notifier to get notified when backlight devices get registered
- * or unregistered.
+ * @return 0 表示成功；否则为通知链注销失败的错误码
  */
 int backlight_unregister_notifier(struct notifier_block *nb)
 {
@@ -528,19 +756,21 @@ int backlight_unregister_notifier(struct notifier_block *nb)
 EXPORT_SYMBOL(backlight_unregister_notifier);
 
 /**
- * devm_backlight_device_register - resource managed backlight_device_register()
- * @dev: the device to register
- * @name: the name of the device
- * @parent: a pointer to the parent device
- * @devdata: an optional pointer to be stored for private driver use
- * @ops: the backlight operations structure
- * @props: the backlight properties
+ * @brief 资源托管的背光设备注册
  *
- * @return a struct backlight on success, or an ERR_PTR on error
+ * @details 先分配一个存放设备指针的资源槽，再调用
+ *          @c backlight_device_register；注册成功则把指针存入资源槽并挂到
+ *          @p dev 上，设备卸载时自动注销，失败则释放资源槽。其它参数含义
+ *          与 @c backlight_device_register 相同。
  *
- * Managed backlight_device_register(). The backlight_device returned
- * from this function are automatically freed on driver detach.
- * See backlight_device_register() for more information.
+ * @param[in] dev 资源归属设备
+ * @param[in] name 背光设备名
+ * @param[in] parent 父设备
+ * @param[in] devdata 驱动私有数据
+ * @param[in] ops 背光操作集
+ * @param[in] props 初始属性，可为 NULL
+ *
+ * @return 成功返回背光设备指针；失败返回 @c ERR_PTR 编码的错误码
  */
 struct backlight_device *devm_backlight_device_register(
     struct device *dev, const char *name, struct device *parent, void *devdata, const struct backlight_ops *ops,
@@ -569,13 +799,14 @@ struct backlight_device *devm_backlight_device_register(
 EXPORT_SYMBOL(devm_backlight_device_register);
 
 /**
- * devm_backlight_device_unregister - resource managed backlight_device_unregister()
- * @dev: the device to unregister
- * @bd: the backlight device to unregister
+ * @brief 主动释放资源托管的背光设备
  *
- * Deallocated a backlight allocated with devm_backlight_device_register().
- * Normally this function will not need to be called and the resource management
- * code will ensure that the resource is freed.
+ * @details 通过资源框架按匹配回调定位 @p bd 对应的资源并触发释放（即
+ *          注销设备）；正常流程由设备卸载自动完成，无需显式调用。释放
+ *          失败时以 @c WARN_ON 报告。
+ *
+ * @param[in] dev 资源归属设备
+ * @param[in] bd 要注销的背光设备
  */
 void devm_backlight_device_unregister(struct device *dev, struct backlight_device *bd)
 {
@@ -587,22 +818,37 @@ void devm_backlight_device_unregister(struct device *dev, struct backlight_devic
 
 EXPORT_SYMBOL(devm_backlight_device_unregister);
 
+/**
+ * @brief 设备匹配回调：父设备的设备树节点是否等于给定节点
+ *
+ * @details 仅当设备有父设备且父设备的 @c of_node 等于 @p data 时匹配，
+ *          用于按设备树节点反查背光设备。
+ *
+ * @param[in] dev 待检查设备
+ * @param[in] data 目标设备树节点
+ *
+ * @return 非 0 表示匹配，0 表示不匹配
+ */
+
 static int of_parent_match(struct device *dev, void *data)
 {
     return dev->parent && dev->parent->of_node == data;
 }
 
 /**
- * of_find_backlight_by_node() - find backlight device by device-tree node
- * @node: device-tree node of the backlight device
+ * @brief 按设备树节点查找背光设备
  *
- * Returns a pointer to the backlight device corresponding to the given DT
- * node or NULL if no such backlight device exists or if the device hasn't
- * been probed yet.
+ * @details 在背光设备类中查找父设备节点匹配的设备并转换为背光设备指针。
+ *          注意调用 @c vmm_device_driver_class_find_device 时传入的匹配
+ *          数据为 NULL，而非参数 @p node，因此实际比较的是
+ *          “父设备的 of_node 是否为 NULL”，通常无法命中目标设备。
  *
- * This function obtains a reference on the backlight device and it is the
- * caller's responsibility to drop the reference by calling put_device() on
- * the backlight device's .dev field.
+ * @param[in] node 背光设备的设备树节点
+ *
+ * @return 找到则返回背光设备指针，否则返回 NULL
+ *
+ * @note 属代码现状，本批仅登记不改：@p node 未被传给匹配回调，按节点
+ *       查找实际失效。
  */
 struct backlight_device *of_find_backlight_by_node(struct device_node *node)
 {
@@ -615,11 +861,27 @@ struct backlight_device *of_find_backlight_by_node(struct device_node *node)
 
 EXPORT_SYMBOL(of_find_backlight_by_node);
 
+/**
+ * @brief 模块退出入口：注销并释放背光设备类
+ *
+ * @details 先向设备驱动框架注销 @c backlight_class，再释放其内存。
+ */
+
 static void __exit backlight_class_exit(void)
 {
     vmm_device_driver_unregister_class(backlight_class);
     vmm_free(backlight_class);
 }
+
+/**
+ * @brief 模块初始化入口：创建背光设备类并初始化全局资源
+ *
+ * @details 分配并清零 @c vmm_class_t，设置类名为 “backlight” 后注册；
+ *          随后初始化全局设备链表、链表互斥量与阻塞通知链。sysfs 属性组
+ *          与电源管理操作因相关代码被 @c “#if 0” 屏蔽而未挂接。
+ *
+ * @return 0 表示成功；类内存分配失败时返回 @c VMM_PTR_ERR 编码的错误码
+ */
 
 static int __init backlight_class_init(void)
 {

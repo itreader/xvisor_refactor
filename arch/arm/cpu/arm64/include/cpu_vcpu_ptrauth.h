@@ -27,19 +27,47 @@
 #include <vmm_manager.h>
 #include <vmm_types.h>
 
-/** Save PTRAUTH context for given VCPU */
+/**
+ * @brief 保存指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param vcpu 目标虚拟 CPU，密钥值写入其私有 ptrauth 区域；
+ *             未开启 ARM_FEATURE_PTRAUTH 特性时不做任何操作
+ */
 void cpu_vcpu_ptrauth_save(vmm_vcpu_t *vcpu);
 
-/** Restore PTRAUTH context for given VCPU */
+/**
+ * @brief 恢复指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param vcpu 目标虚拟 CPU，从其私有 ptrauth 区域取回密钥值写回硬件；
+ *             未开启 ARM_FEATURE_PTRAUTH 特性时不做任何操作
+ */
 void cpu_vcpu_ptrauth_restore(vmm_vcpu_t *vcpu);
 
-/** Print PTRAUTH context for given VCPU */
+/**
+ * @brief 打印指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param cdev 输出寄存器表格的字符设备（终端）
+ * @param vcpu 目标虚拟 CPU，输出其私有 ptrauth 区域中缓存的 EL1 密钥
+ *             寄存器值；未开启 ARM_FEATURE_PTRAUTH 特性时无任何输出
+ */
 void cpu_vcpu_ptrauth_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu);
 
-/** Initialize PTRAUTH context for given VCPU */
+/**
+ * @brief 初始化指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param vcpu 目标虚拟 CPU，其私有 ptrauth 区域被清零，并可能在 HCR
+ *             中置起 HCR_APL、HCR_APK 位；宿主硬件不支持地址认证时
+ *             会清除该 VCPU 的 ARM_FEATURE_PTRAUTH 特性
+ * @return 固定返回 VMM_OK
+ */
 int cpu_vcpu_ptrauth_init(vmm_vcpu_t *vcpu);
 
-/** DeInitialize PTRAUTH context for given VCPU */
+/**
+ * @brief 反初始化指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param vcpu 目标虚拟 CPU（当前未使用）
+ * @return 固定返回 VMM_OK
+ */
 int cpu_vcpu_ptrauth_deinit(vmm_vcpu_t *vcpu);
 
 #endif /* _CPU_VCPU_PTRAUTH_H__ */

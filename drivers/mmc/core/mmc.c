@@ -58,6 +58,13 @@ struct mode_width_tuning {
     uint32_t          tuning;
 };
 
+/**
+ * @brief 判断总线模式是否为双沿（DDR）模式
+ * @details MMC DDR52、UHS DDR50 与 HS400 采用双沿采样，被视为 DDR 模式，
+ *          其余模式返回假。
+ * @param[in] mode 总线模式
+ * @return 真表示 DDR 模式
+ */
 static bool mmc_is_mode_ddr(enum mmc_bus_mode mode)
 {
     if (mode == MMC_DDR_52) {
@@ -71,6 +78,13 @@ static bool mmc_is_mode_ddr(enum mmc_bus_mode mode)
     }
 }
 
+/**
+ * @brief 取得总线模式的可读名称
+ * @details 按枚举值从静态名称表中取出对应的“模式（频率）”字符串；枚举
+ *          越界时返回 "Unknown mode"。
+ * @param[in] mode 总线模式
+ * @return 指向常量字符串的名称
+ */
 static const char *mmc_mode_name(enum mmc_bus_mode mode)
 {
     static const char *const names[] = {
@@ -88,6 +102,14 @@ static const char *mmc_mode_name(enum mmc_bus_mode mode)
     }
 }
 
+/**
+ * @brief 取得总线模式对应的时钟频率
+ * @details 传统 MMC 模式返回卡初始化阶段从 CSD 解析出的 legacy_speed；
+ *          其他模式查静态频率表得到频率，模式越界时返回 0。
+ * @param[in] card 目标卡
+ * @param[in] mode 总线模式
+ * @return 频率（Hz），越界时为 0
+ */
 static uint32_t mmc_mode2freq(struct mmc_card *card, enum mmc_bus_mode mode)
 {
     static const int freqs[] = {
@@ -105,6 +127,13 @@ static uint32_t mmc_mode2freq(struct mmc_card *card, enum mmc_bus_mode mode)
     }
 }
 
+/**
+ * @brief 记录卡当前选定的总线模式
+ * @details 把模式、对应频率、是否 DDR 以及名称写入卡对象。
+ * @param[in,out] card 目标卡
+ * @param[in] mode 选定的总线模式
+ * @return 始终返回 0
+ */
 static int mmc_select_mode(struct mmc_card *card, enum mmc_bus_mode mode)
 {
     card->selected_mode = mode;
@@ -115,6 +144,13 @@ static int mmc_select_mode(struct mmc_card *card, enum mmc_bus_mode mode)
     return 0;
 }
 
+/**
+ * @brief 由能力位推导总线位宽
+ * @details 依次检查 8 位、4 位、1 位能力位并返回相应位宽；都不具备时
+ *          返回 0。
+ * @param[in] cap 能力位集合
+ * @return 位宽（8、4、1）或 0
+ */
 static int mmc_bus_width(uint32_t cap)
 {
     if (cap & MMC_CAP_MODE_8BIT) {
@@ -150,6 +186,13 @@ static const int multipliers[] = {
     10, 12, 13, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80,
 };
 
+/**
+ * @brief 设置卡的块长度（CMD16）
+ * @details 以 R1 响应发送 SET_BLOCKLEN 命令，参数为块长度。
+ * @param[in] host 目标主机
+ * @param[in] len 块长度（字节）
+ * @return VMM_OK 表示成功，否则返回命令错误码
+ */
 static int __mmc_set_blocklen(struct mmc_host *host, int len)
 {
     struct mmc_cmd cmd;
@@ -161,6 +204,20 @@ static int __mmc_set_blocklen(struct mmc_host *host, int len)
     return mmc_send_cmd(host, &cmd, NULL);
 }
 
+/**
+ * @brief 写入一段连续的块
+ * @details 按块数选择单块或多块写命令；高容量卡直接以块号作为参数，
+ *          否则以起始块号乘以写块长度作为字节地址。数据阶段使用卡的写块
+ *          长度与写方向。命令成功后，若未启用自动 CMD12、非 SPI 且为多块
+ *          传输，则补发停止传输命令；随后等待卡就绪。任一步失败返回 0，
+ *          全部成功返回实际写入的块数。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @param[in] start 起始块号（或字节地址）
+ * @param[in] blkcnt 块数
+ * @param[in] src 源数据缓冲区
+ * @return 成功返回块数，失败返回 0
+ */
 static uint32_t __mmc_write_blocks(struct mmc_host *host, struct mmc_card *card, uint64_t start, uint32_t blkcnt, const void *src)
 {
     struct mmc_cmd  cmd;
@@ -213,6 +270,18 @@ static uint32_t __mmc_write_blocks(struct mmc_host *host, struct mmc_card *card,
     return blkcnt;
 }
 
+/**
+ * @brief 按主机单次最大块数分批写入
+ * @details 先设置卡的写块长度，然后循环：每批取剩余块数与主机 b_max 的
+ *          较小值调用 __mmc_write_blocks，成功后推进块号与缓冲区指针，
+ *          直到全部写完。任一批失败返回 0，全部成功返回总块数。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @param[in] start 起始块号
+ * @param[in] blkcnt 总块数
+ * @param[in] src 源数据缓冲区
+ * @return 成功返回总块数，失败返回 0
+ */
 uint32_t __mmc_sd_bwrite(struct mmc_host *host, struct mmc_card *card, uint64_t start, uint32_t blkcnt, const void *src)
 {
     uint32_t cur, blocks_todo = blkcnt;
@@ -236,6 +305,19 @@ uint32_t __mmc_sd_bwrite(struct mmc_host *host, struct mmc_card *card, uint64_t 
     return blkcnt;
 }
 
+/**
+ * @brief 读取一段连续的块
+ * @details 按块数选择单块或多块读命令；高容量卡直接以块号作为参数，否则
+ *          以起始块号乘以读块长度作为字节地址。数据阶段使用卡的读块长度
+ *          与读方向。命令成功后，若未启用自动 CMD12 且为多块传输，则补发
+ *          停止传输命令。任一步失败返回 0，成功返回读取的块数。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @param[out] dst 目的缓冲区
+ * @param[in] start 起始块号（或字节地址）
+ * @param[in] blkcnt 块数
+ * @return 成功返回块数，失败返回 0
+ */
 static uint32_t __mmc_read_blocks(struct mmc_host *host, struct mmc_card *card, void *dst, uint64_t start, uint32_t blkcnt)
 {
     struct mmc_cmd  cmd;
@@ -279,6 +361,19 @@ static uint32_t __mmc_read_blocks(struct mmc_host *host, struct mmc_card *card, 
     return blkcnt;
 }
 
+/**
+ * @brief 按主机单次最大块数分批读取
+ * @details 块数为 0 时直接返回 0；否则先设置卡的读块长度，然后循环：
+ *          每批取剩余块数与主机 b_max 的较小值调用 __mmc_read_blocks，
+ *          成功后推进块号与缓冲区指针，直到全部读完。任一批失败返回 0，
+ *          全部成功返回总块数。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @param[in] start 起始块号
+ * @param[in] blkcnt 总块数
+ * @param[out] dst 目的缓冲区
+ * @return 成功返回总块数，失败或块数为 0 时返回 0
+ */
 uint32_t __mmc_sd_bread(struct mmc_host *host, struct mmc_card *card, uint64_t start, uint32_t blkcnt, void *dst)
 {
     uint32_t cur, blocks_todo = blkcnt;
@@ -306,6 +401,18 @@ uint32_t __mmc_sd_bread(struct mmc_host *host, struct mmc_card *card, uint64_t s
     return blkcnt;
 }
 
+/**
+ * @brief 发送 SD 功能切换命令（CMD6）
+ * @details 参数高位置 1 后先置全部功能位，再把指定功能组的 4 位替换为
+ *          目标值；数据阶段读取 64 字节的切换状态到 resp。mode 区分
+ *          查询支持能力与真正切换。
+ * @param[in] host 目标主机
+ * @param[in] mode 切换模式（查询或切换）
+ * @param[in] group 功能组号
+ * @param[in] value 组内目标值
+ * @param[out] resp 接收 64 字节切换状态的缓冲区
+ * @return VMM_OK 表示成功，否则返回命令错误码
+ */
 static int __sd_switch(struct mmc_host *host, int mode, int group, uint8_t value, uint8_t *resp)
 {
     struct mmc_cmd  cmd;
@@ -326,6 +433,19 @@ static int __sd_switch(struct mmc_host *host, int mode, int group, uint8_t value
     return mmc_send_cmd(host, &cmd, &data);
 }
 
+/**
+ * @brief 读取 SD 卡能力并解析支持的总线模式
+ * @details 初始能力设为传统 SD 模式，SPI 模式直接返回。随后发送
+ *          APP_CMD 与 ACMD51 读取 8 字节 SCR（最多重试 3 次），由 SCR 的
+ *          规范版本字段确定 SD 1.0/1.10/2/3，并由 SCR 的位宽位补充 4 位
+ *          能力。SD 1.0 不支持切换，直接返回。其余卡发送 CMD6 查询功能，
+ *          在高速功能忙时最多重试 4 次，据返回状态补充高速能力；版本低于
+ *          3.0 的卡不支持 UHS，直接返回；否则解析总线模式字段，按位补充
+ *          SDR104、SDR50、SDR25、SDR12 与 DDR50 能力。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡，能力位写入 card->caps
+ * @return VMM_OK 表示成功，否则返回命令错误码
+ */
 static int __sd_get_capabilities(struct mmc_host *host, struct mmc_card *card)
 {
     int             err;
@@ -460,6 +580,15 @@ retry_scr:
     return 0;
 }
 
+/**
+ * @brief 设置 SD 卡的总线位宽
+ * @details 仅接受 4 位或 1 位，其他值返回 VMM_ERR_INVALID。先发送
+ *          APP_CMD，再发送 ACMD6，4 位时参数为 2，1 位时参数为 0。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @param[in] w 目标位宽
+ * @return VMM_OK 表示成功，否则返回命令错误码或 VMM_ERR_INVALID
+ */
 static int __sd_select_bus_width(struct mmc_host *host, struct mmc_card *card, int w)
 {
     int            err;
@@ -497,6 +626,16 @@ static int __sd_select_bus_width(struct mmc_host *host, struct mmc_card *card, i
     return 0;
 }
 
+/**
+ * @brief 通过 CMD6 设置 SD 卡的总线速度模式
+ * @details 把总线模式映射为 CMD6 的功能组 1 取值，发送切换命令后检查
+ *          返回状态中实际生效的值是否与请求一致，不一致时返回
+ *          VMM_ERR_NOTSUPP。不支持的模式返回 VMM_ERR_INVALID。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @param[in] mode 目标总线模式
+ * @return VMM_OK 表示成功，否则返回错误码
+ */
 static int __sd_set_card_speed(struct mmc_host *host, struct mmc_card *card, enum mmc_bus_mode mode)
 {
     int      err, speed;
@@ -548,6 +687,17 @@ static int __sd_set_card_speed(struct mmc_host *host, struct mmc_card *card, enu
     return 0;
 }
 
+/**
+ * @brief 读取 SD 状态寄存器（ACMD13）
+ * @details 先发送 APP_CMD，再读取 64 字节 SSR（最多重试 3 次），把 16 个
+ *          字从大端转换后解析分配单元大小、擦除超时与擦除偏移：分配单元
+ *          索引不超过 9 或卡版本为 3.0 时，按索引取分配单元大小，并在
+ *          擦除大小与擦除超时均非 0 时计算擦除时间（毫秒）与擦除偏移；
+ *          否则打印分配单元大小无效的提示。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡，状态写入 card->ssr
+ * @return VMM_OK 表示成功，否则返回命令错误码
+ */
 static int __sd_read_ssr(struct mmc_host *host, struct mmc_card *card)
 {
     static const uint32_t sd_au_size[] = {
@@ -647,6 +797,19 @@ static const struct mode_width_tuning sd_modes_by_pref[] = {
     for (mwt = sd_modes_by_pref; mwt < sd_modes_by_pref + array_size(sd_modes_by_pref); mwt++)                                                       \
         if (caps & MMC_CAP_MODE(mwt->mode))
 
+/**
+ * @brief 为 SD 卡选择最佳总线模式与位宽
+ * @details 取卡能力与主机能力的交集；若卡未在 OCR 中声明支持 1.8 V 切换，
+ *          则去掉全部 UHS 能力。随后按优先级遍历预设的模式表（SDR104、
+ *          SDR50、DDR50、SDR25、高速、SDR12、传统），对每个候选模式再
+ *          按 4 位、1 位顺序尝试：先配置卡与主机的位宽，再设置卡速度模式、
+ *          记录模式并设置主机时钟，必要时执行调优，最后读取 SSR 验证。
+ *          任一步失败即回退到传统模式并尝试下一种组合，全部失败返回
+ *          VMM_ERR_NOTSUPP。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡
+ * @return VMM_OK 表示成功，否则返回 VMM_ERR_NOTSUPP
+ */
 static int __sd_select_mode_and_width(struct mmc_host *host, struct mmc_card *card)
 {
     int                             err;
@@ -729,6 +892,19 @@ static int __sd_select_mode_and_width(struct mmc_host *host, struct mmc_card *ca
     return VMM_ERR_NOTSUPP;
 }
 
+/**
+ * @brief 发送 MMC 切换命令（CMD6）并等待就绪
+ * @details 以“写字节”访问方式、指定索引与值组装参数，使用 R1b 响应发送
+ *          命令，成功后等待卡退出忙状态。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @param[in] set 命令集，本实现未使用（访问方式被硬编码为写字节）
+ * @param[in] index 要切换的扩展 CSD 字节索引
+ * @param[in] value 目标值
+ * @return VMM_OK 表示成功，否则返回命令或状态查询错误码
+ * @note 参数 set 未被使用，命令集字段始终为 0，属代码现状，
+ *       本批仅登记不改。
+ */
 static int __mmc_switch(struct mmc_host *host, struct mmc_card *card, uint8_t set, uint8_t index, uint8_t value)
 {
     struct mmc_cmd cmd;
@@ -749,6 +925,14 @@ static int __mmc_switch(struct mmc_host *host, struct mmc_card *card, uint8_t se
     return ret;
 }
 
+/**
+ * @brief 读取 512 字节扩展 CSD（CMD8）
+ * @details 以单块读方式发送 SEND_EXT_CSD 命令，数据读入调用者提供的
+ *          512 字节缓冲区。
+ * @param[in] host 目标主机
+ * @param[out] ext_csd 接收扩展 CSD 的缓冲区
+ * @return VMM_OK 表示成功，否则返回命令错误码
+ */
 static int __mmc_send_ext_csd(struct mmc_host *host, uint8_t *ext_csd)
 {
     struct mmc_cmd  cmd;
@@ -767,6 +951,15 @@ static int __mmc_send_ext_csd(struct mmc_host *host, uint8_t *ext_csd)
     return mmc_send_cmd(host, &cmd, &data);
 }
 
+/**
+ * @brief 由扩展 CSD 解析 MMC 卡支持的总线模式
+ * @details 初始能力设为 1 位与传统模式，SPI 模式直接返回；版本低于 4.0
+ *          不支持高速，也直接返回。此后补充 4 位与 8 位能力，并根据扩展
+ *          CSD 的卡类型字节补充 HS200、HS400、DDR52/HS52 与 HS 能力。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡，能力位写入 card->caps
+ * @return VMM_OK 表示成功，扩展 CSD 缺失时返回 VMM_ERR_NOTSUPP
+ */
 static int __mmc_get_capabilities(struct mmc_host *host, struct mmc_card *card)
 {
     uint8_t *ext_csd = &card->ext_csd[0];
@@ -816,6 +1009,16 @@ static int __mmc_get_capabilities(struct mmc_host *host, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 通过扩展 CSD 设置 MMC 卡的时序模式
+ * @details 把总线模式映射为 HS_TIMING 的取值后发送切换命令；对 HS 与
+ *          HS52 模式还会回读扩展 CSD，确认时序位已被卡接受，未生效时
+ *          返回 VMM_ERR_NOTSUPP。不支持的模式返回 VMM_ERR_INVALID。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @param[in] mode 目标总线模式
+ * @return VMM_OK 表示成功，否则返回错误码
+ */
 static int __mmc_set_card_speed(struct mmc_host *host, struct mmc_card *card, enum mmc_bus_mode mode)
 {
     int     err;
@@ -870,10 +1073,15 @@ static int __mmc_set_card_speed(struct mmc_host *host, struct mmc_card *card, en
     return 0;
 }
 
-/*
- * read the compare the part of ext csd that is constant.
- * This can be used to check that the transfer is working
- * as expected.
+/**
+ * @brief 回读扩展 CSD 并校验只读字段
+ * @details 版本低于 4.0 的卡直接返回成功；否则重新读取扩展 CSD，与缓存
+ *          的扩展 CSD 比较分区支持、高容量写保护组大小、修订号、高容量
+ *          擦除组大小与扇区计数，全部一致返回成功，否则返回 VMM_ERR_IO。
+ *          该检查用于确认当前总线模式下的传输正确。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @return VMM_OK 表示一致，否则返回错误码
  */
 static int __mmc_read_and_compare_ext_csd(struct mmc_host *host, struct mmc_card *card)
 {
@@ -904,6 +1112,19 @@ static int __mmc_read_and_compare_ext_csd(struct mmc_host *host, struct mmc_card
     return VMM_ERR_IO;
 }
 
+/**
+ * @brief 按总线模式选择可用的最低信号电压
+ * @details 依据模式与卡类型构造卡支持的电压掩码：HS200/HS400 依据 1.8 V
+ *          与 1.2 V 卡类型位，DDR52 依据 DDR 1.8 V 与 1.2 V 位，其余模式
+ *          只支持 3.3 V。随后在卡支持掩码与允许掩码的交集中，从最低位
+ *          （最低电压）开始逐个尝试设置信号电压，成功即返回；全部失败
+ *          返回 VMM_ERR_NOTSUPP。
+ * @param[in] host 目标主机
+ * @param[in] ext_csd_cardtype 扩展 CSD 中的卡类型字节
+ * @param[in] mode 目标总线模式
+ * @param[in] allowed_mask 允许使用的电压掩码
+ * @return VMM_OK 表示设置成功，否则返回 VMM_ERR_NOTSUPP
+ */
 static int __mmc_set_lowest_voltage(struct mmc_host *host, uint8_t ext_csd_cardtype, enum mmc_bus_mode mode, uint32_t allowed_mask)
 {
     uint32_t card_mask = 0;
@@ -989,6 +1210,17 @@ static const struct ext_csd_bus_width {
     {MMC_CAP_MODE_1BIT, FALSE, EXT_CSD_BUS_WIDTH_1    },
 };
 
+/**
+ * @brief HS400 模式的切换流程
+ * @details 先切到 HS200 时序并设置主机时钟，执行 HS200 调优；随后回退到
+ *          HS 时序并以 HS 频率设置主机时钟，切换卡的 8 位 DDR 总线宽度，
+ *          再切到 HS400 时序，最后记录 HS400 模式并设置主机时钟。
+ * @param[in] host 目标主机
+ * @param[in] card 目标卡
+ * @return VMM_OK 表示成功，否则返回错误码
+ * @note 回退到 HS 时序时未检查 __mmc_set_card_speed 的返回值，
+ *       属代码现状，本批仅登记不改。
+ */
 static int __mmc_select_hs400(struct mmc_host *host, struct mmc_card *card)
 {
     int err;
@@ -1042,6 +1274,20 @@ static int __mmc_select_hs400(struct mmc_host *host, struct mmc_card *card)
     for (ecbv = ext_csd_bus_width; ecbv < ext_csd_bus_width + array_size(ext_csd_bus_width); ecbv++)                                                 \
         if ((ddr == ecbv->is_ddr) && (caps & ecbv->cap))
 
+/**
+ * @brief 为 MMC 卡选择最佳总线模式与位宽
+ * @details 取卡能力与主机能力的交集，版本低于 4.0 直接返回成功，并把主机
+ *          时钟降回传统频率。随后按优先级遍历模式表（HS400、HS200、DDR52、
+ *          HS52、HS、传统），对每个模式的每种可用位宽（DDR 与非 DDR 分别
+ *          匹配）尝试：先保存并设置最低可用信号电压，切换卡的总线宽度，
+ *          设置主机位宽；HS400 走专用流程，其余模式设置卡速度、必要时
+ *          再次切换 DDR 位宽、记录模式并设置主机时钟，需要时执行调优；
+ *          最后回读扩展 CSD 校验。失败时恢复原电压、把卡与主机退回 1 位
+ *          传统模式后继续尝试，全部失败返回 VMM_ERR_NOTSUPP。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡
+ * @return VMM_OK 表示成功，否则返回 VMM_ERR_NOTSUPP 等错误码
+ */
 static int __mmc_select_mode_and_width(struct mmc_host *host, struct mmc_card *card)
 {
     int                             err;
@@ -1157,6 +1403,15 @@ static int __mmc_select_mode_and_width(struct mmc_host *host, struct mmc_card *c
     return VMM_ERR_NOTSUPP;
 }
 
+/**
+ * @brief 按分区号选择卡的当前容量
+ * @details 分区 0 使用用户分区容量；分区 1 与 2 使用引导分区容量；分区 3
+ *          使用 RPMB 分区容量；分区 4 到 7 使用对应通用分区容量；其他
+ *          分区号返回 VMM_ERR_INVALID。
+ * @param[in,out] card 目标卡，容量写入 card->capacity
+ * @param[in] part_num 分区号
+ * @return VMM_OK 表示成功，否则返回 VMM_ERR_INVALID
+ */
 static int __mmc_set_capacity(struct mmc_card *card, int part_num)
 {
     switch (part_num) {
@@ -1187,6 +1442,20 @@ static int __mmc_set_capacity(struct mmc_card *card, int part_num)
     return VMM_OK;
 }
 
+/**
+ * @brief 解析扩展 CSD 并完成 MMC 4.x 卡的启动配置
+ * @details 对 SD 卡或版本低于 4.0 的卡直接返回。清零并读取扩展 CSD，由
+ *          修订号映射卡版本；4.2 及以上版本按扇区计数计算用户容量（仅当
+ *          容量超过 2 GiB 时采用）。随后解析分区设置完成标志、分区支持、
+ *          分区配置、分区属性、引导与 RPMB 容量、四个通用分区容量以及
+ *          增强用户区大小与起始地址（高容量卡需换算为字节）。若存在分区
+ *          则置位 ERASE_GROUP_DEF 并按高容量擦除组大小或 CSD 计算擦除组
+ *          大小（分区完成且高容量时重新计算用户容量），最后记录写保护组
+ *          大小与写重定位设置。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡
+ * @return VMM_OK 表示成功，否则返回读取或切换命令的错误码
+ */
 static int __mmc_startup_v4(struct mmc_host *host, struct mmc_card *card)
 {
     int                   err, i;
@@ -1339,6 +1608,21 @@ static int __mmc_startup_v4(struct mmc_host *host, struct mmc_card *card)
     return 0;
 }
 
+/**
+ * @brief 完成 SD/MMC 卡的启动初始化
+ * @details 依次：SPI 模式下按需打开 CRC 校验；读取 CID（SPI 用专用命令）；
+ *          非 SPI 时设置或读取相对地址；读取 CSD 并查询状态；保存 CSD，
+ *          未知版本时由 CSD 结构字段推断版本；由 CSD 计算传统模式频率、
+ *          DSR 支持、读写块长度；由 CSD 计算用户容量并清零引导、RPMB 与
+ *          通用分区容量；把块长度限制在 512 字节以内；按需发送 SET_DSR；
+ *          非 SPI 时选中卡使其进入传输状态。随后设置擦除组大小与分区
+ *          配置，调用 __mmc_startup_v4 与 __mmc_set_capacity，并按卡类型
+ *          获取能力、选择模式与位宽，记录最佳模式，DDR 模式下把读写块
+ *          长度固定为 512 字节。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡
+ * @return VMM_OK 表示成功，否则返回相应错误码
+ */
 static int __mmc_startup(struct mmc_host *host, struct mmc_card *card)
 {
     int            err, i;
@@ -1564,6 +1848,20 @@ static int __mmc_startup(struct mmc_host *host, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 发送 SD 卡的 ACMD41 查询工作条件
+ * @details 最多尝试 10 轮，每轮先发 APP_CMD，再发 ACMD41，参数为为主机
+ *          支持电压与 0xff8000 的交集（SPI 模式下为 0），版本 2 的卡还要
+ *          置 HCS 位。若卡已上电却不报告任何有效电压则判定不是 SD 卡。
+ *          每轮之间延时 10 ms，直到卡置起忙位或次数用尽。超时返回
+ *          VMM_ERR_TIMEDOUT；SPI 模式还需用专用命令读取 OCR。最后记录
+ *          OCR、高容量标志并把相对地址清零，非版本 2 的卡版本降为 1.0。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡
+ * @return VMM_OK 表示成功，否则返回错误码
+ * @note 若卡恰好在最后一次循环中完成上电，循环退出后 timeout 已减为 0，
+ *       仍会被判为超时，属代码现状，本批仅登记不改。
+ */
 static int __sd_send_op_cond(struct mmc_host *host, struct mmc_card *card)
 {
     int            err;
@@ -1642,6 +1940,20 @@ static int __sd_send_op_cond(struct mmc_host *host, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 发送 MMC 卡的 CMD1 查询工作条件
+ * @details 先发送 CMD0 使卡进入空闲状态，再发一次 CMD1 获取初始 OCR 并
+ *          延时 1 ms。随后循环发送 CMD1（参数取主机电压与卡报告电压的
+ *          交集，SPI 模式为 0，主机支持高容量时置 HCS 位），每次延时
+ *          1 ms，最多 10 轮，直到卡置起忙位。超时返回 VMM_ERR_TIMEDOUT；
+ *          SPI 模式还需用专用命令读取 OCR。最后记录未知版本、OCR、高容量
+ *          标志并清零相对地址。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡
+ * @return VMM_OK 表示成功，否则返回错误码
+ * @note 与 __sd_send_op_cond 相同，最后一次循环中完成上电时会被误判为
+ *       超时，属代码现状，本批仅登记不改。
+ */
 int mmc_send_op_cond(struct mmc_host *host, struct mmc_card *card)
 {
     int            err;
@@ -1709,6 +2021,15 @@ int mmc_send_op_cond(struct mmc_host *host, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 发送 CMD8 探测 SD 2.0 卡
+ * @details 参数中的电压位根据主机是否支持 2.7 到 3.6 V 设置，并附带
+ *          0xAA 校验图样；使用 R7 响应。响应低 8 位不等于 0xAA 时返回
+ *          VMM_ERR_IO，否则把卡版本记为 SD 2.0。
+ * @param[in] host 目标主机
+ * @param[in,out] card 目标卡
+ * @return VMM_OK 表示是 SD 2.0 卡，否则返回错误码
+ */
 int mmc_send_if_cond(struct mmc_host *host, struct mmc_card *card)
 {
     int            err;
@@ -1734,6 +2055,20 @@ int mmc_send_if_cond(struct mmc_host *host, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 检测并挂载 SD/MMC 卡，创建对应块设备
+ * @details 主机已有卡对象时直接返回；否则分配卡对象并初始化版本与频率。
+ *          依次检查卡检测、执行主机侧卡初始化、设置传统模式与初始状态、
+ *          发送 CMD0 复位并清零分区号；随后用 CMD8 探测 SD 2.0，再发送
+ *          ACMD41，若超时或报告无设备则改走 MMC 的 CMD1 流程；之后执行
+ *          通用启动流程。成功后分配块设备，用 CID 组装厂商、序列号、
+ *          产品名与版本描述（剔除不可打印字符），设置块大小（取读写块
+ *          长度的较大值）、起始扇区与总块数，挂接主机请求队列并注册块
+ *          设备，最后打印模式、位宽与容量信息。失败时按已完成的步骤
+ *          释放块设备、卡对象。
+ * @param[in] host 目标主机
+ * @return VMM_OK 表示挂载成功，否则返回相应错误码
+ */
 int __mmc_sd_attach(struct mmc_host *host)
 {
     int                 i, rc = VMM_OK;

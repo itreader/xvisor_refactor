@@ -16,9 +16,9 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file hpet.c
+ * @file timers.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
- * @brief HPET access and configuration.
+ * @brief x86 系统定时器注册与初始化。
  */
 
 #include <acpi.h>
@@ -45,6 +45,11 @@
 
 struct x86_system_timer_ops sys_timer_ops = {NULL};
 
+/**
+ * @brief 初始化平台提供的系统时钟源
+ *
+ * @return 透传 sys_cs_init 回调的返回值（未注册时由 BUG_ON 断言）
+ */
 int __init arch_clocksource_init(void)
 {
     int rc;
@@ -56,6 +61,11 @@ int __init arch_clocksource_init(void)
     return rc;
 }
 
+/**
+ * @brief 初始化平台提供的系统时钟片（时钟事件设备）
+ *
+ * @return 透传 sys_cc_init 回调的返回值（未注册时由 BUG_ON 断言）
+ */
 int __cpuinit arch_clock_chip_init(void)
 {
     int rc;
@@ -67,12 +77,29 @@ int __cpuinit arch_clock_chip_init(void)
     return rc;
 }
 
+/**
+ * @brief 注册平台系统定时器初始化回调
+ *
+ * @param ops 定时器操作集，拷入其时钟片与时钟源初始化回调到全局
+ *            sys_timer_ops
+ *
+ * @note 仅拷贝回调指针到全局 sys_timer_ops，不拷贝其它字段
+ */
 void __init x86_register_system_timer_ops(struct x86_system_timer_ops *ops)
 {
     sys_timer_ops.sys_cc_init = ops->sys_cc_init;
     sys_timer_ops.sys_cs_init = ops->sys_cs_init;
 }
 
+/**
+ * @brief 按优先级初始化 x86 系统定时器
+ *
+ * @return HPET 或 LAPIC 定时器初始化成功返回 VMM_OK，两者均失败时返回
+ *         最后一次尝试的错误码（未编译任何定时器时为 VMM_ERR_FAIL）
+ *
+ * @note CONFIG_HPET 下先试 hpet_init()，失败后在 CONFIG_LAPIC_TIMER
+ *       下回退 lapic_timer_init()，任一成功即跳出
+ */
 int __init x86_timer_init(void)
 {
     int rv = VMM_ERR_FAIL;

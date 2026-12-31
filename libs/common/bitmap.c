@@ -18,7 +18,11 @@
  *
  * @file bitmap.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Implementation of bitmap abstraction functions.
+ * @brief 位图（bitmap）抽象操作实现
+ *
+ * @details 位图以 uint64_t 数组存储，有效位数不必是 BITS_PER_LONG 的整数倍；
+ *          末尾不足一个整字的多余位是“无关位”，所有返回布尔值或计数值的
+ *          操作都会屏蔽这些位，避免其影响结果。
  *
  * The source has been largely adapted from linux-xxx/lib/bitmap.c
  *
@@ -28,25 +32,16 @@
 #include <libs/bitmap.h>
 #include <vmm_error.h>
 
-/*
- * bitmaps provide an array of bits, implemented using an an
- * array of unsigned longs.  The number of valid bits in a
- * given bitmap does _not_ need to be an exact multiple of
- * BITS_PER_LONG.
+/**
+ * @brief 判断位图的有效位是否全为 0
  *
- * The possible unused bits in the last, partially used word
- * of a bitmap are 'don't care'.  The implementation makes
- * no particular effort to keep them zero.  It ensures that
- * their value will not affect the results of any operation.
- * The bitmap operations that return Boolean (bitmap_empty,
- * for example) or scalar (bitmap_weight, for example) results
- * carefully filter out these unused bits from impacting their
- * results.
+ * @details 先按整字检查前 bits / BITS_PER_LONG 个字，最后一个不完整字用
+ *          BITMAP_LAST_WORD_MASK 屏蔽掉无效位后再判断。
  *
- * These operations actually hold to a slightly stronger rule:
- * if you don't input any bitmaps to these ops that have some
- * unused bits set, then they won't output any set unused bits
- * in output bitmaps.
+ * @param[in] bitmap 位图（以 uint64_t 数组存储）
+ * @param[in] bits   有效位数，可以不是 BITS_PER_LONG 的整数倍
+ *
+ * @return 全为 0 返回 1，否则返回 0
  */
 int __bitmap_empty(const uint64_t *bitmap, int bits)
 {
@@ -67,6 +62,16 @@ int __bitmap_empty(const uint64_t *bitmap, int bits)
     return 1;
 }
 
+/**
+ * @brief 判断位图的有效位是否全为 1
+ *
+ * @details 逐字判断是否全 1，最后一个不完整字只检查有效位。
+ *
+ * @param[in] bitmap 位图（以 uint64_t 数组存储）
+ * @param[in] bits   有效位数
+ *
+ * @return 有效位全为 1 返回 1，否则返回 0
+ */
 int __bitmap_full(const uint64_t *bitmap, int bits)
 {
     int k, lim = bits / BITS_PER_LONG;
@@ -86,6 +91,18 @@ int __bitmap_full(const uint64_t *bitmap, int bits)
     return 1;
 }
 
+/**
+ * @brief 比较两个位图的有效位是否完全相同
+ *
+ * @details 逐字比较，最后一个不完整字先异或再用 BITMAP_LAST_WORD_MASK
+ *          屏蔽无效位，因此末字中“无关位”的差异不会影响结果。
+ *
+ * @param[in] bitmap1 第一个位图
+ * @param[in] bitmap2 第二个位图
+ * @param[in] bits    有效位数
+ *
+ * @return 有效位相同返回 1，否则返回 0
+ */
 int __bitmap_equal(const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
 {
     int k, lim = bits / BITS_PER_LONG;
@@ -105,6 +122,16 @@ int __bitmap_equal(const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
     return 1;
 }
 
+/**
+ * @brief 按位取反一个位图
+ *
+ * @details 逐字取反；最后一个不完整字取反后再用 BITMAP_LAST_WORD_MASK
+ *          清零无效位，保证结果中无效位始终为 0。
+ *
+ * @param[out] dst  结果位图，可以与 src 相同（原地取反）
+ * @param[in]  src  源位图
+ * @param[in]  bits 有效位数
+ */
 void __bitmap_complement(uint64_t *dst, const uint64_t *src, int bits)
 {
     int k, lim = bits / BITS_PER_LONG;
@@ -119,15 +146,21 @@ void __bitmap_complement(uint64_t *dst, const uint64_t *src, int bits)
 }
 
 /**
- * __bitmap_shift_right - logical right shift of the bits in a bitmap
- *   @dst : destination bitmap
- *   @src : source bitmap
- *   @shift : shift by this many bits
- *   @bits : bitmap size, in bits
+ * @brief 位图逻辑右移，空出的高位补 0
  *
- * Shifting right (dividing) means moving bits in the MS -> LS bit
- * direction.  Zeros are fed into the vacated MS positions and the
- * LS bits shifted off the bottom are lost.
+ * @details 按整字偏移 off = shift / BITS_PER_LONG 与位偏移
+ *          rem = shift % BITS_PER_LONG 组合搬运：每个结果字由源字
+ *          src[off + k] 的低位与 src[off + k + 1] 的高 rem 位拼接而成；
+ *          末尾不完整字统一屏蔽无效位，最后 off 个字清零。
+ *
+ * @param[out] dst   结果位图，可以与 src 相同
+ * @param[in]  src   源位图
+ * @param[in]  shift 右移位数
+ * @param[in]  bits  位图有效位数
+ *
+ * @note shift 大于等于 bits 时 off 可能不小于 lim，末尾
+ *       memset(&dst[lim - off], ...) 的起始下标为负，会越界写入。
+ *       属代码现状，本批仅登记不改。
  */
 void __bitmap_shift_right(uint64_t *dst, const uint64_t *src, int shift, int bits)
 {
@@ -171,17 +204,20 @@ void __bitmap_shift_right(uint64_t *dst, const uint64_t *src, int shift, int bit
 }
 
 /**
- * __bitmap_shift_left - logical left shift of the bits in a bitmap
- *   @dst : destination bitmap
- *   @src : source bitmap
- *   @shift : shift by this many bits
- *   @bits : bitmap size, in bits
+ * @brief 位图逻辑左移，空出的低位补 0
  *
- * Shifting left (multiplying) means moving bits in the LS -> MS
- * direction.  Zeros are fed into the vacated LS bit positions
- * and those MS bits shifted off the top are lost.
+ * @details 从高字向低字倒序处理：结果字 dst[k + off] 由源字 src[k] 的
+ *          高位与 src[k - 1] 的低位拼接而成；最高不完整字先屏蔽无效位，
+ *          最后把低 off 个字清零。
+ *
+ * @param[out] dst   结果位图，可以与 src 相同
+ * @param[in]  src   源位图
+ * @param[in]  shift 左移位数
+ * @param[in]  bits  位图有效位数
+ *
+ * @note 与右移同理，shift 大于等于 bits 时写 dst[k + off] 会越过位图
+ *       末尾。属代码现状，本批仅登记不改。
  */
-
 void __bitmap_shift_left(uint64_t *dst, const uint64_t *src, int shift, int bits)
 {
     int k, lim = BITS_TO_LONGS(bits), left = bits % BITS_PER_LONG;
@@ -218,6 +254,19 @@ void __bitmap_shift_left(uint64_t *dst, const uint64_t *src, int shift, int bits
     }
 }
 
+/**
+ * @brief 两个位图按位与，结果写入 dst
+ *
+ * @details 按 BITS_TO_LONGS(bits) 个整字处理，最后一个字的无效位不额外
+ *          屏蔽（输入无效位为 0 时结果也为 0）。
+ *
+ * @param[out] dst     结果位图
+ * @param[in]  bitmap1 第一个操作数
+ * @param[in]  bitmap2 第二个操作数
+ * @param[in]  bits    有效位数
+ *
+ * @return 结果中存在置位时返回 1，否则返回 0
+ */
 int __bitmap_and(uint64_t *dst, const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
 {
     int      k;
@@ -231,6 +280,14 @@ int __bitmap_and(uint64_t *dst, const uint64_t *bitmap1, const uint64_t *bitmap2
     return result != 0;
 }
 
+/**
+ * @brief 两个位图按位或，结果写入 dst
+ *
+ * @param[out] dst     结果位图
+ * @param[in]  bitmap1 第一个操作数
+ * @param[in]  bitmap2 第二个操作数
+ * @param[in]  bits    有效位数
+ */
 void __bitmap_or(uint64_t *dst, const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
 {
     int k;
@@ -241,6 +298,14 @@ void __bitmap_or(uint64_t *dst, const uint64_t *bitmap1, const uint64_t *bitmap2
     }
 }
 
+/**
+ * @brief 两个位图按位异或，结果写入 dst
+ *
+ * @param[out] dst     结果位图
+ * @param[in]  bitmap1 第一个操作数
+ * @param[in]  bitmap2 第二个操作数
+ * @param[in]  bits    有效位数
+ */
 void __bitmap_xor(uint64_t *dst, const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
 {
     int k;
@@ -251,6 +316,16 @@ void __bitmap_xor(uint64_t *dst, const uint64_t *bitmap1, const uint64_t *bitmap
     }
 }
 
+/**
+ * @brief 计算 bitmap1 & ~bitmap2，结果写入 dst
+ *
+ * @param[out] dst     结果位图
+ * @param[in]  bitmap1 被保留的位图
+ * @param[in]  bitmap2 被扣除的位图
+ * @param[in]  bits    有效位数
+ *
+ * @return 结果中存在置位时返回 1，否则返回 0
+ */
 int __bitmap_andnot(uint64_t *dst, const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
 {
     int      k;
@@ -264,6 +339,17 @@ int __bitmap_andnot(uint64_t *dst, const uint64_t *bitmap1, const uint64_t *bitm
     return result != 0;
 }
 
+/**
+ * @brief 判断两个位图是否存在共同置位
+ *
+ * @details 逐字做与运算，最后一个不完整字屏蔽无效位后再判断。
+ *
+ * @param[in] bitmap1 第一个位图
+ * @param[in] bitmap2 第二个位图
+ * @param[in] bits    有效位数
+ *
+ * @return 至少有一位同时为 1 时返回 1，否则返回 0
+ */
 int __bitmap_intersects(const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
 {
     int k, lim = bits / BITS_PER_LONG;
@@ -283,6 +369,18 @@ int __bitmap_intersects(const uint64_t *bitmap1, const uint64_t *bitmap2, int bi
     return 0;
 }
 
+/**
+ * @brief 判断 bitmap1 是否为 bitmap2 的子集
+ *
+ * @details 逐字检查 bitmap1 中是否有 bitmap2 未置位的位，最后一个不完整
+ *          字屏蔽无效位。
+ *
+ * @param[in] bitmap1 候选子集
+ * @param[in] bitmap2 候选超集
+ * @param[in] bits    有效位数
+ *
+ * @return bitmap1 的置位全部包含于 bitmap2 时返回 1，否则返回 0
+ */
 int __bitmap_subset(const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
 {
     int k, lim = bits / BITS_PER_LONG;
@@ -302,6 +400,17 @@ int __bitmap_subset(const uint64_t *bitmap1, const uint64_t *bitmap2, int bits)
     return 1;
 }
 
+/**
+ * @brief 软件方式统计 32 位字的置位个数（汉明重量）
+ *
+ * @details 采用经典的移位-掩码并行累加算法：先把相邻 2 位、4 位、8 位
+ *          的置位合并，最后把 4 个字节的和相加得到结果。定义了
+ *          ARCH_HAS_FAST_MULTIPLIER 时用乘法一次完成字节求和。
+ *
+ * @param[in] w 待统计的 32 位字
+ *
+ * @return w 中值为 1 的比特个数（0 到 32）
+ */
 uint32_t __bitmap_sw_hweight32(uint32_t w)
 {
 #ifdef ARCH_HAS_FAST_MULTIPLIER
@@ -318,6 +427,20 @@ uint32_t __bitmap_sw_hweight32(uint32_t w)
 #endif
 }
 
+/**
+ * @brief 统计位图有效位中置位的个数
+ *
+ * @details 逐字调用 __bitmap_sw_hweight32 累加，最后一个不完整字先屏蔽
+ *          无效位。
+ *
+ * @param[in] bitmap 位图
+ * @param[in] bits   有效位数
+ *
+ * @return 置位总数
+ *
+ * @note 每个 uint64_t 字被隐式截断成 32 位后统计，ARCH_BITS_PER_LONG
+ *       为 64 时每个字的高 32 位被丢弃，结果偏小。属代码现状，本批仅登记不改。
+ */
 int __bitmap_weight(const uint64_t *bitmap, int bits)
 {
     int k, w = 0, lim = bits / BITS_PER_LONG;
@@ -357,6 +480,22 @@ enum {
     REG_OP_RELEASE, /* clear all bits in region */
 };
 
+/**
+ * @brief 对位图中按 2^order 对齐的连续区域做查询/置位/清零
+ *
+ * @details 区域起始位为 pos，长度 nbits_reg = 1 << order，因对齐要求
+ *          pos 必须是 1 << order 的整数倍。函数先算出区域覆盖的字数
+ *          nlongs_reg 与单字掩码 mask，再按 reg_op 逐字处理。
+ *
+ * @param[in,out] bitmap 位图
+ * @param[in]     pos    区域起始位
+ * @param[in]     order  区域大小（以 2 为底的对数，单位为位）
+ * @param[in]     reg_op 操作类型：REG_OP_ISFREE 查询、REG_OP_ALLOC 置位、
+ *                       REG_OP_RELEASE 清零
+ *
+ * @return 仅 REG_OP_ISFREE 有意义：区域全 0 返回 1，否则返回 0；
+ *         其它操作返回 0
+ */
 static int __reg_op(uint64_t *bitmap, int pos, int order, int reg_op)
 {
     int      nbits_reg;   /* number of bits in region */
@@ -410,6 +549,8 @@ static int __reg_op(uint64_t *bitmap, int pos, int order, int reg_op)
             }
 
             break;
+        default:
+            break;
     }
 
 done:
@@ -417,18 +558,18 @@ done:
 }
 
 /**
- * bitmap_find_free_region - find a contiguous aligned mem region
- *  @bitmap: array of unsigned longs corresponding to the bitmap
- *  @bits: number of bits in the bitmap
- *  @order: region size (log base 2 of number of bits) to find
+ * @brief 在位图中查找并占用一块按 2^order 对齐的空闲区域
  *
- * Find a region of free (zero) bits in a @bitmap of @bits bits and
- * allocate them (set them to one).  Only consider regions of length
- * a power (@order) of two, aligned to that power of two, which
- * makes the search algorithm much faster.
+ * @details 从 0 开始按区域大小 1 << order 步进扫描，找到全 0 区域后把
+ *          该区域全部置 1 并返回其起始位。由于按区域对齐扫描，
+ *          只考虑长度与对齐均为 2^order 的区域，从而避免逐位搜索。
  *
- * Return the bit offset in bitmap of the allocated region,
- * or -errno on failure.
+ * @param[in,out] bitmap 位图
+ * @param[in]     bits   位图有效位数
+ * @param[in]     order  区域大小（以 2 为底的对数，单位为位）
+ *
+ * @return 成功时返回分配区域的起始位；没有足够大的空闲区域时返回
+ *         VMM_ERR_NOMEM（负错误码）
  */
 int bitmap_find_free_region(uint64_t *bitmap, int bits, int order)
 {
@@ -447,15 +588,14 @@ int bitmap_find_free_region(uint64_t *bitmap, int bits, int order)
 }
 
 /**
- * bitmap_release_region - release allocated bitmap region
- *  @bitmap: array of unsigned longs corresponding to the bitmap
- *  @pos: beginning of bit region to release
- *  @order: region size (log base 2 of number of bits) to release
+ * @brief 释放 bitmap_find_free_region 占用的区域
  *
- * This is the complement to __bitmap_find_free_region() and releases
- * the found region (by clearing it in the bitmap).
+ * @details 把从 pos 开始、长度为 1 << order 的区域清零，是
+ *          bitmap_find_free_region 的逆操作。
  *
- * No return value.
+ * @param[in,out] bitmap 位图
+ * @param[in]     pos    区域起始位，必须与分配时一致
+ * @param[in]     order  区域大小（以 2 为底的对数，单位为位）
  */
 void bitmap_release_region(uint64_t *bitmap, int pos, int order)
 {
@@ -463,15 +603,16 @@ void bitmap_release_region(uint64_t *bitmap, int pos, int order)
 }
 
 /**
- * bitmap_allocate_region - allocate bitmap region
- *  @bitmap: array of unsigned longs corresponding to the bitmap
- *  @pos: beginning of bit region to allocate
- *  @order: region size (log base 2 of number of bits) to allocate
+ * @brief 占用位图中指定的区域
  *
- * Allocate (set bits in) a specified region of a bitmap.
+ * @details 先检查该区域是否全 0，是则整块置 1。
  *
- * Return 0 on success, or %-EBUSY if specified region wasn't
- * free (not all bits were zero).
+ * @param[in,out] bitmap 位图
+ * @param[in]     pos    区域起始位
+ * @param[in]     order  区域大小（以 2 为底的对数，单位为位）
+ *
+ * @return 成功返回 0；区域已被占用（存在非 0 位）时返回
+ *         VMM_ERR_NOTAVAIL（负错误码）
  */
 int bitmap_allocate_region(uint64_t *bitmap, int pos, int order)
 {

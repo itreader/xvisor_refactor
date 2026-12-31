@@ -43,6 +43,20 @@
 static LIST_HEAD(ram_backed_device_list);
 static DEFINE_SPINLOCK(ram_backed_device_list_lock);
 
+/**
+ * @brief RAM 后备块设备的读请求处理
+ *
+ * @details 由请求的起始逻辑块号与块数换算出物理地址与字节数（块大小
+ *          RBD_BLOCK_SIZE，即 512 字节），再调用 vmm_host_memory_read() 把
+ *          数据拷到请求缓冲区；TRUE 表示由调用方负责 cache 一致性。
+ *
+ * @param[in] brq 请求队列（实现中未使用）
+ * @param[in] r 块请求，读取其中的 lba、bcnt 与 data
+ * @param[in] private 指向 struct ram_backed_device 的实例
+ *
+ * @return 恒为 VMM_OK
+ */
+
 static int ram_backed_device_read_cache(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     struct ram_backed_device *d = private;
@@ -56,6 +70,20 @@ static int ram_backed_device_read_cache(vmm_block_request_queue_t *brq, vmm_requ
 
     return VMM_OK;
 }
+
+/**
+ * @brief RAM 后备块设备的写请求处理
+ *
+ * @details 由请求的起始逻辑块号与块数换算出物理地址与字节数（块大小
+ *          RBD_BLOCK_SIZE，即 512 字节），再调用 vmm_host_memory_write() 把
+ *          请求缓冲区的数据写入后备 RAM。
+ *
+ * @param[in] brq 请求队列（实现中未使用）
+ * @param[in] r 块请求，读取其中的 lba、bcnt 与 data
+ * @param[in] private 指向 struct ram_backed_device 的实例
+ *
+ * @return 恒为 VMM_OK
+ */
 
 static int ram_backed_device_write_cache(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
@@ -73,6 +101,25 @@ static int ram_backed_device_write_cache(vmm_block_request_queue_t *brq, vmm_req
 
 static vmm_block_request_queue_ops_t ram_backed_device_rq_ops = {
     .read_cache = ram_backed_device_read_cache, .write_cache = ram_backed_device_write_cache};
+
+/**
+ * @brief 创建一个 RAM 后备块设备的内部实现
+ *
+ * @details 依次完成：分配实例、分配块设备并填写名称/描述/父设备/读写标志、
+ *          起始逻辑块号 0、块数（size 除以 512）与块大小 512；创建深度为 8
+ *          的请求队列并绑定读写回调；注册块设备；按 ignore_overlap 保留物理
+ *          RAM（为真时逐页保留当前空闲的页帧，为假时整段保留）；最后在自旋
+ *          锁保护下挂入全局实例链表。任一步失败都会按已完成的步骤逆序回滚。
+ *
+ * @param[in] dev 父设备，可为 NULL（直接调用 ram_backed_device_create 时）
+ * @param[in] name 块设备名，不可为 NULL
+ * @param[in] pa 后备 RAM 的起始物理地址
+ * @param[in] size 后备 RAM 的字节数
+ * @param[in] ignore_overlap 为真时只保留区间中当前空闲的页帧，为假时要求
+ *            整段可保留
+ *
+ * @return 成功返回新实例指针；失败返回 NULL（已分配资源均已回滚）
+ */
 
 static struct ram_backed_device *__ram_backed_device_create(
     vmm_device_t *dev, const char *name, physical_addr_t pa, physical_size_t size, bool ignore_overlap)
@@ -162,12 +209,39 @@ free_nothing:
     return NULL;
 }
 
+/**
+ * @brief 创建一个 RAM 后备块设备
+ *
+ * @details 以父设备为 NULL 转调 __ram_backed_device_create()，供内核内部
+ *          代码直接创建实例。
+ *
+ * @param[in] name 块设备名，不可为 NULL
+ * @param[in] pa 后备 RAM 的起始物理地址
+ * @param[in] size 后备 RAM 的字节数
+ * @param[in] ignore_overlap 为真时只保留区间中当前空闲的页帧
+ *
+ * @return 成功返回新实例指针，失败返回 NULL
+ */
+
 struct ram_backed_device *ram_backed_device_create(const char *name, physical_addr_t pa, physical_size_t size, bool ignore_overlap)
 {
     return __ram_backed_device_create(NULL, name, pa, size, ignore_overlap);
 }
 
 VMM_ERR_XPORT_SYMBOL(ram_backed_device_create);
+
+/**
+ * @brief 销毁一个 RAM 后备块设备
+ *
+ * @details 从全局链表摘除实例，释放其占用的物理 RAM 保留，注销并释放块设备
+ *          与请求队列，最后释放实例本身。
+ *
+ * @param[in] d 待销毁的实例，为 NULL 时直接返回
+ *
+ * @note 创建时若 ignore_overlap 为真只保留了区间内原本空闲的页帧，销毁时却
+ *       对整个区间调用 vmm_host_ram_free()，会把未保留的页帧也标记为空闲，
+ *       属代码现状，本批仅登记不改。
+ */
 
 void ram_backed_device_destroy(struct ram_backed_device *d)
 {
@@ -200,6 +274,17 @@ void ram_backed_device_destroy(struct ram_backed_device *d)
 }
 
 VMM_ERR_XPORT_SYMBOL(ram_backed_device_destroy);
+
+/**
+ * @brief 按名称查找 RAM 后备块设备
+ *
+ * @details 在自旋锁保护下线性遍历全局链表，比较块设备名；name 为 NULL 时
+ *          直接返回 NULL。
+ *
+ * @param[in] name 目标块设备名
+ *
+ * @return 找到则返回实例指针，否则返回 NULL
+ */
 
 struct ram_backed_device *ram_backed_device_find(const char *name)
 {
@@ -237,6 +322,17 @@ struct ram_backed_device *ram_backed_device_find(const char *name)
 }
 
 VMM_ERR_XPORT_SYMBOL(ram_backed_device_find);
+
+/**
+ * @brief 按序号获取 RAM 后备块设备
+ *
+ * @details 在自旋锁保护下线性遍历全局链表，返回第 index 个实例（从 0 开始
+ *          计数）；index 为负或超出实例数时返回 NULL。
+ *
+ * @param[in] index 实例序号，从 0 开始
+ *
+ * @return 找到则返回实例指针，否则返回 NULL
+ */
 
 struct ram_backed_device *ram_backed_device_get(int index)
 {
@@ -277,6 +373,14 @@ struct ram_backed_device *ram_backed_device_get(int index)
 
 VMM_ERR_XPORT_SYMBOL(ram_backed_device_get);
 
+/**
+ * @brief 统计 RAM 后备块设备数量
+ *
+ * @details 在自旋锁保护下遍历全局链表并计数。
+ *
+ * @return 当前已创建的实例个数
+ */
+
 uint32_t ram_backed_device_count(void)
 {
     uint32_t       retval = 0;
@@ -296,6 +400,19 @@ uint32_t ram_backed_device_count(void)
 }
 
 VMM_ERR_XPORT_SYMBOL(ram_backed_device_count);
+
+/**
+ * @brief RAM 后备块设备驱动探测
+ *
+ * @details 从设备树读取第 0 个寄存器区间的起始地址与长度，以设备名创建
+ *          RAM 后备块设备（要求整段区间可保留），并把实例记录到
+ *          dev->private。
+ *
+ * @param[in] dev 匹配到的设备实例
+ *
+ * @return VMM_OK 表示创建成功；否则为读取地址/长度返回的错误码，创建失败
+ *         时返回 VMM_ERR_FAIL
+ */
 
 static int ram_backed_device_driver_probe(vmm_device_t *dev)
 {
@@ -324,6 +441,16 @@ static int ram_backed_device_driver_probe(vmm_device_t *dev)
     return VMM_OK;
 }
 
+/**
+ * @brief RAM 后备块设备驱动移除
+ *
+ * @details 销毁探测阶段创建并保存在 dev->private 中的实例。
+ *
+ * @param[in] dev 待移除的设备实例
+ *
+ * @return 恒为 VMM_OK
+ */
+
 static int ram_backed_device_driver_remove(vmm_device_t *dev)
 {
     ram_backed_device_destroy(dev->private);
@@ -343,10 +470,25 @@ static vmm_driver_t ram_backed_device_driver = {
     .remove      = ram_backed_device_driver_remove,
 };
 
+/**
+ * @brief RAM 后备块设备驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 ram_backed_device_driver，匹配
+ *          "ram_backed_device" 节点。
+ *
+ * @return VMM_OK 表示注册成功；否则为驱动框架返回的错误码
+ */
+
 static int __init ram_backed_device_driver_init(void)
 {
     return vmm_device_driver_register_driver(&ram_backed_device_driver);
 }
+
+/**
+ * @brief RAM 后备块设备驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 ram_backed_device_driver。
+ */
 
 static void __exit ram_backed_device_driver_exit(void)
 {

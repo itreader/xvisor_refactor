@@ -41,7 +41,27 @@ static inline void stgi(void)
     asm volatile("stgi\n\t");
 }
 
+/**
+ * @brief 为虚拟 CPU 建立并配置 AMD SVM 运行环境
+ *
+ * 分配 VMCB 并换算其物理地址，填好拦截位图与 IOBM 基址，把客户机
+ * 置为上电状态，登记 svm_run / handle_vcpuexit 运行与退出回调，并对
+ * 0x80 端口开启 I/O 拦截以监视 coreboot 调试输出。
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，写入 vmcb、vmcb_pa 等字段
+ * @return 配置成功返回 VMM_OK；VMCB 地址转换失败时 vmm_panic() 不返回
+ */
 extern int amd_setup_vm_control(struct vcpu_hw_context *context);
+
+/**
+ * @brief 初始化 AMD 平台的 SVM 硬件虚拟化能力
+ *
+ * 调用 enable_svm() 开启当前 CPU 的 SVM（设置 CR4.SMEPE 并写入
+ * MSR_K8_VM_CR、准备好宿主保存区）。
+ *
+ * @param cpuinfo 当前宿主 CPU 的特性信息，传递给 enable_svm()
+ * @return 启用成功返回 VMM_OK；失败记录错误并返回 VMM_ERR_FAIL
+ */
 extern int amd_init(struct cpuinfo_x86 *cpuinfo);
 
 #endif

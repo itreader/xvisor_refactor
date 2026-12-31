@@ -1,3 +1,16 @@
+/**
+ * @file completion.h
+ * @brief Linux 等待-完成（completion）兼容层
+ *
+ * completion 类型直接别名到 core 的 vmm_completion，初始化宏转发到
+ * INIT_COMPLETION 与 REINIT_COMPLETION，三个内联函数把 Linux 风格的调用
+ * 转接到 vmm_completion_complete()、vmm_completion_wait() 与
+ * vmm_completion_wait_timeout()。
+ *
+ * @note 带超时的等待用节拍作接口、用纳秒做内部计算，转换系数取自 HZ。
+ *       属代码现状，本批仅登记不改。
+ */
+
 #ifndef __LINUX_COMPLETION_H
 #define __LINUX_COMPLETION_H
 
@@ -19,27 +32,41 @@
 
 #define reinit_completion(cmpl) REINIT_COMPLETION(cmpl)
 
+/**
+ * @brief 宣告一次完成，唤醒等待者
+ *
+ * @param[in] x 待宣告的 completion 对象
+ */
 static inline void complete(struct completion *x)
 {
     vmm_completion_complete(x);
 }
 
+/**
+ * @brief 不可中断地等待一次完成
+ *
+ * @param[in] x 待等待的 completion 对象
+ *
+ * @return 直接透传 vmm_completion_wait() 的结果
+ */
 static inline int wait_for_completion(struct completion *x)
 {
     return vmm_completion_wait(x);
 }
 
 /**
- * wait_for_completion_timeout: - waits for completion of a task (w/timeout)
- * @x:  holds the state of this particular completion
- * @timeout:  timeout value in jiffies
+ * @brief 带超时地等待一次完成
  *
- * This waits for either a completion of a specific task to be signaled or for a
- * specified timeout to expire. The timeout is in jiffies. It is not
- * interruptible.
+ * 先把以节拍为单位的超时换算成纳秒，交给 vmm_completion_wait_timeout() 就地更新为
+ * 剩余纳秒，再把剩余量换算回节拍返回。等待既不可被中断也不响应信号。
  *
- * The return value is 0 if timed out, and positive (at least 1, or number of
- * jiffies left till timeout) if completed.
+ * @param[in] x       待等待的 completion 对象
+ * @param[in] timeout 超时值，单位为节拍
+ *
+ * @return 超时耗尽时返回 0；等到完成时返回正数，即剩余的节拍数
+ *
+ * @note 换算系数依赖 HZ 为 1000 的假设；被调方要求调用者处于可调度的 vCPU 上下文，
+ *       否则触发断言。属代码现状，本批仅登记不改。
  */
 static inline uint64_t wait_for_completion_timeout(struct completion *x, uint64_t timeout)
 {

@@ -18,10 +18,10 @@
  *
  * @file smoothsort.c
  * @author Pekka Pessi (pekka.pessi@nokia.com)
- * @brief Smoothsort implementation
+ * @brief 平滑排序 (smoothsort) 实现
  *
- * Smoothsort is a in-place sorting algorithm with performance of O(NlogN)
- * in worst case and O(n) in best case.
+ * Smoothsort 是一种原地排序算法, 最坏时间复杂度 O(N log N),
+ * 最好情况 O(n)。
  *
  * @sa <a href="http://www.enterag.ch/hartwig/order/smoothsort.pdf">
  * "Smoothsort, an alternative for sorting in-situ", E.D. Dijkstra, EWD796a</a>,
@@ -48,6 +48,17 @@ typedef struct {
     void (*do_swap)(void *m, size_t a, size_t b);
 } array;
 
+/**
+ * @brief 把当前伸展 (stretch) 向上扩展一级
+ *
+ * @details 按 Leonardo 数列 B = b + c + 1 推进 b, 旧 b 存入 c,
+ *          并在 p 中右移以维护拼接编码。
+ *
+ * @param[in,out] s 当前伸展描述
+ *
+ * @return 扩展后的新 b 值, 即新伸展的根的大小
+ */
+
 static inline size_t stretch_up(stretch s[1])
 {
     size_t next;
@@ -58,6 +69,18 @@ static inline size_t stretch_up(stretch s[1])
 
     return next;
 }
+
+/**
+ * @brief 把当前伸展向下收缩一级
+ *
+ * @details 沿 p 的最低位记录收缩路径 (bit 追加到 p 末尾), 并按
+ *          Leonardo 数列反向回退: 新 c = b - c - 1, 新 b = 旧 c。
+ *
+ * @param[in,out] s 当前伸展描述
+ * @param[in] bit 追加到拼接编码 p 的路径位, 0 表示走左子树
+ *
+ * @return 收缩后的新 b 值
+ */
 
 static inline size_t stretch_down(stretch s[1], unsigned bit)
 {
@@ -71,6 +94,21 @@ static inline size_t stretch_down(stretch s[1], unsigned bit)
 }
 
 #if DEBUG_SMOOTHSORT
+/**
+ * @brief 把拼接编码 p 格式化为二进制字符串 (调试用)
+ *
+ * @details 从高位向低位填充静态缓冲区, 返回去掉前导零后的子串;
+ *          p 为 0 时返回常量字符串 "0"。
+ *
+ * @param[in] p 待格式化的拼接编码
+ *
+ * @return 指向静态缓冲区的 '\0' 结尾二进制字符串
+ *
+ * @note 返回值指向静态缓冲区, 不可重入且非线程安全; 另外开启
+ *       DEBUG_SMOOTHSORT 时各处的 DEBUG() 宏并未定义, 调试构建无法通过编译。
+ *       属代码现状，本批仅登记不改。
+ */
+
 static char const *binary(uint64_t p)
 {
     static char binary[65];
@@ -93,13 +131,15 @@ static char const *binary(uint64_t p)
 #endif
 
 /**
- * Sift the root of the stretch.
+ * @brief 沿伸展向下筛选, 把较小元素上移到伸展根部
  *
- * The low values are sifted up (towards index 0) from root.
+ * @details 在伸展内部反复比较根与其两个子伸展的根, 若根不是最大者
+ *          则与较大子根交换并继续下沉, 直到满足堆序或伸展缩小到
+ *          只有单个元素 (b < 3) 为止。
  *
- * @param array   description of array to sort
- * @param r       root of the stretch
- * @param s       description of current stretch
+ * @param[in] array 待排序数组的描述 (含比较与交换回调)
+ * @param[in] r 当前伸展的根下标
+ * @param[in] s 当前伸展描述, 按值传入并在内部收缩
  */
 static void sift(array const *array, size_t r, stretch s)
 {
@@ -124,11 +164,16 @@ static void sift(array const *array, size_t r, stretch s)
     }
 }
 
-/** Trinkle the roots of the given stretches
+/**
+ * @brief 沿伸展序列做 trinkle, 修复相邻伸展根之间的堆序
  *
- * @param array   description of array to sort
- * @param r       root of the stretch
- * @param s       description of stretches to concatenate
+ * @details 逐个考察拼接编码 p 中置位的伸展: 若根的左子伸展根更大则交换,
+ *          并据伸展大小决定是直接交换单元素伸展、还是回退到右子伸展;
+ *          循环结束后再调用 sift() 把根继续下沉到伸展内部。
+ *
+ * @param[in] array 待排序数组的描述 (含比较与交换回调)
+ * @param[in] r 当前伸展的根下标
+ * @param[in] s 需要拼接的伸展描述, 按值传入并在内部收缩
  */
 static void trinkle(array const *array, size_t r, stretch s)
 {
@@ -184,11 +229,15 @@ static void trinkle(array const *array, size_t r, stretch s)
     sift(array, r, s);
 }
 
-/** Trinkles the stretches when the adjacent stretches are already trusty.
+/**
+ * @brief 在相邻伸展已保证有序时做半 trinkle
  *
- * @param array   description of array to sort
- * @param r       root of the stretch
- * @param stretch description of stretches to trinkle
+ * @details 只需比较根与其左子伸展根, 若顺序错误则交换后调用
+ *          trinkle() 继续修复, 省去完整 trinkle 的开销。
+ *
+ * @param[in] array 待排序数组的描述 (含比较与交换回调)
+ * @param[in] r 当前伸展的根下标
+ * @param[in] s 当前伸展描述
  */
 static void semitrinkle(array const *array, size_t r, stretch s)
 {
@@ -203,15 +252,25 @@ static void semitrinkle(array const *array, size_t r, stretch s)
     }
 }
 
-/** Sort array using smoothsort.
+/**
+ * @brief 用 smoothsort (平滑排序) 原地排序数组
  *
- * Sort @a N elements from array @a base starting with index @a r with smoothsort.
+ * @details 按 Leonardo 堆构造伸展序列: 第一轮从左到右逐个加入元素并
+ *          用 sift()/trinkle() 修复相邻伸展根的顺序, 第二轮从右到左
+ *          逐个弹出堆顶, 借助 semitrinkle() 恢复有序区间。
+ *          最坏 O(N log N), 最好 O(N), 且只需常数级额外空间。
  *
- * @param base  pointer to array
- * @param r     lowest index to sort
- * @param N     number of elements to sort
- * @param less  comparison function returning nonzero if m[a] < m[b]
- * @param swap  swapper function exchanging elements m[a] and m[b]
+ * @param[in,out] base 数组首地址
+ * @param[in] r 起始下标 (通常是 0)
+ * @param[in] N 参与排序的元素个数
+ * @param[in] do_less 比较回调, m[a] < m[b] 时返回非零
+ * @param[in] do_swap 交换回调, 交换 m[a] 与 m[b]
+ *
+ * @return VMM_OK 表示排序完成, 参数非法或内部状态异常时返回 VMM_ERR_FAIL
+ *
+ * @note 当内部拼接编码 p 出现非预期模式时函数会中途返回错误, 此时数组
+ *       可能只完成部分排序; 参数校验也对 do_less/do_swap 重复检查了两次。
+ *       属代码现状，本批仅登记不改。
  */
 int libsort_smoothsort(void *base, size_t r, size_t N, int (*do_less)(void *m, size_t a, size_t b), void (*do_swap)(void *m, size_t a, size_t b))
 {

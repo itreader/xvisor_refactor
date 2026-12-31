@@ -50,6 +50,15 @@
 #include <trace/events/spi.h>
 #endif
 
+/**
+ * @brief spi_device 的设备释放回调
+ *
+ * @details 若控制器提供了 cleanup 回调则先调用它清理设备控制器状态，
+ *          再递减 master 引用计数并释放 spi_device 内存。
+ *
+ * @param[in] dev 内嵌于 spi_device 的设备对象
+ */
+
 static void spi_device_release(struct device *dev)
 {
     struct spi_device *spi = to_spi_device(dev);
@@ -62,6 +71,18 @@ static void spi_device_release(struct device *dev)
     spi_master_put(spi->master);
     kfree(spi);
 }
+
+/**
+ * @brief 在驱动的 id_table 中按 modalias 查找匹配项
+ *
+ * @details 逐项比较 sdev->modalias 与 id->name，直到遇到 name 为空字符的
+ *          哨兵项为止。
+ *
+ * @param[in] id 驱动 id_table 起始地址
+ * @param[in] sdev 待匹配的 SPI 设备
+ *
+ * @return 匹配到的表项指针；未匹配返回 NULL
+ */
 
 static const struct spi_device_id *spi_match_id(const struct spi_device_id *id, const struct spi_device *sdev)
 {
@@ -76,6 +97,19 @@ static const struct spi_device_id *spi_match_id(const struct spi_device_id *id, 
     return NULL;
 }
 
+/**
+ * @brief 获取 SPI 设备在驱动 id_table 中匹配的条目
+ *
+ * @details 由设备当前绑定的驱动取出 id_table，再调用 spi_match_id 匹配。
+ *
+ * @param[in] sdev 已绑定驱动的 SPI 设备
+ *
+ * @return 匹配到的表项指针；未匹配返回 NULL
+ *
+ * @note 未检查驱动的 id_table 是否为空，驱动不提供 id_table 时会解引用
+ *       空指针。
+ */
+
 const struct spi_device_id *spi_get_device_id(const struct spi_device *sdev)
 {
     const struct spi_driver *sdrv = to_spi_driver(sdev->dev.driver);
@@ -84,6 +118,18 @@ const struct spi_device_id *spi_get_device_id(const struct spi_device *sdev)
 }
 
 EXPORT_SYMBOL_GPL(spi_get_device_id);
+
+/**
+ * @brief SPI 总线的设备/驱动匹配函数
+ *
+ * @details 依次尝试：设备树（OF）匹配；驱动提供 id_table 时按 modalias
+ *          查表；最后退化为比较 modalias 与驱动名。
+ *
+ * @param[in] dev 设备
+ * @param[in] drv 驱动
+ *
+ * @return 匹配返回 1，不匹配返回 0
+ */
 
 static int spi_match_device(struct device *dev, struct device_driver *drv)
 {
@@ -103,6 +149,19 @@ static int spi_match_device(struct device *dev, struct device_driver *drv)
 }
 
 #if 0
+/**
+ * @brief 生成 SPI 设备的 uevent 环境变量
+ *
+ * @details 向环境变量中加入 "MODALIAS=" 前缀加设备 modalias 的条目。
+ *
+ * @param[in] dev 设备
+ * @param[out] env 待填充的 uevent 环境
+ *
+ * @return 恒为 0
+ *
+ * @note 该函数整体位于 \#if 0 中，当前未被编译。
+ */
+
 static int spi_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
     const struct spi_device     *spi = to_spi_device(dev);
@@ -117,6 +176,17 @@ struct bus_type spi_bus_type = {
     .match = spi_match_device,
 };
 EXPORT_SYMBOL_GPL(spi_bus_type);
+
+/**
+ * @brief SPI 驱动 probe 的包装函数
+ *
+ * @details 启用 CONFIG_ACPI 时先把设备挂到 ACPI 电源管理上，再调用驱动
+ *          自身的 probe；probe 失败时解除 ACPI 关联。
+ *
+ * @param[in] dev 待 probe 的设备
+ *
+ * @return 驱动 probe 的返回值
+ */
 
 static int spi_drv_probe(struct device *dev)
 {
@@ -137,6 +207,16 @@ static int spi_drv_probe(struct device *dev)
     return ret;
 }
 
+/**
+ * @brief SPI 驱动 remove 的包装函数
+ *
+ * @details 调用驱动自身的 remove，之后再解除 ACPI 电源管理关联。
+ *
+ * @param[in] dev 待移除的设备
+ *
+ * @return 驱动 remove 的返回值
+ */
+
 static int spi_drv_remove(struct device *dev)
 {
     const struct spi_driver *sdrv = to_spi_driver(dev->driver);
@@ -150,6 +230,16 @@ static int spi_drv_remove(struct device *dev)
 }
 
 #if 0
+/**
+ * @brief SPI 驱动 shutdown 的包装函数
+ *
+ * @details 直接转调 sdrv->shutdown。
+ *
+ * @param[in] dev 设备
+ *
+ * @note 该函数整体位于 \#if 0 中，当前未被编译。
+ */
+
 static void spi_drv_shutdown(struct device *dev)
 {
     const struct spi_driver *sdrv = to_spi_driver(dev->driver);
@@ -158,9 +248,14 @@ static void spi_drv_shutdown(struct device *dev)
 #endif /* 0 */
 
 /**
- * spi_register_driver - register a SPI driver
- * @sdrv: the driver to register
- * Context: can sleep
+ * @brief 向 SPI 总线注册一个驱动
+ *
+ * @details 把驱动的 bus 设为 spi_bus_type；若驱动提供 probe/remove，则把
+ *          它们替换为带 ACPI 处理的包装函数，最后调用 driver_register。
+ *
+ * @param[in,out] sdrv 待注册的 SPI 驱动
+ *
+ * @return driver_register 的返回值，0 表示成功
  */
 int spi_register_driver(struct spi_driver *sdrv)
 {
@@ -208,21 +303,15 @@ static LIST_HEAD(spi_master_list);
 static DEFINE_MUTEX(board_lock);
 
 /**
- * spi_alloc_device - Allocate a new SPI device
- * @master: Controller to which device is connected
- * Context: can sleep
+ * @brief 分配一个尚未注册的 spi_device
  *
- * Allows a driver to allocate and initialize a spi_device without
- * registering it immediately.  This allows a driver to directly
- * fill the spi_device with device parameters before calling
- * spi_add_device() on it.
+ * @details 先给 master 增加引用，再分配并零初始化 spi_device，设置其父
+ *          设备、总线类型与释放回调，cs_gpio 置为 -ENOENT。
+ *          失败时会回退 master 引用。
  *
- * Caller is responsible to call spi_add_device() on the returned
- * spi_device structure to add it to the SPI master.  If the caller
- * needs to discard the spi_device without adding it, then it should
- * call spi_dev_put() on it.
+ * @param[in] master 该设备所属的 SPI 控制器
  *
- * Returns a pointer to the new device, or NULL.
+ * @return 成功返回新设备指针；失败返回 NULL
  */
 struct spi_device *spi_alloc_device(struct spi_master *master)
 {
@@ -252,6 +341,14 @@ struct spi_device *spi_alloc_device(struct spi_master *master)
 
 EXPORT_SYMBOL_GPL(spi_alloc_device);
 
+/**
+ * @brief 设置 SPI 设备的设备名
+ *
+ * @details 使用 "<master 设备名>.<片选号>" 的格式通过 dev_set_name 命名。
+ *
+ * @param[in] spi SPI 设备
+ */
+
 static void spi_dev_set_name(struct spi_device *spi)
 {
 #if 0
@@ -268,13 +365,20 @@ static void spi_dev_set_name(struct spi_device *spi)
 }
 
 /**
- * spi_add_device - Add spi_device allocated with spi_alloc_device
- * @spi: spi_device to register
+ * @brief 把 spi_alloc_device 分配的设备注册到 SPI 总线
  *
- * Companion function to spi_alloc_device.  Devices allocated with
- * spi_alloc_device can be added onto the spi bus with this function.
+ * @details 实现要点：
+ *          1. 校验片选号小于 master->num_chipselect；
+ *          2. 生成设备名，并加 spi_add_lock 防止并发添加同一片选；
+ *          3. 若总线上已存在同名设备则返回 -EBUSY；
+ *          4. 若 master 提供 cs_gpios 则取出该通道的 GPIO 号；
+ *          5. 调用 spi_setup 应用默认模式，再 device_add 注册设备，
+ *             注册成功后可立即与驱动绑定。
  *
- * Returns 0 on success; negative errno on failure
+ * @param[in,out] spi 待注册的设备
+ *
+ * @return 0 表示成功；片选非法返回 -EINVAL，片选被占用返回 -EBUSY，
+ *         其余为 spi_setup/device_add 的错误码
  */
 int spi_add_device(struct spi_device *spi)
 {
@@ -340,18 +444,16 @@ done:
 EXPORT_SYMBOL_GPL(spi_add_device);
 
 /**
- * spi_new_device - instantiate one new SPI device
- * @master: Controller to which device is connected
- * @chip: Describes the SPI device
- * Context: can sleep
+ * @brief 依据板级描述信息创建一个 SPI 设备
  *
- * On typical mainboards, this is purely internal; and it's not needed
- * after board init creates the hard-wired devices.  Some development
- * platforms may not be able to use spi_register_board_info though, and
- * this is exported so that for example a USB or parport based adapter
- * driver could add devices (which it would learn about out-of-band).
+ * @details 分配 spi_device 后把 chip 中的片选、最大频率、模式、中断号、
+ *          modalias 与 controller_data 复制过去，再调用 spi_add_device
+ *          注册；注册失败则释放设备并返回 NULL。
  *
- * Returns the new device, or NULL.
+ * @param[in] master 设备所属的 SPI 控制器
+ * @param[in] chip 板级设备描述
+ *
+ * @return 成功返回新设备指针；失败返回 NULL
  */
 struct spi_device *spi_new_device(struct spi_master *master, struct spi_board_info *chip)
 {
@@ -394,6 +496,16 @@ struct spi_device *spi_new_device(struct spi_master *master, struct spi_board_in
 
 EXPORT_SYMBOL_GPL(spi_new_device);
 
+/**
+ * @brief 针对某个板级设备描述尝试在给定控制器上创建设备
+ *
+ * @details 仅当 master->bus_num 与 bi->bus_num 相等时调用 spi_new_device；
+ *          创建失败会打印错误信息。
+ *
+ * @param[in] master SPI 控制器
+ * @param[in] bi 板级设备描述
+ */
+
 static void spi_match_master_to_boardinfo(struct spi_master *master, struct spi_board_info *bi)
 {
     struct spi_device *dev;
@@ -411,23 +523,17 @@ static void spi_match_master_to_boardinfo(struct spi_master *master, struct spi_
 
 #if 0
 /**
- * spi_register_board_info - register SPI devices for a given board
- * @info: array of chip descriptors
- * @n: how many descriptors are provided
- * Context: can sleep
+ * @brief 注册一组板级 SPI 设备描述
  *
- * Board-specific early init code calls this (probably during arch_initcall)
- * with segments of the SPI device table.  Any device nodes are created later,
- * after the relevant parent SPI controller (bus_num) is defined.  We keep
- * this table of devices forever, so that reloading a controller driver will
- * not make Linux forget about these hard-wired devices.
+ * @details 一次性分配 n 个 boardinfo，逐个复制描述并挂入全局 board_list，
+ *          同时尝试匹配已注册的控制器以立即创建设备。
  *
- * Other code can also call this, e.g. a particular add-on board might provide
- * SPI devices through its expansion connector, so code initializing that board
- * would naturally declare its SPI devices.
+ * @param[in] info 设备描述数组
+ * @param[in] n 数组元素个数
  *
- * The board info passed can safely be __initdata ... but be careful of
- * any embedded pointers (platform_data, etc), they're copied as-is.
+ * @return 0 表示成功；内存不足返回 -ENOMEM
+ *
+ * @note 该函数整体位于 \#if 0 中，当前未被编译。
  */
 int spi_register_board_info(struct spi_board_info const *info, unsigned n)
 {
@@ -454,7 +560,17 @@ int spi_register_board_info(struct spi_board_info const *info, unsigned n)
 }
 #endif
 
-/*-------------------------------------------------------------------------*/
+/**
+ * @brief 选中或释放 SPI 片选
+ *
+ * @details 若设备使用 SPI_CS_HIGH 则先对 enable 取反；随后优先使用
+ *          cs_gpio（GPIO 号有效时）驱动片选，否则调用控制器的 set_cs
+ *          回调。注意两处都把取反后的信号再取反一次后传给底层，以匹配
+ *          低有效片选的语义。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] enable true 表示选中，false 表示释放
+ */
 
 static void spi_set_cs(struct spi_device *spi, bool enable)
 {
@@ -469,12 +585,22 @@ static void spi_set_cs(struct spi_device *spi, bool enable)
     }
 }
 
-/*
- * spi_transfer_one_message - Default implementation of transfer_one_message()
+/**
+ * @brief transfer_one_message 的默认实现
  *
- * This is a standard implementation of transfer_one_message() for
- * drivers which impelment a transfer_one() operation.  It provides
- * standard handling of delays and chip select management.
+ * @details 先选中片选，逐条执行 msg 中的 transfer：
+ *          1. 重置 xfer_completion 后调用 transfer_one，返回正值表示异步，
+ *             需等待完成量；
+ *          2. 若 msg->status 不再是 -EINPROGRESS 说明出错，立即跳出；
+ *          3. 处理 delay_usecs，并按 cs_change 决定是否翻转/保持片选；
+ *          4. 累加 actual_length。
+ *          结束后按需释放片选，未赋值的 msg->status 用返回值填充，最后
+ *          调用 spi_finalize_current_message。
+ *
+ * @param[in] master SPI 控制器
+ * @param[in,out] msg 待处理消息
+ *
+ * @return 0 表示成功，否则为负错误码
  */
 static int spi_transfer_one_message(struct spi_master *master, struct spi_message *msg)
 {
@@ -544,11 +670,12 @@ out:
 }
 
 /**
- * spi_finalize_current_transfer - report completion of a transfer
+ * @brief 通知核心层当前 transfer 已完成
  *
- * Called by SPI drivers using the core transfer_one_message()
- * implementation to notify it that the current interrupt driven
- * transfer has finised and the next one may be scheduled.
+ * @details 完成 master->xfer_completion，唤醒 spi_transfer_one_message 中
+ *          的等待者。
+ *
+ * @param[in] master SPI 控制器
  */
 void spi_finalize_current_transfer(struct spi_master *master)
 {
@@ -558,13 +685,22 @@ void spi_finalize_current_transfer(struct spi_master *master)
 EXPORT_SYMBOL_GPL(spi_finalize_current_transfer);
 
 /**
- * spi_pump_messages - kthread work function which processes spi message queue
- * @work: pointer to kthread work struct contained in the master struct
+ * @brief 消息队列的工作线程函数
  *
- * This function checks if there is any spi message in the queue that
- * needs processing and if so call out to the driver to initialize hardware
- * and transfer each message.
+ * @details 实现要点：
+ *          1. 在 queue_lock 保护下检查队列与 running 状态；队列空或已停止
+ *             时，若控制器忙则清除 busy、调用 unprepare_transfer_hardware
+ *             并释放自动运行时电源管理引用，然后返回；
+ *          2. 已有 cur_msg 在处理则直接返回；
+ *          3. 从队首取出消息并从队列摘除，必要时置 busy 并获取运行时 PM；
+ *          4. 首次忙碌时调用 prepare_transfer_hardware；
+ *          5. 调用 prepare_message，成功置 cur_msg_prepared；
+ *          6. 调用 transfer_one_message 执行传输。
  *
+ * @param[in] work 内嵌于 master 的工作项
+ *
+ * @note prepare_transfer_hardware 失败时直接返回，没有结束当前消息，
+ *       cur_msg 会一直被占用而阻塞后续队列处理。
  */
 static void spi_pump_messages(vmm_work_t *work)
 {
@@ -672,6 +808,19 @@ static void spi_pump_messages(vmm_work_t *work)
     }
 }
 
+/**
+ * @brief 初始化控制器的消息队列与泵线程
+ *
+ * @details 初始化 queue 链表与 queue_lock，running/busy 置为 false；
+ *          按 master->rt 选择工作队列优先级（实时为 VMM_VCPU_MAX_PRIORITY-1，
+ *          否则为 VMM_VCPU_DEF_PRIORITY）创建工作队列，并绑定
+ *          spi_pump_messages 工作项。
+ *
+ * @param[in,out] master SPI 控制器
+ *
+ * @return 恒为 0
+ */
+
 static int spi_init_queue(struct spi_master *master)
 {
     uint8_t param = VMM_VCPU_MAX_PRIORITY - 1;
@@ -702,12 +851,13 @@ static int spi_init_queue(struct spi_master *master)
 }
 
 /**
- * spi_get_next_queued_message() - called by driver to check for queued
- * messages
- * @master: the master to check for queued messages
+ * @brief 查询队列中下一条待处理消息
  *
- * If there are more messages in the queue, the next message is returned from
- * this call.
+ * @details 在 queue_lock 保护下返回队首消息，但不出队。
+ *
+ * @param[in] master SPI 控制器
+ *
+ * @return 队首消息指针；队列为空返回 NULL
  */
 struct spi_message *spi_get_next_queued_message(struct spi_master *master)
 {
@@ -731,11 +881,14 @@ struct spi_message *spi_get_next_queued_message(struct spi_master *master)
 EXPORT_SYMBOL_GPL(spi_get_next_queued_message);
 
 /**
- * spi_finalize_current_message() - the current message is complete
- * @master: the master to return the message to
+ * @brief 结束当前消息并回收相关状态
  *
- * Called by the driver to notify the core that the message in the front of the
- * queue is complete and can be removed from the queue.
+ * @details 在 queue_lock 保护下把 cur_msg 取出并置空，同时调度泵线程处理
+ *          后续消息；随后若消息曾经 prepare 过则调用 unprepare_message，
+ *          清 cur_msg_prepared、把 mesg->state 置空，最后调用消息的
+ *          complete 回调通知提交者。
+ *
+ * @param[in,out] master SPI 控制器
  */
 void spi_finalize_current_message(struct spi_master *master)
 {
@@ -773,6 +926,17 @@ void spi_finalize_current_message(struct spi_master *master)
 
 EXPORT_SYMBOL_GPL(spi_finalize_current_message);
 
+/**
+ * @brief 启动消息队列
+ *
+ * @details 在 queue_lock 保护下检查是否已在运行或正忙，是则返回 -EBUSY；
+ *          否则置 running、清 cur_msg，然后调度泵线程。
+ *
+ * @param[in,out] master SPI 控制器
+ *
+ * @return 0 表示启动成功；重复启动返回 -EBUSY
+ */
+
 static int spi_start_queue(struct spi_master *master)
 {
     uint64_t flags;
@@ -792,6 +956,18 @@ static int spi_start_queue(struct spi_master *master)
 
     return 0;
 }
+
+/**
+ * @brief 停止消息队列并等待当前工作结束
+ *
+ * @details 最多轮询 500 次（每次释放锁后睡眠 10 毫秒），等待队列为空且
+ *          控制器不忙；超时仍有未完成工作时返回 -EBUSY，否则把 running
+ *          置为 false。
+ *
+ * @param[in,out] master SPI 控制器
+ *
+ * @return 0 表示已停止；超时返回 -EBUSY
+ */
 
 static int spi_stop_queue(struct spi_master *master)
 {
@@ -829,6 +1005,17 @@ static int spi_stop_queue(struct spi_master *master)
     return ret;
 }
 
+/**
+ * @brief 销毁消息队列
+ *
+ * @details 先调用 spi_stop_queue 停止队列，失败则打印错误并直接返回；
+ *          成功则销毁工作队列并把 worker 置空。
+ *
+ * @param[in,out] master SPI 控制器
+ *
+ * @return 0 表示成功；停止队列或销毁工作队列失败时返回对应错误码
+ */
+
 static int spi_destroy_queue(struct spi_master *master)
 {
     int ret;
@@ -858,9 +1045,16 @@ static int spi_destroy_queue(struct spi_master *master)
 }
 
 /**
- * spi_queued_transfer - transfer function for queued transfers
- * @spi: spi device which is requesting transfer
- * @msg: spi message which is to handled is queued to driver queue
+ * @brief 队列化的传输入口，把消息排队后由泵线程执行
+ *
+ * @details 在 queue_lock 保护下：队列未运行时返回 -ESHUTDOWN；否则清零
+ *          actual_length、把 status 置为 -EINPROGRESS，将消息追加到队尾，
+ *          若控制器空闲则立即调度泵线程。
+ *
+ * @param[in] spi 发起传输的 SPI 设备
+ * @param[in,out] msg 待排队消息
+ *
+ * @return 0 表示已入队；队列已关闭返回 -ESHUTDOWN
  */
 static int spi_queued_transfer(struct spi_device *spi, struct spi_message *msg)
 {
@@ -886,6 +1080,19 @@ static int spi_queued_transfer(struct spi_device *spi, struct spi_message *msg)
     spin_unlock_irq_restore(&master->queue_lock, flags);
     return 0;
 }
+
+/**
+ * @brief 为控制器启用队列化传输
+ *
+ * @details 置 queued 标志、把 transfer 指向 spi_queued_transfer；若控制器
+ *          未提供 transfer_one_message，则安装默认实现
+ *          spi_transfer_one_message；随后初始化并启动队列，失败时销毁
+ *          队列并返回错误。
+ *
+ * @param[in,out] master SPI 控制器
+ *
+ * @return 0 表示成功，否则为队列初始化/启动的错误码
+ */
 
 static int spi_master_initialize_queue(struct spi_master *master)
 {
@@ -925,11 +1132,19 @@ err_init_queue:
 
 #if defined(CONFIG_OF)
 /**
- * of_register_spi_devices() - Register child devices onto the SPI bus
- * @master: Pointer to spi_master device
+ * @brief 遍历设备树子节点为控制器注册 SPI 设备
  *
- * Registers an spi_device for each child node of master node which has a 'reg'
- * property.
+ * @details 对每个可用子节点：
+ *          1. 分配 spi_device，modalias 取节点名 "@" 之前的部分；
+ *          2. 读取 "reg" 作为片选号，读取 "spi-max-frequency" 作为最大
+ *             频率，任一缺失则放弃该节点；
+ *          3. 依据 "spi-cpha"/"spi-cpol"/"spi-cs-high"/"spi-3wire" 属性
+ *             设置模式位；
+ *          4. 依据 "spi-tx-bus-width"/"spi-rx-bus-width"（1/2/4）设置
+ *             单线/双线/四线模式，其他宽度报错并跳过；
+ *          5. 解析中断号、记录设备树节点，最后调用 spi_add_device 注册。
+ *
+ * @param[in] master 已完成注册的 SPI 控制器
  */
 static void of_register_spi_devices(struct spi_master *master)
 {
@@ -1080,10 +1295,30 @@ static void of_register_spi_devices(struct spi_master *master)
     }
 }
 #else
+
+/**
+ * @brief 未启用设备树时注册 SPI 从设备的空实现
+ *
+ * @param[in] master SPI 主控制器，未使用
+ */
 static void of_register_spi_devices(struct spi_master *master) {}
 #endif
 
 #ifdef CONFIG_ACPI
+/**
+ * @brief ACPI 资源回调：解析 SPI 串行总线与中断资源
+ *
+ * @details 遇到 SERIAL_BUS 类型的 SPI 资源时，取出片选号、连接速率，并
+ *          按时钟相位/极性、设备极性设置 CPHA/CPOL/CS_HIGH；遇到非串行
+ *          总线资源且设备尚未取得中断时，尝试取第一个中断资源。
+ *          总是返回 1 让 ACPI 核心跳过该资源。
+ *
+ * @param[in] ares 当前 ACPI 资源
+ * @param[in,out] data 指向待填充的 spi_device
+ *
+ * @return 恒为 1
+ */
+
 static int acpi_spi_add_resource(struct acpi_resource *ares, void *data)
 {
     struct spi_device *spi = data;
@@ -1120,6 +1355,22 @@ static int acpi_spi_add_resource(struct acpi_resource *ares, void *data)
     /* Always tell the ACPI core to skip this resource */
     return 1;
 }
+
+/**
+ * @brief ACPI 命名空间遍历回调：为匹配的设备创建 SPI 设备
+ *
+ * @details 校验设备存在且状态正常后分配 spi_device，设置 ACPI 伴随设备
+ *          并把 irq 置 -1，然后收集 ACPI 资源；若未得到有效速率则放弃。
+ *          成功时置 adev 的 ignore_parent、用 HID 作为 modalias 并调用
+ *          spi_add_device 注册，注册失败则回滚 ignore_parent 并释放设备。
+ *
+ * @param[in] handle ACPI 句柄
+ * @param[in] level 遍历层级（未使用）
+ * @param[in] data 指向 spi_master
+ * @param[out] return_value 未使用
+ *
+ * @return 恒为 AE_OK；内存不足时返回 AE_NO_MEMORY
+ */
 
 static acpi_status acpi_spi_add_device(acpi_handle handle, uint32_t level, void *data, void **return_value)
 {
@@ -1168,6 +1419,16 @@ static acpi_status acpi_spi_add_device(acpi_handle handle, uint32_t level, void 
     return AE_OK;
 }
 
+/**
+ * @brief 通过 ACPI 枚举控制器下的 SPI 从设备
+ *
+ * @details 取父设备的 ACPI 句柄，若不存在则直接返回；否则以深度 1 遍历
+ *          命名空间，对每个设备调用 acpi_spi_add_device，遍历失败时打印
+ *          警告。
+ *
+ * @param[in] master SPI 控制器
+ */
+
 static void acpi_register_spi_devices(struct spi_master *master)
 {
     acpi_status status;
@@ -1186,8 +1447,22 @@ static void acpi_register_spi_devices(struct spi_master *master)
     }
 }
 #else
+
+/**
+ * @brief 未启用 ACPI 时注册 SPI 从设备的空实现
+ *
+ * @param[in] master SPI 主控制器，未使用
+ */
 static inline void acpi_register_spi_devices(struct spi_master *master) {}
 #endif /* CONFIG_ACPI */
+
+/**
+ * @brief spi_master 的设备释放回调
+ *
+ * @details 由设备对象反查所属 master 并释放其内存。
+ *
+ * @param[in] dev 内嵌于 spi_master 的设备对象
+ */
 
 static void spi_master_release(struct device *dev)
 {
@@ -1207,24 +1482,16 @@ static vmm_class_t spi_master_class = {
 };
 
 /**
- * spi_alloc_master - allocate SPI master controller
- * @dev: the controller, possibly using the platform_bus
- * @size: how much zeroed driver-private data to allocate; the pointer to this
- *  memory is in the driver_data field of the returned device,
- *  accessible with spi_master_get_devdata().
- * Context: can sleep
+ * @brief 分配一个 spi_master 控制器
  *
- * This call is used only by SPI master controller drivers, which are the
- * only ones directly touching chip registers.  It's how they allocate
- * an spi_master structure, prior to calling spi_register_master().
+ * @details 一次性分配 size 字节驱动私有数据加 master 结构，初始化设备
+ *          对象，bus_num 置 -1、num_chipselect 置 1，挂到 spi_master_class
+ *          并增加父设备引用，私有数据指针通过 spi_master_set_devdata 设置。
  *
- * This must be called from context that can sleep.  It returns the SPI
- * master structure on success, else NULL.
+ * @param[in] dev 控制器的父设备
+ * @param[in] size 驱动私有数据大小（字节）
  *
- * The caller is responsible for assigning the bus number and initializing
- * the master's methods before calling spi_register_master(); and (after errors
- * adding the device) calling spi_master_put() and kfree() to prevent a memory
- * leak.
+ * @return 成功返回 master 指针；dev 为空或内存不足返回 NULL
  */
 struct spi_master *spi_alloc_master(struct device *dev, unsigned size)
 {
@@ -1254,6 +1521,18 @@ struct spi_master *spi_alloc_master(struct device *dev, unsigned size)
 EXPORT_SYMBOL_GPL(spi_alloc_master);
 
 #ifdef CONFIG_OF
+/**
+ * @brief 从设备树读取控制器的片选 GPIO 配置
+ *
+ * @details 读取 "cs-gpios" 属性个数并与 num_chipselect 取较大者；
+ *          属性不存在（0 或 -ENOENT）时直接成功，其他负值作为错误返回；
+ *          否则分配 cs_gpios 数组，先全部填 -ENOENT，再逐个解析 GPIO。
+ *
+ * @param[in,out] master SPI 控制器，cs_gpios 与 num_chipselect 被更新
+ *
+ * @return 0 表示成功；属性格式错误或内存不足返回负错误码
+ */
+
 static int of_spi_register_master(struct spi_master *master)
 {
     int                 nb, i, *cs;
@@ -1291,6 +1570,14 @@ static int of_spi_register_master(struct spi_master *master)
     return 0;
 }
 #else
+/**
+ * @brief 未启用 CONFIG_OF 时的空实现
+ *
+ * @param[in] master SPI 控制器（未使用）
+ *
+ * @return 恒为 0
+ */
+
 static int of_spi_register_master(struct spi_master *master)
 {
     return 0;
@@ -1298,24 +1585,20 @@ static int of_spi_register_master(struct spi_master *master)
 #endif
 
 /**
- * spi_register_master - register SPI master controller
- * @master: initialized master, originally from spi_alloc_master()
- * Context: can sleep
+ * @brief 注册一个 SPI 控制器
  *
- * SPI master controllers connect to their drivers using some non-SPI bus,
- * such as the platform bus.  The final stage of probe() in that code
- * includes calling spi_register_master() to hook up to this SPI bus glue.
+ * @details 实现要点：
+ *          1. 校验父设备与设备树片选配置，num_chipselect 不能为 0；
+ *          2. 初始化总线锁、bus_lock_flag 与 xfer_completion；
+ *          3. 以 "spi<bus_num>" 为名 device_add；
+ *          4. 控制器未自带 transfer 时初始化并启动消息队列；
+ *          5. 把控制器挂入 spi_master_list，并为已登记的板级描述创建
+ *             设备；
+ *          6. 最后从设备树与 ACPI 枚举从设备。
  *
- * SPI controllers use board specific (often SOC specific) bus numbers,
- * and board-specific addressing for SPI devices combines those numbers
- * with chip select numbers.  Since SPI does not directly support dynamic
- * device identification, boards need configuration tables telling which
- * chip is at which address.
+ * @param[in,out] master 由 spi_alloc_master 得到并已初始化的控制器
  *
- * This must be called from context that can sleep.  It returns zero on
- * success, else a negative error code (dropping the master's refcount).
- * After a successful return, the caller is responsible for calling
- * spi_unregister_master().
+ * @return 0 表示成功，否则为负错误码
  */
 int spi_register_master(struct spi_master *master)
 {
@@ -1386,19 +1669,32 @@ done:
 
 EXPORT_SYMBOL_GPL(spi_register_master);
 
+/**
+ * @brief 设备托管资源的释放回调：注销 SPI 控制器
+ *
+ * @details res 指向保存 master 指针的槽位，取出后调用
+ *          spi_unregister_master。
+ *
+ * @param[in] dev 设备（未使用）
+ * @param[in] res 指向 master 指针的资源
+ */
+
 static void devm_spi_unregister(struct device *dev, void *res)
 {
     spi_unregister_master(*(struct spi_master **)res);
 }
 
 /**
- * dev_spi_register_master - register managed SPI master controller
- * @dev:    device managing SPI master
- * @master: initialized master, originally from spi_alloc_master()
- * Context: can sleep
+ * @brief 注册一个由设备托管的 SPI 控制器
  *
- * Register a SPI device as with spi_register_master() which will
- * automatically be unregister
+ * @details 先分配资源槽，再调用 spi_register_master；成功则把 master
+ *          记入槽位并挂到设备资源列表（设备销毁时自动注销），失败则释放
+ *          资源槽。
+ *
+ * @param[in] dev 管理该控制器的设备
+ * @param[in] master 已初始化的控制器
+ *
+ * @return 0 表示成功，否则为负错误码
  */
 int devm_spi_register_master(struct device *dev, struct spi_master *master)
 {
@@ -1425,6 +1721,17 @@ int devm_spi_register_master(struct device *dev, struct spi_master *master)
 
 EXPORT_SYMBOL_GPL(devm_spi_register_master);
 
+/**
+ * @brief 设备遍历回调：注销单个 SPI 子设备
+ *
+ * @details 把 dev 转为 spi_device 后调用 spi_unregister_device。
+ *
+ * @param[in] dev 待注销的子设备
+ * @param[in] null 未使用的上下文参数
+ *
+ * @return 恒为 0
+ */
+
 static int __unregister(struct device *dev, void *null)
 {
     spi_unregister_device(to_spi_device(dev));
@@ -1432,14 +1739,13 @@ static int __unregister(struct device *dev, void *null)
 }
 
 /**
- * spi_unregister_master - unregister SPI master controller
- * @master: the master being unregistered
- * Context: can sleep
+ * @brief 注销 SPI 控制器
  *
- * This call is used only by SPI master controller drivers, which are the
- * only ones directly touching chip registers.
+ * @details 队列化控制器先销毁消息队列；随后在 board_lock 保护下从
+ *          spi_master_list 摘除，遍历 child_list 注销全部子设备，最后
+ *          device_unregister 释放控制器设备。
  *
- * This must be called from context that can sleep.
+ * @param[in,out] master 待注销的控制器
  */
 void spi_unregister_master(struct spi_master *master)
 {
@@ -1464,6 +1770,16 @@ void spi_unregister_master(struct spi_master *master)
 
 EXPORT_SYMBOL_GPL(spi_unregister_master);
 
+/**
+ * @brief 控制器挂起：停止消息队列
+ *
+ * @details 非队列化控制器直接返回 0；否则调用 spi_stop_queue 停止队列。
+ *
+ * @param[in,out] master SPI 控制器
+ *
+ * @return 0 表示成功；停止队列失败返回其错误码
+ */
+
 int spi_master_suspend(struct spi_master *master)
 {
     int ret;
@@ -1484,6 +1800,16 @@ int spi_master_suspend(struct spi_master *master)
 
 EXPORT_SYMBOL_GPL(spi_master_suspend);
 
+/**
+ * @brief 控制器恢复：重新启动消息队列
+ *
+ * @details 非队列化控制器直接返回 0；否则调用 spi_start_queue。
+ *
+ * @param[in,out] master SPI 控制器
+ *
+ * @return 0 表示成功；启动队列失败返回其错误码
+ */
+
 int spi_master_resume(struct spi_master *master)
 {
     int ret;
@@ -1503,6 +1829,17 @@ int spi_master_resume(struct spi_master *master)
 
 EXPORT_SYMBOL_GPL(spi_master_resume);
 
+/**
+ * @brief 按总线号匹配控制器的设备回调
+ *
+ * @details 由 dev 反查 spi_master 并比较 bus_num 与 data 指向的编号。
+ *
+ * @param[in] dev 候选设备
+ * @param[in] data 指向待查找的 bus_num
+ *
+ * @return 匹配返回 1，否则返回 0
+ */
+
 static int __spi_master_match(struct device *dev, void *data)
 {
     struct spi_master *m;
@@ -1513,14 +1850,14 @@ static int __spi_master_match(struct device *dev, void *data)
 }
 
 /**
- * spi_busnum_to_master - look up master associated with bus_num
- * @bus_num: the master's bus number
- * Context: can sleep
+ * @brief 按总线号查找 SPI 控制器
  *
- * This call may be used with devices that are registered after
- * arch init time.  It returns a refcounted pointer to the relevant
- * spi_master (which the caller must release), or NULL if there is
- * no such master registered.
+ * @details 在 spi_master_class 中按 bus_num 查找设备，找到后由其反查
+ *          master。
+ *
+ * @param[in] bus_num 控制器总线号
+ *
+ * @return 找到返回 master 指针（带引用，调用者需释放）；未找到返回 NULL
  */
 struct spi_master *spi_busnum_to_master(uint16_t bus_num)
 {
@@ -1546,22 +1883,18 @@ EXPORT_SYMBOL_GPL(spi_busnum_to_master);
  */
 
 /**
- * spi_setup - setup SPI mode and clock rate
- * @spi: the device whose settings are being modified
- * Context: can sleep, and no requests are queued to the device
+ * @brief 校验并应用 SPI 设备的模式、位宽与时钟设置
  *
- * SPI protocol drivers may need to update the transfer mode if the
- * device doesn't work with its default.  They may likewise need
- * to update clock rates or word sizes from initial values.  This function
- * changes those settings, and must be called from a context that can sleep.
- * Except for SPI_CS_HIGH, which takes effect immediately, the changes take
- * effect the next time the device is selected and data is transferred to
- * or from it.  When this function returns, the spi device is deselected.
+ * @details 实现要点：
+ *          1. 禁止同时选择 TX（或 RX）的 DUAL 与 QUAD；
+ *          2. SPI_3WIRE 模式下禁止任何 DUAL/QUAD 模式；
+ *          3. 模式位必须被 master->mode_bits 覆盖，否则返回 -EINVAL；
+ *          4. 位宽为 0 时默认 8 位；
+ *          5. 调用 master->setup 应用设置，并打印调试信息。
  *
- * Note that this call will fail if the protocol driver specifies an option
- * that the underlying controller or its driver does not support.  For
- * example, not all hardware supports wire transfers using nine bit words,
- * LSB-first wire encoding, or active-high chipselects.
+ * @param[in,out] spi 待配置的 SPI 设备
+ *
+ * @return 0 表示成功；参数不受支持或控制器 setup 失败返回负错误码
  */
 int spi_setup(struct spi_device *spi)
 {
@@ -1608,6 +1941,27 @@ int spi_setup(struct spi_device *spi)
 }
 
 EXPORT_SYMBOL_GPL(spi_setup);
+
+/**
+ * @brief 异步传输的公共实现
+ *
+ * @details 实现要点：
+ *          1. 记录 message->spi，校验 transfer 链表非空且提供了 complete
+ *             回调，否则返回 -EINVAL；
+ *          2. 半双工控制器或 SPI_3WIRE 设备下，禁止同一 transfer 同时带
+ *             收发缓冲区，并按 SPI_MASTER_NO_TX/NO_RX 校验方向；
+ *          3. 逐条补全 transfer 的默认参数：未指定位宽时取设备位宽，
+ *             未指定频率时取设备频率并按控制器上限截断，校验位宽掩码、
+ *             控制器最小/最大频率，补全 tx_nbits/rx_nbits 并校验单/双/四
+ *             线模式与设备模式是否一致；
+ *          4. 把 status 置为 -EINPROGRESS 后交给 master->transfer。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in,out] message 待提交的消息
+ *
+ * @return 0 表示已提交；参数非法返回 -EINVAL；其余为控制器 transfer 的
+ *         返回值
+ */
 
 static int __spi_async(struct spi_device *spi, struct spi_message *message)
 {
@@ -1747,33 +2101,15 @@ static int __spi_async(struct spi_device *spi, struct spi_message *message)
 }
 
 /**
- * spi_async - asynchronous SPI transfer
- * @spi: device with which data will be exchanged
- * @message: describes the data transfers, including completion callback
- * Context: any (irqs may be blocked, etc)
+ * @brief 提交一条异步 SPI 消息
  *
- * This call may be used in_irq and other contexts which can't sleep,
- * as well as from task contexts which can sleep.
+ * @details 在 bus_lock_spinlock 保护下检查总线是否被独占：已加锁则返回
+ *          -EBUSY，否则调用 __spi_async 提交。
  *
- * The completion callback is invoked in a context which can't sleep.
- * Before that invocation, the value of message->status is undefined.
- * When the callback is issued, message->status holds either zero (to
- * indicate complete success) or a negative error code.  After that
- * callback returns, the driver which issued the transfer request may
- * deallocate the associated memory; it's no longer in use by any SPI
- * core or controller driver code.
+ * @param[in] spi 目标 SPI 设备
+ * @param[in,out] message 待提交消息，必须提供 complete 回调
  *
- * Note that although all messages to a spi_device are handled in
- * FIFO order, messages may go to different devices in other orders.
- * Some device might be higher priority, or have various "hard" access
- * time requirements, for example.
- *
- * On detection of any fault during the transfer, processing of
- * the entire message is aborted, and the device is deselected.
- * Until returning from the associated message completion callback,
- * no other spi_message queued to that device will be processed.
- * (This rule applies equally to all the synchronous transfer calls,
- * which are wrappers around this core asynchronous primitive.)
+ * @return 0 表示已提交；总线被独占返回 -EBUSY；其余为提交错误码
  */
 int spi_async(struct spi_device *spi, struct spi_message *message)
 {
@@ -1797,33 +2133,15 @@ int spi_async(struct spi_device *spi, struct spi_message *message)
 EXPORT_SYMBOL_GPL(spi_async);
 
 /**
- * spi_async_locked - version of spi_async with exclusive bus usage
- * @spi: device with which data will be exchanged
- * @message: describes the data transfers, including completion callback
- * Context: any (irqs may be blocked, etc)
+ * @brief 在已持有总线独占锁的前提下提交异步消息
  *
- * This call may be used in_irq and other contexts which can't sleep,
- * as well as from task contexts which can sleep.
+ * @details 在 bus_lock_spinlock 保护下直接调用 __spi_async，不检查
+ *          bus_lock_flag，供 spi_sync_locked 等已加锁的调用者使用。
  *
- * The completion callback is invoked in a context which can't sleep.
- * Before that invocation, the value of message->status is undefined.
- * When the callback is issued, message->status holds either zero (to
- * indicate complete success) or a negative error code.  After that
- * callback returns, the driver which issued the transfer request may
- * deallocate the associated memory; it's no longer in use by any SPI
- * core or controller driver code.
+ * @param[in] spi 目标 SPI 设备
+ * @param[in,out] message 待提交消息
  *
- * Note that although all messages to a spi_device are handled in
- * FIFO order, messages may go to different devices in other orders.
- * Some device might be higher priority, or have various "hard" access
- * time requirements, for example.
- *
- * On detection of any fault during the transfer, processing of
- * the entire message is aborted, and the device is deselected.
- * Until returning from the associated message completion callback,
- * no other spi_message queued to that device will be processed.
- * (This rule applies equally to all the synchronous transfer calls,
- * which are wrappers around this core asynchronous primitive.)
+ * @return 提交结果，0 表示成功
  */
 int spi_async_locked(struct spi_device *spi, struct spi_message *message)
 {
@@ -1844,15 +2162,31 @@ EXPORT_SYMBOL_GPL(spi_async_locked);
 
 /*-------------------------------------------------------------------------*/
 
-/* Utility methods for SPI master protocol drivers, layered on
- * top of the core.  Some other utility methods are defined as
- * inline functions.
+/**
+ * @brief spi_message 的完成回调，唤醒同步等待者
+ *
+ * @param[in] arg 指向等待用的完成量
  */
 
 static void spi_complete(void *arg)
 {
     complete(arg);
 }
+
+/**
+ * @brief 同步传输的公共实现
+ *
+ * @details 在栈上声明完成量并挂到 message 的 complete/context；未持有总线
+ *          锁时先获取 bus_lock_mutex，随后调用 spi_async_locked 提交，
+ *          再释放互斥锁；提交成功后阻塞等待完成量并取出 message->status。
+ *          返回前清除 message->context。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in,out] message 待执行消息
+ * @param[in] bus_locked 非 0 表示调用者已持有总线锁，跳过互斥锁操作
+ *
+ * @return 0 表示成功，否则为错误码
+ */
 
 static int __spi_sync(struct spi_device *spi, struct spi_message *message, int bus_locked)
 {
@@ -1883,25 +2217,15 @@ static int __spi_sync(struct spi_device *spi, struct spi_message *message, int b
 }
 
 /**
- * spi_sync - blocking/synchronous SPI data transfers
- * @spi: device with which data will be exchanged
- * @message: describes the data transfers
- * Context: can sleep
+ * @brief 同步（阻塞）执行一条 SPI 消息
  *
- * This call may only be used from a context that may sleep.  The sleep
- * is non-interruptible, and has no timeout.  Low-overhead controller
- * drivers may DMA directly into and out of the message buffers.
+ * @details 以未加锁方式调用 __spi_sync，内部会获取总线互斥锁并等待传输
+ *          完成。
  *
- * Note that the SPI device's chip select is active during the message,
- * and then is normally disabled between messages.  Drivers for some
- * frequently-used devices may want to minimize costs of selecting a chip,
- * by leaving it selected in anticipation that the next message will go
- * to the same chip.  (That may increase power usage.)
+ * @param[in] spi 目标 SPI 设备
+ * @param[in,out] message 待执行消息
  *
- * Also, the caller is guaranteeing that the memory associated with the
- * message will not be freed before this call returns.
- *
- * It returns zero on success, else a negative error code.
+ * @return 0 表示成功，否则为错误码
  */
 int spi_sync(struct spi_device *spi, struct spi_message *message)
 {
@@ -1911,20 +2235,15 @@ int spi_sync(struct spi_device *spi, struct spi_message *message)
 EXPORT_SYMBOL_GPL(spi_sync);
 
 /**
- * spi_sync_locked - version of spi_sync with exclusive bus usage
- * @spi: device with which data will be exchanged
- * @message: describes the data transfers
- * Context: can sleep
+ * @brief 在已独占总线的前提下同步执行一条 SPI 消息
  *
- * This call may only be used from a context that may sleep.  The sleep
- * is non-interruptible, and has no timeout.  Low-overhead controller
- * drivers may DMA directly into and out of the message buffers.
+ * @details 以加锁方式调用 __spi_sync，调用前必须先执行 spi_bus_lock，
+ *          结束后用 spi_bus_unlock 释放。
  *
- * This call should be used by drivers that require exclusive access to the
- * SPI bus. It has to be preceded by a spi_bus_lock call. The SPI bus must
- * be released by a spi_bus_unlock call when the exclusive access is over.
+ * @param[in] spi 目标 SPI 设备
+ * @param[in,out] message 待执行消息
  *
- * It returns zero on success, else a negative error code.
+ * @return 0 表示成功，否则为错误码
  */
 int spi_sync_locked(struct spi_device *spi, struct spi_message *message)
 {
@@ -1934,19 +2253,15 @@ int spi_sync_locked(struct spi_device *spi, struct spi_message *message)
 EXPORT_SYMBOL_GPL(spi_sync_locked);
 
 /**
- * spi_bus_lock - obtain a lock for exclusive SPI bus usage
- * @master: SPI bus master that should be locked for exclusive bus access
- * Context: can sleep
+ * @brief 获取 SPI 总线的独占锁
  *
- * This call may only be used from a context that may sleep.  The sleep
- * is non-interruptible, and has no timeout.
+ * @details 先获取 bus_lock_mutex（持有到 spi_bus_unlock 为止），再在
+ *          bus_lock_spinlock 保护下置 bus_lock_flag，使 spi_async 在锁
+ *          释放前返回 -EBUSY。
  *
- * This call should be used by drivers that require exclusive access to the
- * SPI bus. The SPI bus must be released by a spi_bus_unlock call when the
- * exclusive access is over. Data transfer must be done by spi_sync_locked
- * and spi_async_locked calls when the SPI bus lock is held.
+ * @param[in,out] master 要独占的 SPI 控制器
  *
- * It returns zero on success, else a negative error code.
+ * @return 恒为 0
  */
 int spi_bus_lock(struct spi_master *master)
 {
@@ -1966,17 +2281,13 @@ int spi_bus_lock(struct spi_master *master)
 EXPORT_SYMBOL_GPL(spi_bus_lock);
 
 /**
- * spi_bus_unlock - release the lock for exclusive SPI bus usage
- * @master: SPI bus master that was locked for exclusive bus access
- * Context: can sleep
+ * @brief 释放 SPI 总线的独占锁
  *
- * This call may only be used from a context that may sleep.  The sleep
- * is non-interruptible, and has no timeout.
+ * @details 清除 bus_lock_flag 并释放 bus_lock_mutex。
  *
- * This call releases an SPI bus lock previously obtained by an spi_bus_lock
- * call.
+ * @param[in,out] master 已独占的 SPI 控制器
  *
- * It returns zero on success, else a negative error code.
+ * @return 恒为 0
  */
 int spi_bus_unlock(struct spi_master *master)
 {
@@ -1995,23 +2306,23 @@ EXPORT_SYMBOL_GPL(spi_bus_unlock);
 static uint8_t *buf;
 
 /**
- * spi_write_then_read - SPI synchronous write followed by read
- * @spi: device with which data will be exchanged
- * @txbuf: data to be written (need not be dma-safe)
- * @n_tx: size of txbuf, in bytes
- * @rxbuf: buffer into which data will be read (need not be dma-safe)
- * @n_rx: size of rxbuf, in bytes
- * Context: can sleep
+ * @brief 先写后读的半双工同步传输
  *
- * This performs a half duplex MicroWire style transaction with the
- * device, sending txbuf and then reading rxbuf.  The return value
- * is zero for success, else a negative errno status code.
- * This call may only be used from a context that may sleep.
+ * @details 实现要点：
+ *          1. 总长度不超过 SPI_BUFSIZ 且能拿到静态锁时使用全局 buf，
+ *             否则另行分配带 GFP_DMA 的临时缓冲区；
+ *          2. 构造最多两条 transfer（写与读），把 txbuf 复制进缓冲区，
+ *             接收缓冲紧接在其后；
+ *          3. 调用 spi_sync 执行，成功后把接收数据复制到 rxbuf；
+ *          4. 使用静态缓冲区时释放静态锁，否则释放临时缓冲区。
  *
- * Parameters to this routine are always copied using a small buffer;
- * portable code should never use this for more than 32 bytes.
- * Performance-sensitive or bulk transfer code should instead use
- * spi_{async,sync}() calls with dma-safe buffers.
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] txbuf 待发送数据，可为 NULL（n_tx 为 0 时）
+ * @param[in] n_tx 发送字节数
+ * @param[out] rxbuf 接收缓冲区
+ * @param[in] n_rx 接收字节数
+ *
+ * @return 0 表示成功；内存不足返回 -ENOMEM；其余为传输错误码
  */
 int spi_write_then_read(struct spi_device *spi, const void *txbuf, unsigned n_tx, void *rxbuf, unsigned n_rx)
 {
@@ -2072,7 +2383,14 @@ int spi_write_then_read(struct spi_device *spi, const void *txbuf, unsigned n_tx
 
 EXPORT_SYMBOL_GPL(spi_write_then_read);
 
-/* /\*-------------------------------------------------------------------------*\/ */
+/**
+ * @brief SPI 核心子系统初始化
+ *
+ * @details 分配 SPI_BUFSIZ 字节的全局 DMA 安全缓冲区，注册 spi_bus_type
+ *          总线与 spi_master_class 类；任一步失败都会回退已完成的动作。
+ *
+ * @return 0 表示成功，否则为负错误码
+ */
 
 static int __init spi_init(void)
 {

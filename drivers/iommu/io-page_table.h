@@ -46,16 +46,14 @@ enum io_page_table_fmt {
 };
 
 /**
- * struct iommu_gather_ops - IOMMU callbacks for TLB and page table management.
+ * @brief IOMMU 驱动提供给页表分配器的 TLB 管理回调集合
  *
- * @tlb_flush_all: Synchronously invalidate the entire TLB context.
- * @tlb_add_flush: Queue up a TLB invalidation for a virtual address range.
- * @tlb_sync:      Ensure any queued TLB invalidation has taken effect, and
- *                 any corresponding page table updates are visible to the
- *                 IOMMU.
+ * 成员说明：
+ * - tlb_flush_all：同步失效整个 TLB 上下文；
+ * - tlb_add_flush：为一段虚拟地址范围登记一次 TLB 失效；
+ * - tlb_sync：确保已登记的失效生效，并使相应的页表更新对 IOMMU 可见。
  *
- * Note that these can all be called in atomic context and must therefore
- * not block.
+ * @note 这些回调都可能在原子上下文中被调用，因此不得阻塞。
  */
 struct iommu_gather_ops {
     void (*tlb_flush_all)(void *cookie);
@@ -64,17 +62,16 @@ struct iommu_gather_ops {
 };
 
 /**
- * struct io_page_table_cfg - Configuration data for a set of page tables.
+ * @brief 一组页表的配置数据
  *
- * @quirks:        A bitmap of hardware quirks that require some special
- *                 action by the low-level page table allocator.
- * @pgsize_bitmap: A bitmap of page sizes supported by this set of page
- *                 tables.
- * @ias:           Input address (iova) size, in bits.
- * @oas:           Output address (paddr) size, in bits.
- * @tlb:           TLB management callbacks for this set of tables.
- * @iommu_dev:     The device representing the DMA configuration for the
- *                 page table walker.
+ * 成员说明：
+ * - quirks：需要底层页表分配器特殊处理的硬件 quirk 位图；
+ * - pgsize_bitmap：这组页表支持的页大小位图；
+ * - ias：输入地址（IOVA）位宽，单位为位；
+ * - oas：输出地址（物理地址）位宽，单位为位；
+ * - tlb：本组页表使用的 TLB 管理回调；
+ * - iommu_dev：代表页表遍历器 DMA 配置的设备；
+ * - arm_lpae_s1_cfg / arm_lpae_s2_cfg / arm_v7s_cfg：各格式私有的底层寄存器配置。
  */
 struct io_page_table_cfg {
     /*
@@ -130,14 +127,14 @@ struct io_page_table_cfg {
 };
 
 /**
- * struct io_page_table_ops - Page table manipulation API for IOMMU drivers.
+ * @brief IOMMU 驱动使用的页表操作接口
  *
- * @map:          Map a physically contiguous memory region.
- * @unmap:        Unmap a physically contiguous memory region.
- * @iova_to_phys: Translate iova to physical address.
+ * 成员说明：
+ * - map：映射一段物理连续内存；
+ * - unmap：解除一段物理连续内存的映射；
+ * - iova_to_phys：把 IOVA 翻译为物理地址。
  *
- * These functions map directly onto the iommu_ops member functions with
- * the same names.
+ * 这些回调与 iommu_ops 中的同名成员一一对应。
  */
 struct io_page_table_ops {
     int (*map)(struct io_page_table_ops *ops, physical_addr_t iova, physical_addr_t paddr, size_t size, int prot);
@@ -146,23 +143,23 @@ struct io_page_table_ops {
 };
 
 /**
- * alloc_io_page_table_ops() - Allocate a page table allocator for use by an IOMMU.
+ * @brief 为 IOMMU 驱动分配一套页表
  *
- * @fmt:    The page table format.
- * @cfg:    The page table configuration. This will be modified to represent
- *          the configuration actually provided by the allocator (e.g. the
- *          pgsize_bitmap may be restricted).
- * @cookie: An opaque token provided by the IOMMU driver and passed back to
- *          the callback routines in cfg->tlb.
+ * @param[in] fmt 页表格式
+ * @param[in,out] cfg 页表配置；其中的 pgsize_bitmap 等字段可能被限制为分配器
+ *                    实际支持的取值
+ * @param[in] cookie IOMMU 驱动提供的不透明标记，会原样传给 cfg->tlb 中的回调
+ *
+ * @return 成功返回页表操作集指针；失败返回 NULL
  */
 struct io_page_table_ops *alloc_io_page_table_ops(enum io_page_table_fmt fmt, struct io_page_table_cfg *cfg, void *cookie);
 
 /**
- * free_io_page_table_ops() - Free an io_page_table_ops structure. The caller
- *                         *must* ensure that the page table is no longer
- *                         live, but the TLB can be dirty.
+ * @brief 释放一套页表
  *
- * @ops: The ops returned from alloc_io_page_table_ops.
+ * @param[in] ops alloc_io_page_table_ops 返回的操作集，可为 NULL
+ *
+ * @note 调用者必须保证页表已不再被硬件使用，但 TLB 中允许残留旧条目。
  */
 void free_io_page_table_ops(struct io_page_table_ops *ops);
 
@@ -171,14 +168,14 @@ void free_io_page_table_ops(struct io_page_table_ops *ops);
  */
 
 /**
- * struct io_page_table - Internal structure describing a set of page tables.
+ * @brief 描述一套页表的内部结构
  *
- * @fmt:    The page table format.
- * @cookie: An opaque token provided by the IOMMU driver and passed back to
- *          any callback routines.
- * @tlb_sync_pending: Private flag for optimising out redundant syncs.
- * @cfg:    A copy of the page table configuration.
- * @ops:    The page table operations in use for this set of page tables.
+ * 成员说明：
+ * - fmt：页表格式；
+ * - cookie：IOMMU 驱动提供的不透明标记，会传给各回调；
+ * - tlb_sync_pending：私有标志，用于省去多余的 TLB 同步；
+ * - cfg：页表配置的副本；
+ * - ops：这组页表实际使用的操作集。
  */
 struct io_page_table {
     enum io_page_table_fmt   fmt;
@@ -190,17 +187,52 @@ struct io_page_table {
 
 #define io_page_table_ops_to_page_table(x) container_of((x), struct io_page_table, ops)
 
+/**
+ * @brief 请求底层 IOMMU 同步失效整个 TLB 上下文
+ *
+ * @details 直接调用 cfg.tlb 中注册的 tlb_flush_all 回调，并把 tlb_sync_pending
+ *          置为 TRUE，表示之后仍需一次 tlb_sync 才能保证页表更新对硬件可见。
+ *
+ * @param[in] iop 页表实例，其 cfg.tlb 必须已由 IOMMU 驱动填好
+ *
+ * @note 该函数可能在原子上下文被调用，底层回调不得睡眠。
+ */
+
 static inline void io_page_table_tlb_flush_all(struct io_page_table *iop)
 {
     iop->cfg.tlb->tlb_flush_all(iop->cookie);
     iop->tlb_sync_pending = TRUE;
 }
 
+/**
+ * @brief 登记一段 IOVA 范围的 TLB 失效请求（可延迟批量执行）
+ *
+ * @details 调用 cfg.tlb 中注册的 tlb_add_flush 回调登记范围，并置
+ *          tlb_sync_pending 为 TRUE，后续由 io_page_table_tlb_sync 统一提交。
+ *
+ * @param[in] iop 页表实例
+ * @param[in] iova 失效范围的起始 IOVA
+ * @param[in] size 失效范围长度（字节）
+ * @param[in] granule 失效粒度（字节）
+ * @param[in] leaf 为 TRUE 时仅失效末级页表项对应的条目
+ *
+ * @note 该函数可能在原子上下文被调用，底层回调不得睡眠。
+ */
+
 static inline void io_page_table_tlb_add_flush(struct io_page_table *iop, physical_addr_t iova, size_t size, size_t granule, bool leaf)
 {
     iop->cfg.tlb->tlb_add_flush(iova, size, granule, leaf, iop->cookie);
     iop->tlb_sync_pending = TRUE;
 }
+
+/**
+ * @brief 提交此前登记的 TLB 失效并等待其生效
+ *
+ * @details 仅当 tlb_sync_pending 为 TRUE 时调用 cfg.tlb 的 tlb_sync 回调，
+ *          随后清除该标志；没有待提交请求时直接返回，避免冗余的同步操作。
+ *
+ * @param[in] iop 页表实例
+ */
 
 static inline void io_page_table_tlb_sync(struct io_page_table *iop)
 {
@@ -211,11 +243,11 @@ static inline void io_page_table_tlb_sync(struct io_page_table *iop)
 }
 
 /**
- * struct io_page_table_init_fns - Alloc/free a set of page tables for a
- *                              particular format.
+ * @brief 某种页表格式的分配与释放回调集合
  *
- * @alloc: Allocate a set of page tables described by cfg.
- * @free:  Free the page tables associated with iop.
+ * 成员说明：
+ * - alloc：按 cfg 分配一套页表；
+ * - free：释放 iop 关联的页表。
  */
 struct io_page_table_init_fns {
     struct io_page_table *(*alloc)(struct io_page_table_cfg *cfg, void *cookie);

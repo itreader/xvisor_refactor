@@ -70,6 +70,22 @@ struct imx_chip {
 
 #define to_imx_chip(chip) container_of(chip, struct imx_chip, chip)
 
+/**
+ * @brief i.MX1/21 版 PWM 的占空比配置
+ *
+ * @details 读取 MX1_PWMP 得到引导程序预先设定的周期计数值 max，按
+ *          max * duty_ns / period_ns 算出高电平计数 p，把 max - p 写入采样
+ *          寄存器 MX1_PWMS。本版本不重新配置预分频与时钟源，完全依赖
+ *          bootloader 已配置好的时基，只调整占空比比例（对 LCD 背光调光足够）。
+ *
+ * @param[in] chip PWM 控制器
+ * @param[in] pwm 目标 PWM 通道（实现中未使用）
+ * @param[in] duty_ns 期望的高电平时间，单位纳秒
+ * @param[in] period_ns 期望的周期，单位纳秒，不可为 0
+ *
+ * @return 恒为 0
+ */
+
 static int imx_pwm_config_v1(struct pwm_chip *chip, struct pwm_device *pwm, int duty_ns, int period_ns)
 {
     struct imx_chip *imx = to_imx_chip(chip);
@@ -98,6 +114,15 @@ static int imx_pwm_config_v1(struct pwm_chip *chip, struct pwm_device *pwm, int 
     return 0;
 }
 
+/**
+ * @brief i.MX1/21 版 PWM 的使能控制
+ *
+ * @details 读改写 MX1_PWMC 的 EN 位：enable 为真时置位，否则清零。
+ *
+ * @param[in] chip PWM 控制器
+ * @param[in] enable true 表示使能输出，false 表示关闭输出
+ */
+
 static void imx_pwm_set_enable_v1(struct pwm_chip *chip, bool enable)
 {
     struct imx_chip *imx = to_imx_chip(chip);
@@ -113,6 +138,24 @@ static void imx_pwm_set_enable_v1(struct pwm_chip *chip, bool enable)
 
     writel(val, imx->mmio_base + MX1_PWMC);
 }
+
+/**
+ * @brief i.MX27 及以后版本 PWM 的周期与占空比配置
+ *
+ * @details 以 per 时钟频率乘以 period_ns 再除以 10^9 得到周期计数；预分频取
+ *          周期计数 / 0x10000 + 1，周期计数再除以预分频并减 2（硬件实际周期
+ *          为 PWMPR 值加 2）；占空计数按周期计数乘以 duty_ns / period_ns 得到。
+ *          随后依次写采样寄存器 PWMSAR、周期寄存器 PWMPR 和控制寄存器
+ *          PWMCR（预分频、DOZEEN/WAITEN/DBGEN、IPG_HIGH 时钟源），若该通道
+ *          处于已使能状态则同时置 EN 位，保证改配置时输出不中断。
+ *
+ * @param[in] chip PWM 控制器
+ * @param[in] pwm 目标 PWM 通道，用于判断是否已使能
+ * @param[in] duty_ns 期望的高电平时间，单位纳秒
+ * @param[in] period_ns 期望的周期，单位纳秒，不可为 0
+ *
+ * @return 恒为 0
+ */
 
 static int imx_pwm_config_v2(struct pwm_chip *chip, struct pwm_device *pwm, int duty_ns, int period_ns)
 {
@@ -157,6 +200,16 @@ static int imx_pwm_config_v2(struct pwm_chip *chip, struct pwm_device *pwm, int 
     return 0;
 }
 
+/**
+ * @brief i.MX27 及以后版本 PWM 的使能控制
+ *
+ * @details 读改写 MX3_PWMCR 的 EN 位：enable 为真时置位，否则清零，其他配置
+ *          位保持不变。
+ *
+ * @param[in] chip PWM 控制器
+ * @param[in] enable true 表示使能输出，false 表示关闭输出
+ */
+
 static void imx_pwm_set_enable_v2(struct pwm_chip *chip, bool enable)
 {
     struct imx_chip *imx = to_imx_chip(chip);
@@ -172,6 +225,23 @@ static void imx_pwm_set_enable_v2(struct pwm_chip *chip, bool enable)
 
     writel(val, imx->mmio_base + MX3_PWMCR);
 }
+
+/**
+ * @brief PWM 配置入口
+ *
+ * @details 先使能 ipg 时钟，再转调芯片版本相关的 config 回调；失败时直接返回
+ *          错误码。函数没有关闭 ipg 时钟，时钟在本次配置后保持开启。
+ *
+ * @param[in] chip PWM 控制器
+ * @param[in] pwm 目标 PWM 通道
+ * @param[in] duty_ns 期望的高电平时间，单位纳秒
+ * @param[in] period_ns 期望的周期，单位纳秒
+ *
+ * @return 0 表示配置成功；否则为 ipg 时钟使能或底层 config 回调的错误码
+ *
+ * @note 与时钟使能配对的 clock_disable_unprepare() 被注释掉，每配置一次就
+ *       多一次未配对的使能，属代码现状，本批仅登记不改。
+ */
 
 static int imx_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm, int duty_ns, int period_ns)
 {
@@ -191,6 +261,17 @@ static int imx_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm, int dut
     return ret;
 }
 
+/**
+ * @brief 使能 PWM 输出
+ *
+ * @details 先使能 per 时钟，再调用芯片版本相关的 set_enable 回调置 EN 位。
+ *
+ * @param[in] chip PWM 控制器
+ * @param[in] pwm 目标 PWM 通道（实现中未使用）
+ *
+ * @return 0 表示成功；否则为 per 时钟使能返回的错误码
+ */
+
 static int imx_pwm_enable(struct pwm_chip *chip, struct pwm_device *pwm)
 {
     struct imx_chip *imx = to_imx_chip(chip);
@@ -206,6 +287,18 @@ static int imx_pwm_enable(struct pwm_chip *chip, struct pwm_device *pwm)
 
     return 0;
 }
+
+/**
+ * @brief 关闭 PWM 输出
+ *
+ * @details 调用芯片版本相关的 set_enable 回调清 EN 位；per 时钟不在此处关闭。
+ *
+ * @param[in] chip PWM 控制器
+ * @param[in] pwm 目标 PWM 通道（实现中未使用）
+ *
+ * @note 与 imx_pwm_enable() 中时钟使能配对的 clock_disable_unprepare() 被
+ *       注释掉，属代码现状，本批仅登记不改。
+ */
 
 static void imx_pwm_disable(struct pwm_chip *chip, struct pwm_device *pwm)
 {
@@ -248,6 +341,21 @@ static const struct of_device_id imx_pwm_device_tree_ids[] = {
      },
     {/* sentinel */}
 };
+
+/**
+ * @brief i.MX PWM 控制器驱动探测
+ *
+ * @details 按设备节点匹配 nodeid 取出芯片版本数据；分配并清零 imx_chip；
+ *          取得 per 与 ipg 两个时钟；填写 pwm_chip 的操作集、设备、动态编号
+ *          （base 为 -1）与 1 个通道；映射第 0 个寄存器区间；按版本数据填好
+ *          config 与 set_enable 回调；最后调用 pwmchip_add() 注册 PWM 芯片并
+ *          把实例保存为驱动私有数据。
+ *
+ * @param[in] dev 匹配到的设备实例
+ *
+ * @return 0 表示注册成功；-ENODEV 表示节点未匹配；-ENOMEM 表示内存不足；
+ *         其他为取时钟、寄存器映射或 pwmchip_add 返回的错误码
+ */
 
 static int imx_pwm_probe(vmm_device_t *dev)
 {
@@ -308,6 +416,17 @@ static int imx_pwm_probe(vmm_device_t *dev)
     return 0;
 }
 
+/**
+ * @brief i.MX PWM 控制器驱动移除
+ *
+ * @details 取出驱动私有数据并调用 pwmchip_remove() 注销 PWM 芯片。
+ *
+ * @param[in] dev 待移除的设备实例
+ *
+ * @return 0 表示成功；-ENODEV 表示私有数据为空；其他为 pwmchip_remove 的
+ *         返回值
+ */
+
 static int imx_pwm_remove(vmm_device_t *dev)
 {
     struct imx_chip *imx;
@@ -345,10 +464,25 @@ MODULE_LICENSE("GPL v2");
 MODULE_AUTHOR("Sascha Hauer <s.hauer@pengutronix.de>");
 #endif
 
+/**
+ * @brief i.MX PWM 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 imx_pwm_driver，匹配 "fsl,imx1-pwm" 与
+ *          "fsl,imx27-pwm" 节点。
+ *
+ * @return VMM_OK 表示注册成功；否则为驱动框架返回的错误码
+ */
+
 static int __init imx_pwm_init(void)
 {
     return vmm_device_driver_register_driver(&imx_pwm_driver);
 }
+
+/**
+ * @brief i.MX PWM 驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 imx_pwm_driver。
+ */
 
 static void __exit imx_pwm_exit(void)
 {

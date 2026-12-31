@@ -40,6 +40,16 @@
 #define MODULE_INIT      bcm283x_mu_driver_init
 #define MODULE_EXIT      bcm283x_mu_driver_exit
 
+/**
+ * @brief 查询 BCM283x mini UART 接收 FIFO 是否有数据
+ *
+ * @details 读线路状态寄存器 LSR，检查 RX_READY 位。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 有数据返回 TRUE，否则 FALSE
+ */
+
 bool bcm283x_mu_lowlevel_can_getc(virtual_addr_t base)
 {
     void *lsr = (void *)(base + BCM283X_MU_LSR);
@@ -51,15 +61,36 @@ bool bcm283x_mu_lowlevel_can_getc(virtual_addr_t base)
     return TRUE;
 }
 
+/**
+ * @brief 阻塞地从 BCM283x mini UART 读取一个字节
+ *
+ * @details 自旋等待 RX_READY 置位（即接收 FIFO 非空），然后读 IO 寄存器
+ *          并取低 8 位返回。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 读到的字节
+ */
+
 uint8_t bcm283x_mu_lowlevel_getc(virtual_addr_t base)
 {
     /* Wait until there is no data in the FIFO */
-    while (!bcm283x_mu_lowlevel_can_getc(base))
-        ;
+    while (!bcm283x_mu_lowlevel_can_getc(base)) {
+    }
 
     /* Read IO register */
     return (char)(vmm_readl((void *)(base + BCM283X_MU_IO)) & 0xFF);
 }
+
+/**
+ * @brief 查询 BCM283x mini UART 发送 FIFO 是否可写
+ *
+ * @details 读线路状态寄存器 LSR，检查 TX_EMPTY 位。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 可写返回 TRUE，否则 FALSE
+ */
 
 bool bcm283x_mu_lowlevel_can_putc(virtual_addr_t base)
 {
@@ -72,15 +103,42 @@ bool bcm283x_mu_lowlevel_can_putc(virtual_addr_t base)
     return TRUE;
 }
 
+/**
+ * @brief 阻塞地向 BCM283x mini UART 写入一个字节
+ *
+ * @details 自旋等待发送 FIFO 空，然后把 ch 写入 IO 寄存器。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] ch 待发送字节
+ */
+
 void bcm283x_mu_lowlevel_putc(virtual_addr_t base, uint8_t ch)
 {
     /* Wait until there is data in the FIFO */
-    while (!bcm283x_mu_lowlevel_can_putc(base))
-        ;
+    while (!bcm283x_mu_lowlevel_can_putc(base)) {
+    }
 
     /* Send the character */
     vmm_writel(ch, (void *)(base + BCM283X_MU_IO));
 }
+
+/**
+ * @brief 初始化 BCM283x mini UART 控制器
+ *
+ * @details 实现要点：
+ *          1. 先等待发送 FIFO 变空，再关闭 CNTL 中的收发使能与 IER 中的
+ *             全部中断源；
+ *          2. LCR 设置为 8 位数据宽度；
+ *          3. skip_baudrate_config 为 FALSE 时按
+ *             divider = input_clock / (baudrate * 8) 计算，并向 BAUD 写入
+ *             divider - 1；
+ *          4. 最后置 CNTL 的 RX_ENABLE 与 TX_ENABLE 使能收发。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] skip_baudrate_config 是否沿用已有的波特率配置
+ * @param[in] baudrate 目标波特率
+ * @param[in] input_clock 输入时钟频率
+ */
 
 void bcm283x_mu_lowlevel_init(virtual_addr_t base, bool skip_baudrate_config, uint32_t baudrate, uint32_t input_clock)
 {
@@ -92,8 +150,8 @@ void bcm283x_mu_lowlevel_init(virtual_addr_t base, bool skip_baudrate_config, ui
     void    *cntl = (void *)(base + BCM283X_MU_CNTL);
 
     /* Wait until there is data in the FIFO */
-    while (!bcm283x_mu_lowlevel_can_putc(base))
-        ;
+    while (!bcm283x_mu_lowlevel_can_putc(base)) {
+    }
 
     /* Disable port */
     vmm_writel(0x0, cntl);
@@ -124,6 +182,19 @@ struct bcm283x_mu_port {
     uint16_t       mask;
 };
 
+/**
+ * @brief BCM283x mini UART 中断处理程序
+ *
+ * @details 读取 IIR 判断中断源；若为接收中断，则循环从 RX FIFO 取字节并
+ *          通过 serial_rx 投递给串口框架。mini UART 读 IIR 即可清除中断，
+ *          因此处理函数不再额外写清除寄存器。
+ *
+ * @param[in] irq_no 中断号（本实现未使用）
+ * @param[in] dev 指向 struct bcm283x_mu_port
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
+ */
+
 static vmm_irq_return_t bcm283x_mu_irq_handler(int irq_no, void *dev)
 {
     uint8_t                 ch;
@@ -145,6 +216,19 @@ static vmm_irq_return_t bcm283x_mu_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief BCM283x mini UART 发送回调，供串口框架写出数据
+ *
+ * @details 逐字节检查发送 FIFO 是否有空位，有空位则写入；FIFO 满时提前
+ *          退出，返回值可能小于 len。
+ *
+ * @param[in] p 串口实例，用于取出 tx private（struct bcm283x_mu_port）
+ * @param[in] src 待发送数据
+ * @param[in] len 待发送字节数
+ *
+ * @return 实际写入 FIFO 的字节数
+ */
+
 static uint32_t bcm283x_mu_tx(struct serial *p, uint8_t *src, size_t len)
 {
     uint32_t                i;
@@ -160,6 +244,24 @@ static uint32_t bcm283x_mu_tx(struct serial *p, uint8_t *src, size_t len)
 
     return i;
 }
+
+/**
+ * @brief BCM283x mini UART 驱动 probe
+ *
+ * @details 实现要点：
+ *          1. 分配端口结构并申请寄存器映射；
+ *          2. 读取 "baudrate" 属性，缺失时默认 115200；
+ *          3. 读取输入时钟频率，失败时置 skip_baudrate_config 跳过波特率
+ *             配置；
+ *          4. 解析并注册中断，调用底层初始化；
+ *          5. 以 256 字节接收 FIFO 创建串口实例并保存到 dev->private；
+ *          6. 通过 IER 使能接收中断。
+ *          失败路径按 free_irq / free_reg / free_port 逆序回收资源。
+ *
+ * @param[in] dev 设备模型中的 mini UART 设备
+ *
+ * @return VMM_OK 表示成功，否则为负错误码
+ */
 
 static int bcm283x_mu_driver_probe(vmm_device_t *dev)
 {
@@ -232,6 +334,17 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief BCM283x mini UART 驱动 remove
+ *
+ * @details 屏蔽接收中断后，依次销毁串口实例、注销中断、释放寄存器映射
+ *          与端口结构，并把 dev->private 置空。
+ *
+ * @param[in] dev 设备模型中的 mini UART 设备
+ *
+ * @return 恒为 VMM_OK；dev->private 为空时直接返回
+ */
+
 static int bcm283x_mu_driver_remove(vmm_device_t *dev)
 {
     struct bcm283x_mu_port *port = dev->private;
@@ -266,10 +379,22 @@ static vmm_driver_t bcm283x_mu_driver = {
     .remove      = bcm283x_mu_driver_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 mini UART 设备驱动
+ *
+ * @details 以 compatible = "brcm,bcm283x-mu" 匹配表注册 vmm_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init bcm283x_mu_driver_init(void)
 {
     return vmm_device_driver_register_driver(&bcm283x_mu_driver);
 }
+
+/**
+ * @brief 模块退出：注销 mini UART 设备驱动
+ */
 
 static void __exit bcm283x_mu_driver_exit(void)
 {

@@ -63,8 +63,23 @@ enum svm_init_mode {
 /* Host save area */
 static virtual_addr_t host_save_area;
 
+/**
+ * @brief SVM #VMEXIT 统一分发入口（实体定义于 intercept.c）
+ *
+ * @param context 触发本次退出的虚拟 CPU 硬件上下文
+ */
 extern void handle_vcpuexit(struct vcpu_hw_context *context);
 
+/**
+ * @brief 分配并清零 SVM 的宿主保存区（Host Save Area）
+ *
+ * @return 成功返回宿主保存区的宿主虚拟地址；分配失败返回 0
+ *
+ * @details 以普通内存标志分配 NR_SAVE_AREA_PAGES 个宿主页面并清成 0，
+ *          其物理地址随后写入 MSR_K8_VM_HSAVE_PA，作为 #VMEXIT 时保存宿主
+ *          状态以及执行 VMSAVE 指令时的目标区域；当前未使用写回（write-back）
+ *          属性分配。
+ */
 static virtual_addr_t alloc_host_save_area(void)
 {
     /* FIXME: Make it write back */
@@ -79,6 +94,14 @@ static virtual_addr_t alloc_host_save_area(void)
     return hsa;
 }
 
+/**
+ * @brief 分配并清零一个虚拟机控制块（VMCB）
+ *
+ * @return 成功返回 VMCB 的宿主虚拟地址指针；分配失败返回 NULL
+ *
+ * @details 复用 NR_SAVE_AREA_PAGES 大小的宿主页面存放 VMCB，分配成功后
+ *          将整个结构清 0，使控制区拦截位图与客户机状态区都有确定的初值。
+ */
 static struct vmcb *alloc_vmcb(void)
 {
     struct vmcb *vmcb;
@@ -94,6 +117,19 @@ static struct vmcb *alloc_vmcb(void)
     return vmcb;
 }
 
+/**
+ * @brief 设置 VMCB 控制区的虚拟化参数与拦截位图
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，其 vmcb 字段指向待配置的 VMCB
+ *
+ * @details 关闭嵌套分页（np_enable = 0，改用软件/影子页表），置
+ *          tlb_control = 1 请求刷新全部 TLB，tsc_offset 为 0，guest_asid
+ *          固定为 1；开启 vintr 的 intr_masking 以虚拟化 EFLAGS.IF。
+ *          拦截项包括 CR0-CR4 的读写、VMRUN 与 VMMCALL 指令，以及
+ *          INTR/VINTR/CPUID/IOIO/MSR/任务切换/SHUTDOWN/INVLPG/INVLPGA/HLT
+ *          等退出事件。异常拦截先按位或列出常见异常，随后被整行覆写为
+ *          0xffffffffUL，即拦截全部异常。
+ */
 static void set_control_params(struct vcpu_hw_context *context)
 {
     struct vmcb *vmcb               = context->vmcb;
@@ -126,6 +162,23 @@ static void set_control_params(struct vcpu_hw_context *context)
     vmcb->exception_intercepts = 0xffffffffUL;
 }
 
+/**
+ * @brief 将 VMCB 置为客户机上电（复位向量）状态
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，提供 vmcb 与 shadow32_pgt
+ *
+ * @details 上下文的 CR0 取 ET|CD|NW，CR1-CR3 清零；VMCB 中的 CR0 在同样
+ *          标志之外额外置 PG 位，构成 SVM 特有的分页实模式（Paged Real
+ *          Mode，用于虚拟化实模式引导），CR4 为 0，RFLAGS 固定为 0x2，
+ *          EFER 仅保留 SVME。CR3 取影子 32 位页表 shadow32_pgt 的物理地址，
+ *          转换失败时直接 vmm_panic()。
+ *
+ *          段状态按复位语义设置：CS 选择子 0xF000、基址 0xF0000、限长
+ *          0xFFFF 且 RIP = 0xFFF0，二者合成的客户机线性地址即复位向量
+ *          0xFFFF0（BIOS 被加载到 0xc0c0000，加上 0x3fff0 后正好对应宿主
+ *          物理复位向量）；DS/ES/FS/GS/SS、GDTR/IDTR 与 LDTR/TR 的选择子
+ *          与基址清零并给出 64KB 限长，TR 属性字节设为 (1 << 15) | (11 << 8)。
+ */
 static void set_vm_to_powerup_state(struct vcpu_hw_context *context)
 {
     physical_addr_t gcr3_pa;
@@ -191,6 +244,24 @@ static void set_vm_to_powerup_state(struct vcpu_hw_context *context)
     vmcb->tr.attrs.bytes = (1 << 15) | (11 << 8);
 }
 
+/**
+ * @brief 将 VMCB 置为从 MBR 入口（GRUB 第二阶段）开始执行的状态
+ *
+ * @param vmcb 待设置的虚拟机控制块
+ * @param mode 客户机起始 CPU 模式（实模式、不分页/4MB 分页保护模式或长模式）
+ *
+ * @details 供不加载 BIOS、直接引导 MBR 代码时使用（当前标记为 __unused，
+ *          未被调用）。RIP 设为 0x7C00，CS 选择子与基址清零、属性 0x019B、
+ *          限长 0xFFFF；RSP 设为 0x3E2，并按 GRUB 首次启动时的快照设置
+ *          DS/FS/GS/SS/ES 的属性、基址与限长（注意 DS 基址写成八进制字面量
+ *          00000400，即 0x100），IDTR 限长 0x3FF、GDTR 基址 0x06E127 与限长
+ *          0x20，CPL 为 0，rflags 为 0x2206，g_pat 使用写回/写直达/UC-
+ *          不可缓存的默认 PAT 组合，EFER 仅保留 SVME。最后按 mode 覆盖
+ *          CR0/CR3/CR4 与 EFER：实模式只留 ET；保护模式不分页置 PE；分页
+ *          保护模式置 PG 并把 CR3 指向 0x07000000、CR4 置 PSE；长模式再
+ *          叠加 MP/NE/PAE 与 LME|LMA。ebx、ecx、edx、esi、edi、ebp 等其余
+ *          状态由 svm_asm.S 的 load_guest_states 负责设置。
+ */
 static __unused void set_vm_to_mbr_start_state(struct vmcb *vmcb, enum svm_init_mode mode)
 {
     /*
@@ -284,9 +355,25 @@ static __unused void set_vm_to_mbr_start_state(struct vmcb *vmcb, enum svm_init_
             vmcb->cr3 = 0x07000000;
             vmcb->efer |= (EFER_LME | EFER_LMA);
             break;
+        default:
+            break;
     }
 }
 
+/**
+ * @brief 用 VMRUN 令虚拟 CPU 进入客户机运行，直到 #VMEXIT 后返回宿主
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，提供 vmcb、vmcb_pa 与 g_regs
+ *
+ * @details 先 clgi() 关闭中断门，再由内联汇编把上下文中保存的客户机通用
+ *          寄存器装入宿主寄存器（RAX 保存 context 指针本身），以 vmcb_pa
+ *          执行 vmload/vmrun/vmsave 进入并退出客户机，然后把客户机寄存器
+ *          写回上下文的 g_regs 数组。#VMEXIT 后 CPU 不会自动重载 TR，故
+ *          调用 reload_host_tss() 恢复宿主 TSS；再把 VMCB 中的 rax 同步到
+ *          g_regs 的 RAX 槽位，清除 eventinj 中上一轮遗留的注入有效位，
+ *          stgi() 重新打开中断门，最后交给 arch_guest_handle_vm_exit()
+ *          处理本次退出（由其分发到 handle_vcpuexit 等拦截逻辑）。
+ */
 static void svm_run(struct vcpu_hw_context *context)
 {
     clgi();
@@ -357,6 +444,14 @@ static void svm_run(struct vcpu_hw_context *context)
     arch_guest_handle_vm_exit(context);
 }
 
+/**
+ * @brief 置位 EFER.SVME 以允许使用 SVM 指令
+ *
+ * @return 始终返回 VMM_OK（不校验 MSR 写入结果）
+ *
+ * @details 读取 MSR_EFER，或上 EFER_SVME 后写回，使 VMRUN/VMLOAD/VMSAVE
+ *          等 SVM 指令变为可用。
+ */
 static int enable_svme(void)
 {
     uint64_t msr_val;
@@ -368,6 +463,20 @@ static int enable_svme(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 在当前宿主 CPU 上启用 AMD SVM 虚拟化能力
+ *
+ * @param c 当前 CPU 的特性信息，用于判断硬件虚拟化与嵌套分页支持
+ * @return 启用成功返回 VMM_OK；CPU 不支持硬件虚拟化或宿主保存区地址
+ *         转换失败返回 VMM_ERR_FAIL
+ *
+ * @details 缺少硬件虚拟化支持时直接报错返回；不支持嵌套分页时仅打印
+ *          提示，改由软件遍历页表继续工作。随后调用 enable_svme() 设置
+ *          EFER.SVME，用 alloc_host_save_area() 分配宿主保存区，把它的
+ *          虚拟地址转换为物理地址后写入 MSR_K8_VM_HSAVE_PA。宿主保存区
+ *          指针保存在文件级静态变量中（多 CPU 下会互相覆盖），且
+ *          enable_svme() 的返回值与宿主保存区分配失败均未做检查。
+ */
 static int enable_svm(struct cpuinfo_x86 *c)
 {
     uint64_t phys_hsa;
@@ -406,6 +515,22 @@ static int enable_svm(struct cpuinfo_x86 *c)
     return VMM_OK;
 }
 
+/**
+ * @brief 为虚拟 CPU 建立并配置 AMD SVM 的运行环境
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文
+ * @return 配置成功返回 VMM_OK；VMCB 地址转换失败时 vmm_panic() 不会返回
+ *
+ * @details 用 alloc_vmcb() 分配一个 VMCB 挂到上下文，并转换出 vmcb_pa；
+ *          调用 set_control_params() 填好拦截位图；若拦截表中已有 IOBM
+ *          物理地址则写入 iopm_base_pa 并打印日志。随后用
+ *          set_vm_to_powerup_state() 把客户机置为上电状态（FIXME：应依据
+ *          是否提供 BIOS 镜像在上电态与 MBR 态之间选择，且 MBR 态入口
+ *          set_vm_to_mbr_start_state() 当前未被调用），登记运行与退出回调
+ *          vcpu_run = svm_run、vcpu_exit = handle_vcpuexit，并对 0x80 端口
+ *          开启 IO 拦截以监视 coreboot 的调试输出。VMCB 分配失败（返回
+ *          NULL）未做检查。
+ */
 int amd_setup_vm_control(struct vcpu_hw_context *context)
 {
     /* Allocate a new page inside host memory for storing VMCB. */
@@ -441,6 +566,15 @@ int amd_setup_vm_control(struct vcpu_hw_context *context)
     return VMM_OK;
 }
 
+/**
+ * @brief 初始化 AMD 平台的 SVM 硬件虚拟化能力
+ *
+ * @param cpuinfo 当前宿主 CPU 的特性信息，传递给 enable_svm()
+ * @return SVM 启用成功返回 VMM_OK，失败时记录错误并返回 VMM_ERR_FAIL
+ *
+ * @details 只调用一次 enable_svm(cpuinfo) 并按结果打印日志；FIXME 指出
+ *          SMP 场景下每个 CPU 都应执行该启用流程。
+ */
 int amd_init(struct cpuinfo_x86 *cpuinfo)
 {
     /* FIXME: SMP: This should be done by all CPUs? */

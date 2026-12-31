@@ -50,6 +50,18 @@
 
 #define to_sdio_driver(d) container_of(d, struct sdio_driver, drv)
 
+/**
+ * @brief 判断单个 SDIO 设备 ID 是否匹配某功能
+ *
+ * @details class、vendor、device 三个字段分别比较：若 ID 中该字段为
+ *          SDIO_ANY_ID 则视为通配，否则必须与功能描述中的同名值相等。
+ *          任一字段不匹配即返回 NULL。
+ *
+ * @param[in] func SDIO 功能
+ * @param[in] id 待比较的设备 ID
+ *
+ * @return 匹配时返回 id 本身，否则返回 NULL
+ */
 static const struct sdio_device_id *sdio_match_one(struct sdio_func *func, const struct sdio_device_id *id)
 {
     if (id->class != (uint8_t)SDIO_ANY_ID && id->class != func->class) {
@@ -67,6 +79,18 @@ static const struct sdio_device_id *sdio_match_one(struct sdio_func *func, const
     return id;
 }
 
+/**
+ * @brief 在驱动的 ID 表中查找匹配项
+ *
+ * @details 任一参数为 NULL 直接返回 NULL。ID 表以全 0 项（class、
+ *          vendor、device 均为 0）作为结束标志，逐项调用
+ *          sdio_match_one，命中即返回该项指针。
+ *
+ * @param[in] func SDIO 功能
+ * @param[in] drv SDIO 功能驱动
+ *
+ * @return 命中的 ID 表项；无匹配或无 ID 表时返回 NULL
+ */
 static const struct sdio_device_id *sdio_match_device(struct sdio_func *func, struct sdio_driver *drv)
 {
     const struct sdio_device_id *ids;
@@ -90,6 +114,18 @@ static const struct sdio_device_id *sdio_match_device(struct sdio_func *func, st
     return NULL;
 }
 
+/**
+ * @brief SDIO 总线匹配回调
+ *
+ * @details 只处理类型为 sdio_func_type 的设备，其余返回 0。通过
+ *          container_of 取回 sdio_func 与 sdio_driver 后，以 ID 表匹配
+ *          结果作为是否匹配的依据。
+ *
+ * @param[in] dev 待匹配设备
+ * @param[in] drv 待匹配驱动
+ *
+ * @return 1 表示匹配，0 表示不匹配
+ */
 static int sdio_bus_match(vmm_device_t *dev, vmm_driver_t *drv)
 {
     struct sdio_func   *func;
@@ -109,6 +145,19 @@ static int sdio_bus_match(vmm_device_t *dev, vmm_driver_t *drv)
     return 0;
 }
 
+/**
+ * @brief SDIO 总线探测回调
+ *
+ * @details 校验设备类型并再次匹配 ID 后，先把功能块大小设为 0，即由
+ *          sdio_set_block_size 选取设备支持的最大块长，保证驱动拿到
+ *          合理的默认值；随后调用驱动自身的 probe。驱动未提供 probe
+ *          时按无设备处理。
+ *
+ * @param[in] dev 已匹配的设备
+ *
+ * @return VMM_OK 表示成功；类型或 ID 不符返回 VMM_ERR_NODEV，设置块
+ *         大小或驱动 probe 失败时返回其错误码
+ */
 static int sdio_bus_probe(vmm_device_t *dev)
 {
     struct sdio_driver          *drv;
@@ -146,6 +195,16 @@ static int sdio_bus_probe(vmm_device_t *dev)
     return ret;
 }
 
+/**
+ * @brief SDIO 总线移除回调
+ *
+ * @details 校验设备类型后调用驱动的 remove 回调；驱动未实现 remove
+ *          时返回 VMM_ERR_NODEV，调用成功则返回 VMM_OK。
+ *
+ * @param[in] dev 待移除的设备
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_NODEV 表示类型不符或无 remove 回调
+ */
 static int sdio_bus_remove(vmm_device_t *dev)
 {
     struct sdio_driver *drv;
@@ -169,12 +228,26 @@ static int sdio_bus_remove(vmm_device_t *dev)
     return ret;
 }
 
+/**
+ * @brief SDIO 设备释放回调
+ *
+ * @details 当前实现为空操作，设备结构由上层统一管理。
+ *
+ * @param[in] ddev 待释放设备（未使用）
+ */
 static void sdio_release_device(vmm_device_t *ddev)
 {
     /* TODO : Nothing to do here as of now */
     return;
 }
 
+/**
+ * @brief SDIO 功能释放回调
+ *
+ * @details 由设备反查所属 sdio_func 并释放其内存。
+ *
+ * @param[in] dev 类型为 sdio_func_type 的设备
+ */
 static void sdio_release_func(vmm_device_t *dev)
 {
     struct sdio_func *func = dev_to_sdio_func(dev);
@@ -203,8 +276,15 @@ vmm_bus_t sdio_bus_type = {
 VMM_ERR_XPORT_SYMBOL(sdio_bus_type);
 
 /**
- *  sdio_register_driver - register a function driver
- *  @drv: SDIO function driver
+ * @brief 注册一个 SDIO 功能驱动
+ *
+ * @details 先把 drv->name 复制到内嵌设备驱动的 name 字段，绑定
+ *          sdio_bus_type，再交给设备驱动模型注册。注册后由总线 match
+ *          与 probe 回调完成绑定。
+ *
+ * @param[in] drv SDIO 功能驱动
+ *
+ * @return 注册结果，VMM_OK 表示成功
  */
 int sdio_register_driver(struct sdio_driver *drv)
 {
@@ -216,8 +296,11 @@ int sdio_register_driver(struct sdio_driver *drv)
 VMM_ERR_XPORT_SYMBOL(sdio_register_driver);
 
 /**
- *  sdio_unregister_driver - unregister a function driver
- *  @drv: SDIO function driver
+ * @brief 注销一个 SDIO 功能驱动
+ *
+ * @details 绑定 sdio_bus_type 后调用设备驱动模型注销接口。
+ *
+ * @param[in] drv SDIO 功能驱动
  */
 void sdio_unregister_driver(struct sdio_driver *drv)
 {
@@ -227,8 +310,16 @@ void sdio_unregister_driver(struct sdio_driver *drv)
 
 VMM_ERR_XPORT_SYMBOL(sdio_unregister_driver);
 
-/*
- * Allocate and initialise a new SDIO function structure.
+/**
+ * @brief 分配并初始化一个 SDIO 功能结构
+ *
+ * @details 零初始化 sdio_func，记录所属卡，初始化内嵌设备对象，
+ *          把设备父节点指向卡设备、总线指向 sdio 总线，并把释放回调
+ *          设为 sdio_release_func。此时功能尚未注册到设备模型。
+ *
+ * @param[in] card 该功能所属的 MMC/SDIO 卡
+ *
+ * @return 成功返回功能指针；内存不足时返回错误指针
  */
 struct sdio_func *sdio_alloc_func(struct mmc_card *card)
 {
@@ -251,8 +342,15 @@ struct sdio_func *sdio_alloc_func(struct mmc_card *card)
     return func;
 }
 
-/*
- * Register a new SDIO function with the driver model.
+/**
+ * @brief 将 SDIO 功能注册到设备模型
+ *
+ * @details 注册成功后置位“已存在”标志，使驱动可以匹配并探测该功能；
+ *          注册失败时保持原状，不修改标志。
+ *
+ * @param[in] func SDIO 功能
+ *
+ * @return 设备注册的返回值，0 表示成功
  */
 int sdio_add_func(struct sdio_func *func)
 {
@@ -267,11 +365,13 @@ int sdio_add_func(struct sdio_func *func)
     return ret;
 }
 
-/*
- * Unregister a SDIO function with the driver model, and
- * (eventually) free it.
- * This function can be called through error paths where sdio_add_func() was
- * never executed (because a failure occurred at an earlier point).
+/**
+ * @brief 从设备模型注销 SDIO 功能
+ *
+ * @details 仅当功能处于“已存在”状态时才注销，因此可在 sdio_add_func
+ *          从未成功的错误路径上安全调用；未置位时直接返回。
+ *
+ * @param[in] func SDIO 功能
  */
 void sdio_remove_func(struct sdio_func *func)
 {

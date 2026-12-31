@@ -18,6 +18,7 @@
  *
  * @file setup-res.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
+ * @brief PCI 设备资源分配、占用与 BAR 写回
  *
  * All the work under drivers/pci/ is a derived work from Linux's
  * PCI Framework. The following is the commit ID from which it has
@@ -52,6 +53,18 @@
 #include <linux/slab.h>
 #include "pci.h"
 
+/**
+ * @brief 把资源的新地址写回设备的 BAR 寄存器
+ *
+ * @details 跳过未实现（flags 为空）、未分配（IORESOURCE_UNSET）与固定
+ *          不可移动（IORESOURCE_PCI_FIXED）的资源。把 CPU 地址换算成
+ *          总线地址并与 BAR 标志位合并后写入；ROM BAR 仅在
+ *          IORESOURCE_ROM_ENABLE 置位时才写入并使能。64 位内存 BAR 写入
+ *          期间临时关闭 MEMORY 译码，写完回读校验并打印错误。
+ *
+ * @param[in] dev   目标设备
+ * @param[in] resno 资源序号
+ */
 void pci_update_resource(struct pci_dev *dev, int resno)
 {
     struct pci_bus_region region;
@@ -141,6 +154,17 @@ void pci_update_resource(struct pci_dev *dev, int resno)
     }
 }
 
+/**
+ * @brief 为设备的某个资源占用父资源树中的区间
+ *
+ * @details 未分配地址的资源直接返回 -EINVAL；找到兼容的父资源后调用
+ *          request_resource_conflict 占用区间，冲突时打印对端资源名并返回
+ *          -EBUSY。
+ *
+ * @param[in] dev      目标设备
+ * @param[in] resource 资源序号
+ * @return 0 表示成功；-EINVAL 表示无地址或无兼容窗口；-EBUSY 表示冲突
+ */
 int pci_claim_resource(struct pci_dev *dev, int resource)
 {
     struct resource *res = &dev->resource[resource];
@@ -170,6 +194,14 @@ int pci_claim_resource(struct pci_dev *dev, int resource)
 
 EXPORT_SYMBOL(pci_claim_resource);
 
+/**
+ * @brief 把 PCI 桥的内存窗口置为空窗口
+ *
+ * @details 把 MMIO Base/Limit 写成 0x0000fff0，可预取 Base/Limit 也写成
+ *          空窗口形式，并清零可预取 Limit 高位、置位可预取 Base 高位。
+ *
+ * @param[in] dev 目标桥设备
+ */
 void pci_disable_bridge_window(struct pci_dev *dev)
 {
     dev_info(&dev->dev, "disabling bridge mem windows\n");
@@ -183,20 +215,34 @@ void pci_disable_bridge_window(struct pci_dev *dev)
     pci_write_config_dword(dev, PCI_PREF_BASE_UPPER32, 0xffffffff);
 }
 
-/*
- * Generic function that returns a value indicating that the device's
- * original BIOS BAR address was not saved and so is not available for
- * reinstatement.
+/**
+ * @brief 平台钩子：查询固件为设备保存的原始 BAR 地址
  *
- * Can be over-ridden by architecture specific code that implements
- * reinstatement functionality rather than leaving it disabled when
- * normal allocation attempts fail.
+ * @details 默认弱实现恒返回 0，表示没有可用记录；架构代码可覆盖本函数以
+ *          实现固件地址恢复。
+ *
+ * @param[in] dev 目标设备（默认实现未使用）
+ * @param[in] idx 资源序号（默认实现未使用）
+ * @return 固件地址；0 表示不可用
  */
 resource_size_t __weak pcibios_retrieve_fw_addr(struct pci_dev *dev, int idx)
 {
     return 0;
 }
 
+/**
+ * @brief 退回使用固件分配的 BAR 地址
+ *
+ * @details 向平台查询原始地址，无记录则返回 -ENOMEM；把资源区间临时改为
+ *          以固件地址开头的 size 大小区间，查找父资源（找不到时按 IO/内存
+ *          退回根资源）并尝试占用，冲突时恢复原区间并返回 -EBUSY。
+ *
+ * @param[in,out] res   待恢复的资源
+ * @param[in]     dev   目标设备
+ * @param[in]     resno 资源序号
+ * @param[in]     size  资源大小
+ * @return 0 表示占用成功；否则返回负错误码
+ */
 static int pci_revert_fw_address(struct resource *res, struct pci_dev *dev, int resno, resource_size_t size)
 {
     struct resource *root, *conflict;
@@ -236,6 +282,20 @@ static int pci_revert_fw_address(struct resource *res, struct pci_dev *dev, int 
     return 0;
 }
 
+/**
+ * @brief 在总线上按多级优先级为资源尝试分配地址
+ *
+ * @details 依次尝试：与资源类型完全匹配（含预取与 64 位属性）的窗口；
+ *          若资源本身是 64 位可预取，再尝试仅要求预取的窗口；最后对带
+ *          预取或 64 位标志的资源放宽到任意窗口。任一次成功即返回。
+ *
+ * @param[in] bus   目标总线
+ * @param[in] dev   目标设备
+ * @param[in] resno 资源序号
+ * @param[in] size  资源大小
+ * @param[in] align 对齐要求
+ * @return 0 表示成功；否则返回最后一次分配的错误码
+ */
 static int __pci_assign_resource(struct pci_bus *bus, struct pci_dev *dev, int resno, resource_size_t size, resource_size_t align)
 {
     struct resource *res = dev->resource + resno;
@@ -282,6 +342,18 @@ static int __pci_assign_resource(struct pci_bus *bus, struct pci_dev *dev, int r
     return ret;
 }
 
+/**
+ * @brief 沿透明桥向上逐级尝试分配资源
+ *
+ * @details 先在设备所在总线分配；失败且当前总线之后是透明桥时上移到父
+ *          总线重试，直到成功或遇到不透明桥、根总线。
+ *
+ * @param[in] dev       目标设备
+ * @param[in] resno     资源序号
+ * @param[in] size      资源大小
+ * @param[in] min_align 最小对齐
+ * @return 0 表示成功；否则返回最后一次分配的错误码
+ */
 static int _pci_assign_resource(struct pci_dev *dev, int resno, resource_size_t size, resource_size_t min_align)
 {
     struct pci_bus *bus;
@@ -300,6 +372,17 @@ static int _pci_assign_resource(struct pci_dev *dev, int resno, resource_size_t 
     return ret;
 }
 
+/**
+ * @brief 为设备资源分配地址并写回 BAR
+ *
+ * @details 先置 IORESOURCE_UNSET 并计算对齐，对齐为 0 时报错；按大小调用
+ *          _pci_assign_resource 分配，失败时退回固件地址；成功后清除
+ *          UNSET/STARTALIGN 标志，普通 BAR 立即写回硬件。
+ *
+ * @param[in] dev   目标设备
+ * @param[in] resno 资源序号
+ * @return 0 表示成功；否则返回负错误码
+ */
 int pci_assign_resource(struct pci_dev *dev, int resno)
 {
     struct resource *res = dev->resource + resno;
@@ -345,6 +428,22 @@ int pci_assign_resource(struct pci_dev *dev, int resno)
 
 EXPORT_SYMBOL(pci_assign_resource);
 
+/**
+ * @brief 扩大已分配资源并重新分配地址
+ *
+ * @details 记录原标志并置 UNSET；未挂入资源树的资源直接报错返回；以
+ *          "原大小 + addsize" 为新大小按 min_align 重新分配，失败时恢复
+ *          原标志；成功后清除 UNSET/STARTALIGN 并写回 BAR。
+ *
+ * @param[in] dev       目标设备
+ * @param[in] resno     资源序号
+ * @param[in] addsize   需要增加的大小
+ * @param[in] min_align 最小对齐
+ * @return 0 表示成功；否则返回负错误码
+ *
+ * @note 置 UNSET 发生在 parent 判空之前，提前返回时没有恢复 res->flags，
+ *       UNSET 标记会残留在资源上。属代码现状，本批仅登记不改。
+ */
 int pci_reassign_resource(struct pci_dev *dev, int resno, resource_size_t addsize, resource_size_t min_align)
 {
     struct resource *res = dev->resource + resno;
@@ -381,6 +480,18 @@ int pci_reassign_resource(struct pci_dev *dev, int resno, resource_size_t addsiz
     return 0;
 }
 
+/**
+ * @brief 按掩码为设备打开 IO 与 MEMORY 译码
+ *
+ * @details 只处理掩码选中的、带 IO 或 MEM 标志的资源；ROM 资源还需已
+ *          使能；未分配（UNSET）或未占用（无 parent）的资源会报错并返回
+ *          -EINVAL；其余资源按类型置位 COMMAND 寄存器，最后仅在 COMMAND
+ *          有变化时写回。
+ *
+ * @param[in] dev  目标设备
+ * @param[in] mask 资源位掩码，bit i 对应资源 i
+ * @return 0 表示成功；-EINVAL 表示存在未分配或未占用的资源
+ */
 int pci_enable_resources(struct pci_dev *dev, int mask)
 {
     uint16_t         cmd, old_cmd;

@@ -18,7 +18,10 @@
  *
  * @file cpu_vcpu_fp.h
  * @author Anup Patel (anup.patel@wdc.com)
- * @brief header of VCPU FP functions
+ * @brief VCPU 浮点（FP）状态管理接口
+ *
+ * @details 提供 F/D 扩展寄存器状态的复位、保存、恢复与转储接口，
+ *          实际保存的寄存器宽度由 VCPU 的 ISA 扩展配置决定。
  */
 
 #ifndef _CPU_VCPU_FP_H__
@@ -27,16 +30,43 @@
 #include <vmm_manager.h>
 #include <vmm_types.h>
 
-/** Function to initialize FP state */
-void cpu_vcpu_fp_init(vmm_vcpu_t *vcpu);
+/**
+ * @brief 复位虚拟 CPU 的浮点状态
+ *
+ * @param vcpu 目标虚拟 CPU
+ *
+ * @details 根据 VCPU 是否支持 F/D 扩展设置 sstatus.FS，并清空浮点私有区。
+ */
+void cpu_vcpu_fp_reset(vmm_vcpu_t *vcpu);
 
-/** Function to save FP registers */
+/**
+ * @brief 保存客户机的浮点寄存器
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param regs 当前的架构寄存器集合
+ *
+ * @details 嵌套虚拟化开启时总是保存；否则仅在 sstatus.FS 为脏时惰性保存，
+ *          保存后把 FS 标记为干净。
+ */
 void cpu_vcpu_fp_save(vmm_vcpu_t *vcpu, arch_regs_t *regs);
 
-/** Function to restore FP registers */
+/**
+ * @brief 恢复客户机的浮点寄存器
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param regs 当前的架构寄存器集合
+ *
+ * @details 嵌套虚拟化开启时总是恢复；否则仅在浮点状态未关闭时惰性恢复，
+ *          恢复后把 FS 标记为干净。
+ */
 void cpu_vcpu_fp_restore(vmm_vcpu_t *vcpu, arch_regs_t *regs);
 
-/** Function to dump FP registers */
+/**
+ * @brief 转储客户机的浮点寄存器内容
+ *
+ * @param cdev 用于输出的字符设备
+ * @param vcpu 目标虚拟 CPU
+ */
 void cpu_vcpu_fp_dump_regs(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu);
 
 #endif

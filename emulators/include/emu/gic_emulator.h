@@ -18,7 +18,7 @@
  *
  * @file gic_emulator.h
  * @author Sukanto Ghosh (sukantoghosh@gmail.com)
- * @brief Generic Interrupt Controller Emulator exported APIs
+ * @brief 通用中断控制器（GIC）模拟器导出 API
  */
 #ifndef __GIC_EMULATOR_H__
 #define __GIC_EMULATOR_H__
@@ -26,32 +26,58 @@
 #include "vmm_manager.h"
 #include "vmm_types.h"
 
-/** State is private to emulator */
+/** 状态结构体对模拟器内部私有，此处仅作前向声明 */
 struct gic_state;
 
+/**
+ * @brief GIC 硬件版本类型
+ *
+ * @note 不同版本决定寄存器布局及 distributor/CPU 接口区域偏移
+ */
 enum gic_type {
-    GIC_TYPE_ARM11MPCORE,
-    GIC_TYPE_REALVIEW,
-    GIC_TYPE_VEXPRESS,
-    GIC_TYPE_VEXPRESS_V2,
-    GIC_TYPE_VIRT,
+    GIC_TYPE_ARM11MPCORE,   /**< ARM11 MPCore 私有外设 GIC */
+    GIC_TYPE_REALVIEW,      /**< RealView 平台 GIC */
+    GIC_TYPE_VEXPRESS,      /**< Versatile Express 平台 GIC */
+    GIC_TYPE_VEXPRESS_V2,   /**< Versatile Express 平台 GIC v2 */
+    GIC_TYPE_VIRT,          /**< virt 虚拟平台 GIC */
 };
 
-/* GIC register write */
+/**
+ * @brief 写入 GIC 寄存器
+ *
+ */
 int gic_reg_write(struct gic_state *s, physical_addr_t offset, uint32_t src_mask, uint32_t src);
 
-/** GIC register read */
+/**
+ * @brief 读取 GIC 寄存器
+ *
+ *
+ */
 int gic_reg_read(struct gic_state *s, physical_addr_t offset, uint32_t *dst);
 
-/** Resets the GIC state */
+/**
+ * @brief 复位 GIC 状态
+ *
+ * @note   清除所有中断的使能/挂起/活跃/模式/触发标记（不重置电平），
+ *         按 GIC 类型重置各 CPU 优先级屏蔽与运行状态，SGI（0~15）
+ *         重新置为使能且电平触发，最后关闭 distributor 全局使能
+ */
 int gic_state_reset(struct gic_state *s);
 
-/** Allocate and initializes the GIC state */
+/**
+ * @brief 分配并初始化 GIC 状态
+ *
+ * @note  形参与返回值语义见 gic.c 中该函数定义处的注释
+ */
 struct gic_state *gic_state_alloc(
     const char *name, struct vmm_guest *guest, enum gic_type type, uint32_t num_cpu, bool is_child_pic, uint32_t base_irq, uint32_t num_irq,
     uint32_t parent_irq);
 
-/** Destructor for the GIC state */
+/**
+ * @brief 释放 GIC 状态
+ *
+ * @note 先注销本 GIC 占用的全部 IRQ chip 再释放状态内存
+ */
 int gic_state_free(struct gic_state *s);
 
 #endif

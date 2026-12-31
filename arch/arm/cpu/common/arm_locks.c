@@ -32,11 +32,28 @@
 #include <vmm_smp.h>
 #include <vmm_types.h>
 
+/**
+ * @brief 检查自旋锁当前是否处于上锁状态
+ *
+ * 锁值等于 __ARCH_SPIN_UNLOCKED 表示空闲，否则视为已被某 CPU 持有。
+ *
+ * @param lock 待检查的自旋锁指针
+ * @return 已上锁返回 TRUE；空闲返回 FALSE
+ */
 bool __lock arch_spin_lock_check(arch_spinlock_t *lock)
 {
     return (lock->lock == __ARCH_SPIN_UNLOCKED) ? FALSE : TRUE;
 }
 
+/**
+ * @brief 获取自旋锁（阻塞式）
+ *
+ * 使用 ldrex/strex 独占访问将本 CPU 编号写入锁值；锁被持有时通过
+ * wfene 睡眠等待其他核心唤醒，独占存储失败（竞争）则重试。
+ * 成功后执行内存屏障同步。
+ *
+ * @param lock 待获取的自旋锁指针
+ */
 void __lock arch_spin_lock(arch_spinlock_t *lock)
 {
     uint32_t cpu = vmm_smp_processor_id();
@@ -55,6 +72,14 @@ void __lock arch_spin_lock(arch_spinlock_t *lock)
     arch_smp_mb(); /* do a mb to sync everything */
 }
 
+/**
+ * @brief 尝试获取自旋锁（非阻塞）
+ *
+ * 仅在锁空闲时用 ldrex/strex 写入本 CPU 编号，不等待。
+ *
+ * @param lock 待尝试获取的自旋锁指针
+ * @return 获取成功（并已执行内存屏障）返回 1；锁被占用返回 0
+ */
 int __lock arch_spin_trylock(arch_spinlock_t *lock)
 {
     uint32_t cpu = vmm_smp_processor_id();
@@ -76,6 +101,14 @@ int __lock arch_spin_trylock(arch_spinlock_t *lock)
     }
 }
 
+/**
+ * @brief 释放自旋锁
+ *
+ * 先执行内存屏障，再将锁值恢复为空闲标志，最后用 dsb/sev
+ * 同步并唤醒所有等待的核心。
+ *
+ * @param lock 待释放的自旋锁指针
+ */
 void __lock arch_spin_unlock(arch_spinlock_t *lock)
 {
     arch_smp_mb();                     /* sync everything */
@@ -85,13 +118,26 @@ void __lock arch_spin_unlock(arch_spinlock_t *lock)
     sev();                             /* notify all cores */
 }
 
+/**
+ * @brief 检查读写锁是否被写者持有
+ *
+ * 写锁状态由锁值的 __ARCH_RW_LOCKED 位（bit 31）表示。
+ *
+ * @param lock 待检查的读写锁指针
+ * @return 写锁已上锁返回 TRUE；否则返回 FALSE
+ */
 bool __lock arch_write_lock_check(arch_rwlock_t *lock)
 {
     return (lock->lock & __ARCH_RW_LOCKED) ? TRUE : FALSE;
 }
 
-/*
- * To take a write lock we set bit 31 to 1
+/**
+ * @brief 获取写锁（阻塞式）
+ *
+ * 获取写锁需要将锁值的 bit 31 置 1：仅当锁值为 0（无读者也无写者）时
+ * 用 ldrex/strex 写入 __ARCH_RW_LOCKED，否则 wfene 睡眠等待后重试。
+ *
+ * @param lock 待获取的读写锁指针
  */
 void __lock arch_write_lock(arch_rwlock_t *lock)
 {
@@ -110,6 +156,14 @@ void __lock arch_write_lock(arch_rwlock_t *lock)
     arch_smp_mb();
 }
 
+/**
+ * @brief 尝试获取写锁（非阻塞）
+ *
+ * 仅当锁值为 0（完全空闲）时写入 __ARCH_RW_LOCKED，不等待。
+ *
+ * @param lock 待尝试获取的读写锁指针
+ * @return 获取成功（并已执行内存屏障）返回 1；存在读者或写者返回 0
+ */
 int __lock arch_write_trylock(arch_rwlock_t *lock)
 {
     uint64_t tmp;
@@ -129,6 +183,14 @@ int __lock arch_write_trylock(arch_rwlock_t *lock)
     }
 }
 
+/**
+ * @brief 释放写锁
+ *
+ * 执行内存屏障后将锁值恢复为 __ARCH_RW_UNLOCKED，再用 dsb/sev
+ * 同步并唤醒等待的核心。
+ *
+ * @param lock 待释放的读写锁指针
+ */
 void __lock arch_write_unlock(arch_rwlock_t *lock)
 {
     arch_smp_mb();
@@ -137,11 +199,27 @@ void __lock arch_write_unlock(arch_rwlock_t *lock)
     sev();
 }
 
+/**
+ * @brief 检查读写锁是否处于非空闲状态
+ *
+ * 锁值不等于 __ARCH_RW_UNLOCKED（存在读者或写者）时视为已上锁。
+ *
+ * @param lock 待检查的读写锁指针
+ * @return 已上锁返回 TRUE；完全空闲返回 FALSE
+ */
 bool __lock arch_read_lock_check(arch_rwlock_t *lock)
 {
     return (lock->lock == __ARCH_RW_UNLOCKED) ? FALSE : TRUE;
 }
 
+/**
+ * @brief 获取读锁（阻塞式）
+ *
+ * 在写锁位未置位的前提下用 ldrex/strex 将读者计数加 1；若加 1 后
+ * 结果为负（写者持锁）则 wfemi 睡眠等待后重试。成功后执行内存屏障。
+ *
+ * @param lock 待获取的读写锁指针
+ */
 void __lock arch_read_lock(arch_rwlock_t *lock)
 {
     uint64_t tmp, tmp2;
@@ -159,6 +237,15 @@ void __lock arch_read_lock(arch_rwlock_t *lock)
     arch_smp_mb();
 }
 
+/**
+ * @brief 尝试获取读锁（非阻塞）
+ *
+ * 仅当无写者持锁（计数加 1 后非负）时更新读者计数；
+ * 写者持锁或独占存储失败均视为未获得锁。
+ *
+ * @param lock 待尝试获取的读写锁指针
+ * @return 获取成功（并已执行内存屏障）返回 1；否则返回 0
+ */
 int __lock arch_read_trylock(arch_rwlock_t *lock)
 {
     uint64_t tmp, tmp2 = 1;
@@ -178,6 +265,14 @@ int __lock arch_read_trylock(arch_rwlock_t *lock)
     }
 }
 
+/**
+ * @brief 释放读锁
+ *
+ * 执行内存屏障后用 ldrex/strex 循环将读者计数减 1；当计数减到 0
+ * （最后一个读者退出）时执行 dsb 并 sev 唤醒等待的写者。
+ *
+ * @param lock 待释放的读写锁指针
+ */
 void __lock arch_read_unlock(arch_rwlock_t *lock)
 {
     uint64_t tmp, tmp2;

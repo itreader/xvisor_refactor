@@ -18,7 +18,7 @@
  *
  * @file sha256.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
- * @brief Implementation of SHA-256 Hash
+ * @brief SHA-256 哈希算法的实现
  *
  * Derivative work of
  * https://github.com/B-Con/crypto-algorithms/blob/master/sha256_test.c
@@ -55,6 +55,21 @@ static uint32_t k[64] = {0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c
                          0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
                          0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
 
+/**
+ * @brief SHA-256 压缩函数：处理一个 64 字节数据块
+ *
+ * @details 先把 16 个字节按大端拼成 16 个 32 位字 m[0..15]，再用 SIG1/SIG0
+ *          把消息扩展为 64 个 32 位字；随后从 ctx->state 取出 a~h，执行 64 轮
+ *          压缩（EP0/EP1/CH/MAJ 与常量表 k[]），最后把 a~h 累加回 ctx->state，
+ *          得到更新后的 8 个链值。
+ *
+ * @param[in,out] ctx SHA-256 上下文，state[] 为 8 个链值
+ * @param[in] data 待处理的 64 字节数据块（大端字节序）
+ *
+ * @note 拼装消息字时写的是 data[j] << 24：uint8_t 会被整型提升为 int，
+ *       当该字节 >= 0x80 时左移 24 位超出 int 可表示范围，属有符号溢出
+ *       （未定义行为）。属代码现状，本批仅登记不改。
+ */
 static void sha256_transform(struct sha256_context *ctx, uint8_t data[])
 {
     uint32_t a, b, c, d, e, f, g, h, i, j, t1, t2, m[64];
@@ -99,6 +114,15 @@ static void sha256_transform(struct sha256_context *ctx, uint8_t data[])
     ctx->state[7] += h;
 }
 
+/**
+ * @brief 初始化 SHA-256 计算上下文
+ *
+ * @details 把缓冲区长度 datalen 与 64 位比特计数 bitlen[0]（低 32 位）、
+ *          bitlen[1]（高 32 位）清零，并把 8 个状态字 state[] 置为 SHA-256
+ *          规范规定的初始常量。
+ *
+ * @param[out] ctx 待初始化的 SHA-256 上下文
+ */
 void sha256_init(struct sha256_context *ctx)
 {
     ctx->datalen   = 0;
@@ -114,6 +138,17 @@ void sha256_init(struct sha256_context *ctx)
     ctx->state[7]  = 0x5be0cd19;
 }
 
+/**
+ * @brief 把一段数据追加到 SHA-256 摘要计算中
+ *
+ * @details 逐字节写入上下文的 64 字节缓冲区，datalen 累加；每当缓冲区凑满
+ *          64 字节就调用一次 sha256_transform()，用 DBL_INT_ADD 把 64 位比特
+ *          计数加 512，并把 datalen 归零。
+ *
+ * @param[in,out] ctx SHA-256 计算上下文
+ * @param[in] data 待处理的数据
+ * @param[in] len 数据长度（字节）
+ */
 void sha256_update(struct sha256_context *ctx, uint8_t data[], uint32_t len)
 {
     uint32_t i;
@@ -130,6 +165,17 @@ void sha256_update(struct sha256_context *ctx, uint8_t data[], uint32_t len)
     }
 }
 
+/**
+ * @brief 结束计算并输出 32 字节 SHA-256 摘要
+ *
+ * @details 追加 0x80 后补零：datalen 小于 56 时补到第 56 字节，否则先把当前块
+ *          补满并做一次变换、再清零下一块的第 0~55 字节；随后把消息总比特数
+ *          以大端写入 data[56..63]，再做一次变换；最后把 8 个状态字按大端
+ *          顺序（每次右移 24/16/8/0 位）逐字节填入 digest，共 32 字节。
+ *
+ * @param[out] digest 输出的 32 字节摘要缓冲区（SHA256_DIGEST_LEN 字节）
+ * @param[in,out] ctx SHA-256 计算上下文
+ */
 void sha256_final(sha256_digest_t digest, struct sha256_context *ctx)
 {
     uint32_t i;

@@ -1,14 +1,13 @@
 /**
- * @file
- * Address Resolution Protocol module for IP over Ethernet
+ * @file etharp.c
+ * @brief 以太网上的地址解析协议（ARP）实现
  *
- * Functionally, ARP is divided into two parts. The first maps an IP address
- * to a physical address when sending a packet, and the second part answers
- * requests from other machines for our physical address.
+ * 从功能上看 ARP 分为两部分：发送报文时把 IP 地址映射为物理地址，以及应答
+ * 其他主机对本机物理地址的查询。
  *
- * This implementation complies with RFC 826 (Ethernet ARP). It supports
- * Gratuitious ARP from RFC3220 (IP Mobility Support for IPv4) section 4.6
- * if an interface calls etharp_gratuitous(our_netif) upon address change.
+ * 本实现遵循 RFC 826（Ethernet ARP）；当接口地址变化后调用
+ * etharp_gratuitous(our_netif) 时，也支持 RFC3220（IPv4 移动性支持）第 4.6 节
+ * 描述的无偿 ARP。
  */
 
 /*
@@ -151,9 +150,11 @@ static u8_t etharp_cached_entry;
 
 #if ARP_QUEUEING
 /**
- * Free a complete queue of etharp entries
+ * @brief 释放整条 ARP 待发报文队列
  *
- * @param q a qeueue of etharp_q_entry's to free
+ * @details 遍历队列，逐个释放其中的 pbuf 并把队列节点归还给内存池。
+ *
+ * @param[in] q 待释放的 etharp_q_entry 队列首节点
  */
 static void free_etharp_q(struct etharp_q_entry *q)
 {
@@ -176,7 +177,14 @@ static void free_etharp_q(struct etharp_q_entry *q)
 
 #endif /* ARP_QUEUEING */
 
-/** Clean up ARP table entries */
+/**
+ * @brief 清理并回收一个 ARP 表项
+ *
+ * @details 从 SNMP 的 ARP 索引树中摘除该表项，释放其待发报文队列，并把表项
+ *          状态置为空闲以便复用；调试构建下还会清空调试字段。
+ *
+ * @param[in] i 待清理的表项下标
+ */
 static void etharp_free_entry(int i)
 {
     /* remove from SNMP ARP index tree */
@@ -202,10 +210,13 @@ static void etharp_free_entry(int i)
 }
 
 /**
- * Clears expired entries in the ARP table.
+ * @brief ARP 表项定时老化处理
  *
- * This function should be called every ETHARP_TMR_INTERVAL milliseconds (5 seconds),
- * in order to expire entries in the ARP table.
+ * @details 遍历 ARP 表，递增非空表项的存活计数：稳定表项超过 ARP_MAXAGE 或
+ *          待决表项超过 ARP_MAXPENDING 时回收；处于重新请求状态的表项退回
+ *          稳定状态，以便下次发送时重新发起 ARP 请求。
+ *
+ * @note 待决表项在老化期间不会重发 ARP 请求，该分支为空实现；属代码现状，本批仅登记不改。
  */
 void etharp_tmr(void)
 {
@@ -250,25 +261,16 @@ void etharp_tmr(void)
 }
 
 /**
- * Search the ARP table for a matching or new entry.
+ * @brief 在 ARP 表中查找匹配表项，或新建/回收一个表项
  *
- * If an IP address is given, return a pending or stable ARP entry that matches
- * the address. If no match is found, create a new entry with this address set,
- * but in state ETHARP_EMPTY. The caller must check and possibly change the
- * state of the returned entry.
+ * @details 一次遍历中记录首个空闲表项、最旧的稳定表项以及最旧的待决表项
+ *          （区分有无排队报文），优先返回 IP 完全匹配的表项；未命中时按
+ *          flags 决定是否新建，并按“最不具破坏性”的顺序选择可回收的表项。
  *
- * If ipaddr is NULL, return a initialized new entry in state ETHARP_EMPTY.
+ * @param[in] ipaddr 待查找的 IP 地址，NULL 表示只申请一个空表项
+ * @param[in] flags ETHARP_FLAG_* 组合，控制是否允许回收及是否静态表项
  *
- * In all cases, attempt to create new entries from an empty entry. If no
- * empty entries are available and ETHARP_FLAG_TRY_HARD flag is set, recycle
- * old entries. Heuristic choose the least important entry for recycling.
- *
- * @param ipaddr IP address to find in ARP cache, or to add if not found.
- * @param flags @see definition of ETHARP_FLAG_*
- * @param netif netif related to this address (used for NETIF_HWADDRHINT)
- *
- * @return The ARP entry index that matched or is created, ERR_MEM if no
- * entry is found or could be recycled.
+ * @return 匹配或新建的表项下标，失败时返回负的错误码（ERR_MEM）
  */
 static s8_t etharp_find_entry(ip_addr_t *ipaddr, u8_t flags)
 {
@@ -417,14 +419,17 @@ static s8_t etharp_find_entry(ip_addr_t *ipaddr, u8_t flags)
 }
 
 /**
- * Send an IP packet on the network using netif->linkoutput
- * The ethernet header is filled in before sending.
+ * @brief 填充以太网头并通过网络接口发送 IP 报文
  *
- * @params netif the lwIP network interface on which to send the packet
- * @params p the packet to send, p->payload pointing to the (uninitialized) ethernet header
- * @params src the source MAC address to be copied into the ethernet header
- * @params dst the destination MAC address to be copied into the ethernet header
- * @return ERR_OK if the packet was sent, any other err_t on failure
+ * @details 把目的/源 MAC 地址写入报文头部的以太网头，类型字段置为 IPv4，
+ *          然后调用 netif->linkoutput() 发送。
+ *
+ * @param[in] netif 发送报文的网络接口
+ * @param[in] p 待发送的报文，payload 指向未填充的以太网头
+ * @param[in] src 源 MAC 地址
+ * @param[in] dst 目的 MAC 地址
+ *
+ * @return ERR_OK 表示发送成功，否则返回 linkoutput 的错误码
  */
 static err_t etharp_send_ip(struct netif *netif, struct pbuf *p, struct eth_addr *src, struct eth_addr *dst)
 {
@@ -440,22 +445,19 @@ static err_t etharp_send_ip(struct netif *netif, struct pbuf *p, struct eth_addr
 }
 
 /**
- * Update (or insert) a IP/MAC address pair in the ARP cache.
+ * @brief 在 ARP 缓存中更新或插入一条 IP/MAC 映射
  *
- * If a pending entry is resolved, any queued packets will be sent
- * at this point.
+ * @details 拒绝非单播地址后查找或新建表项，写入 MAC 地址、重置老化计数并接入
+ *          SNMP 索引树；若原表项处于待决状态，则把其排队的报文全部发出。
  *
- * @param netif netif related to this entry (used for NETIF_ADDRHINT)
- * @param ipaddr IP address of the inserted ARP entry.
- * @param ethaddr Ethernet address of the inserted ARP entry.
- * @param flags @see definition of ETHARP_FLAG_*
+ * @param[in] netif 该表项所属的网络接口
+ * @param[in] ipaddr 表项的 IP 地址
+ * @param[in] ethaddr 表项的以太网地址
+ * @param[in] flags ETHARP_FLAG_* 组合，控制是否允许回收及是否静态表项
  *
- * @return
- * - ERR_OK Succesfully updated ARP cache.
- * - ERR_MEM If we could not add a new ARP entry when ETHARP_FLAG_TRY_HARD was set.
- * - ERR_ARG Non-unicast address given, those will not appear in ARP cache.
+ * @return ERR_OK 表示更新成功，ERR_MEM 表示无可用表项，ERR_ARG 表示地址非单播
  *
- * @see pbuf_free()
+ * @note 表项下标越界检查分支不可达（find_entry 已保证下标有效）；属代码现状，本批仅登记不改。
  */
 static err_t etharp_update_arp_entry(struct netif *netif, ip_addr_t *ipaddr, struct eth_addr *ethaddr, u8_t flags)
 {
@@ -536,13 +538,16 @@ static err_t etharp_update_arp_entry(struct netif *netif, ip_addr_t *ipaddr, str
 }
 
 #if ETHARP_SUPPORT_STATIC_ENTRIES
-/** Add a new static entry to the ARP table. If an entry exists for the
- * specified IP address, this entry is overwritten.
- * If packets are queued for the specified IP address, they are sent out.
+/**
+ * @brief 向 ARP 表添加一条静态表项
  *
- * @param ipaddr IP address for the new static entry
- * @param ethaddr ethernet address for the new static entry
- * @return @see return values of etharp_add_static_entry
+ * @details 先按 IP 地址选路确定网络接口，再以“强制创建 + 静态表项”标志更新
+ *          缓存；若该 IP 已有表项则被覆盖，其排队报文会被立即发出。
+ *
+ * @param[in] ipaddr 新静态表项的 IP 地址
+ * @param[in] ethaddr 新静态表项的以太网地址
+ *
+ * @return ERR_OK 表示成功，ERR_RTE 表示无法路由，其余见 etharp_update_arp_entry
  */
 err_t etharp_add_static_entry(ip_addr_t *ipaddr, struct eth_addr *ethaddr)
 {
@@ -562,13 +567,13 @@ err_t etharp_add_static_entry(ip_addr_t *ipaddr, struct eth_addr *ethaddr)
     return etharp_update_arp_entry(netif, ipaddr, ethaddr, ETHARP_FLAG_TRY_HARD | ETHARP_FLAG_STATIC_ENTRY);
 }
 
-/** Remove a static entry from the ARP table previously added with a call to
- * etharp_add_static_entry.
+/**
+ * @brief 删除一条此前添加的静态 ARP 表项
  *
- * @param ipaddr IP address of the static entry to remove
- * @return ERR_OK: entry removed
- *         ERR_MEM: entry wasn't found
- *         ERR_ARG: entry wasn't a static entry but a dynamic one
+ * @param[in] ipaddr 待删除静态表项的 IP 地址
+ *
+ * @return ERR_OK 表示已删除，ERR_MEM 表示未找到表项，
+ *         ERR_ARG 表示命中的是动态表项而非静态表项
  */
 err_t etharp_remove_static_entry(ip_addr_t *ipaddr)
 {
@@ -597,9 +602,11 @@ err_t etharp_remove_static_entry(ip_addr_t *ipaddr)
 #endif /* ETHARP_SUPPORT_STATIC_ENTRIES */
 
 /**
- * Remove all ARP table entries of the specified netif.
+ * @brief 删除指定网络接口的全部 ARP 表项
  *
- * @param netif points to a network interface
+ * @details 遍历 ARP 表，释放所有归属于该接口的非空表项。
+ *
+ * @param[in] netif 待清理的网络接口
  */
 void etharp_cleanup_netif(struct netif *netif)
 {
@@ -615,15 +622,17 @@ void etharp_cleanup_netif(struct netif *netif)
 }
 
 /**
- * Finds (stable) ethernet/IP address pair from ARP table
- * using interface and IP address index.
- * @note the addresses in the ARP table are in network order!
+ * @brief 按 IP 地址从 ARP 表中查询稳定表项的以太网地址
  *
- * @param netif points to interface index
- * @param ipaddr points to the (network order) IP address index
- * @param eth_ret points to return pointer
- * @param ip_ret points to return pointer
- * @return table index if found, -1 otherwise
+ * @details 仅查找不新建表项，命中且表项已稳定时返回其以太网地址与 IP 地址的
+ *          指针（均为主机字节序无关的网络序存储）。
+ *
+ * @param[in] netif 查询所用的网络接口（当前未使用）
+ * @param[in] ipaddr 待查询的 IP 地址
+ * @param[out] eth_ret 用于返回表项以太网地址的指针
+ * @param[out] ip_ret 用于返回表项 IP 地址的指针
+ *
+ * @return 命中时返回表项下标，未命中返回 -1
  */
 s8_t etharp_find_addr(struct netif *netif, ip_addr_t *ipaddr, struct eth_addr **eth_ret, ip_addr_t **ip_ret)
 {
@@ -646,19 +655,13 @@ s8_t etharp_find_addr(struct netif *netif, ip_addr_t *ipaddr, struct eth_addr **
 
 #if ETHARP_TRUST_IP_MAC
 /**
- * Updates the ARP table using the given IP packet.
+ * @brief 依据收到的 IP 报文更新 ARP 缓存（IP/MAC 信任模式）
  *
- * Uses the incoming IP packet's source address to update the
- * ARP cache for the local network. The function does not alter
- * or free the packet. This function must be called before the
- * packet p is passed to the IP layer.
+ * @details 仅当报文源地址属于本地网段时，用报文中的源 IP 与源 MAC 刷新已有
+ *          表项；不修改也不释放该报文。
  *
- * @param netif The lwIP network interface on which the IP packet pbuf arrived.
- * @param p The IP packet that arrived on netif.
- *
- * @return NULL
- *
- * @see pbuf_free()
+ * @param[in] netif 报文到达的网络接口
+ * @param[in] p 收到的 IP 报文
  */
 static void etharp_ip_input(struct netif *netif, struct pbuf *p)
 {
@@ -696,19 +699,15 @@ static void etharp_ip_input(struct netif *netif, struct pbuf *p)
 #endif /* ETHARP_TRUST_IP_MAC */
 
 /**
- * Responds to ARP requests to us. Upon ARP replies to us, add entry to cache
- * send out queued IP packets. Updates cache with snooped address pairs.
+ * @brief 处理收到的 ARP 报文
  *
- * Should be called for incoming ARP packets. The pbuf in the argument
- * is freed by this function.
+ * @details 校验报文长度与硬件/协议类型，先用发送方地址更新 ARP 缓存；若请求
+ *          的是本机地址则复用该 pbuf 直接回复 ARP 应答，若为应答则通知 DHCP
+ *          做地址冲突检测，最后释放报文。
  *
- * @param netif The lwIP network interface on which the ARP packet pbuf arrived.
- * @param ethaddr Ethernet address of netif.
- * @param p The ARP packet that arrived on netif. Is freed by this function.
- *
- * @return NULL
- *
- * @see pbuf_free()
+ * @param[in] netif 报文到达的网络接口
+ * @param[in] ethaddr 本接口的以太网地址
+ * @param[in] p 收到的 ARP 报文，函数负责释放
  */
 static void etharp_arp_input(struct netif *netif, struct eth_addr *ethaddr, struct pbuf *p)
 {
@@ -866,8 +865,17 @@ static void etharp_arp_input(struct netif *netif, struct eth_addr *ethaddr, stru
     pbuf_free(p);
 }
 
-/** Just a small helper function that sends a pbuf to an ethernet address
- * in the arp_table specified by the index 'arp_idx'.
+/**
+ * @brief 使用指定 ARP 表项发送报文
+ *
+ * @details 若表项即将老化且仍处于稳定状态，则先重新发送 ARP 请求并标记为
+ *          重新请求中，随后按表项中的以太网地址发送报文。
+ *
+ * @param[in] netif 发送报文的网络接口
+ * @param[in] q 待发送的报文
+ * @param[in] arp_idx 已稳定的 ARP 表项下标
+ *
+ * @return ERR_OK 表示发送成功，否则返回底层发送的错误码
  */
 static err_t etharp_output_to_arp_index(struct netif *netif, struct pbuf *q, u8_t arp_idx)
 {
@@ -886,22 +894,18 @@ static err_t etharp_output_to_arp_index(struct netif *netif, struct pbuf *q, u8_
 }
 
 /**
- * Resolve and fill-in Ethernet address header for outgoing IP packet.
+ * @brief 为待发送的 IP 报文解析并填充以太网头
  *
- * For IP multicast and broadcast, corresponding Ethernet addresses
- * are selected and the packet is transmitted on the link.
+ * @details 先在 pbuf 头部预留以太网头空间；广播与组播地址按固定规则映射为
+ *          以太网地址后直接发送，单播地址则查缓存命中则直接发送，否则交给
+ *          etharp_query() 解析，目的地址不在本网段时改用网关地址。
  *
- * For unicast addresses, the packet is submitted to etharp_query(). In
- * case the IP address is outside the local network, the IP address of
- * the gateway is used.
+ * @param[in] netif 发送报文的网络接口
+ * @param[in] q 承载 IP 报文的 pbuf
+ * @param[in] ipaddr 报文目的 IP 地址
  *
- * @param netif The lwIP network interface which the IP packet will be sent on.
- * @param q The pbuf(s) containing the IP packet to be sent.
- * @param ipaddr The IP address of the packet destination.
- *
- * @return
- * - ERR_RTE No route to destination (no gateway to external networks),
- * or the return type of either etharp_query() or etharp_send_ip().
+ * @return ERR_BUF 表示无法预留以太网头，ERR_RTE 表示无路由，
+ *         其余为 etharp_query() 或底层发送的返回值
  */
 err_t etharp_output(struct netif *netif, struct pbuf *q, ip_addr_t *ipaddr)
 {
@@ -1012,37 +1016,20 @@ err_t etharp_output(struct netif *netif, struct pbuf *q, ip_addr_t *ipaddr)
 }
 
 /**
- * Send an ARP request for the given IP address and/or queue a packet.
+ * @brief 为指定 IP 地址发起 ARP 解析，并可选地排队一个待发报文
  *
- * If the IP address was not yet in the cache, a pending ARP cache entry
- * is added and an ARP request is sent for the given address. The packet
- * is queued on this entry.
+ * @details 非单播地址直接拒绝；随后查找或创建表项：稳定表项直接发送报文，
+ *          待决表项则发送 ARP 请求并把报文（必要时复制）挂入待发队列；
+ *          q 为 NULL 时仅作为解析请求使用。
  *
- * If the IP address was already pending in the cache, a new ARP request
- * is sent for the given address. The packet is queued on this entry.
+ * @param[in] netif 发起解析的网络接口
+ * @param[in] ipaddr 待解析的 IP 地址
+ * @param[in] q 待投递的单个报文，可为 NULL；本函数不释放它
  *
- * If the IP address was already stable in the cache, and a packet is
- * given, it is directly sent and no ARP request is sent out.
+ * @return ERR_BUF 表示预留以太网头失败，ERR_MEM 表示无表项或排队失败，
+ *         ERR_RTE 表示无路由，ERR_ARG 表示地址非单播
  *
- * If the IP address was already stable in the cache, and no packet is
- * given, an ARP request is sent out.
- *
- * @param netif The lwIP network interface on which ipaddr
- * must be queried for.
- * @param ipaddr The IP address to be resolved.
- * @param q If non-NULL, a pbuf that must be delivered to the IP address.
- * q is not freed by this function.
- *
- * @note q must only be ONE packet, not a packet queue!
- *
- * @return
- * - ERR_BUF Could not make room for Ethernet header.
- * - ERR_MEM Hardware address unknown, and no more ARP entries available
- *   to query for address or queue the packet.
- * - ERR_MEM Could not queue packet due to memory shortage.
- * - ERR_RTE No route to destination (no gateway to external networks).
- * - ERR_ARG Non-unicast address given, those will not appear in ARP cache.
- *
+ * @note 关闭 ARP_QUEUEING 时每个表项只保留一个待发报文，先前排队的报文会被丢弃；属代码现状，本批仅登记不改。
  */
 err_t etharp_query(struct netif *netif, ip_addr_t *ipaddr, struct pbuf *q)
 {
@@ -1205,19 +1192,22 @@ err_t etharp_query(struct netif *netif, ip_addr_t *ipaddr, struct pbuf *q)
 }
 
 /**
- * Send a raw ARP packet (opcode and all addresses can be modified)
+ * @brief 发送一个原始 ARP 报文
  *
- * @param netif the lwip network interface on which to send the ARP packet
- * @param ethsrc_addr the source MAC address for the ethernet header
- * @param ethdst_addr the destination MAC address for the ethernet header
- * @param hwsrc_addr the source MAC address for the ARP protocol header
- * @param ipsrc_addr the source IP address for the ARP protocol header
- * @param hwdst_addr the destination MAC address for the ARP protocol header
- * @param ipdst_addr the destination IP address for the ARP protocol header
- * @param opcode the type of the ARP packet
- * @return ERR_OK if the ARP packet has been sent
- *         ERR_MEM if the ARP packet couldn't be allocated
- *         any other err_t on failure
+ * @details 分配 pbuf 后按参数填写以太网头与 ARP 头（含操作码、收发双方的 MAC
+ *          与 IP 地址），通过 linkoutput 发出，随后释放该 pbuf。启用 AUTOIP 时
+ *          链路本地地址的报文改用链路层广播。
+ *
+ * @param[in] netif 发送 ARP 报文的网络接口
+ * @param[in] ethsrc_addr 以太网头中的源 MAC 地址
+ * @param[in] ethdst_addr 以太网头中的目的 MAC 地址
+ * @param[in] hwsrc_addr ARP 头中的发送方 MAC 地址
+ * @param[in] ipsrc_addr ARP 头中的发送方 IP 地址
+ * @param[in] hwdst_addr ARP 头中的目标 MAC 地址
+ * @param[in] ipdst_addr ARP 头中的目标 IP 地址
+ * @param[in] opcode ARP 操作码（请求或应答）
+ *
+ * @return ERR_OK 表示已发送，ERR_MEM 表示 pbuf 分配失败，其余为底层发送错误
  */
 #if !LWIP_AUTOIP
 static
@@ -1295,13 +1285,15 @@ static
 }
 
 /**
- * Send an ARP request packet asking for ipaddr.
+ * @brief 发送 ARP 请求以解析指定 IP 地址
  *
- * @param netif the lwip network interface on which to send the request
- * @param ipaddr the IP address for which to ask
- * @return ERR_OK if the request has been sent
- *         ERR_MEM if the ARP packet couldn't be allocated
- *         any other err_t on failure
+ * @details 以本机 MAC/IP 为发送方、全零 MAC 为目标 MAC、全广播为目标以太网
+ *          地址，构造并发送一个 ARP 请求。
+ *
+ * @param[in] netif 发送请求的网络接口
+ * @param[in] ipaddr 待解析的 IP 地址
+ *
+ * @return ERR_OK 表示已发送，ERR_MEM 表示报文分配失败，其余为底层发送错误
  */
 err_t etharp_request(struct netif *netif, ip_addr_t *ipaddr)
 {
@@ -1312,12 +1304,17 @@ err_t etharp_request(struct netif *netif, ip_addr_t *ipaddr)
 #endif /* LWIP_ARP */
 
 /**
- * Process received ethernet frames. Using this function instead of directly
- * calling ip_input and passing ARP frames through etharp in ethernetif_input,
- * the ARP cache is protected from concurrent access.
+ * @brief 处理收到的以太网帧并分派到上层协议
  *
- * @param p the recevied packet, p->payload pointing to the ethernet header
- * @param netif the network interface on which the packet was received
+ * @details 校验帧长度后按以太网类型分派：IPv4 报文移除以太网头后交给
+ *          ip_input()，ARP 报文交给 etharp_arp_input()，PPPoE 报文交给对应的
+ *          发现/会话处理函数；其余类型丢弃。同时根据目的 MAC 标记链路层
+ *          组播/广播标志。
+ *
+ * @param[in] p 收到的报文，payload 指向以太网头
+ * @param[in] netif 报文到达的网络接口
+ *
+ * @return 恒返回 ERR_OK，报文在本函数内被消费或释放
  */
 err_t ethernet_input(struct pbuf *p, struct netif *netif)
 {

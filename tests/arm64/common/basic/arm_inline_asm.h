@@ -62,30 +62,30 @@
         rval;                                                                                                                                        \
     })
 
-#define msr(spr, val)               asm volatile("msr " #spr ", %0" ::"r"(val));
+#define msr(spr, val)                                     asm volatile("msr " #spr ", %0" ::"r"(val));
 
-#define msr_sync(spr, val)          asm volatile("msr " #spr ", %0\n\tdsb sy\n\tisb" ::"r"(val));
+#define msr_sync(spr, val)                                asm volatile("msr " #spr ", %0\n\tdsb sy\n\tisb" ::"r"(val));
 
-#define dsb()                       asm volatile("dsb sy" ::: "memory", "cc");
+#define dsb()                                             asm volatile("dsb sy" ::: "memory", "cc");
 
-#define isb()                       asm volatile("isb" ::: "memory", "cc");
+#define isb()                                             asm volatile("isb" ::: "memory", "cc");
 
 /* TLB maintainence */
 
-#define inv_tlb_all()               asm volatile("tlbi vmalle1is\n\tdsb sy\n\tisb\n\t" ::: "memory", "cc");
+#define inv_tlb_all()                                     asm volatile("tlbi vmalle1is\n\tdsb sy\n\tisb\n\t" ::: "memory", "cc");
 
-#define inv_tlb_va(va)              asm volatile("tlbi vaae1is, %0\n\tdsb sy\n\tisb\n\t" ::"r"((va >> 12)) : "memory", "cc")
+#define inv_tlb_va(va)                                    asm volatile("tlbi vaae1is, %0\n\tdsb sy\n\tisb\n\t" ::"r"((va >> 12)) : "memory", "cc")
 
 /* VA to PA Address Translation */
 
-#define VA2PA_STAGE1                "s1"
-#define VA2PA_STAGE12               "s12"
-#define VA2PA_EL0                   "e0"
-#define VA2PA_EL1                   "e1"
-#define VA2PA_EL2                   "e2"
-#define VA2PA_EL3                   "e3"
-#define VA2PA_RD                    "r"
-#define VA2PA_WR                    "w"
+#define VA2PA_STAGE1                                      "s1"
+#define VA2PA_STAGE12                                     "s12"
+#define VA2PA_EL0                                         "e0"
+#define VA2PA_EL1                                         "e1"
+#define VA2PA_EL2                                         "e2"
+#define VA2PA_EL3                                         "e3"
+#define VA2PA_RD                                          "r"
+#define VA2PA_WR                                          "w"
 #define virtualAddr_to_physicalAddr_at(stage, el, rw, va) asm volatile("at " stage el rw ", %0" : : "r"(va) : "memory", "cc");
 
 /* Features */

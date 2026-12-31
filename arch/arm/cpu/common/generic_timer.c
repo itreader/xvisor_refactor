@@ -56,6 +56,15 @@ static uint32_t generic_timer_hz    = 0;
 static uint32_t generic_timer_mult  = 0;
 static uint32_t generic_timer_shift = 0;
 
+/**
+ * @brief 获取通用定时器频率
+ *
+ * @param node 通用定时器的设备树节点
+ *
+ * @details 频率尚未缓存时优先从设备树读取计数器频率；读取失败则回退到
+ *          预配置的计数器频率寄存器。若频率可写且来自设备树，则把该频率
+ *          写回寄存器。
+ */
 static void generic_timer_get_freq(vmm_device_tree_node_t *node)
 {
     int rc;
@@ -79,11 +88,23 @@ static void generic_timer_get_freq(vmm_device_tree_node_t *node)
     }
 }
 
+/**
+ * @brief 读取通用定时器物理计数器的当前值
+ *
+ * @param cs 时钟源实例（未使用）
+ * @return 物理计数器当前值（以周期为单位）
+ */
 static uint64_t generic_counter_read(vmm_clocksource_t *cs)
 {
     return generic_timer_pcounter_read();
 }
 
+/**
+ * @brief 初始化并注册通用定时器时钟源
+ *
+ * @param node 通用定时器的设备树节点
+ * @return 频率为 0 或内存分配失败时返回 VMM_ERR_FAIL，否则返回时钟源注册结果
+ */
 static int __init generic_timer_clocksource_init(vmm_device_tree_node_t *node)
 {
     vmm_clocksource_t *cs;
@@ -116,6 +137,13 @@ static int __init generic_timer_clocksource_init(vmm_device_tree_node_t *node)
 VMM_CLOCKSOURCE_INIT_DECLARE(gtv7clock_src, "arm,armv7-timer", generic_timer_clocksource_init);
 VMM_CLOCKSOURCE_INIT_DECLARE(gtv8clock_src, "arm,armv8-timer", generic_timer_clocksource_init);
 
+/**
+ * @brief 通用定时器 hypervisor 定时器的中断处理函数
+ *
+ * @param irq hypervisor 定时器的主机侧中断号
+ * @param dev 注册时绑定的时钟芯片设备
+ * @return 中断已处理返回 VMM_IRQ_HANDLED，中断状态位未置位返回 VMM_IRQ_NONE
+ */
 static vmm_irq_return_t generic_hyp_timer_handler(int irq, void *dev)
 {
     vmm_clock_chip_t *cc = dev;
@@ -134,6 +162,12 @@ static vmm_irq_return_t generic_hyp_timer_handler(int irq, void *dev)
     return VMM_IRQ_NONE;
 }
 
+/**
+ * @brief 停止 hypervisor 物理定时器（CNTHP）
+ *
+ * @details 读 CNTHP_CTL 控制寄存器，置位中断屏蔽位 IT_MASK 并清除 ENABLE 位后
+ *          写回，使定时器停止计数且不再向 hypervisor 上报中断。
+ */
 static void generic_timer_stop(void)
 {
     uint64_t ctrl;
@@ -144,6 +178,14 @@ static void generic_timer_stop(void)
     generic_timer_reg_write(GENERIC_TIMER_REG_HYP_CTRL, ctrl);
 }
 
+/**
+ * @brief 设置通用定时器时钟芯片的工作模式
+ *
+ * @param mode 目标时钟芯片模式
+ * @param cc 时钟芯片设备（未使用）
+ *
+ * @details 仅在 UNUSED 或 SHUTDOWN 模式下停止 hypervisor 定时器，其余模式不做处理。
+ */
 static void generic_timer_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *cc)
 {
     switch (mode) {
@@ -157,6 +199,13 @@ static void generic_timer_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t 
     }
 }
 
+/**
+ * @brief 设置 hypervisor 定时器的下一次到期时间
+ *
+ * @param evt 写入 TVAL 寄存器的定时器值（距到期的周期数）
+ * @param unused 时钟芯片设备（未使用）
+ * @return 始终返回 0 表示成功
+ */
 static int generic_timer_set_next_event(uint64_t evt, vmm_clock_chip_t *unused)
 {
     uint64_t ctrl;
@@ -171,6 +220,14 @@ static int generic_timer_set_next_event(uint64_t evt, vmm_clock_chip_t *unused)
     return 0;
 }
 
+/**
+ * @brief 向虚拟 CPU 注入物理定时器中断
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param cntx 虚拟 CPU 的通用定时器上下文，提供物理定时器中断号
+ *
+ * @details 中断号无效时打印错误；模拟电平从 0 拉高到 1 触发中断，失败时打印错误。
+ */
 static void generic_phys_irq_inject(vmm_vcpu_t *vcpu, struct generic_timer_context *cntx)
 {
     int      rc;
@@ -193,6 +250,13 @@ static void generic_phys_irq_inject(vmm_vcpu_t *vcpu, struct generic_timer_conte
     }
 }
 
+/**
+ * @brief 通用定时器物理定时器的中断处理函数
+ *
+ * @param irq 物理定时器的主机侧中断号
+ * @param dev 注册时绑定的私有数据（未使用）
+ * @return 已注入虚拟 CPU 返回 VMM_IRQ_HANDLED；伪中断、孤儿上下文或无效上下文返回 VMM_IRQ_NONE
+ */
 static vmm_irq_return_t generic_phys_timer_handler(int irq, void *dev)
 {
     uint32_t                      ctl;
@@ -235,6 +299,14 @@ static vmm_irq_return_t generic_phys_timer_handler(int irq, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief 向虚拟 CPU 注入虚拟定时器中断
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param cntx 虚拟 CPU 的通用定时器上下文，提供虚拟定时器中断号
+ *
+ * @details 中断号无效时打印错误；模拟电平从 0 拉高到 1 触发中断，失败时打印错误。
+ */
 static void generic_virt_irq_inject(vmm_vcpu_t *vcpu, struct generic_timer_context *cntx)
 {
     int      rc;
@@ -257,6 +329,13 @@ static void generic_virt_irq_inject(vmm_vcpu_t *vcpu, struct generic_timer_conte
     }
 }
 
+/**
+ * @brief 通用定时器虚拟定时器的中断处理函数
+ *
+ * @param irq 虚拟定时器的主机侧中断号
+ * @param dev 注册时绑定的私有数据（未使用）
+ * @return 已注入虚拟 CPU 返回 VMM_IRQ_HANDLED；伪中断、孤儿上下文或无效上下文返回 VMM_IRQ_NONE
+ */
 static vmm_irq_return_t generic_virt_timer_handler(int irq, void *dev)
 {
     uint32_t                      ctl;
@@ -301,6 +380,17 @@ static vmm_irq_return_t generic_virt_timer_handler(int irq, void *dev)
 
 static uint32_t timer_irq[4], timer_num_irqs;
 
+/**
+ * @brief CPU 上线时的通用定时器启动回调
+ *
+ * @param cpu_hotplug 触发本回调的 CPU 热插拔通知块（未使用）
+ * @param cpu 当前上线的 CPU 标识（未使用）
+ * @return 成功返回 VMM_OK；内存分配失败返回 VMM_ERR_FAIL，否则返回时钟芯片或中断注册失败的错误码
+ *
+ * @details 停止 hypervisor 定时器后创建并注册 "gen-hyp-timer" 时钟芯片，
+ *          再按中断数量注册 hypervisor/物理/虚拟定时器中断处理函数，最后
+ *          按需使能内核态物理计数器与物理定时器访问。失败时逐级回滚。
+ */
 static int generic_timer_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     int               rc;
@@ -392,6 +482,15 @@ static vmm_cpu_hotplug_notify_t generic_timer_cpu_hotplug = {
     .startup = generic_timer_startup,
 };
 
+/**
+ * @brief 通用定时器时钟芯片初始化
+ *
+ * @param node 通用定时器的设备树节点
+ * @return 频率为 0 或中断数为 0 时返回 VMM_ERR_FAIL，缺少中断号时返回 VMM_ERR_NODEV，成功时返回热插拔通知块注册结果
+ *
+ * @details 解析并校验 hypervisor/物理/虚拟定时器中断号与中断总数，
+ *          随后注册 CPU 热插拔通知块以在每个 CPU 上线时启动时钟芯片。
+ */
 static int __init generic_timer_clock_chip_init(vmm_device_tree_node_t *node)
 {
     /* Get and Check generic timer frequency */
@@ -435,6 +534,13 @@ static int __init generic_timer_clock_chip_init(vmm_device_tree_node_t *node)
 VMM_CLOCKCHIP_INIT_DECLARE(gtv7clock_chip, "arm,armv7-timer", generic_timer_clock_chip_init);
 VMM_CLOCKCHIP_INIT_DECLARE(gtv8clock_chip, "arm,armv8-timer", generic_timer_clock_chip_init);
 
+/**
+ * @brief 物理定时器软件事件到期回调
+ *
+ * @param ev 到期的定时器事件，其 private 字段保存对应的虚拟 CPU
+ *
+ * @details 置位上下文 CNTP_CTL 的中断屏蔽位后，向虚拟 CPU 注入物理定时器中断。
+ */
 static void generic_phys_timer_expired(vmm_timer_event_t *ev)
 {
     vmm_vcpu_t                   *vcpu = ev->private;
@@ -447,6 +553,13 @@ static void generic_phys_timer_expired(vmm_timer_event_t *ev)
     generic_phys_irq_inject(vcpu, cntx);
 }
 
+/**
+ * @brief 虚拟定时器软件事件到期回调
+ *
+ * @param ev 到期的定时器事件，其 private 字段保存对应的虚拟 CPU
+ *
+ * @details 置位上下文 CNTV_CTL 的中断屏蔽位后，向虚拟 CPU 注入虚拟定时器中断。
+ */
 static void generic_virt_timer_expired(vmm_timer_event_t *ev)
 {
     vmm_vcpu_t                   *vcpu = ev->private;
@@ -459,6 +572,18 @@ static void generic_virt_timer_expired(vmm_timer_event_t *ev)
     generic_virt_irq_inject(vcpu, cntx);
 }
 
+/**
+ * @brief 初始化虚拟 CPU 的通用定时器上下文
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针
+ * @param context 通用定时器上下文指针的地址；为空时分配并回填
+ * @param phys_irq 物理定时器虚拟中断号
+ * @param virt_irq 虚拟定时器虚拟中断号
+ * @return 成功返回 VMM_OK；参数为空返回 VMM_ERR_INVALID；分配失败返回 VMM_ERR_NOMEM
+ *
+ * @details 首次调用时分配上下文并初始化物理/虚拟定时器软件事件；随后复位
+ *          控制、比较值、偏移等字段为默认值并停止相关定时器事件。
+ */
 int generic_timer_vcpu_context_init(void *vcpu_ptr, void **context, uint32_t phys_irq, uint32_t virt_irq)
 
 {
@@ -497,6 +622,13 @@ int generic_timer_vcpu_context_init(void *vcpu_ptr, void **context, uint32_t phy
     return VMM_OK;
 }
 
+/**
+ * @brief 反初始化并释放虚拟 CPU 的通用定时器上下文
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针
+ * @param context 通用定时器上下文指针的地址
+ * @return 成功返回 VMM_OK；参数为空或上下文为空返回 VMM_ERR_INVALID
+ */
 int generic_timer_vcpu_context_deinit(void *vcpu_ptr, void **context)
 {
     struct generic_timer_context *cntx;
@@ -519,6 +651,16 @@ int generic_timer_vcpu_context_deinit(void *vcpu_ptr, void **context)
     return VMM_OK;
 }
 
+/**
+ * @brief 保存虚拟 CPU 的通用定时器上下文
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针（未使用）
+ * @param context 通用定时器上下文指针
+ *
+ * @details 读出控制、比较值等寄存器保存到上下文并屏蔽硬件定时器中断；对已使能
+ *          且未到期屏蔽的定时器，把剩余周期换算为纳秒后启动软件定时器事件接管，
+ *          已溢出（比较值不大于当前计数器值）则立即到期。
+ */
 void generic_timer_vcpu_context_save(void *vcpu_ptr, void *context)
 {
     uint64_t                      ev_nsecs;
@@ -571,6 +713,15 @@ void generic_timer_vcpu_context_save(void *vcpu_ptr, void *context)
     }
 }
 
+/**
+ * @brief 恢复虚拟 CPU 的通用定时器上下文（前置阶段）
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针
+ * @param context 通用定时器上下文指针
+ *
+ * @details 停止物理/虚拟定时器软件事件；若虚拟计数器偏移 CNTVOFF 为 0，
+ *          则按客户机复位时间戳换算出以周期为单位的偏移量。
+ */
 void generic_timer_vcpu_context_restore(void *vcpu_ptr, void *context)
 {
     vmm_vcpu_t                   *vcpu = vcpu_ptr;
@@ -590,6 +741,16 @@ void generic_timer_vcpu_context_restore(void *vcpu_ptr, void *context)
     }
 }
 
+/**
+ * @brief 恢复虚拟 CPU 通用定时器上下文的后续处理
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针
+ * @param context 通用定时器上下文指针
+ *
+ * @details 对已使能、未屏蔽且比较值不大于当前物理计数器值的定时器判定为已溢出，
+ *          置中断屏蔽位并向虚拟 CPU 注入对应的物理/虚拟定时器中断；
+ *          最后把上下文中的偏移、控制与比较值写回硬件寄存器。
+ */
 void generic_timer_vcpu_context_post_restore(void *vcpu_ptr, void *context)
 {
     uint64_t                      pcnt;

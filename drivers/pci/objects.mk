@@ -37,8 +37,16 @@ pci_core-y += setup-bus.o
 pci_core-y += probe.o
 pci_core-$(CONFIG_PCI_GENERIC_IO) += pci_iomap.o
 
+# ECAM support
+pci_core-$(CONFIG_PCI_ECAM) += ecam.o
+
 #List of host controllers
 pci_core-$(CONFIG_X86_LEGACY_HOST) += host/x86-pci-legacy-host.o
+pci_core-$(CONFIG_ARM64_PCI_HOST_GENERIC) += host/arm64-pci-host-generic.o
+
+# DesignWare PCIe host controller
+pci_core-$(CONFIG_ARM64_PCIE_DESIGNWARE) += host/pcie-designware.o
+pci_core-$(CONFIG_ARM64_PCIE_DESIGNWARE) += host/arm64-pcie-designware.o
 
 %/pci_core.o: $(foreach obj,$(pci_core-y),%/$(obj))
 	$(call merge_objs,$@,$^)

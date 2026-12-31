@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file dhcp.c
+ * @brief DHCP 客户端实现（RFC 2131 / RFC 2132）。
+ *
  * Dynamic Host Configuration Protocol client
  *
  */
@@ -183,16 +185,13 @@ static void dhcp_option_hostname(struct dhcp *dhcp, struct netif *netif);
 static void dhcp_option_trailer(struct dhcp *dhcp);
 
 /**
- * Back-off the DHCP client (because of a received NAK response).
+ * @brief 处理服务器发来的 DHCP NAK。
  *
- * Back-off the DHCP client because of a received NAK. Receiving a
- * NAK means the client asked for something non-sensible, for
- * example when it tries to renew a lease obtained on another network.
+ * @details 收到 NAK 说明请求的配置不被接受（例如在另一个网络上续租），按
+ *          RFC 2131 3.2.3 节：关闭接口、清除 IP 地址/网关/掩码，把状态切换为
+ *          DHCP_BACKING_OFF，然后立即重新发起发现流程。
  *
- * We clear any existing set IP address and restart DHCP negotiation
- * afresh (as per RFC2131 3.2.3).
- *
- * @param netif the netif under DHCP control
+ * @param[in] netif 处于 DHCP 控制下的网络接口
  */
 static void dhcp_handle_nak(struct netif *netif)
 {
@@ -214,13 +213,13 @@ static void dhcp_handle_nak(struct netif *netif)
 
 #if DHCP_DOES_ARP_CHECK
 /**
- * Checks if the offered IP address is already in use.
+ * @brief 用 ARP 请求检查服务器给出的地址是否已被占用。
  *
- * It does so by sending an ARP request for the offered address and
- * entering CHECKING state. If no ARP reply is received within a small
- * interval, the address is assumed to be free for use by us.
+ * @details 把状态置为 DHCP_CHECKING，对候选地址发起一次 ARP 查询（期望无人
+ *          应答），已尝试次数加 1，并把请求超时设为 500ms 对应的细定时器 tick
+ *          数。若超时前没有任何应答，dhcp_timeout() 会认为地址可用并绑定。
  *
- * @param netif the netif under DHCP control
+ * @param[in] netif 处于 DHCP 控制下的网络接口
  */
 static void dhcp_check(struct netif *netif)
 {
@@ -245,9 +244,13 @@ static void dhcp_check(struct netif *netif)
 #endif /* DHCP_DOES_ARP_CHECK */
 
 /**
- * Remember the configuration offered by a DHCP server.
+ * @brief 记录服务器在 OFFER 中提供的配置。
  *
- * @param netif the netif under DHCP control
+ * @details 若报文中带有服务器标识选项，则保存服务器地址、把报文的 yiaddr
+ *          记录为候选地址，并调用 dhcp_select() 发送请求；缺少服务器标识时
+ *          只打印严重级别日志并丢弃该 OFFER。
+ *
+ * @param[in] netif 处于 DHCP 控制下的网络接口
  */
 static void dhcp_handle_offer(struct netif *netif)
 {
@@ -271,12 +274,17 @@ static void dhcp_handle_offer(struct netif *netif)
 }
 
 /**
- * Select a DHCP server offer out of all offers.
+ * @brief 向选定的服务器发送 DHCPREQUEST 请求租约。
  *
- * Simply select the first offer received.
+ * @details 状态置为 DHCP_REQUESTING 后构造 DHCPREQUEST：携带最大报文长度、
+ *          请求的 IP 地址、服务器标识，以及子网掩码/路由器/广播/DNS 的参数请求
+ *          列表（可选带主机名），追加选项结束符并把 pbuf 裁剪到实际长度，然后
+ *          广播到 DHCP_SERVER_PORT。无论发送是否成功，都会累加尝试次数，并按
+ *          1s、2s、4s…（上限 60s）设置下一次重试的退避时间。
  *
- * @param netif the netif under DHCP control
- * @return lwIP specific error (see error.h)
+ * @param[in] netif 处于 DHCP 控制下的网络接口
+ *
+ * @return 构造并发送成功返回 ERR_OK；分配报文失败返回 ERR_MEM
  */
 static err_t dhcp_select(struct netif *netif)
 {
@@ -332,7 +340,11 @@ static err_t dhcp_select(struct netif *netif)
 }
 
 /**
- * The DHCP timer that checks for lease renewal/rebind timeouts.
+ * @brief DHCP 粗粒度定时器（默认每 DHCP_COARSE_TIMER_SECS 秒调用一次）。
+ *
+ * @details 遍历所有接口，对绑定了 DHCP 的接口先递减 t2（重新绑定）计时器，
+ *          减到 0 时调用 dhcp_t2_timeout()；否则再递减 t1（续租）计时器，减到
+ *          0 时调用 dhcp_t1_timeout()。两个计时器都以 0 表示未启动。
  */
 void dhcp_coarse_tmr()
 {
@@ -362,10 +374,10 @@ void dhcp_coarse_tmr()
 }
 
 /**
- * DHCP transaction timeout handling
+ * @brief DHCP 细粒度定时器（默认每 DHCP_FINE_TIMER_MSECS 毫秒调用一次）。
  *
- * A DHCP server is expected to respond within a short period of time.
- * This timer checks whether an outstanding DHCP request is timed out.
+ * @details 遍历所有接口，对绑定了 DHCP 的接口递减 request_timeout；当它从 1
+ *          减到 0 时说明本次请求或 ARP 检查超时，调用 dhcp_timeout() 推进状态机。
  */
 void dhcp_fine_tmr()
 {
@@ -393,12 +405,16 @@ void dhcp_fine_tmr()
 }
 
 /**
- * A DHCP negotiation transaction, or ARP request, has timed out.
+ * @brief 请求或 ARP 检查超时后的状态机处理。
  *
- * The timer that was started with the DHCP or ARP request has
- * timed out, indicating no response was received in time.
+ * @details 按当前状态分别处理：BACKING_OFF/SELECTING 重新发起发现；REQUESTING
+ *          在尝试不超过 5 次时重发请求，否则释放租约并重新发现；CHECKING 在
+ *          首次超时后再次 ARP 检查，第二次仍无应答则认为地址可用并绑定；
+ *          RENEWING 重发续租请求（由 t2 兜底）；REBINDING 在尝试不超过 8 次时
+ *          重发，否则释放并重新发现；REBOOTING 在尝试次数小于 REBOOT_TRIES 时
+ *          重发，否则转为发现。
  *
- * @param netif the netif under DHCP control
+ * @param[in] netif 处于 DHCP 控制下的网络接口
  */
 static void dhcp_timeout(struct netif *netif)
 {
@@ -464,9 +480,13 @@ static void dhcp_timeout(struct netif *netif)
 }
 
 /**
- * The renewal period has timed out.
+ * @brief 续租计时器（T1）到期处理。
  *
- * @param netif the netif under DHCP control
+ * @details 当状态为 REQUESTING、BOUND 或 RENEWING 时调用 dhcp_renew() 发送续租
+ *          请求；与 RFC 2131 略有不同，请求在 DHCP_RENEWING 状态下发出而非从
+ *          DHCP_BOUND 发出。若续租始终失败，T2 计时器最终会触发重新绑定。
+ *
+ * @param[in] netif 处于 DHCP 控制下的网络接口
  */
 static void dhcp_t1_timeout(struct netif *netif)
 {
@@ -484,9 +504,13 @@ static void dhcp_t1_timeout(struct netif *netif)
 }
 
 /**
- * The rebind period has timed out.
+ * @brief 重新绑定计时器（T2）到期处理。
  *
- * @param netif the netif under DHCP control
+ * @details 当状态为 REQUESTING、BOUND 或 RENEWING 时调用 dhcp_rebind() 广播
+ *          重新绑定请求；与 RFC 2131 略有不同，请求在 DHCP_REBINDING 状态下
+ *          发出而非从 DHCP_BOUND 发出。
+ *
+ * @param[in] netif 处于 DHCP 控制下的网络接口
  */
 static void dhcp_t2_timeout(struct netif *netif)
 {
@@ -503,9 +527,15 @@ static void dhcp_t2_timeout(struct netif *netif)
 }
 
 /**
- * Handle a DHCP ACK packet
+ * @brief 解析并保存 ACK 报文中的租约参数。
  *
- * @param netif the netif under DHCP control
+ * @details 先清零子网掩码、网关（以及可选的启动服务器地址）等可能缺失的字段。
+ *          若给出 lease time 则记录租期；T1 缺省取租期的一半，T2 缺省取整个
+ *          租期。随后记录 yiaddr 作为本机地址、可选记录启动服务器地址，并按
+ *          选项更新子网掩码（同时置 subnet_mask_given 标志）、默认网关，以及
+ *          最多 DNS_MAX_SERVERS 个 DNS 服务器。
+ *
+ * @param[in] netif 处于 DHCP 控制下的网络接口
  */
 static void dhcp_handle_ack(struct netif *netif)
 {
@@ -582,11 +612,14 @@ static void dhcp_handle_ack(struct netif *netif)
 #endif /* LWIP_DNS */
 }
 
-/** Set a statically allocated struct dhcp to work with.
- * Using this prevents dhcp_start to allocate it using mem_malloc.
+/**
+ * @brief 为网络接口绑定一个由调用者静态分配的 struct dhcp。
  *
- * @param netif the netif for which to set the struct dhcp
- * @param dhcp (uninitialised) dhcp struct allocated by the application
+ * @details 清零该结构后挂到 netif->dhcp 上，从而避免 dhcp_start() 使用
+ *          mem_malloc() 动态分配。
+ *
+ * @param[in] netif 要绑定 DHCP 结构的网络接口
+ * @param[in] dhcp  由应用分配、尚未初始化的 struct dhcp
  */
 void dhcp_set_struct(struct netif *netif, struct dhcp *dhcp)
 {
@@ -600,12 +633,16 @@ void dhcp_set_struct(struct netif *netif, struct dhcp *dhcp)
     netif->dhcp = dhcp;
 }
 
-/** Removes a struct dhcp from a netif.
+/**
+ * @brief 从网络接口上移除 DHCP 客户端结构并释放其内存。
  *
- * ATTENTION: Only use this when not using dhcp_set_struct() to allocate the
- *            struct dhcp since the memory is passed back to the heap.
+ * @details 若 netif->dhcp 非空则用 mem_free() 归还堆并置空。
  *
- * @param netif the netif from which to remove the struct dhcp
+ * @param[in] netif 要移除 DHCP 结构的网络接口
+ *
+ * @note 只有通过 dhcp_start() 动态分配的结构才能用本函数释放；若结构来自
+ *       dhcp_set_struct()（静态分配），调用本函数会把非堆内存交还堆，
+ *       造成未定义行为。属代码现状，本批仅登记不改。
  */
 void dhcp_cleanup(struct netif *netif)
 {
@@ -618,16 +655,20 @@ void dhcp_cleanup(struct netif *netif)
 }
 
 /**
- * Start DHCP negotiation for a network interface.
+ * @brief 在接口上启动（或重启）DHCP 客户端。
  *
- * If no DHCP client instance was attached to this interface,
- * a new client is created first. If a DHCP client instance
- * was already present, it restarts negotiation.
+ * @details 先清除 NETIF_FLAG_DHCP 标志，校验接口支持以太网 ARP 且 MTU 不小于
+ *          DHCP_MAX_MSG_LEN_MIN_REQUIRED。若尚未绑定 struct dhcp 则用
+ *          mem_malloc() 分配；已绑定则删除旧 UDP pcb 并断言上次的发送/接收
+ *          pbuf 已释放。随后清零结构、新建 pcb、开启广播选项、绑定 67 端口并
+ *          连接到 68 端口、注册 dhcp_recv 回调，最后调用 dhcp_discover()。
+ *          发现失败时调用 dhcp_stop() 释放资源并返回 ERR_MEM；成功则置上
+ *          NETIF_FLAG_DHCP 标志。
  *
- * @param netif The lwIP network interface
- * @return lwIP error code
- * - ERR_OK - No error
- * - ERR_MEM - Out of memory
+ * @param[in] netif 要启动 DHCP 的网络接口
+ *
+ * @return 成功返回 ERR_OK；netif 为空或不是 ARP 接口返回 ERR_ARG；MTU 过小或
+ *         内存不足返回 ERR_MEM
  */
 err_t dhcp_start(struct netif *netif)
 {
@@ -713,13 +754,15 @@ err_t dhcp_start(struct netif *netif)
 }
 
 /**
- * Inform a DHCP server of our manual configuration.
+ * @brief 用 DHCPINFORM 报文向服务器通告本机的手工配置。
  *
- * This informs DHCP servers of our fixed IP address configuration
- * by sending an INFORM message. It does not involve DHCP address
- * configuration, it is just here to be nice to the network.
+ * @details 在栈上构造一个临时 struct dhcp 并置为 DHCP_INFORM 状态；若接口已有
+ *          pcb 则复用，否则新建 pcb、开启广播并绑定 67 端口。随后构造 INFORM
+ *          报文，携带最大报文长度选项与结束符，裁剪长度后广播到
+ *          DHCP_SERVER_PORT；最后释放临时报文，并在 pcb 是本次新建的情况下
+ *          删除它。整个过程不修改接口地址，只是“告知”网络。
  *
- * @param netif The lwIP network interface
+ * @param[in] netif 要发送 INFORM 的网络接口
  */
 void dhcp_inform(struct netif *netif)
 {
@@ -773,10 +816,15 @@ void dhcp_inform(struct netif *netif)
     }
 }
 
-/** Handle a possible change in the network configuration.
+/**
+ * @brief 网络配置变化时的处理。
  *
- * This enters the REBOOTING state to verify that the currently bound
- * address is still valid.
+ * @details 未绑定 DHCP 时直接返回。处于 REBINDING、RENEWING、BOUND 或
+ *          REBOOTING 状态时关闭接口、清零尝试次数并进入 REBOOTING 以验证地址
+ *          是否仍然有效；处于 DHCP_OFF 时保持关闭；其他状态清零尝试次数，必要
+ *          时停止 AutoIP 协作，然后重新发起发现。
+ *
+ * @param[in] netif 网络配置发生变化的接口
  */
 void dhcp_network_changed(struct netif *netif)
 {
@@ -817,10 +865,13 @@ void dhcp_network_changed(struct netif *netif)
 
 #if DHCP_DOES_ARP_CHECK
 /**
- * Match an ARP reply with the offered IP address.
+ * @brief 把收到的 ARP 应答与候选地址比对。
  *
- * @param netif the network interface on which the reply was received
- * @param addr The IP address we received a reply from
+ * @details 仅当接口处于 DHCP_CHECKING 状态且应答中的地址等于服务器提供的
+ *          地址时，说明该地址已被其他主机占用，调用 dhcp_decline() 拒绝租约。
+ *
+ * @param[in] netif 收到 ARP 应答的网络接口
+ * @param[in] addr  应答中携带的 IP 地址
  */
 void dhcp_arp_reply(struct netif *netif, ip_addr_t *addr)
 {
@@ -845,13 +896,15 @@ void dhcp_arp_reply(struct netif *netif, ip_addr_t *addr)
 }
 
 /**
- * Decline an offered lease.
+ * @brief 拒绝服务器提供的租约。
  *
- * Tell the DHCP server we do not accept the offered address.
- * One reason to decline the lease is when we find out the address
- * is already in use by another host (through ARP).
+ * @details 把状态置为 DHCP_BACKING_OFF，构造 DHCPDECLINE 报文（携带被拒绝的
+ *          地址），按 RFC 2131 4.4.4 节以广播方式发往 DHCP_SERVER_PORT，然后
+ *          释放报文；最后累加尝试次数并把超时设为 10 秒。
  *
- * @param netif the netif under DHCP control
+ * @param[in] netif 处于 DHCP 控制下的网络接口
+ *
+ * @return 构造并发送成功返回 ERR_OK；分配报文失败返回 ERR_MEM
  */
 static err_t dhcp_decline(struct netif *netif)
 {
@@ -888,9 +941,17 @@ static err_t dhcp_decline(struct netif *netif)
 #endif /* DHCP_DOES_ARP_CHECK */
 
 /**
- * Start the DHCP process, discover a DHCP server.
+ * @brief 广播 DHCPDISCOVER 以寻找可用的 DHCP 服务器。
  *
- * @param netif the netif under DHCP control
+ * @details 先把候选地址清为任意地址、状态置为 DHCP_SELECTING，构造 DISCOVER
+ *          报文（携带最大报文长度与参数请求列表），追加结束符、裁剪长度后广播
+ *          到 DHCP_SERVER_PORT 并释放报文。随后累加尝试次数：达到
+ *          LWIP_DHCP_AUTOIP_COOP_TRIES 且 AutoIP 协作尚未开启时启动 AutoIP；
+ *          并按 1s、2s、4s…（上限 60s）设置重试退避时间。
+ *
+ * @param[in] netif 处于 DHCP 控制下的网络接口
+ *
+ * @return 构造并发送成功返回 ERR_OK；分配报文失败返回 ERR_MEM
  */
 static err_t dhcp_discover(struct netif *netif)
 {
@@ -945,9 +1006,16 @@ static err_t dhcp_discover(struct netif *netif)
 }
 
 /**
- * Bind the interface to the offered IP address.
+ * @brief 把接口绑定到服务器提供的地址并启动租约计时。
  *
- * @param netif network interface to bind to the offered address
+ * @details 若 T1 不是 0xffffffff（表示无穷），把续租时间换算成粗定时器 tick
+ *          数（四舍五入，上限 0xffff，最小 1）；T2 同理。若 T1 不小于 T2 且
+ *          T2 有效，则关闭 T1，避免两个计时器同时到期。随后确定子网掩码：
+ *          服务器给出则使用，否则按地址类别选择 A/B/C 类默认掩码；网关未给出
+ *          时取本网段第一个主机地址。必要时停止 AutoIP 协作，最后设置接口的
+ *          IP 地址、掩码、网关，启用接口并把状态置为 DHCP_BOUND。
+ *
+ * @param[in] netif 要绑定到所提供地址的网络接口
  */
 static void dhcp_bind(struct netif *netif)
 {
@@ -1062,9 +1130,16 @@ static void dhcp_bind(struct netif *netif)
 }
 
 /**
- * Renew an existing DHCP lease at the involved DHCP server.
+ * @brief 在已绑定的服务器上续租现有地址。
  *
- * @param netif network interface which must renew its lease
+ * @details 状态置为 DHCP_RENEWING 后构造 DHCPREQUEST（仅携带最大报文长度与
+ *          可选主机名，不携带请求地址与服务器标识），追加结束符、裁剪长度后
+ *          单播到当前服务器地址，然后释放报文。累加尝试次数并按
+ *          2s×次数（上限 20s）设置重试退避时间。
+ *
+ * @param[in] netif 需要续租的网络接口
+ *
+ * @return 构造并发送成功返回 ERR_OK；分配报文失败返回 ERR_MEM
  */
 err_t dhcp_renew(struct netif *netif)
 {
@@ -1117,9 +1192,15 @@ err_t dhcp_renew(struct netif *netif)
 }
 
 /**
- * Rebind with a DHCP server for an existing DHCP lease.
+ * @brief 向任意 DHCP 服务器广播重新绑定请求。
  *
- * @param netif network interface which must rebind with a DHCP server
+ * @details 状态置为 DHCP_REBINDING 后构造 DHCPREQUEST（携带最大报文长度与
+ *          可选主机名），追加结束符、裁剪长度后广播到 DHCP_SERVER_PORT，然后
+ *          释放报文。累加尝试次数并按 1s×次数（上限 10s）设置重试退避时间。
+ *
+ * @param[in] netif 需要重新绑定的网络接口
+ *
+ * @return 构造并发送成功返回 ERR_OK；分配报文失败返回 ERR_MEM
  */
 static err_t dhcp_rebind(struct netif *netif)
 {
@@ -1168,9 +1249,15 @@ static err_t dhcp_rebind(struct netif *netif)
 }
 
 /**
- * Enter REBOOTING state to verify an existing lease
+ * @brief 进入 REBOOTING 状态以验证现有租约是否仍然有效。
  *
- * @param netif network interface which must reboot
+ * @details 状态置为 DHCP_REBOOTING 后构造 DHCPREQUEST，携带 576 的最大报文
+ *          长度和当前候选地址，追加结束符、裁剪长度后广播到 DHCP_SERVER_PORT
+ *          再释放报文。累加尝试次数并按 1s×次数（上限 10s）设置重试退避时间。
+ *
+ * @param[in] netif 需要重新验证租约的网络接口
+ *
+ * @return 构造并发送成功返回 ERR_OK；分配报文失败返回 ERR_MEM
  */
 static err_t dhcp_reboot(struct netif *netif)
 {
@@ -1210,9 +1297,20 @@ static err_t dhcp_reboot(struct netif *netif)
 }
 
 /**
- * Release a DHCP lease.
+ * @brief 释放当前租约并让 DHCP 客户端回到空闲状态。
  *
- * @param netif network interface which must release its lease
+ * @details 状态置为 DHCP_OFF，清除服务器地址、候选地址、掩码、网关与各租期
+ *          字段；随后构造 DHCPRELEASE 并广播发送，最后关闭接口并清除 IP 地址、
+ *          网关与掩码。无论发送成功与否都会累加尝试次数并设置超时。
+ *
+ * @param[in] netif 要释放租约的网络接口
+ *
+ * @return 构造并发送成功返回 ERR_OK；分配报文失败返回 ERR_MEM
+ *
+ * @note 函数在构造报文之前就把 server_ip_addr 清零，随后又把该（此时为
+ *       0.0.0.0 的）地址作为 RELEASE 报文的目的地址，且 dhcp_create_msg()
+ *       不会为 RELEASE 填写 ciaddr；因此释放报文既发不到原服务器，也不符合
+ *       RFC 2131 对 ciaddr 的要求。属代码现状，本批仅登记不改。
  */
 err_t dhcp_release(struct netif *netif)
 {
@@ -1263,9 +1361,14 @@ err_t dhcp_release(struct netif *netif)
 }
 
 /**
- * Remove the DHCP client from the interface.
+ * @brief 从接口上移除 DHCP 客户端。
  *
- * @param netif The network interface to stop DHCP on
+ * @details 清除 NETIF_FLAG_DHCP 标志；若接口绑定了 struct dhcp，则在启用
+ *          AutoIP 协作且处于开启状态时先停止 AutoIP，删除 UDP pcb 并置空，
+ *          断言接收报文已释放，最后把状态置为 DHCP_OFF。struct dhcp 本身不在
+ *          此释放。
+ *
+ * @param[in] netif 要停止 DHCP 的网络接口
  */
 void dhcp_stop(struct netif *netif)
 {
@@ -1298,10 +1401,14 @@ void dhcp_stop(struct netif *netif)
     }
 }
 
-/*
- * Set the DHCP state of a DHCP client.
+/**
+ * @brief 设置 DHCP 客户端状态，状态变化时复位重试计数。
  *
- * If the state changed, reset the number of tries.
+ * @details 仅当新状态与当前状态不同时才写入，并同时把 tries 与
+ *          request_timeout 清零；状态不变时保持原有计数。
+ *
+ * @param[in] dhcp      要更新状态的 DHCP 结构
+ * @param[in] new_state 目标状态
  */
 static void dhcp_set_state(struct dhcp *dhcp, u8_t new_state)
 {
@@ -1312,10 +1419,15 @@ static void dhcp_set_state(struct dhcp *dhcp, u8_t new_state)
     }
 }
 
-/*
- * Concatenate an option type and length field to the outgoing
- * DHCP message.
+/**
+ * @brief 向待发送的 DHCP 报文中追加一个选项的类型与长度字段。
  *
+ * @details 依次写入 option_type 与 option_len 并前移 options_out_len，写入前
+ *          断言选项区仍有足够空间。
+ *
+ * @param[in] dhcp        待填充的 DHCP 结构
+ * @param[in] option_type DHCP 选项号
+ * @param[in] option_len  该选项值的字节长度
  */
 static void dhcp_option(struct dhcp *dhcp, u8_t option_type, u8_t option_len)
 {
@@ -1325,9 +1437,13 @@ static void dhcp_option(struct dhcp *dhcp, u8_t option_type, u8_t option_len)
     dhcp->msg_out->options[dhcp->options_out_len++] = option_len;
 }
 
-/*
- * Concatenate a single byte to the outgoing DHCP message.
+/**
+ * @brief 向待发送的 DHCP 选项区追加一个字节。
  *
+ * @details 写入 value 并前移 options_out_len，写入前断言未超出选项区容量。
+ *
+ * @param[in] dhcp  待填充的 DHCP 结构
+ * @param[in] value 要写入的字节
  */
 static void dhcp_option_byte(struct dhcp *dhcp, u8_t value)
 {
@@ -1335,6 +1451,14 @@ static void dhcp_option_byte(struct dhcp *dhcp, u8_t value)
     dhcp->msg_out->options[dhcp->options_out_len++] = value;
 }
 
+/**
+ * @brief 以网络字节序向选项区追加一个 16 位值。
+ *
+ * @details 先写高字节再写低字节，共占用 2 字节并前移 options_out_len。
+ *
+ * @param[in] dhcp  待填充的 DHCP 结构
+ * @param[in] value 要写入的 16 位值（主机字节序）
+ */
 static void dhcp_option_short(struct dhcp *dhcp, u16_t value)
 {
     LWIP_ASSERT("dhcp_option_short: dhcp->options_out_len + 2 <= DHCP_OPTIONS_LEN", dhcp->options_out_len + 2U <= DHCP_OPTIONS_LEN);
@@ -1342,6 +1466,15 @@ static void dhcp_option_short(struct dhcp *dhcp, u16_t value)
     dhcp->msg_out->options[dhcp->options_out_len++] = (u8_t)(value & 0x00ffU);
 }
 
+/**
+ * @brief 以网络字节序向选项区追加一个 32 位值。
+ *
+ * @details 依次写入最高到最低的 4 个字节并前移 options_out_len，写入前断言
+ *          剩余空间足够。
+ *
+ * @param[in] dhcp  待填充的 DHCP 结构
+ * @param[in] value 要写入的 32 位值（主机字节序）
+ */
 static void dhcp_option_long(struct dhcp *dhcp, u32_t value)
 {
     LWIP_ASSERT("dhcp_option_long: dhcp->options_out_len + 4 <= DHCP_OPTIONS_LEN", dhcp->options_out_len + 4U <= DHCP_OPTIONS_LEN);
@@ -1352,6 +1485,17 @@ static void dhcp_option_long(struct dhcp *dhcp, u32_t value)
 }
 
 #if LWIP_NETIF_HOSTNAME
+
+/**
+ * @brief 把接口主机名作为 DHCP 选项追加到报文中。
+ *
+ * @details 接口未设置主机名或名字为空时什么都不做；否则按选项区剩余空间
+ *          （预留选项头 2 字节与结束符 1 字节）截断长度，写入 HOSTNAME 选项
+ *          及其内容。
+ *
+ * @param[in] dhcp  待填充的 DHCP 结构
+ * @param[in] netif 提供 hostname 字段的网络接口
+ */
 static void dhcp_option_hostname(struct dhcp *dhcp, struct netif *netif)
 {
     if (netif->hostname != NULL) {
@@ -1376,14 +1520,24 @@ static void dhcp_option_hostname(struct dhcp *dhcp, struct netif *netif)
 #endif /* LWIP_NETIF_HOSTNAME */
 
 /**
- * Extract the DHCP message and the DHCP options.
+ * @brief 展开 DHCP 报文中的选项并保存到全局选项表。
  *
- * Extract the DHCP message and the DHCP options, each into a contiguous
- * piece of memory. As a DHCP message is variable sized by its options,
- * and also allows overriding some fields for options, the easy approach
- * is to first unfold the options into a conitguous piece of memory, and
- * use that further on.
+ * @details 先清空已解析选项标志，确认第一个 pbuf 至少包含到 chaddr 字段。
+ *          从 DHCP_OPTIONS_OFS 开始沿 pbuf 链扫描“类型-长度-值”三元组：
+ *          PAD 只占 1 字节；已知选项校验长度后解码为 u32（多值选项如 DNS
+ *          服务器按 4 字节逐个展开并转为网络字节序保存），未知选项按长度跳过。
+ *          若遇到 OVERLOAD 选项，则按 RFC 2131 4.1 节先解析 file 字段再解析
+ *          sname 字段。开启 LWIP_DHCP_BOOTP_FILE 时对 ACK 报文额外复制启动
+ *          文件名。重复出现的选项只保留第一次的值。
  *
+ * @param[in] dhcp DHCP 控制结构，解析结果写入其选项表
+ * @param[in] p    收到的 DHCP 报文
+ *
+ * @return 解析完成返回 ERR_OK；报文过短返回 ERR_BUF；选项长度非法返回 ERR_VAL
+ *
+ * @note 选项扫描的循环条件先读取 options[offset] 再判断 offset < offset_max，
+ *       当选项恰好结束于缓冲区末尾时会越界读取 1 个字节。属代码现状，本批仅
+ *       登记不改。
  */
 static err_t dhcp_parse_reply(struct dhcp *dhcp, struct pbuf *p)
 {
@@ -1616,7 +1770,21 @@ again:
 }
 
 /**
- * If an incoming DHCP message is in response to us, then trigger the state machine
+ * @brief DHCP 报文的 UDP 接收回调，驱动客户端状态机。
+ *
+ * @details 依次校验报文长度不小于 DHCP_MIN_REPLY_LEN、op 为 BOOTREPLY、
+ *          报文中的硬件地址与本接口一致、事务 ID 与 dhcp->xid 一致，然后调用
+ *          dhcp_parse_reply() 展开选项并取出消息类型：ACK 在 REQUESTING 状态下
+ *          先记录租约参数再（按配置）做 ARP 检查或直接绑定，在 REBOOTING/
+ *          REBINDING/RENEWING 状态下直接绑定；NAK 在相应状态下走
+ *          dhcp_handle_nak()；SELECTING 状态下收到 OFFER 则清除超时并记录报价。
+ *          所有路径最后都把 msg_in 置空并释放 pbuf。
+ *
+ * @param[in] arg  注册回调时传入的网络接口（struct netif *）
+ * @param[in] pcb  接收报文的 UDP 控制块（未使用）
+ * @param[in] p    收到的 DHCP 报文
+ * @param[in] addr 发送方地址（未使用）
+ * @param[in] port 发送方端口（未使用）
  */
 static void dhcp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *addr, u16_t port)
 {
@@ -1724,11 +1892,22 @@ free_pbuf_and_return:
 }
 
 /**
- * Create a DHCP request, fill in common headers
+ * @brief 构造 DHCP 请求报文并填写公共首部。
  *
- * @param netif the netif under DHCP control
- * @param dhcp dhcp control struct
- * @param message_type message type of the request
+ * @details 从 PBUF_RAM 分配一个完整的 struct dhcp_msg；当本次是新请求
+ *          （tries 为 0）时生成新的事务 ID（可用 LWIP_RAND() 随机或递增），
+ *          重传则沿用上次的 xid。随后填写 op、硬件类型、硬件地址长度、跳数、
+ *          xid、secs 与 flags，按报文类型和状态决定是否填写 ciaddr，清零
+ *          yiaddr/siaddr/giaddr，复制并补零 chaddr、清零 sname 与 file，写入
+ *          Magic Cookie，用递增值预填选项区便于调试，最后追加 MESSAGE_TYPE
+ *          选项。
+ *
+ * @param[in] netif        发送报文的网络接口
+ * @param[in] dhcp         DHCP 控制结构，报文保存在 dhcp->p_out 中
+ * @param[in] message_type 要发送的 DHCP 消息类型
+ *
+ * @return 成功返回 ERR_OK；netif 为空返回 ERR_ARG；dhcp 为空返回 ERR_VAL；
+ *         分配 pbuf 失败返回 ERR_MEM
  */
 static err_t dhcp_create_msg(struct netif *netif, struct dhcp *dhcp, u8_t message_type)
 {
@@ -1829,9 +2008,11 @@ static err_t dhcp_create_msg(struct netif *netif, struct dhcp *dhcp, u8_t messag
 }
 
 /**
- * Free previously allocated memory used to send a DHCP request.
+ * @brief 释放用于发送 DHCP 请求的报文缓冲。
  *
- * @param dhcp the dhcp struct to free the request from
+ * @details 释放 dhcp->p_out 指向的 pbuf，并把 p_out 与 msg_out 置空。
+ *
+ * @param[in] dhcp 要清理的 DHCP 结构
  */
 static void dhcp_delete_msg(struct dhcp *dhcp)
 {
@@ -1848,12 +2029,12 @@ static void dhcp_delete_msg(struct dhcp *dhcp)
 }
 
 /**
- * Add a DHCP message trailer
+ * @brief 在 DHCP 选项末尾追加 END 选项并补齐填充字节。
  *
- * Adds the END option to the DHCP message, and if
- * necessary, up to three padding bytes.
+ * @details 先写入 DHCP_OPTION_END，然后在不超出选项区容量的前提下补 0，直到
+ *          长度不小于 DHCP_MIN_OPTIONS_LEN 且按 4 字节对齐。
  *
- * @param dhcp DHCP state structure
+ * @param[in] dhcp 要追加结束符的 DHCP 结构
  */
 static void dhcp_option_trailer(struct dhcp *dhcp)
 {

@@ -176,18 +176,41 @@ CPUIF_MAP_LO_HI(ICH_LR0, ICH_LRC0, ICH_LR0_EL2)
 
 /* Low-level accessors */
 
+/**
+ * @brief 写 ICC_EOIR1，通知 GIC 某个中断已处理完毕（End Of Interrupt）
+ *
+ * @details 写完后执行 isb()，保证优先级下降（priority drop）在后续
+ *          指令之前生效。
+ *
+ * @param irq 已处理完毕的中断 ID
+ */
 static inline void arch_gic_write_eoir(uint32_t irq)
 {
     write_sysreg(irq, ICC_EOIR1);
     isb();
 }
 
+/**
+ * @brief 写 ICC_DIR，使某个中断离开激活状态（Deactivate Interrupt）
+ *
+ * @details 写完后执行 isb()，等待失效操作完成。
+ *
+ * @param val 需要失效的中断 ID
+ */
 static inline void arch_gic_write_dir(uint32_t val)
 {
     write_sysreg(val, ICC_DIR);
     isb();
 }
 
+/**
+ * @brief 读 ICC_IAR1，向 GIC 确认（acknowledge）当前待处理中断
+ *
+ * @details 读完后执行 dsb()，确保中断确认先于后续访问生效；
+ *          32 位读到的值零扩展后返回。
+ *
+ * @return 被确认的中断 ID；无待处理中断时 GIC 返回保留值 1023
+ */
 static inline uint64_t arch_gic_read_iar(void)
 {
     uint32_t irqstat = read_sysreg(ICC_IAR1);
@@ -197,34 +220,75 @@ static inline uint64_t arch_gic_read_iar(void)
     return irqstat;
 }
 
+/**
+ * @brief 写 ICC_PMR，设置 CPU 接口的中断优先级掩码
+ *
+ * @param val 优先级掩码值，只有优先级高于该值的中断才会下发
+ */
 static inline void arch_gic_write_pmr(uint32_t val)
 {
     write_sysreg(val, ICC_PMR);
 }
 
+/**
+ * @brief 写 ICC_CTLR，配置 CPU 接口控制项
+ *
+ * @details 写完后执行 isb()，使配置立即生效。
+ *
+ * @param val 写入 ICC_CTLR 的值
+ */
 static inline void arch_gic_write_ctlr(uint32_t val)
 {
     write_sysreg(val, ICC_CTLR);
     isb();
 }
 
+/**
+ * @brief 写 ICC_IGRPEN1，使能或关闭 Group1 中断的 CPU 接口分发
+ *
+ * @details 写完后执行 isb()，使使能状态立即生效。
+ *
+ * @param val 写入 ICC_IGRPEN1 的值（bit0 为 Group1 使能位）
+ */
 static inline void arch_gic_write_grpen1(uint32_t val)
 {
     write_sysreg(val, ICC_IGRPEN1);
     isb();
 }
 
+/**
+ * @brief 写 ICC_SGI1R，向指定的一个或多个 CPU 发送软件中断（SGI）
+ *
+ * @details ICC_SGI1R 是 64 位寄存器，通过 mcrr 指令整体写入，
+ *          写完后执行 isb()。
+ *
+ * @param val ICC_SGI1R 格式的写入值，包含目标 CPU 位图、目标 affinity 与 SGI 中断号
+ */
 static inline void arch_gic_write_sgi1r(uint64_t val)
 {
     write_sysreg(val, ICC_SGI1R);
     isb();
 }
 
+/**
+ * @brief 读 ICC_HSRE，查询 Hyp 视图下系统寄存器方式访问 GIC 接口的使能状态
+ *
+ * @details 访问的是 EL2 的 ICC_HSRE（c12, 4, c9, 5），而非 EL1 的 ICC_SRE。
+ *
+ * @return ICC_HSRE 的当前值
+ */
 static inline uint32_t arch_gic_read_sre(void)
 {
     return read_sysreg(ICC_HSRE);
 }
 
+/**
+ * @brief 写 ICC_HSRE，开启或关闭 Hyp 视图下系统寄存器方式访问 GIC 接口
+ *
+ * @details 写完后执行 isb()，确保后续 mrc/mcr 访问行为一致。
+ *
+ * @param val 写入 ICC_HSRE 的值
+ */
 static inline void arch_gic_write_sre(uint32_t val)
 {
     write_sysreg(val, ICC_HSRE);
@@ -245,12 +309,31 @@ static inline void arch_gic_write_sre(uint32_t val)
  *   The upper-word (aff3) will always be 0, so there is no need for a lock.
  * - GICR_TYPER is an ID register and doesn't need atomicity.
  */
+/**
+ * @brief 以两次 32 位 relaxed 写访问 64 位路由寄存器（GICD/GICR_IROUTERn）
+ *
+ * @details AArch32 下 I/O 接口不保证 64 位访问的原子性，故先写低 32 位，
+ *          再写位于 addr + 4 的高 32 位（aff3）；高 32 位在本驱动中恒为 0，
+ *          因此拆成两次写无需加锁。
+ *
+ * @param val 64 位路由值，低 32 位写入 addr，高 32 位写入 addr + 4
+ * @param addr 目标寄存器地址（IROUTERn 的低 32 位所在地址）
+ */
 static inline void arch_gic_write_irouter(uint64_t val, volatile void *addr)
 {
     vmm_writel_relaxed((uint32_t)val, addr);
     vmm_writel_relaxed((uint32_t)(val >> 32), addr + 4);
 }
 
+/**
+ * @brief 以两次 32 位 relaxed 读拼出 64 位寄存器值（如 GICR_TYPER）
+ *
+ * @details 该类 ID 寄存器不要求原子访问，可安全地先读低 32 位、
+ *          再读位于 addr + 4 的高 32 位后拼装。
+ *
+ * @param addr 目标寄存器地址（低 32 位所在地址，高 32 位来自 addr + 4）
+ * @return 由两次 32 位读拼装出的 64 位寄存器值
+ */
 static inline uint64_t arch_gic_read_typer(volatile void *addr)
 {
     uint64_t val;

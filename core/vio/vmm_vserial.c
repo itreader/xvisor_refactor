@@ -40,8 +40,8 @@
  * @brief 虚拟串口控制结构（内部），维护串口设备的运行时状态
  */
 struct vmm_vserial_ctrl {
-    vmm_mutex_t                   vser_list_lock; /**< vser_list_lock成员 */
-    double_list_t                 vser_list; /**< vser_list成员 */
+    vmm_mutex_t                   vser_list_lock;
+    double_list_t                 vser_list;
     vmm_blocking_notifier_chain_t notifier_chain; /**< 通知器链 */
 };
 
@@ -117,12 +117,12 @@ uint32_t vmm_vserial_receive(struct vmm_vserial *vser, uint8_t *dst, uint32_t le
     struct vmm_vserial_receiver *receiver;
 
     if (!vser || !dst) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     vmm_spin_lock_irq_save(&vser->receiver_list_lock, flags);
 
-    if (list_empty(&vser->receiver_list)) {
+    if (list_empty(&vser->receiver_list) != 0) {
         vmm_spin_unlock_irq_restore(&vser->receiver_list_lock, flags);
 
         for (i = 0; i < len; i++) {
@@ -149,7 +149,8 @@ VMM_ERR_XPORT_SYMBOL(vmm_vserial_receive);
 /**
  * @brief 注册虚拟串口接收器
  * @param vser 虚拟串口设备指针
- * @param (*recv 指针参数
+ * @param recv 指针参数
+ * @param private 传递给recv回调的私有数据指针
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vserial_register_receiver(struct vmm_vserial *vser, void (*recv)(struct vmm_vserial *, void *, uint8_t), void *private)
@@ -160,7 +161,7 @@ int vmm_vserial_register_receiver(struct vmm_vserial *vser, void (*recv)(struct 
     struct vmm_vserial_receiver *receiver;
 
     if (!vser || !recv) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     receiver = NULL;
@@ -215,7 +216,8 @@ VMM_ERR_XPORT_SYMBOL(vmm_vserial_register_receiver);
 /**
  * @brief 注销虚拟串口接收器
  * @param vser 虚拟串口设备指针
- * @param (*recv 指针参数
+ * @param recv 指针参数
+ * @param private 注册时传入的私有数据指针，与recv共同匹配待注销的接收器
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vserial_unregister_receiver(struct vmm_vserial *vser, void (*recv)(struct vmm_vserial *, void *, uint8_t), void *private)
@@ -225,7 +227,7 @@ int vmm_vserial_unregister_receiver(struct vmm_vserial *vser, void (*recv)(struc
     struct vmm_vserial_receiver *receiver;
 
     if (!vser || !recv) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     receiver = NULL;
@@ -257,48 +259,64 @@ int vmm_vserial_unregister_receiver(struct vmm_vserial *vser, void (*recv)(struc
 
 VMM_ERR_XPORT_SYMBOL(vmm_vserial_unregister_receiver);
 
+/**
+ * @brief 创建虚拟串口并注册到全局虚拟串口链表
+ *
+ * @details 在 vsctrl.vser_list_lock 保护下查重，分配串口结构并按
+ *          receive_fifo_size 字节创建接收 FIFO（每项 1 字节），保存发送能力查询
+ *          与发送回调、初始化接收者链表，挂入全局链表后以
+ *          VMM_VSERIAL_EVENT_CREATE 事件通知订阅者；任一步失败均回滚已分配资源。
+ *
+ * @param[in] name 虚拟串口名称，全局唯一
+ * @param[in] can_send 查询当前是否可以发送一个字节的回调
+ * @param[in] send 发送一个字节的回调
+ * @param[in] receive_fifo_size 接收 FIFO 容量（字节）
+ * @param[in] private 调用者私有数据
+ *
+ * @return 成功返回虚拟串口指针，参数非法、重名、FIFO 创建失败或内存不足时返回 NULL
+ */
 struct vmm_vserial *vmm_vserial_create(
     const char *name, bool (*can_send)(struct vmm_vserial *), int (*send)(struct vmm_vserial *, uint8_t), uint32_t receive_fifo_size, void *private)
 {
-    bool                     found; /**< found成员 */
-    struct vmm_vserial      *vser; /**< vser成员 */
+    bool                     found;
+    struct vmm_vserial      *vser;
     struct vmm_vserial_event event; /**< 事件 */
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vser  = NULL; /**< NULL成员 */
-    found = FALSE; /**< FALSE成员 */
+    vser  = NULL;
+    found = FALSE;
 
     vmm_mutex_lock(&vsctrl.vser_list_lock);
 
     list_for_each_entry(vser, &vsctrl.vser_list, head)
     {
         if (strcmp(name, vser->name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
 
     if (found) {
         vmm_mutex_unlock(&vsctrl.vser_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vser = vmm_malloc(sizeof(struct vmm_vserial)); /**< vmm_vserial))成员 */
+    vser = vmm_malloc(sizeof(struct vmm_vserial));
 
     if (!vser) {
         vmm_mutex_unlock(&vsctrl.vser_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vser->receive_fifo = fifo_alloc(1, receive_fifo_size); /**< receive_fifo_size)成员 */
+    vser->receive_fifo = fifo_alloc(1, receive_fifo_size);
 
     if (!(vser->receive_fifo)) {
         vmm_free(vser);
         vmm_mutex_unlock(&vsctrl.vser_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_LIST_HEAD(&vser->head);
@@ -307,25 +325,25 @@ struct vmm_vserial *vmm_vserial_create(
         fifo_free(vser->receive_fifo);
         vmm_free(vser);
         vmm_mutex_unlock(&vsctrl.vser_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vser->can_send = can_send; /**< can_send成员 */
-    vser->send     = send; /**< send成员 */
+    vser->can_send = can_send;
+    vser->send     = send;
     INIT_SPIN_LOCK(&vser->receiver_list_lock);
     INIT_LIST_HEAD(&vser->receiver_list);
     vser->private = private; /**< 私有数据 */
 
-    list_add_tail(&vser->head, &vsctrl.vser_list); /**< &vsctrl.vser_list)成员 */
+    list_add_tail(&vser->head, &vsctrl.vser_list);
 
     vmm_mutex_unlock(&vsctrl.vser_list_lock);
 
     /* Broadcast create event */
-    event.vser = vser; /**< vser成员 */
-    event.data = NULL; /**< NULL成员 */
-    vmm_blocking_notifier_call(&vsctrl.notifier_chain, VMM_VSERIAL_EVENT_CREATE, &event); /**< &event)成员 */
+    event.vser = vser;
+    event.data = NULL;
+    vmm_blocking_notifier_call(&vsctrl.notifier_chain, VMM_VSERIAL_EVENT_CREATE, &event);
 
-    return vser; /**< vser成员 */
+    return vser;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vserial_create);
@@ -342,7 +360,7 @@ int vmm_vserial_destroy(struct vmm_vserial *vser)
     struct vmm_vserial_event event;
 
     if (!vser) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     /* Broadcast destroy event */
@@ -352,7 +370,7 @@ int vmm_vserial_destroy(struct vmm_vserial *vser)
 
     vmm_mutex_lock(&vsctrl.vser_list_lock);
 
-    if (list_empty(&vsctrl.vser_list)) {
+    if (list_empty(&vsctrl.vser_list) != 0) {
         vmm_mutex_unlock(&vsctrl.vser_list_lock);
         return VMM_ERR_FAIL;
     }
@@ -385,24 +403,30 @@ int vmm_vserial_destroy(struct vmm_vserial *vser)
 
 VMM_ERR_XPORT_SYMBOL(vmm_vserial_destroy);
 
+/**
+ * @brief 按名称查找虚拟串口
+ *
+ * @param name 串口名称
+ * @return 虚拟串口指针，未找到返回 NULL
+ */
 struct vmm_vserial *vmm_vserial_find(const char *name)
 {
-    bool                found; /**< found成员 */
-    struct vmm_vserial *vs; /**< vs */
+    bool                found;
+    struct vmm_vserial *vs;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    found = FALSE; /**< FALSE成员 */
-    vs    = NULL; /**< NULL成员 */
+    found = FALSE;
+    vs    = NULL;
 
     vmm_mutex_lock(&vsctrl.vser_list_lock);
 
     list_for_each_entry(vs, &vsctrl.vser_list, head)
     {
         if (strcmp(vs->name, name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
@@ -410,10 +434,10 @@ struct vmm_vserial *vmm_vserial_find(const char *name)
     vmm_mutex_unlock(&vsctrl.vser_list_lock);
 
     if (!found) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return vs; /**< vs */
+    return vs;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vserial_find);
@@ -422,7 +446,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vserial_find);
  * @brief 虚拟串口 遍历
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vserial_iterate(struct vmm_vserial *start, void *data, int (*fn)(struct vmm_vserial *vs, void *data))
@@ -432,7 +456,7 @@ int vmm_vserial_iterate(struct vmm_vserial *start, void *data, int (*fn)(struct 
     struct vmm_vserial *vs          = NULL;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&vsctrl.vser_list_lock);
@@ -449,7 +473,7 @@ int vmm_vserial_iterate(struct vmm_vserial *start, void *data, int (*fn)(struct 
 
         rc = fn(vs, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }

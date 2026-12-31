@@ -95,6 +95,13 @@ uint32_t vmxon_region_nr_pages          __read_mostly;
 
 uint32_t vmcs_revision_id __read_mostly;
 
+/**
+ * @brief 打印当前处理器 VMX 支持的进阶特性
+ *
+ * @details 逐项检查 APIC 访问虚拟化、APIC TPR 影子、EPT、VPID、虚拟 NMI、
+ *          MSR 直接访问位图与不受限客户机等能力标志并打印；
+ *          一个都没有时打印 none，支持 2MB 大页时额外提示 EPT 能力。
+ */
 static void __init vmx_display_features(void)
 {
     int printed = 0;
@@ -125,7 +132,17 @@ static void __init vmx_display_features(void)
 }
 
 /* VMX copabilities detection */
-/* Intel IA-32 manual 3B 27.5.1 p. 222 */
+/**
+ * @brief 探测 VMX 能力并初始化各控制字段的默认允许位
+ *
+ * @details 读 MSR_IA32_VMX_BASIC 与 MSR_IA32_VMX_MISC：要求支持 unrestricted
+ *          guest，否则 panic；保存 VMCS revision id 并按 BASIC 高位计算 VMXON
+ *          区域页数。随后依据 BASIC 的 bit55 选择 TRUE 系列或普通控制 MSR，
+ *          分别读出引脚级、处理器级、VM-Exit、VM-Entry 控制的 default0/default1；
+ *          二级控制可用时读取其允许位，并在 EPT/VPID 存在时读取
+ *          MSR_IA32_VMX_EPT_VPID_CAP。首次调用时用 default1 初始化各控制字并
+ *          打印支持的特性。
+ */
 void vmx_detect_capability(void)
 {
     cpu_read_msr32(MSR_IA32_VMX_BASIC, &vmx_basic_msr_high, &vmx_basic_msr_low);
@@ -208,6 +225,13 @@ void vmx_detect_capability(void)
     }
 }
 
+/**
+ * @brief 分配一页内存并清零，作为 VMCS 使用
+ *
+ * @return 返回新分配 VMCS 的宿主虚拟地址指针
+ *
+ * @note 分配结果未做空指针校验即用于清零，调用方需自行确认返回值有效性
+ */
 struct vmcs *alloc_vmcs(void)
 {
     struct vmcs *vmcs;
@@ -221,6 +245,14 @@ struct vmcs *alloc_vmcs(void)
     return vmcs;
 }
 
+/**
+ * @brief 分配并清零 VMXON 区域
+ *
+ * @details 按 vmx_detect_capability 得到的 vmxon_region_nr_pages 页数分配宿主内存，
+ *          分配成功后整体清零。
+ *
+ * @return 成功返回 VMXON 区域的虚拟地址指针，内存分配失败返回 NULL
+ */
 void *alloc_vmx_on_region(void)
 {
     void *vmcs;
@@ -238,6 +270,16 @@ void *alloc_vmx_on_region(void)
     return vmcs;
 }
 
+/**
+ * @brief 获取本逻辑处理器上处于 current 状态的 VMCS
+ *
+ * @details 用 VMPTRST 读出当前 VMCS 的物理地址，再把物理地址映射为宿主虚拟地址；
+ *          物理地址为 0 或全 1 表示本逻辑处理器上没有当前 VMCS。
+ *
+ * @param[out] phys 输出参数，非空时回填当前 VMCS 的物理地址，可传 NULL
+ *
+ * @return 成功返回当前 VMCS 的虚拟地址指针；无当前 VMCS 或物理地址无法映射时返回 NULL
+ */
 struct vmcs *current_vmcs(physical_addr_t *phys)
 {
     physical_addr_t vmcs_phys = 0;
@@ -267,6 +309,14 @@ struct vmcs *current_vmcs(physical_addr_t *phys)
     return (struct vmcs *)(vmcs_virt);
 }
 
+/**
+ * @brief 校验 VMX_BASIC 约束后创建一块 VMCS
+ *
+ * @details 依次检查 VMCS 大小不超过 4KB、VMX_BASIC_MSR[48] 为 0（64 位处理器要求）、
+ *          VMCS 访问的内存类型为 Write-Back，全部通过后才分配一页并写入修订标识。
+ *
+ * @return 成功返回已填充 revision_id 的 VMCS 指针，任一校验不通过返回 NULL
+ */
 struct vmcs *create_vmcs(void)
 {
     /* verify settings */
@@ -297,6 +347,14 @@ struct vmcs *create_vmcs(void)
     return vmcs;
 }
 
+/**
+ * @brief 初始化 VMCS 的宿主状态区
+ *
+ * @details 把宿主 CR0/CR3/CR4、CS（VMM_CODE_SEG_SEL）与 TR（VMM_TSS_SEG_SEL）
+ *          等段选择子（DS/ES/FS/GS/SS 置 0）、FS/GS/TR 基址、由 sgdt/sidt 读到的
+ *          GDTR/IDTR 基址、SYSENTER 的 CS/EIP/ESP、PAT 以及 EFER（LMA|LME）
+ *          写入当前 VMCS，保证 VM Exit 后能回到长模式宿主环境。
+ */
 static void vmcs_init_host_env(void)
 {
     struct {
@@ -340,6 +398,13 @@ static void vmcs_init_host_env(void)
     __vmwrite(HOST_IA32_EFER, EFER_LMA | EFER_LME);
 }
 
+/**
+ * @brief 构造并写入引脚级 VM 执行控制字段
+ *
+ * @details 先取 default1 & default0 作为必须为 1 的位，再从候选位中挑出允许
+ *          配置的项；本实现仅显式打开 PIN_BASED_EXT_INTR_MASK（外部中断引发
+ *          VM Exit），其余候选位保持默认，最后写入 PIN_BASED_VM_EXEC_CONTROL。
+ */
 void set_pin_based_exec_controls(void)
 {
     uint32_t pin_controls[] = {
@@ -378,6 +443,15 @@ void set_pin_based_exec_controls(void)
     __vmwrite(PIN_BASED_VM_EXEC_CONTROL, vmx_pin_based_control);
 }
 
+/**
+ * @brief 构造并写入处理器级（及二级）VM 执行控制字段
+ *
+ * @details 以 default1 & default0 为基础，对允许 0/1 的候选位打开 HLT、INVLPG、
+ *          CR3 读写、CR8 读写、MOV DR、IO 位图、MSR 位图、MONITOR、PAUSE 等
+ *          VM Exit。启用 ACTIVATE_SECONDARY_CONTROLS 时构造二级控制字段，要求
+ *          EPT、VPID 与 unrestricted guest 均在允许位内（否则 panic），使能这
+ *          三项后写 SECONDARY_VM_EXEC_CONTROL；最后写 CPU_BASED_VM_EXEC_CONTROL。
+ */
 void set_proc_based_exec_controls(void)
 {
     uint32_t proc_controls[] = {CPU_BASED_VIRTUAL_INTR_PENDING, CPU_BASED_USE_TSC_OFFSETING, CPU_BASED_HLT_EXITING,
@@ -462,6 +536,13 @@ void set_proc_based_exec_controls(void)
     __vmwrite(CPU_BASED_VM_EXEC_CONTROL, vmx_proc_based_control);
 }
 
+/**
+ * @brief 构造并写入 VM-Entry 执行控制字段
+ *
+ * @details 以 default1 & default0 为基础，对允许 0/1 的候选位显式置位
+ *          VM_ENTRY_LOAD_DEBUG_CONTROLS、清除 VM_ENTRY_DEACT_DUAL_MONITOR，
+ *          最后写入 VM_ENTRY_CONTROLS。
+ */
 void set_vmx_entry_exec_controls(void)
 {
     uint32_t entry_controls[] = {
@@ -511,6 +592,13 @@ void set_vmx_entry_exec_controls(void)
     __vmwrite(VM_ENTRY_CONTROLS, vmx_entry_control);
 }
 
+/**
+ * @brief 构造并写入 VM-Exit 执行控制字段
+ *
+ * @details 以 default1 & default0 为基础，对允许 0/1 的候选位置位 IA-32e 模式、
+ *          保存/加载客户机与宿主 PAT/EFER、退出时应答中断等选项，最后写入
+ *          VM_EXIT_CONTROLS。
+ */
 void set_vmx_exit_exec_controls(void)
 {
     uint32_t exit_controls[] = {VM_EXIT_SAVE_DBG_CTRL,      VM_EXIT_IA32E_MODE,    VM_EXIT_LOAD_PERF_GLOBAL_CTRL, VM_EXIT_ACK_INTR_ON_EXIT,
@@ -555,6 +643,21 @@ void set_vmx_exit_exec_controls(void)
     __vmwrite(VM_EXIT_CONTROLS, vmx_exit_control);
 }
 
+/**
+ * @brief 为虚拟 CPU 设置 VMX 执行控制字段与截获表
+ *
+ * @details 先写入 pin-based、proc-based（含 secondary）、VM-entry、VM-exit 控制字段，
+ *          再分配 IO bitmap A/B（各 4K）与 MSR bitmap（4K）并写入对应 VMCS 字段，
+ *          随后建立客户机 EPT、写入 EPT_POINTER 与 VIRTUAL_PROCESSOR_ID，
+ *          最后初始化 VMCS 的宿主环境。
+ *
+ * @param[in,out] context 虚拟 CPU 硬件上下文，提供关联 vCPU，并接收截获表与 EPT 信息
+ *
+ * @return 全部设置成功返回 VMM_OK；EPT 建立失败时返回 setup_ept 的错误码
+ *
+ * @note 写入 VIRTUAL_PROCESSOR_ID 前会把 assoc_vcpu->subid 强制置为 1，
+ *       因此所有 vCPU 的 VPID 均为 1
+ */
 int vmx_set_control_params(struct vcpu_hw_context *context)
 {
     int      rc      = VMM_OK;
@@ -595,6 +698,14 @@ struct xgt_desc {
     uint64_t       address;
 } __attribute__((packed));
 
+/**
+ * @brief 保存宿主栈指针到 VMCS 的 HOST_RSP 字段
+ *
+ * @details 进入 hypervisor 时 CPU 不会把 SS、RSP、CS、RIP、RFLAGS 等上下文压栈，
+ *          这些信息改由 VMCS 宿主字段保存，此处仅记录当前宿主 RSP。
+ *
+ * @param context 虚拟 CPU 硬件上下文（当前实现中未使用该参数）
+ */
 void vmx_save_host_state(struct vcpu_hw_context *context)
 {
     uint64_t rsp;
@@ -608,6 +719,16 @@ void vmx_save_host_state(struct vcpu_hw_context *context)
     __vmwrite(HOST_RSP, rsp);
 }
 
+/**
+ * @brief 关闭指定 MSR 的读写截获，使客户机可直接访问该 MSR
+ *
+ * @details 在虚拟 CPU 的 MSR bitmap 中清除对应位：低段范围清 read-low/write-low，
+ *          0xc0000000-0xc0001fff 范围取低 13 位后清 read-high/write-high。
+ *          MSR bitmap 尚未分配时直接返回，其它范围的 MSR 不做处理。
+ *
+ * @param[in] context 虚拟 CPU 硬件上下文，提供 MSR bitmap 的虚拟地址
+ * @param[in] msr     待放开截获的 MSR 编号
+ */
 void vmx_disable_intercept_for_msr(struct vcpu_hw_context *context, uint32_t msr)
 {
     uint64_t *msr_bitmap = (uint64_t *)context->icept_table.msr_table_virt;
@@ -659,6 +780,20 @@ typedef union {
     uint32_t val;
 } guest_ar_t;
 
+/**
+ * @brief 把 VMCS 的客户机状态置为复位（上电）初始状态
+ *
+ * @details 按复位语义写入客户机控制寄存器（CR0 经固定位过滤并清除 PE/PG、分页未开启）、
+ *          各段寄存器的基址/限长/访问字节/选择子（CS:RIP 指向复位向量 0xFFFF0）、
+ *          IDTR/GDTR/LDTR/TR、EFER 与 SYSENTER 字段，同时清零 MSR 截获计数、
+ *          CR0/CR4 掩码与影子值等控制字段，异常位图仅置 DB 与 AC 两位，
+ *          最后调用 vmcs_dump 打印结果用于确认。
+ *
+ * @param[in,out] context 虚拟 CPU 硬件上下文，写入客户机 CR0-CR3 的影子值
+ *
+ * @note 写入 GUEST_CR0 的是经固定位过滤并清除 PE/PG 的值，
+ *       而 context->g_cr0 保存的是未过滤的原始值，两者可能不一致
+ */
 void vmx_set_vm_to_powerup_state(struct vcpu_hw_context *context)
 {
     /* Control registers */
@@ -765,6 +900,18 @@ void vmx_set_vm_to_powerup_state(struct vcpu_hw_context *context)
     vmcs_dump(context);
 }
 
+/**
+ * @brief 从客户机 MSR 保存区读取指定 MSR 的数据
+ *
+ * @details 遍历 context 中由 VM-exit 存储/VM-entry 加载使用的 MSR 表项，
+ *          按表项 index 匹配 MSR 编号。
+ *
+ * @param[in]  context 虚拟 CPU 硬件上下文，提供 msr_area 与 msr_count
+ * @param[in]  msr     待读取的 MSR 编号
+ * @param[out] val     输出参数，命中时写入该 MSR 保存的数据
+ *
+ * @return 命中并读取成功返回 0；MSR 不在保存区中返回 -1（此时 val 未被写入）
+ */
 int vmx_read_guest_msr(struct vcpu_hw_context *context, uint32_t msr, uint64_t *val)
 {
     uint32_t                    i, msr_count = context->msr_count;
@@ -780,6 +927,18 @@ int vmx_read_guest_msr(struct vcpu_hw_context *context, uint32_t msr, uint64_t *
     return -1;
 }
 
+/**
+ * @brief 向客户机 MSR 保存区写入指定 MSR 的数据
+ *
+ * @details 按表项 index 匹配 MSR 编号，命中后更新其 data 字段。
+ *          只修改内存中的 MSR 表项，不直接写硬件 MSR。
+ *
+ * @param[in] context 虚拟 CPU 硬件上下文，提供 msr_area 与 msr_count
+ * @param[in] msr     待写入的 MSR 编号
+ * @param[in] val     要保存的 MSR 数据
+ *
+ * @return 命中并写入成功返回 0；MSR 不在保存区中返回 -1
+ */
 int vmx_write_guest_msr(struct vcpu_hw_context *context, uint32_t msr, uint64_t val)
 {
     uint32_t              i, msr_count = context->msr_count;
@@ -795,6 +954,20 @@ int vmx_write_guest_msr(struct vcpu_hw_context *context, uint32_t msr, uint64_t 
     return -1;
 }
 
+/**
+ * @brief 把 MSR 加入客户机 MSR 区（VM-exit 存储并 VM-entry 加载）
+ *
+ * @details 区域尚未分配时先分配一页，并把其地址写入 VM_EXIT_MSR_STORE_ADDR 与
+ *          VM_ENTRY_MSR_LOAD_ADDR；随后按 index 查重，未重复则在末尾追加表项，
+ *          更新 msr_count 并同步写入 VM_EXIT_MSR_STORE_COUNT 与 VM_ENTRY_MSR_LOAD_COUNT。
+ *
+ * @param[in,out] context 虚拟 CPU 硬件上下文，提供并更新 msr_area、msr_count
+ * @param[in]     msr     待加入的 MSR 编号
+ *
+ * @return 已存在或新增成功返回 0；MSR 区已满返回 -1；内存分配失败返回 -2
+ *
+ * @note 新增表项的 data 初值为 0，因此 VM-entry 时会把 0 加载进该 MSR
+ */
 int vmx_add_guest_msr(struct vcpu_hw_context *context, uint32_t msr)
 {
     uint32_t              i, msr_count = context->msr_count;
@@ -830,6 +1003,18 @@ int vmx_add_guest_msr(struct vcpu_hw_context *context, uint32_t msr)
     return 0;
 }
 
+/**
+ * @brief 把 MSR 加入宿主 MSR 加载区（VM-exit 时加载回宿主）
+ *
+ * @details 加载区尚未分配时先分配一页并写入 VM_EXIT_MSR_LOAD_ADDR；随后按 index 查重，
+ *          未重复则追加表项，其 data 取当前宿主 MSR 的值（cpu_read_msr），
+ *          更新 host_msr_count 并写入 VM_EXIT_MSR_LOAD_COUNT。
+ *
+ * @param[in,out] context 虚拟 CPU 硬件上下文，提供并更新 host_msr_area、host_msr_count
+ * @param[in]     msr     待加入的 MSR 编号
+ *
+ * @return 已存在或新增成功返回 0；内存分配失败返回 VMM_ERR_NOMEM；加载区已满返回 -1
+ */
 int vmx_add_host_load_msr(struct vcpu_hw_context *context, uint32_t msr)
 {
     uint32_t              i, msr_count = context->host_msr_count;
@@ -863,6 +1048,15 @@ int vmx_add_host_load_msr(struct vcpu_hw_context *context, uint32_t msr)
     return 0;
 }
 
+/**
+ * @brief 读取并打印客户机某个段寄存器的选择子、访问字节、限长与基址
+ *
+ * @details 以 GUEST_ES_* 字段编号为基准，用与传入选择子字段的编号差推算同一寄存器的
+ *          其余字段编号，再通过 vmr 读取当前 VMCS 的字段值。
+ *
+ * @param name     打印时使用的段寄存器名称
+ * @param selector 该段寄存器选择子字段的 VMCS 字段编号
+ */
 static void __unused vmx_dump_sel(char *name, uint32_t selector)
 {
     uint32_t sel, attr, limit;
@@ -874,6 +1068,15 @@ static void __unused vmx_dump_sel(char *name, uint32_t selector)
     vmm_printf("%s: sel=0x%" PRIx32 ", attr=0x%" PRIx32 ", limit=0x%" PRIx32 ", base=0x%" PRIx64 "\n", name, sel, attr, limit, base);
 }
 
+/**
+ * @brief 以续行形式打印描述符表寄存器的限长与基址
+ *
+ * @details 限长直接由传入字段读取，基址字段编号由 GUEST_GDTR_BASE 与
+ *          GUEST_GDTR_LIMIT 的字段编号差值推算得到，字段值通过 vmr 读取。
+ *
+ * @param name 打印时使用的名称（如 GDTR、IDTR）
+ * @param lim  该描述符表寄存器限长字段的 VMCS 字段编号
+ */
 static void __unused vmx_dump_sel2(char *name, uint32_t lim)
 {
     uint32_t limit;
@@ -886,6 +1089,19 @@ static void __unused vmx_dump_sel2(char *name, uint32_t lim)
         name, limit, base);
 }
 
+/**
+ * @brief 打印当前 VMCS 的客户机状态、宿主状态与控制字段
+ *
+ * @details 通过 vmr 逐个读取 VMCS 字段并分组输出：客户机侧包含 CR0/CR3/CR4 的实际值、
+ *          影子值与宿主机掩码、各段寄存器与描述符表、RSP/RIP/RFLAGS、调试与 PAT、
+ *          TSC 偏移、活动状态及 VM-entry/VM-exit 控制；宿主侧包含 RSP/RIP、段选择子、
+ *          基址、控制寄存器与 PAT；控制状态侧包含 pin/cpu/secondary 执行控制、
+ *          异常位图、进出中断注入信息、VM-exit 原因与限定码、TPR 阈值、EPT 指针与
+ *          虚拟处理器 ID，末尾输出各控制 MSR 的 default0/default1 取值。
+ *
+ * @param context 虚拟 CPU 硬件上下文（当前实现中未使用该参数，
+ *                字段读取均针对本逻辑处理器的当前 VMCS）
+ */
 void vmcs_dump(struct vcpu_hw_context *context)
 {
     uint64_t x;

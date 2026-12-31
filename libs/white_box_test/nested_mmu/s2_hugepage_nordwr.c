@@ -16,9 +16,9 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file s2_huge_page_nordwr.c
+ * @file s2_hugepage_nordwr.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief s2_huge_page_nordwr test implementation
+ * @brief 嵌套 MMU 测试：仅 stage-2 大页的不可读写映射
  *
  * This tests the handling no-read-write huge_pages in stage2 page table.
  */
@@ -37,6 +37,17 @@
 #define MODULE_INIT      s2_huge_page_nordwr_init
 #define MODULE_EXIT      s2_huge_page_nordwr_exit
 
+/**
+ * @brief 执行 s2_huge_page_nordwr 嵌套 MMU 场景
+ *
+ * @details 不分配宿主内存，仅建立不可读写的 stage-2 映射，宿主物理地址填 0；创建 stage-2 页表，按宿主大页（vmm_host_huge_page_size()）粒度建立客户机物理到宿主物理的映射。在三个四分之一分片边界处按 8/16/32 位宽度做读、写探测，均应在 stage-2 产生对应方向的异常。任一探测返回错误或地址、故障标志与预期不符时跳转清理并返回。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号（本测试未使用）
+ *
+ * @return 全部探测符合预期返回 VMM_OK；内存分配、页表创建、地址查找、映射或探测失败时返回相应错误码
+ */
 static int s2_huge_page_nordwr_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                    rc = VMM_OK;
@@ -105,11 +116,23 @@ static struct white_box_test s2_huge_page_nordwr = {
     .run  = s2_huge_page_nordwr_run,
 };
 
+/**
+ * @brief 注册 s2_huge_page_nordwr 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "nested_mmu" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init s2_huge_page_nordwr_init(void)
 {
     return wboxtest_register("nested_mmu", &s2_huge_page_nordwr);
 }
 
+/**
+ * @brief 注销 s2_huge_page_nordwr 测试
+ *
+ * @details 模块退出时从 "nested_mmu" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit s2_huge_page_nordwr_exit(void)
 {
     wboxtest_unregister(&s2_huge_page_nordwr);

@@ -35,6 +35,21 @@
 #include <emulate_arm.h>
 #include <emulate_thumb.h>
 
+/**
+ * @brief 处理 Stage2 转换缺失：为陷入的客户机物理地址建立映射
+ *
+ * @param vcpu 触发异常的虚拟 CPU
+ * @param regs 该虚拟 CPU 的寄存器组（未使用）
+ * @param fipa 陷入的客户机物理地址（faulting intermediate physical address）
+ *
+ * @return 成功返回 VMM_OK；guest 物理映射失败、可用尺寸不足或
+ *         重新检查映射失败时返回相应错误码
+ *
+ * @details 先按 L3 块大小请求映射；若区域为 RAM/ROM，则尝试提升为
+ *          L2、L1 大块映射。随后写入 Stage2 页表；并发 SMP 客户机上
+ *          mmu_map_page() 失败时重新查询该页，若已被其他 VCPU 映射
+ *          则视为成功。
+ */
 static int cpu_vcpu_stage2_map(vmm_vcpu_t *vcpu, arch_regs_t *regs, physical_addr_t fipa)
 {
     int             rc, rc1;
@@ -113,6 +128,19 @@ static int cpu_vcpu_stage2_map(vmm_vcpu_t *vcpu, arch_regs_t *regs, physical_add
     return rc;
 }
 
+/**
+ * @brief 处理虚拟 CPU 的取指异常（instruction abort）
+ *
+ * @param vcpu 触发异常的虚拟 CPU
+ * @param regs 该虚拟 CPU 的寄存器组
+ * @param il 指令长度字段（未使用）
+ * @param iss 异常综合征字段，用于判别故障类型
+ * @param ifar 陷入的虚拟地址（未使用）
+ * @param fipa 陷入的客户机物理地址
+ *
+ * @return 转换故障时返回 Stage2 建映射的结果；其他故障类型
+ *         返回 VMM_ERR_FAIL
+ */
 int cpu_vcpu_inst_abort(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32_t iss, virtual_addr_t ifar, physical_addr_t fipa)
 {
     switch (iss & ISS_ABORT_FSR_MASK) {
@@ -128,6 +156,21 @@ int cpu_vcpu_inst_abort(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 处理虚拟 CPU 的数据异常（data abort）
+ *
+ * @param vcpu 触发异常的虚拟 CPU
+ * @param regs 该虚拟 CPU 的寄存器组（用于取 PC 与 CPSR）
+ * @param il 指令长度字段，传给 load/store 模拟例程
+ * @param iss 异常综合征字段，用于判别故障类型与读写方向
+ * @param dfar 陷入的虚拟地址（未使用）
+ * @param fipa 陷入的客户机物理地址
+ *
+ * @return 转换故障时返回 Stage2 建映射的结果；访问故障时返回指令
+ *         模拟（emulate_arm_inst/emulate_thumb_inst）或
+ *         load/store 模拟的结果；读取指令失败或其他故障类型
+ *         返回 VMM_ERR_FAIL
+ */
 int cpu_vcpu_data_abort(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32_t iss, virtual_addr_t dfar, physical_addr_t fipa)
 {
     uint32_t        read_count, inst;

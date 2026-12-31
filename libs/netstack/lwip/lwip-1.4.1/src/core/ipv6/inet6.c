@@ -1,7 +1,6 @@
 /**
- * @file
- * Functions common to all TCP/IPv6 modules, such as the Internet checksum and the
- * byte order functions.
+ * @file inet6.c
+ * @brief TCP/IPv6 各模块共用的通用函数（Internet 校验和计算与字节序处理）。
  *
  */
 
@@ -42,13 +41,18 @@
 #include "lwip/def.h"
 #include "lwip/inet.h"
 
-/* chksum:
+/**
+ * @brief 累加内存区域中的全部 16 位字（含奇数字节）
  *
- * Sums up all 16 bit words in a memory portion. Also includes any odd byte.
- * This function is used by the other checksum functions.
+ * @details 供其他校验和函数调用的内部辅助函数，以 16 位为单位累加；
+ *          长度剩余 1 字节时尝试按高字节对齐补入。
  *
- * For now, this is not optimized. Must be optimized for the particular processor
- * arcitecture on which it is to run. Preferebly coded in assembler.
+ * @param[in] dataptr 待累加数据的起始地址
+ * @param[in] len 数据字节数
+ *
+ * @return 32 位累加和（尚未折叠进位）
+ *
+ * @note 处理尾部奇数字节时读取的是 dataptr 所指的首字节而非末尾字节，指针也未前移，奇数长度数据的校验和可能不正确。属代码现状，本批仅登记不改。
  */
 
 static u32_t chksum(void *dataptr, u16_t len)
@@ -68,9 +72,19 @@ static u32_t chksum(void *dataptr, u16_t len)
     return acc;
 }
 
-/* inet_chksum_pseudo:
+/**
+ * @brief 计算 IPv6 下 TCP/UDP 使用的伪首部校验和
  *
- * Calculates the pseudo Internet checksum used by TCP and UDP for a pbuf chain.
+ * @details 累加 pbuf 链数据、源与目的 IPv6 地址（各 16 字节）、协议号和
+ *          上层长度；对奇数字节的分片做字节交换补偿，最后折叠进位并取反。
+ *
+ * @param[in] p pbuf 链
+ * @param[in] src 源 IPv6 地址
+ * @param[in] dest 目的 IPv6 地址
+ * @param[in] proto 上层协议号
+ * @param[in] proto_len 上层协议数据长度
+ *
+ * @return 16 位校验和（网络字节序）
  */
 
 u16_t inet_chksum_pseudo(struct pbuf *p, struct ip_addr *src, struct ip_addr *dest, u8_t proto, u32_t proto_len)
@@ -119,10 +133,15 @@ u16_t inet_chksum_pseudo(struct pbuf *p, struct ip_addr *src, struct ip_addr *de
     return ~(acc & 0xffff);
 }
 
-/* inet_chksum:
+/**
+ * @brief 计算一段内存区域的 Internet 校验和
  *
- * Calculates the Internet checksum over a portion of memory. Used primarely for IP
- * and ICMP.
+ * @details 在 chksum() 的累加结果上折叠进位并取反，主要用于 IP 与 ICMPv6 报文。
+ *
+ * @param[in] dataptr 数据起始地址
+ * @param[in] len 数据字节数
+ *
+ * @return 16 位校验和
  */
 
 u16_t inet_chksum(void *dataptr, u16_t len)
@@ -134,6 +153,18 @@ u16_t inet_chksum(void *dataptr, u16_t len)
     sum += (sum >> 16);
     return ~(sum & 0xffff);
 }
+
+/**
+ * @brief 计算 pbuf 链的 Internet 校验和（不含伪首部）
+ *
+ * @details 逐段累加并折叠进位，遇到奇数长度的分片时尝试交换字节序。
+ *
+ * @param[in] p pbuf 链
+ *
+ * @return 16 位校验和
+ *
+ * @note 交换字节的表达式受 C 运算符优先级影响（先移位后按位与），实际并未交换任何位，奇数长度分片链的校验和可能错误。属代码现状，本批仅登记不改。
+ */
 
 u16_t inet_chksum_pbuf(struct pbuf *p)
 {

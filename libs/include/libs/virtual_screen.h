@@ -18,7 +18,7 @@
  *
  * @file virtual_screen.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief Implementation frame buffer based virtual screen capturing
+ * @brief 基于帧缓冲的虚拟屏幕捕获实现
  */
 
 #ifndef __VSCREEN_H__
@@ -43,7 +43,22 @@ int virtual_screen_bind(
 
 int virtual_screen_unbind(struct frame_buffer_info *info);
 
-/** Software emulated virtual screen capturing on frame buffer device */
+/**
+ * @brief 以软件方式绑定虚拟屏幕捕获
+ *
+ * @param[in] refresh_rate  屏幕刷新率
+ * @param[in] esc_key_code0 退出组合键第 1 个键码
+ * @param[in] esc_key_code1 退出组合键第 2 个键码
+ * @param[in] esc_key_code2 退出组合键第 3 个键码
+ * @param[in] info          帧缓冲信息
+ * @param[in] vdis          虚拟显示设备
+ * @param[in] vkbd          虚拟键盘
+ * @param[in] vmou          虚拟鼠标
+ *
+ * @return 0 表示成功，否则为 VMM_ERR_xxx
+ *
+ * @details 以 is_hard = FALSE 调用 virtual_screen_bind，由软件完成画面抓取与刷新。
+ */
 static inline int virtual_screen_soft_bind(
     uint32_t refresh_rate, uint32_t esc_key_code0, uint32_t esc_key_code1, uint32_t esc_key_code2, struct frame_buffer_info *info,
     struct vmm_virtual_display *vdis, struct vmm_vkeyboard *vkbd, struct vmm_vmouse *vmou)
@@ -51,7 +66,22 @@ static inline int virtual_screen_soft_bind(
     return virtual_screen_bind(FALSE, refresh_rate, esc_key_code0, esc_key_code1, esc_key_code2, info, vdis, vkbd, vmou);
 }
 
-/** Hardware assisted virtual screen capturing on frame buffer device */
+/**
+ * @brief 以硬件辅助方式绑定虚拟屏幕捕获
+ *
+ * @param[in] esc_key_code0 退出组合键第 1 个键码
+ * @param[in] esc_key_code1 退出组合键第 2 个键码
+ * @param[in] esc_key_code2 退出组合键第 3 个键码
+ * @param[in] info          帧缓冲信息
+ * @param[in] vdis          虚拟显示设备
+ * @param[in] vkbd          虚拟键盘
+ * @param[in] vmou          虚拟鼠标
+ *
+ * @return 0 表示成功，否则为 VMM_ERR_xxx
+ *
+ * @details 以 is_hard = TRUE 调用 virtual_screen_bind，刷新率固定为
+ *          VSCREEN_REFRESH_RATE_MIN。
+ */
 static inline int virtual_screen_hard_bind(
     uint32_t esc_key_code0, uint32_t esc_key_code1, uint32_t esc_key_code2, struct frame_buffer_info *info, struct vmm_virtual_display *vdis,
     struct vmm_vkeyboard *vkbd, struct vmm_vmouse *vmou)

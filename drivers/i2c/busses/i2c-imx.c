@@ -328,23 +328,65 @@ static const struct of_device_id i2c_imx_device_tree_ids[] = {
 MODULE_DEVICE_TABLE(of, i2c_imx_device_tree_ids);
 #endif /* 0 */
 
+/**
+ * @brief 判断控制器是否为 i.MX1 变体
+ *
+ * @details i.MX1 的停止位需要额外延时，因此需要区分该型号。
+ *
+ * @param[in] i2c_imx 控制器私有数据
+ *
+ * @return 非 0 表示 i.MX1 变体，0 表示其他变体
+ */
+
 static inline int is_imx1_i2c(struct imx_i2c_struct *i2c_imx)
 {
     return i2c_imx->hwdata->devtype == IMX1_I2C;
 }
+
+/**
+ * @brief 按寄存器偏移写 8 位控制器寄存器
+ *
+ * @details 实际地址为 base + (reg << regshift)，i.MX 系列的 regshift 为 2，
+ *          Vybrid VF610 为 0。
+ *
+ * @param[in] val 待写入的值
+ * @param[in] i2c_imx 控制器私有数据
+ * @param[in] reg 寄存器编号（未移位的逻辑编号）
+ */
 
 static inline void imx_i2c_write_reg(uint32_t val, struct imx_i2c_struct *i2c_imx, uint32_t reg)
 {
     writeb(val, i2c_imx->base + (reg << i2c_imx->hwdata->regshift));
 }
 
+/**
+ * @brief 按寄存器偏移读 8 位控制器寄存器
+ *
+ * @details 实际地址为 base + (reg << regshift)。
+ *
+ * @param[in] i2c_imx 控制器私有数据
+ * @param[in] reg 寄存器编号（未移位的逻辑编号）
+ *
+ * @return 寄存器值
+ */
+
 static inline unsigned char imx_i2c_read_reg(struct imx_i2c_struct *i2c_imx, uint32_t reg)
 {
     return readb(i2c_imx->base + (reg << i2c_imx->hwdata->regshift));
 }
 
-/** Functions for IMX I2C adapter driver ***************************************
-*******************************************************************************/
+/**
+ * @brief 轮询等待 I2C 总线状态
+ *
+ * @details 循环读取 I2SR 的 IBB 位：for_busy 为真时等待总线变忙（IBB 置位），
+ *          为假时等待总线空闲（IBB 清零）。每轮调用 schedule() 让出 CPU，
+ *          超过 500ms 返回 -ETIMEDOUT。
+ *
+ * @param[in] i2c_imx 控制器私有数据
+ * @param[in] for_busy 非 0 等待总线忙，0 等待总线空闲
+ *
+ * @return 0 表示状态达成，-ETIMEDOUT 表示超时
+ */
 
 static int i2c_imx_bus_busy(struct imx_i2c_struct *i2c_imx, int for_busy)
 {
@@ -353,7 +395,7 @@ static int i2c_imx_bus_busy(struct imx_i2c_struct *i2c_imx, int for_busy)
 
     dev_dbg(&i2c_imx->adapter.dev, "<%s>\n", __func__);
 
-    while (1) {
+    for (;;) {
         temp = imx_i2c_read_reg(i2c_imx, IMX_I2C_I2SR);
 
         if (for_busy && (temp & I2SR_IBB)) {
@@ -375,6 +417,17 @@ static int i2c_imx_bus_busy(struct imx_i2c_struct *i2c_imx, int for_busy)
     return 0;
 }
 
+/**
+ * @brief 等待一次字节传输完成
+ *
+ * @details 在等待队列上等待 i2csr 的 IIF 位置位，超时为 HZ/10（约 100ms）；
+ *          超时返回 -ETIMEDOUT，否则清零 i2csr 并返回 0。
+ *
+ * @param[in,out] i2c_imx 控制器私有数据
+ *
+ * @return 0 表示完成，-ETIMEDOUT 表示超时
+ */
+
 static int i2c_imx_trx_complete(struct imx_i2c_struct *i2c_imx)
 {
     wait_event_timeout(i2c_imx->queue, i2c_imx->i2csr & I2SR_IIF, HZ / 10);
@@ -389,6 +442,16 @@ static int i2c_imx_trx_complete(struct imx_i2c_struct *i2c_imx)
     return 0;
 }
 
+/**
+ * @brief 检查从机是否应答
+ *
+ * @details 读取 I2SR，若 RXAK 置位表示收到 NAK。
+ *
+ * @param[in] i2c_imx 控制器私有数据
+ *
+ * @return 0 表示收到 ACK，-EIO 表示收到 NAK
+ */
+
 static int i2c_imx_acked(struct imx_i2c_struct *i2c_imx)
 {
     if (imx_i2c_read_reg(i2c_imx, IMX_I2C_I2SR) & I2SR_RXAK) {
@@ -399,6 +462,19 @@ static int i2c_imx_acked(struct imx_i2c_struct *i2c_imx)
     dev_dbg(&i2c_imx->adapter.dev, "<%s> ACK received\n", __func__);
     return 0;
 }
+
+/**
+ * @brief 计算并记录 I2C 分频值
+ *
+ * @details 实现要点：
+ *          - 若核心时钟频率与上次相同则直接返回，避免重复计算；
+ *          - 分频值 div = ceil(核心时钟 / 目标波特率)，在硬件分频表中查找
+ *            第一个不小于 div 的表项（超出范围时取首项或末项）；
+ *          - 记录 IFDR 寄存器值，并按“一个 I2C 时钟周期”换算出停止位所需
+ *            的微秒级延时 disable_delay（i.MX1 的硬件缺陷补偿）。
+ *
+ * @param[in,out] i2c_imx 控制器私有数据，ifdr 与 disable_delay 被更新
+ */
 
 static void i2c_imx_set_clock(struct imx_i2c_struct *i2c_imx)
 {
@@ -423,8 +499,8 @@ static void i2c_imx_set_clock(struct imx_i2c_struct *i2c_imx)
     } else if (div > i2c_clock_div[i2c_imx->hwdata->ndivs - 1].div) {
         i = i2c_imx->hwdata->ndivs - 1;
     } else {
-        for (i = 0; i2c_clock_div[i].div < div; i++)
-            ;
+        for (i = 0; i2c_clock_div[i].div < div; i++) {
+        }
     }
 
     /* Store divider value */
@@ -443,6 +519,20 @@ static void i2c_imx_set_clock(struct imx_i2c_struct *i2c_imx)
     dev_dbg(&i2c_imx->adapter.dev, "IFDR[IC]=0x%x, REAL DIV=%d\n", i2c_clock_div[i].val, i2c_clock_div[i].div);
 #endif
 }
+
+/**
+ * @brief 启动一次 I2C 传输
+ *
+ * @details 实现要点：
+ *          - 先按当前时钟更新分频值，再准备并使能控制器时钟；
+ *          - 写 IFDR，清除状态寄存器，按变体写入使能控制码，延时 50us；
+ *          - 置 MSTA 产生起始条件并等待总线变忙；
+ *          - 置 IIEN、MTX、TXAK，进入发送模式，标记 stopped = 0。
+ *
+ * @param[in,out] i2c_imx 控制器私有数据
+ *
+ * @return 0 表示成功，否则为时钟使能失败或总线忙超时的错误码
+ */
 
 static int i2c_imx_start(struct imx_i2c_struct *i2c_imx)
 {
@@ -484,6 +574,18 @@ static int i2c_imx_start(struct imx_i2c_struct *i2c_imx)
     return result;
 }
 
+/**
+ * @brief 结束一次 I2C 传输
+ *
+ * @details 实现要点：
+ *          - 尚未停止时清除 MSTA 与 MTX 以产生停止条件；
+ *          - i.MX1 变体需延时 disable_delay，否则硬件不产生 STOP 位；
+ *          - 等待总线空闲并标记 stopped = 1；
+ *          - 最后按变体写入控制器关闭码并关闭控制器时钟。
+ *
+ * @param[in,out] i2c_imx 控制器私有数据
+ */
+
 static void i2c_imx_stop(struct imx_i2c_struct *i2c_imx)
 {
     uint32_t temp = 0;
@@ -514,6 +616,18 @@ static void i2c_imx_stop(struct imx_i2c_struct *i2c_imx)
     clock_disable_unprepare(i2c_imx->clk);
 }
 
+/**
+ * @brief i.MX I2C 中断处理
+ *
+ * @details 读取 I2SR；IIF 置位时把状态保存到 i2csr，按硬件约定（i.MX 写 0、
+ *          Vybrid 写 1）清除 IIF，然后唤醒等待队列。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev_id 注册时传入的 struct imx_i2c_struct 指针
+ *
+ * @return IIF 置位时返回 IRQ_HANDLED，否则返回 IRQ_NONE
+ */
+
 static irqreturn_t i2c_imx_isr(int irq, void *dev_id)
 {
     struct imx_i2c_struct *i2c_imx = dev_id;
@@ -533,6 +647,18 @@ static irqreturn_t i2c_imx_isr(int irq, void *dev_id)
 
     return IRQ_NONE;
 }
+
+/**
+ * @brief 执行一条写消息
+ *
+ * @details 先发送 (addr << 1) 写地址，等待传输完成并检查应答；
+ *          随后逐字节写数据，每个字节同样等待完成并检查应答，任一失败立即返回。
+ *
+ * @param[in] i2c_imx 控制器私有数据
+ * @param[in] msgs 待发送的写消息
+ *
+ * @return 0 表示成功，否则为超时或 NAK 错误码
+ */
 
 static int i2c_imx_write(struct imx_i2c_struct *i2c_imx, struct i2c_msg *msgs)
 {
@@ -575,6 +701,31 @@ static int i2c_imx_write(struct imx_i2c_struct *i2c_imx, struct i2c_msg *msgs)
 
     return 0;
 }
+
+/**
+ * @brief 执行一条读消息
+ *
+ * @details 实现要点：
+ *          - 发送 (addr << 1) | 1 读地址，等待完成并检查应答；
+ *          - 清 MTX 切到接收模式，非单字节或 SMBus 块读时清 TXAK，然后做一次
+ *            哑读以启动接收；
+ *          - 逐字节等待 IIF 并读取 I2DR；SMBus 块读时首字节为长度，
+ *            校验 1..I2C_SMBUS_BLOCK_MAX 后累加到 msgs->len；
+ *          - 读最后一个字节前，若是最后一条消息则清 MSTA 提前产生 STOP，
+ *            否则置 MTX 以便后续重复起始；倒数第二个字节前置 TXAK 以回 NAK；
+ *          - 块读时把长度写到 buf[0]。
+ *
+ * @param[in,out] i2c_imx 控制器私有数据
+ * @param[in,out] msgs 读消息，buf 与 len 会被更新（块读时 len 增大）
+ * @param[in] is_lastmsg 非 0 表示为消息序列中的最后一条
+ *
+ * @return 0 表示成功，否则为超时、NAK 或块长度非法的 -EPROTO
+ *
+ * @note 属代码现状，本批仅登记不改：处理重复起始与最后一字节的两处
+ *       控制寄存器读写直接使用 readb/writeb(base + IMX_I2C_I2CR)，
+ *       未按 regshift 移位。对 regshift 为 2 的 i.MX 变体会访问错误偏移
+ *       （0x02 而非 0x08），仅 VF610（regshift 为 0）行为正确。
+ */
 
 static int i2c_imx_read(struct imx_i2c_struct *i2c_imx, struct i2c_msg *msgs, bool is_lastmsg)
 {
@@ -685,6 +836,20 @@ static int i2c_imx_read(struct imx_i2c_struct *i2c_imx, struct i2c_msg *msgs, bo
     return 0;
 }
 
+/**
+ * @brief 传输一组 I2C 消息
+ *
+ * @details 先启动传输，然后逐条处理：从第二条起先置 RSTA 产生重复起始并等待
+ *          总线变忙，再按消息方向调用读或写子函数；无论成功与否最后都调用
+ *          i2c_imx_stop() 结束传输。
+ *
+ * @param[in] adapter I2C 适配器，其数据指向 struct imx_i2c_struct
+ * @param[in] msgs 消息数组
+ * @param[in] num 消息个数
+ *
+ * @return 成功返回已处理的消息条数，失败返回负的错误码
+ */
+
 static int i2c_imx_xfer(struct i2c_adapter *adapter, struct i2c_msg *msgs, int num)
 {
     uint32_t               i, temp;
@@ -757,6 +922,14 @@ fail0:
     return (result < 0) ? result : num;
 }
 
+/**
+ * @brief 报告适配器支持的功能
+ *
+ * @param[in] adapter I2C 适配器（未使用）
+ *
+ * @return I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL | I2C_FUNC_SMBUS_READ_BLOCK_DATA
+ */
+
 static uint32_t i2c_imx_func(struct i2c_adapter *adapter)
 {
     return I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL | I2C_FUNC_SMBUS_READ_BLOCK_DATA;
@@ -766,6 +939,24 @@ static struct i2c_algorithm i2c_imx_algo = {
     .master_xfer   = i2c_imx_xfer,
     .functionality = i2c_imx_func,
 };
+
+/**
+ * @brief i.MX I2C 控制器探测
+ *
+ * @details 实现要点：
+ *          - 通过匹配表取得硬件描述（决定 regshift、分频表、清零/使能编码），
+ *            并检查设备树节点是否可用；
+ *          - 解析第 0 个中断、映射第 0 个寄存器区域，分配并清零私有结构；
+ *          - 填充适配器：名称、算法、父设备、由 "i2c" 别名得到的编号、设备树节点；
+ *          - 取得并使能 I2C 时钟，注册中断处理，初始化等待队列与适配器数据；
+ *          - 读取 clock-frequency（缺省 100kHz），把控制/状态寄存器复位为默认值；
+ *          - 注册带编号的适配器，成功后关闭时钟并保存驱动数据；
+ *          - 失败路径按逆序注销中断、关闭并释放时钟、释放内存、解除映射。
+ *
+ * @param[in] dev 匹配 fsl,imx1-i2c / fsl,imx21-i2c / fsl,vf610-i2c 的设备
+ *
+ * @return 0 表示成功，负值表示设备不可用、内存、时钟、中断或注册失败
+ */
 
 static int i2c_imx_probe(vmm_device_t *dev)
 {
@@ -895,6 +1086,19 @@ err_alloc:
     return ret;
 }
 
+/**
+ * @brief i.MX I2C 控制器移除
+ *
+ * @details 删除 I2C 适配器，并把 IADR、IFDR、I2CR、I2SR 全部清零。
+ *
+ * @param[in] dev 待移除的设备
+ *
+ * @return 始终返回 0
+ *
+ * @note 属代码现状，本批仅登记不改：探测阶段注册的中断未注销、
+ *       映射的寄存器区域也未解除映射，移除后中断与映射仍然残留。
+ */
+
 static int i2c_imx_remove(vmm_device_t *dev)
 {
     struct imx_i2c_struct *i2c_imx = vmm_device_driver_get_data(dev);
@@ -919,10 +1123,24 @@ static vmm_driver_t i2c_imx_driver = {
     .match_table = i2c_imx_device_tree_ids,
 };
 
+/**
+ * @brief i.MX I2C 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 i2c_imx_driver。
+ *
+ * @return 注册结果，0 表示成功
+ */
+
 static int __init i2c_adap_imx_init(void)
 {
     return vmm_device_driver_register_driver(&i2c_imx_driver);
 }
+
+/**
+ * @brief i.MX I2C 驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 i2c_imx_driver，触发已绑定设备的 remove。
+ */
 
 static void __exit i2c_adap_imx_exit(void)
 {

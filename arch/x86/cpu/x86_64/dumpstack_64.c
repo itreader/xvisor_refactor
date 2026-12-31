@@ -1,6 +1,12 @@
-/*
+/**
  *  Copyright (C) 1991, 1992  Linus Torvalds
  *  Copyright (C) 2000, 2001, 2002 Andi Kleen, SuSE Labs
+ *
+ * @file dumpstack_64.c
+ * @brief x86_64 内核栈回溯与寄存器打印
+ *
+ * @details 源自 Linux 内核的同名代码，适配 Xvisor：识别异常（IST）
+ *          栈、中断栈与执行栈的边界，沿栈回溯输出调用轨迹。
  */
 #include <arch_regs.h>
 #include <cpu_interrupts.h>
@@ -19,6 +25,18 @@ static char x86_stack_ids[][8] = {
 
 extern uint8_t _ist_stacks_start, _ist_stacks_end, _stack_start, _stack_end;
 
+/**
+ * @brief 判断给定栈指针是否落在某个异常（IST）栈区间内
+ *
+ * 从 STACKFAULT_STACK 起遍历全部异常栈（跳过 0 号普通中断栈），
+ * 逐个比较 stack 是否处于该栈的起止地址之间；命中后用 *usedp 位图
+ * 去重，同一栈第二次出现时视为异常并停止查找。
+ *
+ * @param stack 待检查的栈指针数值
+ * @param usedp 输入/输出参数，已遍历异常栈的位图，用于防止重复迭代
+ * @param idp 输出参数，命中时写入该异常栈的标识字符串（如 "#DF"、"NMI"）
+ * @return 命中时返回该异常栈的结束地址；未命中或重复命中时返回 NULL
+ */
 static uint64_t *in_exception_stack(uint64_t stack, unsigned *usedp, char **idp)
 {
     unsigned k;
@@ -65,6 +83,16 @@ static uint64_t *in_exception_stack(uint64_t stack, unsigned *usedp, char **idp)
     return NULL;
 }
 
+/**
+ * @brief 判断栈指针是否处于指定栈的上界与下界之间
+ *
+ * 栈向低地址增长，区间判定为 (irq_stack_end, irq_stack]。
+ *
+ * @param stack 待检查的栈指针
+ * @param irq_stack 栈的较高地址端（栈顶方向）
+ * @param irq_stack_end 栈的较低地址端（栈底方向）
+ * @return 位于区间内返回 1，否则返回 0
+ */
 static inline int in_irq_stack(uint64_t *stack, uint64_t *irq_stack, uint64_t *irq_stack_end)
 {
     return (stack <= irq_stack && stack > irq_stack_end);
@@ -75,6 +103,23 @@ static inline int in_irq_stack(uint64_t *stack, uint64_t *irq_stack, uint64_t *i
  * process stack
  * interrupt stack
  * severe exception (double fault, nmi, stack fault, debug, mce) hardware stack
+ */
+/**
+ * @brief 跨多个内核栈执行一次完整的栈回溯
+ *
+ * x86_64 上最多存在三类栈：进程（执行）栈、中断栈与严重异常硬件栈。
+ * 本函数从给定栈指针出发循环判定当前所处栈类型：异常栈则借助
+ * in_exception_stack() 定位并通过倒数第二个指针链接下一栈继续回溯；
+ * 中断栈或执行栈则调用 ops->walk_stack() 逐级回溯栈帧；均不匹配时
+ * 按线程栈处理并结束循环。ops 回调返回负值时提前终止。
+ *
+ * @param regs 寄存器上下文，用于取初始 rsp/rip；可为 NULL
+ * @param stack 初始栈指针；为 NULL 时取 regs->rsp，regs 也为 NULL 时
+ *              借用局部 dummy 变量地址
+ * @param bp 初始帧基址（frame pointer）；为 0 时由 stack_frame(regs)
+ *           或 get_bp() 宏获取
+ * @param ops 栈回溯操作回调集合（stack/walk_stack/address 等）
+ * @param data 传递给 ops 各回调的私有数据
  */
 void dump_trace(struct arch_regs *regs, uint64_t *stack, uint64_t bp, const struct stack_trace_ops *ops, void *data)
 {
@@ -177,6 +222,20 @@ void dump_trace(struct arch_regs *regs, uint64_t *stack, uint64_t bp, const stru
     }
 }
 
+/**
+ * @brief 以十六进制逐行打印栈内容并接续调用栈轨迹输出
+ *
+ * 从 sp 起最多打印 kstack_depth_to_print 个栈槽（每
+ * STACKSLOTS_PER_LINE 个换行），期间检测是否进入 IST 中断栈区，
+ * 到达栈尾时打印 <EOI> 并跟随链接指针；随后调用
+ * show_trace_log_lvl() 输出符号化回溯。
+ *
+ * @param regs 寄存器上下文，透传给 show_trace_log_lvl()
+ * @param sp 起始栈指针；为 NULL 时取自身局部变量地址（调试用，
+ *            即打印当前 CPU 的回溯）
+ * @param bp 帧基址，透传给 show_trace_log_lvl()
+ * @param log_lvl 日志级别标记，透传给 show_trace_log_lvl()
+ */
 void show_stack_log_lvl(struct arch_regs *regs, uint64_t *sp, uint64_t bp, char *log_lvl)
 {
     uint64_t *irq_stack_end;
@@ -218,7 +277,17 @@ void show_stack_log_lvl(struct arch_regs *regs, uint64_t *sp, uint64_t bp, char 
     show_trace_log_lvl(regs, sp, bp, log_lvl);
 }
 
-/* Prints also some state that isn't saved in the pt_regs */
+/**
+ * @brief 打印寄存器上下文及段寄存器等未保存进上下文的状态
+ *
+ * 先输出 RIP/RSP/EFLAGS 与全部通用寄存器，再用内联汇编实时读取
+ * DS/CS/ES 及 FS/GS 段选择子。读取 FS/GS 基址、CR0-CR4 等额外状态
+ * 的分支当前以 #if 0 关闭，因此 all 参数暂未生效（保留接口）。
+ *
+ * @param regs 待打印的寄存器上下文
+ * @param all 预留参数：非 0 时原设计继续打印控制寄存器与段基址，
+ *            对应代码目前被禁用
+ */
 void __show_regs(struct arch_regs *regs, int all)
 {
     // uint64_t cr0 = 0L, cr2 = 0L, cr3 = 0L, cr4 = 0L, fs, gs, shadowgs;
@@ -262,6 +331,14 @@ void __show_regs(struct arch_regs *regs, int all)
 #endif
 }
 
+/**
+ * @brief 打印完整的寄存器现场：寄存器组 + 栈内容 + 符号回溯
+ *
+ * 先调用 __show_regs() 输出寄存器，再以 regs->rsp 为起点调用
+ * show_stack_log_lvl() 打印栈内容并触发轨迹回溯。
+ *
+ * @param regs 待打印的寄存器上下文
+ */
 void show_regs(struct arch_regs *regs)
 {
     // int i;

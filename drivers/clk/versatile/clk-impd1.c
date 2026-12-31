@@ -6,6 +6,15 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
+/**
+ * @file clk-impd1.c
+ * @brief ARM Integrator/IM-PD1 逻辑模块的时钟树
+ *
+ * 每个逻辑模块有两个 ICST525 VCO，并派生固定分频的 UART、SPI、智能卡
+ * 与 MMC 时钟，注册后挂到 clkdev 供平台设备查找。
+ */
+
 #include <linux/clk-provider.h>
 #include <linux/clk.h>
 #include <linux/clkdev.h>
@@ -19,6 +28,26 @@
 #define IMPD1_OSC2 0x04
 #define IMPD1_LOCK 0x08
 
+/**
+ * @struct impd1_clock
+ * @brief 一个 IM-PD1 逻辑模块的时钟与查找表
+ *
+ * 名称字符串由本驱动分配并在退出时释放；时钟句柄由时钟框架与 clkdev
+ * 持有。
+ *
+ * - vco1name：VCO1 时钟名
+ * - vco1clk：VCO1 时钟句柄
+ * - vco2name：VCO2 时钟名
+ * - vco2clk：VCO2 时钟句柄
+ * - mmciclk：MMC 使用的 VCO2 句柄
+ * - uartname：UART 时钟名
+ * - uartclk：UART 时钟句柄
+ * - spiname：SPI 时钟名
+ * - spiclk：SPI 时钟句柄
+ * - scname：智能卡时钟名
+ * - scclk：智能卡时钟句柄
+ * - clks：注册到 clkdev 的六个查找项
+ */
 struct impd1_clock {
     char                *vco1name;
     struct clk          *vco1clk;
@@ -35,12 +64,18 @@ struct impd1_clock {
 };
 
 /* One entry for each connected IM-PD1 LM */
+/**
+ * @brief 每个逻辑模块 ID 对应的时钟状态
+ */
 static struct impd1_clock impd1_clocks[4];
 
 /*
  * There are two VCO's on the IM-PD1
  */
 
+/**
+ * @brief VCO1 的 ICST525 参数表，参考频率 24MHz
+ */
 static const struct icst_params impd1_vco1_params = {
     .ref     = 24000000, /* 24 MHz */
     .vco_max = ICST525_VCO_MAX_3V,
@@ -53,12 +88,18 @@ static const struct icst_params impd1_vco1_params = {
     .idx2s   = icst525_idx2s,
 };
 
+/**
+ * @brief VCO1 的描述：参数表与 OSC1/LOCK 寄存器偏移
+ */
 static const struct clock_icst_desc impd1_icst1_desc = {
     .params      = &impd1_vco1_params,
     .vco_offset  = IMPD1_OSC1,
     .lock_offset = IMPD1_LOCK,
 };
 
+/**
+ * @brief VCO2 的 ICST525 参数表，参考频率 24MHz
+ */
 static const struct icst_params impd1_vco2_params = {
     .ref     = 24000000, /* 24 MHz */
     .vco_max = ICST525_VCO_MAX_3V,
@@ -71,6 +112,9 @@ static const struct icst_params impd1_vco2_params = {
     .idx2s   = icst525_idx2s,
 };
 
+/**
+ * @brief VCO2 的描述：参数表与 OSC2/LOCK 寄存器偏移
+ */
 static const struct clock_icst_desc impd1_icst2_desc = {
     .params      = &impd1_vco2_params,
     .vco_offset  = IMPD1_OSC2,
@@ -78,9 +122,18 @@ static const struct clock_icst_desc impd1_icst2_desc = {
 };
 
 /**
- * integrator_impd1_clock_init() - set up the integrator clock tree
- * @base: base address of the logic module (LM)
- * @id: the ID of this LM
+ * @brief 为一个逻辑模块建立完整时钟树
+ *
+ * @details 按 ID 取得模块状态，依次创建 VCO1、VCO2 以及由 VCO2 派生的
+ *          UART（1/4）、SPI（1/64）、智能卡（1/4）固定分频时钟，把六个
+ *          查找项加入 clkdev 表。名称缓冲由本函数分配，长度为 32 字节。
+ *
+ * @param[in] base 逻辑模块寄存器基址
+ * @param[in] id   逻辑模块编号，只允许 0..3
+ *
+ * @note 任一次名称分配失败都会立即返回，此前已注册的时钟与已分配的
+ *       名称不会回收；icst_clock_register 与 clkdev_alloc 的返回值也未
+ *       检查。属代码现状，本批仅登记不改。
  */
 void integrator_impd1_clock_init(void __iomem *base, uint32_t id)
 {
@@ -181,6 +234,17 @@ void integrator_impd1_clock_init(void __iomem *base, uint32_t id)
     }
 }
 
+/**
+ * @brief 拆除一个逻辑模块的时钟树
+ *
+ * @details 逐个 drop clkdev 查找项，注销 UART、SPI 与两个 VCO 时钟，
+ *          最后释放全部名称缓冲。编号越界时直接返回。
+ *
+ * @param[in] id 逻辑模块编号
+ *
+ * @note 智能卡时钟 scclk 只被 clkdev_drop，没有 clock_unregister；名称
+ *       释放后全局状态中的指针也未清空。属代码现状，本批仅登记不改。
+ */
 void integrator_impd1_clock_exit(uint32_t id)
 {
     int                 i;

@@ -59,7 +59,12 @@ struct cpu_vcpu_coproc {
     cpu_coproc_write         write;
 };
 
-/** Retrive a coprocessor with given number */
+/**
+ * @brief 按编号获取协处理器描述结构
+ *
+ * @param cpnum 协处理器编号（0 ~ CPU_COPROC_COUNT-1）
+ * @return 编号有效时返回对应 cpu_vcpu_coproc 结构指针；越界时返回 NULL
+ */
 struct cpu_vcpu_coproc *cpu_vcpu_coproc_get(uint32_t cpnum);
 
 #endif /* _CPU_VCPU_COPROC_H */

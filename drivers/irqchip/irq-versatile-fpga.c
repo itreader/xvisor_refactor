@@ -55,18 +55,17 @@
 #define PCIEN_CLEAR      0x24
 
 /**
- * struct fpga_irq_data - irq data container for the FPGA IRQ controller
- * @base: memory offset in virtual memory
- * @chip: chip container for this instance
- * @domain: IRQ domain for this instance
- * @valid: mask for valid IRQs on this controller
- * @used_irqs: number of active IRQs on this controller
+ * @brief FPGA IRQ 控制器实例的数据容器
+ *
+ * @details 字段含义：domain 为该实例的 IRQ 域；node 为设备树节点；
+ *          base 为寄存器虚拟基址；chip 为本实例的中断控制器回调；
+ *          valid 为有效中断位掩码；used_irqs 为已建立映射的中断数量。
  */
 struct fpga_irq_data {
     struct vmm_host_irq_domain *domain;
     vmm_device_tree_node_t     *node;
     void                       *base;
-    vmm_host_irq_chip_t    chip;
+    vmm_host_irq_chip_t         chip;
     uint32_t                    valid;
     uint8_t                     used_irqs;
 };
@@ -79,6 +78,14 @@ struct fpga_irq_data {
 static struct fpga_irq_data fpga_irq_devices[CONFIG_VERSATILE_FPGA_IRQ_NR];
 static int                  fpga_irq_id = 0;
 
+/**
+ * @brief 屏蔽单个 FPGA IRQ 控制器中断
+ *
+ * @details 由 chip_data 取得控制器实例，向 IRQ_ENABLE_CLEAR 写入该
+ *          中断对应的位以清除使能。
+ *
+ * @param[in] d 主机中断描述符，使用 hw_irq_num 与 chip_data
+ */
 static void fpga_irq_mask(vmm_host_irq_t *d)
 {
     struct fpga_irq_data *f    = vmm_host_irq_get_chip_data(d);
@@ -87,6 +94,13 @@ static void fpga_irq_mask(vmm_host_irq_t *d)
     vmm_writel(mask, f->base + IRQ_ENABLE_CLEAR);
 }
 
+/**
+ * @brief 使能单个 FPGA IRQ 控制器中断
+ *
+ * @details 向 IRQ_ENABLE_SET 写入该中断对应的位以置位使能。
+ *
+ * @param[in] d 主机中断描述符，使用 hw_irq_num 与 chip_data
+ */
 static void fpga_irq_unmask(vmm_host_irq_t *d)
 {
     struct fpga_irq_data *f    = vmm_host_irq_get_chip_data(d);
@@ -95,6 +109,17 @@ static void fpga_irq_unmask(vmm_host_irq_t *d)
     vmm_writel(mask, f->base + IRQ_ENABLE_SET);
 }
 
+/**
+ * @brief 在指定控制器实例上查找最低位的待处理中断
+ *
+ * @details 读 IRQ_STATUS，为 0 时直接返回 UINT_MAX；否则从 0 号位
+ *          向上找到第一个置位，经 IRQ 域换算为主机中断号返回。只返回
+ *          一个中断，其余挂起中断由后续再次进入时处理。
+ *
+ * @param[in] f FPGA IRQ 控制器实例
+ *
+ * @return 主机中断号；该实例无挂起中断时返回 UINT_MAX
+ */
 static uint32_t fpga_find_active_irq(struct fpga_irq_data *f)
 {
     uint32_t ret = UINT_MAX;
@@ -119,6 +144,18 @@ done:
     return ret;
 }
 
+/**
+ * @brief 依次查询所有已注册控制器，返回第一个待处理中断
+ *
+ * @details 按注册顺序遍历 fpga_irq_devices 中前 fpga_irq_id 个实例，
+ *          返回首个非 UINT_MAX 的结果。用于控制器直连 CPU（未级联到
+ *          父中断控制器）的场景。
+ *
+ * @param[in] cpu_nr 平台给出的 CPU 中断号（本实现未使用）
+ * @param[in] prev_irq 上一次处理的中断号（本实现未使用）
+ *
+ * @return 主机中断号；所有实例均无挂起中断时返回 UINT_MAX
+ */
 static uint32_t fpga_active_irq(uint32_t cpu_nr, uint32_t prev_irq)
 {
     uint32_t i, ret;
@@ -134,6 +171,18 @@ static uint32_t fpga_active_irq(uint32_t cpu_nr, uint32_t prev_irq)
     return UINT_MAX;
 }
 
+/**
+ * @brief 级联中断的父中断处理函数
+ *
+ * @details dev 即所属 fpga_irq_data；查出该实例当前最低位的待处理
+ *          中断后交给通用中断执行框架分发。若查询结果为 UINT_MAX
+ *          （伪中断），仍会以该值调用 exec，由框架判定忽略。
+ *
+ * @param[in] irq 父控制器上的中断号（本实现未使用）
+ * @param[in] dev 注册时传入的 fpga_irq_data 指针
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
+ */
 static vmm_irq_return_t fpga_handle_cascade_irq(int irq, void *dev)
 {
     vmm_host_generic_irq_exec(fpga_find_active_irq(dev));
@@ -141,6 +190,17 @@ static vmm_irq_return_t fpga_handle_cascade_irq(int irq, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief 把 FPGA 控制器挂到父中断号上
+ *
+ * @details 以 fpga_handle_cascade_irq 为处理函数、f 为私有数据，
+ *          在 parent_irq 上注册。注册失败视为不可恢复的配置错误，
+ *          直接 BUG()。
+ *
+ * @param[in] f FPGA IRQ 控制器实例
+ * @param[in] name 注册到父控制器时使用的中断名
+ * @param[in] parent_irq 父控制器上的中断号
+ */
 static void __init fpga_cascade_irq(struct fpga_irq_data *f, const char *name, uint32_t parent_irq)
 {
     if (vmm_host_irq_register(parent_irq, name, fpga_handle_cascade_irq, f)) {
@@ -152,6 +212,22 @@ static struct vmm_host_irq_domain_ops fpga_ops = {
     .xlate = vmm_host_irq_domain_xlate_onecell,
 };
 
+/**
+ * @brief 注册一个 FPGA IRQ 控制器实例
+ *
+ * @details 实例数量受 CONFIG_VERSATILE_FPGA_IRQ_NR 限制，超限只打印
+ *          提示并返回。创建 32 路中断域后填充 chip 回调（ack 与 mask
+ *          共用 fpga_irq_mask），再按 parent_irq 是否为 UINT_MAX 决定
+ *          是级联到父控制器还是注册全局 active IRQ 回调。最后只为
+ *          valid 掩码中置位的中断建立映射，并统计 used_irqs。
+ *
+ * @param[in] base 控制器寄存器虚拟基址
+ * @param[in] name 控制器名称，同时作为级联中断名
+ * @param[in] irq_start IRQ 域的起始号
+ * @param[in] parent_irq 父控制器中断号；UINT_MAX 表示直连 CPU
+ * @param[in] valid 有效中断位掩码
+ * @param[in] node 对应的设备树节点，可为 NULL
+ */
 void __init fpga_irq_init(void *base, const char *name, uint32_t irq_start, uint32_t parent_irq, uint32_t valid, vmm_device_tree_node_t *node)
 {
     int                   hirq;
@@ -208,6 +284,22 @@ void __init fpga_irq_init(void *base, const char *name, uint32_t irq_start, uint
     fpga_irq_id++;
 }
 
+/**
+ * @brief 探测并初始化 Versatile SIC 控制器
+ *
+ * @details 映射寄存器后读取可选的 irq_start、clear-mask、valid-mask
+ *          属性（缺省为 0）；解析第 0 条中断作为级联父中断，解析不到
+ *          时置为 UINT_MAX 表示直连 CPU。随后调用 fpga_irq_init 建立
+ *          域与映射，按 clear_mask 清除 IRQ/FIQ 使能位，若存在
+ *          "picen-mask" 属性则设置对应中断直通父控制器的使能位。
+ *
+ * @param[in] node 设备树中 "arm,versatile-sic" 节点
+ *
+ * @return 恒返回 0
+ *
+ * @note 寄存器映射失败时仅 WARN 而不返回错误，随后仍使用 base 访问
+ *       寄存器；属代码现状，本批仅登记不改。
+ */
 static int __init fpga_init(vmm_device_tree_node_t *node)
 {
     int            rc;

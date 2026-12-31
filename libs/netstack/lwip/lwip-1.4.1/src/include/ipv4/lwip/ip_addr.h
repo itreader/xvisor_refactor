@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2001-2004 Swedish Institute of Computer Science.
  * All rights reserved.
  *
@@ -27,6 +27,9 @@
  * This file is part of the lwIP TCP/IP stack.
  *
  * Author: Adam Dunkels <adam@sics.se>
+ *
+ * @file ip_addr.h
+ * @brief lwIP IPv4 地址类型、常量与地址操作宏定义。
  *
  */
 #ifndef __LWIP_IP_ADDR_H__
@@ -190,6 +193,15 @@ extern const ip_addr_t ip_addr_broadcast;
 #if 0
 #define ip_addr_isany(addr1) ((addr1) == NULL || (addr1)->addr == IPADDR_ANY)
 #else
+/**
+ * @brief 判断 IPv4 地址是否为通配地址 0.0.0.0
+ *
+ * @details addr1 为 NULL 时也视为通配地址，否则比较 addr1->addr 与 IPADDR_ANY。
+ *
+ * @param[in] addr1 待判断的地址指针，可为 NULL
+ *
+ * @return 非零表示是通配地址，0 表示不是
+ */
 static inline u8_t ip_addr_isany(ip_addr_t *addr1)
 {
     if (!addr1) {

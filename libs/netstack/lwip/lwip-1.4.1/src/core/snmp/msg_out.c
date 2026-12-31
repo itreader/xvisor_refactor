@@ -1,16 +1,14 @@
 /**
- * @file
- * SNMP output message processing (RFC1157).
+ * @file msg_out.c
+ * @brief SNMP 输出报文处理（RFC1157）
  *
- * Output responses and traps are build in two passes:
+ * 响应与 trap 报文分两遍构造：
  *
- * Pass 0: iterate over the output message backwards to determine encoding lengths
- * Pass 1: the actual forward encoding of internal form into ASN1
+ * 第一遍（pass 0）：从后向前遍历输出报文，计算各字段的编码长度；
+ * 第二遍（pass 1）：从前向后把内部表示真正编码为 ASN.1 写入 pbuf。
  *
- * The single-pass encoding method described by Comer & Stevens
- * requires extra buffer space and copying for reversal of the packet.
- * The buffer requirement can be prohibitively large for big payloads
- * (>= 484) therefore we use the two encoding passes.
+ * Comer 与 Stevens 描述的单遍编码方法需要额外缓冲区并对报文做反转拷贝，
+ * 载荷较大（>= 484 字节）时缓冲区开销过高，因此这里采用两遍编码。
  */
 
 /*
@@ -72,9 +70,12 @@ static u16_t snmp_trap_header_enc(struct snmp_msg_trap *m_trap, struct pbuf *p);
 static u16_t snmp_varbind_list_enc(struct snmp_varbind_root *root, struct pbuf *p, u16_t ofs);
 
 /**
- * Sets enable switch for this trap destination.
- * @param dst_idx index in 0 .. SNMP_TRAP_DESTINATIONS-1
- * @param enable switch if 0 destination is disabled >0 enabled.
+ * @brief 设置某个 trap 目的地的使能开关
+ *
+ * @details 索引必须在 0 .. SNMP_TRAP_DESTINATIONS-1 范围内，越界时静默忽略。
+ *
+ * @param[in] dst_idx trap 目的地索引
+ * @param[in] enable  0 表示禁用，非 0 表示启用
  */
 void snmp_trap_dst_enable(u8_t dst_idx, u8_t enable)
 {
@@ -84,9 +85,12 @@ void snmp_trap_dst_enable(u8_t dst_idx, u8_t enable)
 }
 
 /**
- * Sets IPv4 address for this trap destination.
- * @param dst_idx index in 0 .. SNMP_TRAP_DESTINATIONS-1
- * @param dst IPv4 address in host order.
+ * @brief 设置某个 trap 目的地的 IPv4 地址
+ *
+ * @details 把地址拷贝到 trap_dst 表中；索引越界时静默忽略。
+ *
+ * @param[in] dst_idx trap 目的地索引
+ * @param[in] dst     目的 IPv4 地址
  */
 void snmp_trap_dst_ip_set(u8_t dst_idx, ip_addr_t *dst)
 {
@@ -96,13 +100,20 @@ void snmp_trap_dst_ip_set(u8_t dst_idx, ip_addr_t *dst)
 }
 
 /**
- * Sends a 'getresponse' message to the request originator.
+ * @brief 向请求方发送 get-response 报文
  *
- * @param m_stat points to the current message request state source
- * @return ERR_OK when success, ERR_MEM if we're out of memory
+ * @details 采用两遍编码：第一遍从尾部向前累计变量绑定与响应头各字段的编码
+ *          长度，据此一次性分配 pbuf；若分配失败，则把错误状态改为 tooBig、
+ *          清空变量绑定列表后重算长度并重试分配一次。第二遍从头到尾把响应头
+ *          与变量绑定编码进 pbuf，按 error_status 累加对应的 snmpOut* 统计，
+ *          然后连接回源地址/端口发送并断开连接，最后释放 pbuf。
  *
- * @note the caller is responsible for filling in outvb in the m_stat
- * and provide error-status and index (except for tooBig errors) ...
+ * @param[in,out] m_stat 当前请求状态，调用者需已填好 outvb、error_status 与 error_index
+ *
+ * @return ERR_OK 发送成功；ERR_MEM pbuf 分配失败或 UDP 发送时内存不足
+ *
+ * @note 调用者负责填充 m_stat 中的 outvb 以及 error-status 和 index
+ *       （tooBig 错误除外）。
  */
 err_t snmp_send_response(struct snmp_msg_pstat *m_stat)
 {
@@ -157,6 +168,8 @@ err_t snmp_send_response(struct snmp_msg_pstat *m_stat)
             case SNMP_ES_GENERROR:
                 snmp_inc_snmpoutgenerrs();
                 break;
+            default:
+                break;
         }
 
         snmp_inc_snmpoutgetresponses();
@@ -188,19 +201,23 @@ err_t snmp_send_response(struct snmp_msg_pstat *m_stat)
 }
 
 /**
- * Sends an generic or enterprise specific trap message.
+ * @brief 向所有已启用的目的地发送通用或企业专用 trap
  *
- * @param generic_trap is the trap code
- * @param eoid points to enterprise object identifier
- * @param specific_trap used for enterprise traps when generic_trap == 6
- * @return ERR_OK when success, ERR_MEM if we're out of memory
+ * @details 遍历 trap_dst 表，对已启用且地址非零的目的地：记录目的地址，用
+ *          ip_route() 查出出口接口并把其源地址填入 agent-addr 字段，设置
+ *          generic/specific trap 号；企业专用 trap 使用调用者传入的 eoid，
+ *          通用 trap 使用 mib-2.snmp 组 OID。随后填入 sysUpTime，两遍编码
+ *          （先算长度再分配 pbuf 编码），累计 snmpOutTraps/snmpOutPkts 后通过
+ *          UDP 162 端口发出。
  *
- * @note the caller is responsible for filling in outvb in the trap_msg
- * @note the use of the enterpise identifier field
- * is per RFC1215.
- * Use .iso.org.dod.internet.mgmt.mib-2.snmp for generic traps
- * and .iso.org.dod.internet.private.enterprises.yourenterprise
- * (sysObjectID) for specific traps.
+ * @param[in] generic_trap  通用 trap 编号（SNMP_GENTRAP_*），6 表示企业专用
+ * @param[in] eoid          企业专用 trap 使用的 enterprise OID
+ * @param[in] specific_trap 企业专用 trap 的 specific-trap 编号
+ *
+ * @return ERR_OK 全部已启用目的地处理完毕；ERR_MEM 某个目的地 pbuf 分配失败
+ *
+ * @note ip_route() 的返回值未做 NULL 判断即解引用 dst_if->ip_addr，路由不可达时
+ *       会访问空指针，属代码现状，本批仅登记不改。
  */
 err_t snmp_send_trap(s8_t generic_trap, struct snmp_obj_id *eoid, s32_t specific_trap)
 {
@@ -265,6 +282,13 @@ err_t snmp_send_trap(s8_t generic_trap, struct snmp_obj_id *eoid, s32_t specific
     return ERR_OK;
 }
 
+/**
+ * @brief 发送 coldStart 通用 trap
+ *
+ * @details 先清空 trap 消息的变量绑定链表，再以 generic-trap 0、无企业 OID、
+ *          specific-trap 0 调用 snmp_send_trap()。代理启动时由 snmp_init()
+ *          调用。
+ */
 void snmp_coldstart_trap(void)
 {
     trap_msg.outvb.head  = NULL;
@@ -273,6 +297,12 @@ void snmp_coldstart_trap(void)
     snmp_send_trap(SNMP_GENTRAP_COLDSTART, NULL, 0);
 }
 
+/**
+ * @brief 在 community 校验失败时发送 authenticationFailure trap
+ *
+ * @details 读取 mib-2.snmp.snmpEnableAuthenTraps 的当前值，仅当其为 1（启用）
+ *          时才清空变量绑定链表并发送 generic-trap 4。
+ */
 void snmp_authfail_trap(void)
 {
     u8_t enable;
@@ -287,12 +317,16 @@ void snmp_authfail_trap(void)
 }
 
 /**
- * Sums response header field lengths from tail to head and
- * returns resp_header_lengths for second encoding pass.
+ * @brief 从尾到头累计响应头各字段的编码长度
  *
- * @param vb_len varbind-list length
- * @param rhl points to returned header lengths
- * @return the required lenght for encoding the response header
+ * @details 依次计算 error-index、error-status、request-id、PDU 长度、
+ *          community、版本号和整个 SEQUENCE 的类型/长度开销，并把每个字段的
+ *          长度及其“长度字段的长度”记录到 m_stat->rhl，供第二遍编码直接使用。
+ *
+ * @param[in]  m_stat 当前请求状态
+ * @param[in]  vb_len 变量绑定列表已占用的编码长度
+ *
+ * @return 编码整个响应报文所需的总字节数
  */
 static u16_t snmp_resp_header_sum(struct snmp_msg_pstat *m_stat, u16_t vb_len)
 {
@@ -333,12 +367,16 @@ static u16_t snmp_resp_header_sum(struct snmp_msg_pstat *m_stat, u16_t vb_len)
 }
 
 /**
- * Sums trap header field lengths from tail to head and
- * returns trap_header_lengths for second encoding pass.
+ * @brief 从尾到头累计 trap 头各字段的编码长度
  *
- * @param vb_len varbind-list length
- * @param thl points to returned header lengths
- * @return the required lenght for encoding the trap header
+ * @details 依次计算时间戳、specific-trap、generic-trap、agent-addr、
+ *          enterprise OID、PDU 长度、community、版本号和整个 SEQUENCE 的
+ *          开销，并把各项长度记录到 m_trap->thl，供第二遍编码使用。
+ *
+ * @param[in]  m_trap trap 消息状态
+ * @param[in]  vb_len 变量绑定列表已占用的编码长度
+ *
+ * @return 编码整个 trap 报文所需的总字节数
  */
 static u16_t snmp_trap_header_sum(struct snmp_msg_trap *m_trap, u16_t vb_len)
 {
@@ -388,11 +426,17 @@ static u16_t snmp_trap_header_sum(struct snmp_msg_trap *m_trap, u16_t vb_len)
 }
 
 /**
- * Sums varbind lengths from tail to head and
- * annotates lengths in varbind for second encoding pass.
+ * @brief 从尾到头累计变量绑定列表的编码长度
  *
- * @param root points to the root of the variable binding list
- * @return the required lenght for encoding the variable bindings
+ * @details 对每个 varbind 按值类型计算编码后的值长度 vlen（INTEGER 用有符号
+ *          计数，Counter/Gauge/TimeTicks 用无符号计数，OCTET STRING/NULL/
+ *          IpAddress/Opaque 直接取值长度，OID 用 OID 计数），再算出 OID 长度
+ *          olen、单个 varbind 的 SEQ 长度 seqlen；最后汇总出整个列表的 seqlen，
+ *          结果写回 varbind 与 root，供第二遍编码使用。
+ *
+ * @param[in,out] root 变量绑定链表的根
+ *
+ * @return 编码整个变量绑定列表所需的总字节数
  */
 static u16_t snmp_varbind_list_sum(struct snmp_varbind_root *root)
 {
@@ -465,7 +509,16 @@ static u16_t snmp_varbind_list_sum(struct snmp_varbind_root *root)
 }
 
 /**
- * Encodes response header from head to tail.
+ * @brief 从前往后把响应头编码进 pbuf
+ *
+ * @details 按 SEQUENCE、版本号、community、GetResponse PDU、request-id、
+ *          error-status、error-index 的顺序写入类型与长度，各字段长度直接取自
+ *          snmp_resp_header_sum() 预先算好的 m_stat->rhl。
+ *
+ * @param[in]     m_stat 当前请求状态
+ * @param[in,out] p      输出报文的 pbuf 链
+ *
+ * @return 头部编码结束后的字节偏移，即变量绑定列表的写入位置
  */
 static u16_t snmp_resp_header_enc(struct snmp_msg_pstat *m_stat, struct pbuf *p)
 {
@@ -521,7 +574,16 @@ static u16_t snmp_resp_header_enc(struct snmp_msg_pstat *m_stat, struct pbuf *p)
 }
 
 /**
- * Encodes trap header from head to tail.
+ * @brief 从前往后把 trap 头编码进 pbuf
+ *
+ * @details 按 SEQUENCE、版本号、community、Trap PDU、enterprise OID、
+ *          agent-addr、generic-trap、specific-trap、time-stamp 的顺序写入类型与
+ *          长度，各字段长度取自 snmp_trap_header_sum() 预先算好的 m_trap->thl。
+ *
+ * @param[in]     m_trap trap 消息状态
+ * @param[in,out] p      输出报文的 pbuf 链
+ *
+ * @return 头部编码结束后的字节偏移，即变量绑定列表的写入位置
  */
 static u16_t snmp_trap_header_enc(struct snmp_msg_trap *m_trap, struct pbuf *p)
 {
@@ -591,7 +653,18 @@ static u16_t snmp_trap_header_enc(struct snmp_msg_trap *m_trap, struct pbuf *p)
 }
 
 /**
- * Encodes varbind list from head to tail.
+ * @brief 从前往后把变量绑定列表编码进 pbuf
+ *
+ * @details 先写列表的 SEQUENCE 类型与长度，然后对链表中每个 varbind 依次写入
+ *          其 SEQ 头、OID 字段和值字段；值按类型分派到 snmp_asn1_enc_s32t()、
+ *          snmp_asn1_enc_u32t()、snmp_asn1_enc_raw() 或 snmp_asn1_enc_oid()，
+ *          NULL 类型不写值内容。所有长度均使用第一遍累计的结果。
+ *
+ * @param[in]     root 变量绑定链表的根
+ * @param[in,out] p    输出报文的 pbuf 链
+ * @param[in]     ofs  列表起始写入偏移
+ *
+ * @return 列表编码结束后的字节偏移
  */
 static u16_t snmp_varbind_list_enc(struct snmp_varbind_root *root, struct pbuf *p, u16_t ofs)
 {

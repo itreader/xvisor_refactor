@@ -13,6 +13,14 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rk3288.c
+ * @brief Rockchip RK3288 时钟控制器（CRU）的时钟表、初始化与休眠恢复。
+ *
+ * 包含 PLL 速率表、CPU 频率表、分支时钟描述符，并在 rk3288_clock_init 中
+ * 注册全部时钟；另外保存并恢复睡眠期间会被 Mask ROM 改写的 CRU 寄存器。
+ */
+
 #include <asm/psci.h>
 #include <dt-bindings/clock/rk3288-cru.h>
 #include <linux/clk-provider.h>
@@ -21,12 +29,26 @@
 #include <linux/syscore_ops.h>
 #include "clk.h"
 
+/*
+ * RK3288 GRF 系统寄存器访问宏与状态偏移：SOC_CON 从 0x244 起每个寄存器占
+ * 4 字节；SOC_STATUS1 位于 0x284，用于读取 PLL 锁定状态。
+ */
 #define RK3288_GRF_SOC_CON(x)       (0x244 + x * 4)
 #define RK3288_GRF_SOC_STATUS1      0x284
 #define RK3288_UART_FRAC_MAX_PRATE  600000000
 #define RK3288_I2S_FRAC_MAX_PRATE   600000000
 #define RK3288_SPDIF_FRAC_MAX_PRATE 600000000
 
+/**
+ * @enum rk3288_plls
+ * @brief RK3288 各路 PLL 在 rk3288_pll_clocks 数组中的下标。
+ *
+ * - apll：应用处理器 PLL，ARMCLK 主源。
+ * - dpll：DDR PLL，速率表为空。
+ * - cpll：通用 PLL，可用于显示等外设。
+ * - gpll：通用 PLL，外设与总线主源。
+ * - npll：NPU 与显示相关 PLL，带速率同步标志。
+ */
 enum rk3288_plls {
     apll,
     dpll,
@@ -35,6 +57,11 @@ enum rk3288_plls {
     npll,
 };
 
+/*
+ * RK3288 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。每项由
+ * RK3066_PLL_RATE 展开为 rate、nr、nf、no 与 nb：输出频率等于 24MHz 乘 nf
+ * 再除以 nr 与 no 之积，nb 为旁路位，由宏按 nf 是否小于 2 自动取值。
+ */
 static struct rockchip_pll_rate_table rk3288_pll_rates[] = {
     RK3066_PLL_RATE(2208000000, 1, 92, 1),       RK3066_PLL_RATE(2184000000, 1, 91, 1),
     RK3066_PLL_RATE(2160000000, 1, 90, 1),       RK3066_PLL_RATE(2136000000, 1, 89, 1),
@@ -75,6 +102,12 @@ static struct rockchip_pll_rate_table rk3288_pll_rates[] = {
     RK3066_PLL_RATE(48000000, 1, 64, 32),        {/* sentinel */},
 };
 
+/*
+ * CPU 频率相关分频位段：ACLK_CORE_M0 位于 CLKSEL_CON(0) 第 0 位起的 4 位，
+ * ACLK_CORE_MP 位于第 4 位起的 4 位；CLKSEL_CON(37) 中 L2RAM 位于第 0 位
+ * 起的 3 位、ATCLK 位于第 4 位起的 5 位、PCLK_DBG_PRE 位于第 9 位起的
+ * 5 位。常量只描述位段，写入时需配合高 16 位写使能掩码。
+ */
 #define RK3288_DIV_ACLK_CORE_M0_MASK  0xf
 #define RK3288_DIV_ACLK_CORE_M0_SHIFT 0
 #define RK3288_DIV_ACLK_CORE_MP_MASK  0xf
@@ -86,12 +119,21 @@ static struct rockchip_pll_rate_table rk3288_pll_rates[] = {
 #define RK3288_DIV_PCLK_DBGPRE_MASK   0x1f
 #define RK3288_DIV_PCLK_DBGPRE_SHIFT  9
 
+/*
+ * 构造核心分频设置：reg 为 CLKSEL_CON(0)，两个 HIWORD_UPDATE 相或，分别
+ * 覆盖 ACLK_CORE_M0 与 ACLK_CORE_MP 位段。
+ */
 #define RK3288_CLKSEL0(_core_m0, _core_mp)                                                                                                           \
     {                                                                                                                                                \
         .reg = RK3288_CLKSEL_CON(0),                                                                                                                 \
         .val = HIWORD_UPDATE(_core_m0, RK3288_DIV_ACLK_CORE_M0_MASK, RK3288_DIV_ACLK_CORE_M0_SHIFT) |                                                \
                HIWORD_UPDATE(_core_mp, RK3288_DIV_ACLK_CORE_MP_MASK, RK3288_DIV_ACLK_CORE_MP_SHIFT),                                                 \
     }
+
+/*
+ * 构造 CLKSEL_CON(37) 的分频设置：依次覆盖 L2RAM、ATCLK 与 PCLK_DBG_PRE
+ * 三个位段，三项都用高位掩码写。
+ */
 #define RK3288_CLKSEL37(_l2ram, _atclk, _pclock_dbg_pre)                                                                                             \
     {                                                                                                                                                \
         .reg = RK3288_CLKSEL_CON(37),                                                                                                                \
@@ -100,6 +142,10 @@ static struct rockchip_pll_rate_table rk3288_pll_rates[] = {
                HIWORD_UPDATE(_pclock_dbg_pre, RK3288_DIV_PCLK_DBGPRE_MASK, RK3288_DIV_PCLK_DBGPRE_SHIFT),                                            \
     }
 
+/*
+ * 构造 CPU 频率表条目：prate 为目标主频，divs 前一项写 CLKSEL_CON(0) 的
+ * 两个核心分频，后一项写 CLKSEL_CON(37) 的 L2RAM、ATCLK 与调试分频。
+ */
 #define RK3288_CPUCLK_RATE(_prate, _core_m0, _core_mp, _l2ram, _atclk, _pdbg)                                                                        \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -109,6 +155,10 @@ static struct rockchip_pll_rate_table rk3288_pll_rates[] = {
         },                                                                                                                                          \
     }
 
+/*
+ * RK3288 CPU 频率与配套分频表，按频率降序排列。切换主频时按 prate 查表，
+ * 同时更新核心、L2RAM、ATCLK 与调试口分频。
+ */
 static struct rockchip_cpuclock_rate_table rk3288_cpuclock_rates[] __initdata = {
     RK3288_CPUCLK_RATE(1800000000, 1, 3, 1, 3, 3), RK3288_CPUCLK_RATE(1704000000, 1, 3, 1, 3, 3), RK3288_CPUCLK_RATE(1608000000, 1, 3, 1, 3, 3),
     RK3288_CPUCLK_RATE(1512000000, 1, 3, 1, 3, 3), RK3288_CPUCLK_RATE(1416000000, 1, 3, 1, 3, 3), RK3288_CPUCLK_RATE(1200000000, 1, 3, 1, 3, 3),
@@ -117,6 +167,10 @@ static struct rockchip_cpuclock_rate_table rk3288_cpuclock_rates[] __initdata = 
     RK3288_CPUCLK_RATE(216000000, 1, 3, 1, 3, 3),  RK3288_CPUCLK_RATE(126000000, 1, 3, 1, 3, 3),
 };
 
+/*
+ * ARMCLK 的寄存器布局：core_reg 指向 CLKSEL_CON(0)，核心分频在第 8 位起、
+ * 掩码 0x1f；复用器在第 15 位、掩码 1，0 选择主时钟 apll，1 选择备用路径。
+ */
 static const struct rockchip_cpuclock_reg_data rk3288_cpuclock_data = {
     .core_reg       = RK3288_CLKSEL_CON(0),
     .div_core_shift = 8,
@@ -158,6 +212,11 @@ PNAME(mux_usbphy480m_p)                                         = {"sclock_otgph
 PNAME(mux_hsicphy480m_p)                                        = {"cpll", "gpll", "usbphy480m_src"};
 PNAME(mux_hsicphy12m_p)                                         = {"hsicphy12m_xin12m", "hsicphy12m_usbphy"};
 
+/*
+ * 五路 PLL 的描述符，下标与 enum rk3288_plls 一致。类型为 pll_rk3066，
+ * PLL_CON 偏移按 0x10 递增，模式位依次落在 MODE_CON 的第 0、4、8、12、14
+ * 位，锁定状态位从第 6 位起递增；NPLL 带速率同步标志。
+ */
 static struct rockchip_pll_clock rk3288_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3066, PLL_APLL, "apll", mux_pll_p, 0, RK3288_PLL_CON(0), RK3288_MODE_CON, 0, 6, 0, rk3288_pll_rates),
     [dpll] = PLL(pll_rk3066, PLL_DPLL, "dpll", mux_pll_p, 0, RK3288_PLL_CON(4), RK3288_MODE_CON, 4, 5, 0, NULL),
@@ -166,6 +225,10 @@ static struct rockchip_pll_clock rk3288_pll_clocks[] __initdata = {
     [npll] = PLL(pll_rk3066, PLL_NPLL, "npll", mux_pll_p, 0, RK3288_PLL_CON(16), RK3288_MODE_CON, 14, 9, ROCKCHIP_PLL_SYNC_RATE, rk3288_pll_rates),
 };
 
+/*
+ * hclock_cpu 的分频查表：把寄存器中的分频编码映射为实际分频值，供带
+ * 分频表的复合时钟在计算频率时使用。
+ */
 static struct clock_div_table div_hclock_cpu_t[] = {
     {.val = 0, .div = 1},
     {.val = 1, .div = 2},
@@ -178,6 +241,10 @@ static struct clock_div_table div_hclock_cpu_t[] = {
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 #define IFLAGS ROCKCHIP_INVERTER_HIWORD_MASK
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在源
+ * 时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT 允许改频传播。
+ */
 static struct rockchip_clock_branch rk3288_i2s_fracmux __initdata =
     MUX(0, "i2s_pre", mux_i2s_pre_p, CLK_SET_RATE_PARENT, RK3288_CLKSEL_CON(4), 8, 2, MFLAGS);
 
@@ -202,6 +269,15 @@ static struct rockchip_clock_branch rk3288_uart3_fracmux __initdata =
 static struct rockchip_clock_branch rk3288_uart4_fracmux __initdata =
     MUX(SCLK_UART4, "sclock_uart4", mux_uart4_p, CLK_SET_RATE_PARENT, RK3288_CLKSEL_CON(3), 8, 2, MFLAGS);
 
+/*
+ * RK3288 的分支时钟表，按芯片时钟架构图分组：
+ * - GATE 在 CLKGATE_CON 的指定偏移与位号建门控。
+ * - COMPOSITE 在同一 CLKSEL_CON 内组合复用器、分频器与门控。
+ * - COMPOSITE_NOMUX、COMPOSITE_NODIV 与 COMPOSITE_NOGATE 为简化组合。
+ * - COMPOSITE_FRACMUX 为小数分频器加输出复用器，末尾给出父时钟最大频率。
+ * - DIV、DIVTBL、FACTOR、FACTOR_GATE、MMC 与 INVERTER 对应纯分频、查表
+ *   分频、固定比例、带门控比例、MMC 相位与反相时钟。
+ */
 static struct rockchip_clock_branch rk3288_clock_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 1
@@ -633,6 +709,10 @@ static struct rockchip_clock_branch rk3288_clock_branches[] __initdata = {
     GATE(SCLK_27M_TSP, "clock_27m_tsp", "ext_27m_tsp", 0, RK3288_CLKGATE_CON(8), 11, GFLAGS),
 };
 
+/*
+ * 关键时钟名单：覆盖 CPU 与总线、外设、显示以及 DDR 控制器时钟。注册后统一
+ * 提升引用计数并禁止关闭，避免时钟框架晚期初始化时误关。
+ */
 static const char *const rk3288_critical_clocks[] __initconst = {
     "aclock_cpu",       "aclock_peri",    "aclock_peri_niu",  "aclock_vio0_niu", "aclock_vio1_niu", "aclock_rga_niu",
     "hclock_peri",      "hclock_vio_niu", "pclock_alive_niu", "pclock_pd_pmu",   "pclock_pmu_niu",  "pclock_core_niu",
@@ -642,16 +722,30 @@ static const char *const rk3288_critical_clocks[] __initconst = {
 static void __iomem *rk3288_cru_base;
 
 /*
- * Some CRU registers will be reset in maskrom when the system
- * wakes up from fastboot.
- * So save them before suspend, restore them after resume.
+ * 休眠时需要保存的 CRU 寄存器偏移：MODE_CON、CLKSEL_CON(0)、(1)、(10)、
+ * (33)、(37)。系统从快速启动唤醒时 Mask ROM 会复位这些寄存器，因此挂起前
+ * 保存、恢复后回写。数组元素个数同时决定保存缓冲区大小。
  */
 static const int rk3288_saved_cru_reg_ids[] = {
     RK3288_MODE_CON, RK3288_CLKSEL_CON(0), RK3288_CLKSEL_CON(1), RK3288_CLKSEL_CON(10), RK3288_CLKSEL_CON(33), RK3288_CLKSEL_CON(37),
 };
 
+/*
+ * 挂起时保存的 CRU 寄存器值，下标与 rk3288_saved_cru_reg_ids 一一对应；
+ * 恢复时按相反顺序回写，保证分频与复用设置先于模式寄存器生效。
+ */
 static uint32_t rk3288_saved_cru_regs[ARRAY_SIZE(rk3288_saved_cru_reg_ids)];
 
+/**
+ * @brief 挂起前保存 CRU 寄存器并把 PLL 切到慢速模式。
+ *
+ * 先按 rk3288_saved_cru_reg_ids 的顺序逐个读取寄存器到保存数组；随后向
+ * MODE_CON 写入 0xf3030000，把除 DPLL 以外的 PLL 置为慢速模式，避免唤醒
+ * 过程中因 PLL 未稳定而死机。写入值高 16 位的 0xf303 作为写使能掩码，
+ * 低 16 位为 0，把被选中的 PLL 模式位清零。
+ *
+ * @return 固定返回 0，表示挂起成功。
+ */
 static int rk3288_clock_suspend(void)
 {
     int i, reg_id;
@@ -678,6 +772,12 @@ static int rk3288_clock_suspend(void)
     return 0;
 }
 
+/**
+ * @brief 恢复挂起前保存的 CRU 寄存器。
+ *
+ * 按保存数组的相反顺序回写：写入值先与 0xffff0000 相或，把高 16 位全部
+ * 置 1 作为写使能掩码，从而完整还原低 16 位的分频与复用设置。
+ */
 static void rk3288_clock_resume(void)
 {
     int i, reg_id;
@@ -689,16 +789,43 @@ static void rk3288_clock_resume(void)
     }
 }
 
+/**
+ * @brief 重启前把 PLL 切换到慢速模式。
+ *
+ * 向 MODE_CON 写入 0xf3030000，与挂起路径使用相同的慢速模式设置；该函数
+ * 作为重启通知回调注册，确保复位瞬间时钟处于安全状态。
+ */
 static void rk3288_clock_shutdown(void)
 {
     writel_relaxed(0xf3030000, rk3288_cru_base + RK3288_MODE_CON);
 }
 
+/*
+ * 休眠核心操作集：把挂起与恢复回调挂到系统级 suspend/resume 流程；仅在
+ * 没有 PSCI SMP 支持时注册，因为 PSCI 固件会自行处理唤醒流程。
+ */
 static struct syscore_ops rk3288_clock_syscore_ops = {
     .suspend = rk3288_clock_suspend,
     .resume  = rk3288_clock_resume,
 };
 
+/**
+ * @brief 初始化 RK3288 时钟控制器并注册全部时钟。
+ *
+ * 步骤与失败路径：
+ * - 映射 CRU 寄存器区；失败时打印错误后返回。
+ * - 调用 rockchip_clock_init 建立提供者上下文；失败时打印错误、解除映射并
+ *   返回。
+ * - 注册 pclock_wdt 固定比例时钟（取自 pclock_pd_alive，比例 1 比 1），
+ *   成功后按 PCLK_WDT 建立查找项，失败只告警。
+ * - 依次注册 PLL 表（GRF 状态偏移 0x284）、分支时钟表与关键时钟。
+ * - 按芯片兼容串区分 hclock_vio 的父时钟：rk3288w 取 aclock_vio1，其余取
+ *   aclock_vio0，分频位段为 CLKSEL_CON(28) 第 12 到 8 位；注册失败只告警。
+ * - 注册 ARMCLK、12 组软复位（基址偏移 0x1b8）与 0x1b0 的重启通知；
+ *   没有 PSCI SMP 时再注册休眠操作集，最后登记时钟提供者。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3288_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

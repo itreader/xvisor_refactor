@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file tcp_out.c
+ * @brief TCP 输出处理：数据分段、发送队列与重传。
+ *
  * Transmission Control Protocol, outgoing traffic
  *
  * The output functions of TCP.
@@ -80,15 +82,20 @@
 /* Forward declarations.*/
 static void tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb);
 
-/** Allocate a pbuf and create a tcphdr at p->payload, used for output
- * functions other than the default tcp_output -> tcp_output_segment
- * (e.g. tcp_send_empty_ack, etc.)
+/**
+ * @brief 分配一个 PBUF_RAM pbuf 并在 payload 处构造 TCP 头。
  *
- * @param pcb tcp pcb for which to send a packet (used to initialize tcp_hdr)
- * @param optlen length of header-options
- * @param datalen length of tcp data to reserve in pbuf
- * @param seqno_be seqno in network byte order (big-endian)
- * @return pbuf with p->payload being the tcp_hdr
+ * @details 用于 tcp_send_empty_ack()、tcp_keepalive() 等非默认发送路径：按
+ *          TCP_HLEN + 选项长度 + 数据长度分配 pbuf，填写源/目的端口、序号、
+ *          确认号、头长度（含选项）、ACK 标志、通告窗口，校验和与紧急指针
+ *          先置 0，并同步更新 pcb->rcv_ann_right_edge。
+ *
+ * @param[in,out] pcb      连接控制块
+ * @param[in]     optlen   选项字节数
+ * @param[in]     datalen  预留的数据字节数
+ * @param[in]     seqno_be 网络字节序的序号
+ *
+ * @return 分配到的 pbuf（payload 指向 TCP 头）；失败返回 NULL
  */
 static struct pbuf *tcp_output_alloc_header(struct tcp_pcb *pcb, u16_t optlen, u16_t datalen, u32_t seqno_be /* already in network byte order */)
 {
@@ -115,10 +122,15 @@ static struct pbuf *tcp_output_alloc_header(struct tcp_pcb *pcb, u16_t optlen, u
 }
 
 /**
- * Called by tcp_close() to send a segment including FIN flag but not data.
+ * @brief 发送仅含 FIN 标志、不带数据的段。
  *
- * @param pcb the tcp_pcb over which to send a segment
- * @return ERR_OK if sent, another err_t otherwise
+ * @details 若 unsent 队列非空且其末段尚未带 SYN/FIN/RST，则直接在末段上置
+ *          FIN 标志并设置 TF_FIN，避免额外分配；否则调用
+ *          tcp_enqueue_flags() 入队一个新的 FIN 段。
+ *
+ * @param[in,out] pcb 要关闭发送方向的连接
+ *
+ * @return ERR_OK 表示已成功入队；否则为 tcp_enqueue_flags() 的错误码
  */
 err_t tcp_send_fin(struct tcp_pcb *pcb)
 {
@@ -126,8 +138,8 @@ err_t tcp_send_fin(struct tcp_pcb *pcb)
     if (pcb->unsent != NULL) {
         struct tcp_seg *last_unsent;
 
-        for (last_unsent = pcb->unsent; last_unsent->next != NULL; last_unsent = last_unsent->next)
-            ;
+        for (last_unsent = pcb->unsent; last_unsent->next != NULL; last_unsent = last_unsent->next) {
+        }
 
         if ((TCPH_FLAGS(last_unsent->tcphdr) & (TCP_SYN | TCP_FIN | TCP_RST)) == 0) {
             /* no SYN/FIN/RST flag in the header, we can add the FIN flag */
@@ -142,18 +154,20 @@ err_t tcp_send_fin(struct tcp_pcb *pcb)
 }
 
 /**
- * Create a TCP segment with prefilled header.
+ * @brief 创建 tcp_seg 并填写 TCP 头。
  *
- * Called by tcp_write and tcp_enqueue_flags.
+ * @details 从 MEMP_TCP_SEG 池分配段结构（失败时释放传入的 pbuf），记录选项
+ *          标志、pbuf、段长度（pbuf 总长减去选项长度），再在 pbuf 前部腾出
+ *          TCP 头空间并填写源/目的端口、序号、头长度与标志；确认号、窗口和
+ *          校验和留待 tcp_output() 填写。
  *
- * @param pcb Protocol control block for the TCP connection.
- * @param p pbuf that is used to hold the TCP header.
- * @param flags TCP flags for header.
- * @param seqno TCP sequence number of this packet
- * @param optflags options to include in TCP header
- * @return a new tcp_seg pointing to p, or NULL.
- * The TCP header is filled in except ackno and wnd.
- * p is freed on failure.
+ * @param[in,out] pcb      连接控制块
+ * @param[in]     p       用于存放 TCP 头的 pbuf，失败时会被释放
+ * @param[in]     flags    TCP 头标志
+ * @param[in]     seqno    该段的序号（主机序）
+ * @param[in]     optflags 选项标志，决定头中的选项长度
+ *
+ * @return 新建的 tcp_seg；内存不足或 pbuf 无头部空间时返回 NULL
  */
 static struct tcp_seg *tcp_create_segment(struct tcp_pcb *pcb, struct pbuf *p, u8_t flags, u32_t seqno, u8_t optflags)
 {
@@ -215,6 +229,27 @@ static struct tcp_seg *tcp_create_segment(struct tcp_pcb *pcb, struct pbuf *p, u
  * @param
  */
 #if TCP_OVERSIZE
+
+/**
+ * @brief 为发送数据分配 PBUF_RAM，并可选地在尾部预留多余空间。
+ *
+ * @details 仅在开启 TCP_OVERSIZE 时提供该实现（否则由同名宏直接调用
+ *          pbuf_alloc）。默认按 length 分配；当 length < max_length 且本次
+ *          数据后续还会追加（调用者置 TCP_WRITE_FLAG_MORE，或 Nagle 算法会
+ *          推迟发送）时，额外预留 TCP_OVERSIZE 字节（不超过 max_length）。
+ *          开启 LWIP_NETIF_TX_SINGLE_PBUF 时总是按 max_length 分配。最后把
+ *          实际尾部余量写入 *oversize，并把 len/tot_len 裁剪为 length。
+ *
+ * @param[in]  layer       pbuf 层
+ * @param[in]  length      本次实际使用的负载长度
+ * @param[in]  max_length  负载加预留空间的上限
+ * @param[out] oversize    返回尾部可用的多余字节数
+ * @param[in]  pcb         将要入队该 pbuf 的连接
+ * @param[in]  apiflags    tcp_write() 的 API 标志
+ * @param[in]  first_seg   该 pbuf 是否用于本次入队的首段
+ *
+ * @return 分配到的 pbuf；失败返回 NULL
+ */
 static struct pbuf *tcp_pbuf_prealloc(
     pbuf_layer layer, u16_t length, u16_t max_length, u16_t *oversize, struct tcp_pcb *pcb, u8_t apiflags, u8_t first_seg)
 {
@@ -265,7 +300,18 @@ static struct pbuf *tcp_pbuf_prealloc(
 #endif /* TCP_OVERSIZE */
 
 #if TCP_CHECKSUM_ON_COPY
-/** Add a checksum of newly added data to the segment */
+/**
+ * @brief 把一段数据的校验和累加到段校验和中。
+ *
+ * @details 把新校验和与已有值相加并折叠为 16 位；若数据长度为奇数，则翻转
+ *          seg_chksum_swapped 标志并对结果交换字节序，以保证后续拼接时字节
+ *          对齐正确。
+ *
+ * @param[in]     chksum            新数据的校验和
+ * @param[in]     len               新数据长度
+ * @param[in,out] seg_chksum        段累计校验和
+ * @param[in,out] seg_chksum_swapped 段校验和是否已交换字节序
+ */
 static void tcp_seg_add_chksum(u16_t chksum, u16_t len, u16_t *seg_chksum, u8_t *seg_chksum_swapped)
 {
     u32_t helper;
@@ -282,11 +328,19 @@ static void tcp_seg_add_chksum(u16_t chksum, u16_t len, u16_t *seg_chksum, u8_t 
 }
 #endif /* TCP_CHECKSUM_ON_COPY */
 
-/** Checks if tcp_write is allowed or not (checks state, snd_buf and snd_queuelen).
+/**
+ * @brief 检查当前连接是否允许调用 tcp_write()。
  *
- * @param pcb the tcp pcb to check for
- * @param len length of data to send (checked agains snd_buf)
- * @return ERR_OK if tcp_write is allowed to proceed, another err_t otherwise
+ * @details 仅 ESTABLISHED、CLOSE_WAIT、SYN_SENT、SYN_RCVD 状态允许写数据；
+ *          len 为 0 直接放行；len 超过 snd_buf、或发送队列长度达到
+ *          TCP_SND_QUEUELEN/溢出阈值时置 TF_NAGLEMEMERR 并返回 ERR_MEM；最后
+ *          用断言校验队列长度与 unacked/unsent 链表的一致性。
+ *
+ * @param[in,out] pcb 要检查的连接
+ * @param[in]     len 待写入的数据长度
+ *
+ * @return ERR_OK 表示允许继续；ERR_CONN 表示状态非法；ERR_MEM 表示发送缓冲
+ *         或队列空间不足
  */
 static err_t tcp_write_checks(struct tcp_pcb *pcb, u16_t len)
 {
@@ -327,20 +381,29 @@ static err_t tcp_write_checks(struct tcp_pcb *pcb, u16_t len)
 }
 
 /**
- * Write data for sending (but does not send it immediately).
+ * @brief 把应用数据加入发送队列（不立即发送）。
  *
- * It waits in the expectation of more data being sent soon (as
- * it can send them more efficiently by combining them together).
- * To prompt the system to send data now, call tcp_output() after
- * calling tcp_write().
+ * @details 先做状态与缓冲检查，再按三种由简到繁的方式分段：1) 把数据直接
+ *          填入 unsent 末段预留的 oversize 空间；2) 在末段之后串联一个新
+ *          pbuf；3) 新建若干不超过 mss_local 的段。apiflags 含
+ *          TCP_WRITE_FLAG_COPY 时把数据复制进协议栈内存，否则用 PBUF_ROM
+ *          引用应用缓冲区（要求数据在收到 ACK 前保持有效）；开启
+ *          TCP_CHECKSUM_ON_COPY 时在复制/引用时同步累计校验和。所有中间状态
+ *          先记录在局部变量中，全部成功后才一次性提交到 pcb；若中途内存
+ *          不足，则释放已分配的临时 pbuf/段并返回 ERR_MEM，pcb 队列保持不变。
+ *          未设置 TCP_WRITE_FLAG_MORE 时给最后一个新段置 PSH 标志。
  *
- * @param pcb Protocol control block for the TCP connection to enqueue data for.
- * @param arg Pointer to the data to be enqueued for sending.
- * @param len Data length in bytes
- * @param apiflags combination of following flags :
- * - TCP_WRITE_FLAG_COPY (0x01) data will be copied into memory belonging to the stack
- * - TCP_WRITE_FLAG_MORE (0x02) for TCP connection, PSH flag will be set on last segment sent,
- * @return ERR_OK if enqueued, another err_t on error
+ * @param[in,out] pcb      连接控制块
+ * @param[in]     arg      待发送数据
+ * @param[in]     len      数据长度
+ * @param[in]     apiflags TCP_WRITE_FLAG_COPY / TCP_WRITE_FLAG_MORE 的组合
+ *
+ * @return ERR_OK 表示已入队；ERR_ARG 表示 arg 为 NULL；ERR_CONN 表示状态
+ *         非法；ERR_MEM 表示内存或队列空间不足
+ *
+ * @note 连接尚未收到对端窗口通告时（snd_wnd_max 为 0，例如 SYN_SENT 阶段），
+ *       mss_local 被算成 0，max_len 发生无符号回绕，可能按超大长度建段。
+ *       属代码现状，本批仅登记不改。
  */
 err_t tcp_write(struct tcp_pcb *pcb, const void *arg, u16_t len, u8_t apiflags)
 {
@@ -416,8 +479,8 @@ err_t tcp_write(struct tcp_pcb *pcb, const void *arg, u16_t len, u8_t apiflags)
         u16_t unsent_optlen;
 
         /* @todo: this could be sped up by keeping last_unsent in the pcb */
-        for (last_unsent = pcb->unsent; last_unsent->next != NULL; last_unsent = last_unsent->next)
-            ;
+        for (last_unsent = pcb->unsent; last_unsent->next != NULL; last_unsent = last_unsent->next) {
+        }
 
         /* Usable space at the end of the last unsent segment */
         unsent_optlen = LWIP_TCP_OPT_LENGTH(last_unsent->flags);
@@ -709,14 +772,18 @@ memerr:
 }
 
 /**
- * Enqueue TCP options for transmission.
+ * @brief 将一个只带控制标志（SYN/FIN）的段加入 unsent 队列。
  *
- * Called by tcp_connect(), tcp_listen_input(), and tcp_send_ctrl().
+ * @details 要求 flags 至少含 SYN 或 FIN；检查发送队列上限；SYN 段附带 MSS
+ *          选项，开启时间戳时再附带时间戳选项；要求 snd_buf 至少剩 1 字节
+ *          （SYN/FIN 各占一个序号）；随后分配 pbuf 与 tcp_seg、追加到 unsent
+ *          队列尾部，并为 SYN/FIN 递增 snd_lbb、递减 snd_buf，FIN 时置
+ *          TF_FIN，最后更新 snd_queuelen。
  *
- * @param pcb Protocol control block for the TCP connection.
- * @param flags TCP header flags to set in the outgoing segment.
- * @param optdata pointer to TCP options, or NULL.
- * @param optlen length of TCP options in bytes.
+ * @param[in,out] pcb   连接控制块
+ * @param[in]     flags TCP 标志，必须包含 TCP_SYN 或 TCP_FIN
+ *
+ * @return ERR_OK 表示入队成功；ERR_MEM 表示队列已满、snd_buf 为 0 或内存不足
  */
 err_t tcp_enqueue_flags(struct tcp_pcb *pcb, u8_t flags)
 {
@@ -789,8 +856,8 @@ err_t tcp_enqueue_flags(struct tcp_pcb *pcb, u8_t flags)
     } else {
         struct tcp_seg *useg;
 
-        for (useg = pcb->unsent; useg->next != NULL; useg = useg->next)
-            ;
+        for (useg = pcb->unsent; useg->next != NULL; useg = useg->next) {
+        }
 
         useg->next = seg;
     }
@@ -823,10 +890,14 @@ err_t tcp_enqueue_flags(struct tcp_pcb *pcb, u8_t flags)
 }
 
 #if LWIP_TCP_TIMESTAMPS
-/* Build a timestamp option (12 bytes long) at the specified options pointer)
+/**
+ * @brief 在指定位置构造 12 字节的 TCP 时间戳选项。
  *
- * @param pcb tcp_pcb
- * @param opts option pointer where to store the timestamp option
+ * @details 依次写入两个 NOP 加时间戳选项头（0x01,0x01,0x08,0x0A）、当前时间
+ *          sys_now() 和最近收到的对端时间戳 ts_recent，均转换为网络字节序。
+ *
+ * @param[in]  pcb  连接控制块
+ * @param[out] opts 存放选项的 32 位对齐缓冲区，需至少 12 字节
  */
 static void tcp_build_timestamp_option(struct tcp_pcb *pcb, u32_t *opts)
 {
@@ -837,9 +908,17 @@ static void tcp_build_timestamp_option(struct tcp_pcb *pcb, u32_t *opts)
 }
 #endif
 
-/** Send an ACK without data.
+/**
+ * @brief 发送一个不带数据的纯 ACK 段。
  *
- * @param pcb Protocol control block for the TCP connection to send the ACK
+ * @details 以 pcb->snd_nxt 为序号分配并填写 TCP 头（开启时间戳时附带时间戳
+ *          选项），清除 TF_ACK_DELAY/TF_ACK_NOW 标志，记录 ts_lastacksent，
+ *          计算校验和后经 ip_output()（启用硬件地址提示时用
+ *          ip_output_hinted()）发出并释放 pbuf。
+ *
+ * @param[in,out] pcb 连接控制块
+ *
+ * @return ERR_OK 表示已发送；ERR_BUF 表示 pbuf 分配失败
  */
 err_t tcp_send_empty_ack(struct tcp_pcb *pcb)
 {
@@ -891,11 +970,20 @@ err_t tcp_send_empty_ack(struct tcp_pcb *pcb)
 }
 
 /**
- * Find out what we can send and send it
+ * @brief 从发送队列中取出可发送的段并实际发送。
  *
- * @param pcb Protocol control block for the TCP connection to send data
- * @return ERR_OK if data has been sent or nothing to send
- *         another err_t on error
+ * @details 若当前正由 TCP 输入处理流程调用（tcp_input_pcb == pcb），直接
+ *          返回，由输入流程结束后统一输出。否则取有效窗口为
+ *          min(snd_wnd, cwnd)：若置了 TF_ACK_NOW 且没有可发送的数据，则发送
+ *          纯 ACK；然后从 unsent 队首起，只要段的序号加长度落在窗口内就发送，
+ *          期间遵循 Nagle 算法（TF_NAGLEMEMERR/TF_FIN 时不阻塞），非 SYN_SENT
+ *          状态自动置 ACK 标志并清除延迟 ACK 标志；发送后更新 snd_nxt，把有
+ *          长度的段按序号有序插入 unacked 队列（支持快速重传场景），零长度段
+ *          直接释放。最后清除 TF_NAGLEMEMERR 并返回。
+ *
+ * @param[in,out] pcb 要输出数据的连接
+ *
+ * @return ERR_OK 表示已发送或无需发送；发送纯 ACK 失败时返回其错误码
  */
 err_t tcp_output(struct tcp_pcb *pcb)
 {
@@ -934,8 +1022,8 @@ err_t tcp_output(struct tcp_pcb *pcb)
     useg = pcb->unacked;
 
     if (useg != NULL) {
-        for (; useg->next != NULL; useg = useg->next)
-            ;
+        for (; useg->next != NULL; useg = useg->next) {
+        }
     }
 
 #if TCP_OUTPUT_DEBUG
@@ -1049,10 +1137,17 @@ err_t tcp_output(struct tcp_pcb *pcb)
 }
 
 /**
- * Called by tcp_output() to actually send a TCP segment over IP.
+ * @brief 填充并发送一个已构造好的 TCP 段。
  *
- * @param seg the tcp_seg to send
- * @param pcb the tcp_pcb for the TCP connection used to send the segment
+ * @details 补充 ackno 与通告窗口并更新 rcv_ann_right_edge；按需写入 MSS 和
+ *          时间戳选项；若重传定时器未启动则启动；本地地址为 ANY 时通过
+ *          路由选择出口并回填本地地址；为 RTT 估计记录起始时刻与序号；把
+ *          pbuf 的 payload 收缩到 TCP 头起点，计算校验和（开启
+ *          TCP_CHECKSUM_ON_COPY 时用头校验和加负载校验和拼装），最后调用
+ *          ip_output()/ip_output_hinted() 发出。
+ *
+ * @param[in,out] seg 要发送的段
+ * @param[in,out] pcb 该段所属的连接
  */
 static void tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb)
 {
@@ -1180,24 +1275,19 @@ static void tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb)
 }
 
 /**
- * Send a TCP RESET packet (empty segment with RST flag set) either to
- * abort a connection or to show that there is no matching local connection
- * for a received segment.
+ * @brief 发送一个 RST|ACK 复位段。
  *
- * Called by tcp_abort() (to abort a local connection), tcp_input() (if no
- * matching local pcb was found), tcp_listen_input() (if incoming segment
- * has ACK flag set) and tcp_process() (received segment in the wrong state)
+ * @details 不依赖 pcb（多数场景下没有可用连接），由调用者直接给出序号、
+ *          确认号、本地/远端地址与端口。函数分配 pbuf、填写 TCP 头与
+ *          RST|ACK 标志、通告 TCP_WND 窗口、计算校验和，然后以固定
+ *          TCP_TTL 经 ip_output() 发出并释放 pbuf。
  *
- * Since a RST segment is in most cases not sent for an active connection,
- * tcp_rst() has a number of arguments that are taken from a tcp_pcb for
- * most other segment output functions.
- *
- * @param seqno the sequence number to use for the outgoing segment
- * @param ackno the acknowledge number to use for the outgoing segment
- * @param local_ip the local IP address to send the segment from
- * @param remote_ip the remote IP address to send the segment to
- * @param local_port the local TCP port to send the segment from
- * @param remote_port the remote TCP port to send the segment to
+ * @param[in] seqno       出站段的序号
+ * @param[in] ackno       出站段的确认号
+ * @param[in] local_ip    发送方 IP 地址
+ * @param[in] remote_ip   接收方 IP 地址
+ * @param[in] local_port  发送方 TCP 端口
+ * @param[in] remote_port 接收方 TCP 端口
  */
 void tcp_rst(u32_t seqno, u32_t ackno, ip_addr_t *local_ip, ip_addr_t *remote_ip, u16_t local_port, u16_t remote_port)
 {
@@ -1234,11 +1324,13 @@ void tcp_rst(u32_t seqno, u32_t ackno, ip_addr_t *local_ip, ip_addr_t *remote_ip
 }
 
 /**
- * Requeue all unacked segments for retransmission
+ * @brief 把全部未确认段重新排队并触发重传（RTO 超时路径）。
  *
- * Called by tcp_slowtmr() for slow retransmission.
+ * @details 若 unacked 为空则直接返回；否则找到 unacked 链尾，把整个 unsent
+ *          链接到其后，再将合并后的链作为新的 unsent，清空 unacked；递增
+ *          重传次数 nrtx、清除 RTT 测量标记，最后调用 tcp_output() 立即重发。
  *
- * @param pcb the tcp_pcb for which to re-enqueue all unacked segments
+ * @param[in,out] pcb 发生超时重传的连接
  */
 void tcp_rexmit_rto(struct tcp_pcb *pcb)
 {
@@ -1249,8 +1341,8 @@ void tcp_rexmit_rto(struct tcp_pcb *pcb)
     }
 
     /* Move all unacked segments to the head of the unsent queue */
-    for (seg = pcb->unacked; seg->next != NULL; seg = seg->next)
-        ;
+    for (seg = pcb->unacked; seg->next != NULL; seg = seg->next) {
+    }
 
     /* concatenate unsent queue after unacked queue */
     seg->next    = pcb->unsent;
@@ -1271,11 +1363,14 @@ void tcp_rexmit_rto(struct tcp_pcb *pcb)
 }
 
 /**
- * Requeue the first unacked segment for retransmission
+ * @brief 把第一个未确认段重新排入发送队列（快速重传路径）。
  *
- * Called by tcp_receive() for fast retramsmit.
+ * @details 从 unacked 队首摘下一个段，按序号有序插入 unsent 队列；递增
+ *          nrtx、清除 RTT 测量标记并更新重传统计。该函数通常由 tcp_input()
+ *          调用，此时 tcp_output() 会直接返回，实际发送由输入流程结束时统一
+ *          完成，因此函数内部不再调用 tcp_output()。
  *
- * @param pcb the tcp_pcb for which to retransmit the first unacked segment
+ * @param[in,out] pcb 需要重传的连接
  */
 void tcp_rexmit(struct tcp_pcb *pcb)
 {
@@ -1320,9 +1415,14 @@ void tcp_rexmit(struct tcp_pcb *pcb)
 }
 
 /**
- * Handle retransmission after three dupacks received
+ * @brief 收到 3 个重复 ACK 后执行快速重传与拥塞窗口调整。
  *
- * @param pcb the tcp_pcb for which to retransmit the first unacked segment
+ * @details 仅当 unacked 非空且尚未处于快速重传（TF_INFR 未置位）时动作：
+ *          调用 tcp_rexmit() 重传首个未确认段；把 ssthresh 设为
+ *          min(cwnd, snd_wnd) 的一半，且不小于 2*mss；把 cwnd 设为
+ *          ssthresh + 3*mss 以反映已离开网络的三段数据；最后置 TF_INFR。
+ *
+ * @param[in,out] pcb 进入快速重传的连接
  */
 void tcp_rexmit_fast(struct tcp_pcb *pcb)
 {
@@ -1355,12 +1455,13 @@ void tcp_rexmit_fast(struct tcp_pcb *pcb)
 }
 
 /**
- * Send keepalive packets to keep a connection active although
- * no data is sent over it.
+ * @brief 发送一个保活探测段。
  *
- * Called by tcp_slowtmr()
+ * @details 以 snd_nxt - 1 为序号分配并填写一个无数据的 ACK 段，计算校验和
+ *          后经 ip_output()（启用硬件地址提示时用 ip_output_hinted()）发出并
+ *          释放 pbuf；发送失败（pbuf 分配失败）时静默返回。
  *
- * @param pcb the tcp_pcb for which to send a keepalive packet
+ * @param[in,out] pcb 需要保活的连接
  */
 void tcp_keepalive(struct tcp_pcb *pcb)
 {
@@ -1402,12 +1503,15 @@ void tcp_keepalive(struct tcp_pcb *pcb)
 }
 
 /**
- * Send persist timer zero-window probes to keep a connection active
- * when a window update is lost.
+ * @brief 发送零窗口探测段。
  *
- * Called by tcp_slowtmr()
+ * @details 优先取 unacked 队首段，队列为空时取 unsent 队首段；两者都为空则
+ *          返回。若该段是仅带 FIN 的空段，则发送一个 FIN 探测（不携带数据）；
+ *          否则发送携带 1 字节数据的探测，该字节从原段数据区首字节复制
+ *          （按 tot_len - len 计算数据偏移，兼容已发送段 payload 指向 TCP 头
+ *          的情况）。最后计算校验和、经 ip_output() 发出并释放 pbuf。
  *
- * @param pcb the tcp_pcb for which to send a zero-window probe packet
+ * @param[in,out] pcb 需要发送零窗口探测的连接
  */
 void tcp_zero_window_probe(struct tcp_pcb *pcb)
 {

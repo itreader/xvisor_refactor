@@ -62,6 +62,20 @@ static virtual_addr_t pm_base_va;
 #define PM_RSTS_HADDRF_SET       0x00000002
 #define PM_RSTS_HADDRQ_SET       0x00000001
 
+/**
+ * @brief 通过 BCM2835 看门狗触发整芯片复位
+ *
+ * @details 以 PM_PASSWORD 作为写保护口令，向看门狗装载寄存器写入超时值
+ *          10（看门狗时钟为定时器时钟的 1/16），再向复位控制寄存器写入
+ *          全复位配置，硬件在超时后复位芯片。函数只发起复位，不等待其生效。
+ *
+ * @return 恒为 VMM_OK
+ *
+ * @note 代码先读 PM_RSTC 保存到 pm_rstc，随后用 PM_PASSWORD 覆盖该变量，
+ *       读到的寄存器值实际被丢弃，清写配置位是在口令值上进行的，属代码
+ *       现状，本批仅登记不改。
+ */
+
 static int bcm2835_pm_reset(void)
 {
     uint32_t pm_rstc, pm_wdog;
@@ -85,6 +99,19 @@ static int bcm2835_pm_reset(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 通过 BCM2835 看门狗执行关机
+ *
+ * @details 先向复位状态寄存器写入硬复位标志（HADWRH），使 bootcode.bin
+ *          在复位后不再重启，然后复用 bcm2835_pm_reset() 触发看门狗复位，
+ *          从而使板子停留在关机状态。
+ *
+ * @return 恒为 VMM_OK（透传 bcm2835_pm_reset() 的返回值）
+ *
+ * @note 与 bcm2835_pm_reset() 相同，读出的 PM_RSTS 值被 PM_PASSWORD 覆盖，
+ *       原有状态位未被保留，属代码现状，本批仅登记不改。
+ */
+
 static int bcm2835_pm_poweroff(void)
 {
     /* we set the watchdog hard reset bit here to distinguish this reset
@@ -101,6 +128,20 @@ static int bcm2835_pm_poweroff(void)
 
     return bcm2835_pm_reset();
 }
+
+/**
+ * @brief BCM2835 关机/复位驱动探测
+ *
+ * @details 先用 pm_base_va 非零判断是否已经探测过，重复探测返回
+ *          VMM_ERR_EXIST；随后映射第 0 个寄存器区间，并把
+ *          bcm2835_pm_reset() 与 bcm2835_pm_poweroff() 分别注册为系统复位
+ *          与关机回调。
+ *
+ * @param[in] dev 匹配到的设备实例，用于获取寄存器资源
+ *
+ * @return VMM_OK 表示注册成功；VMM_ERR_EXIST 表示已探测过；否则为 regmap
+ *         返回的错误码
+ */
 
 static int __init bcm2835_poweroff_driver_probe(vmm_device_t *dev)
 {
@@ -125,6 +166,20 @@ static int __init bcm2835_poweroff_driver_probe(vmm_device_t *dev)
 
     return VMM_OK;
 }
+
+/**
+ * @brief BCM2835 关机/复位驱动移除
+ *
+ * @details 解除寄存器映射并把 pm_base_va 清零；复位/关机回调未反注册，而
+ *          回调内的寄存器地址是运行时由 pm_base_va 拼出的，移除后触发复位
+ *          或关机会访问基址 0 附近的物理地址。
+ *
+ * @param[in] dev 待移除的设备实例
+ *
+ * @return VMM_OK 表示解除映射成功；否则为 regunmap 返回的错误码
+ *
+ * @note 回调未反注册且回调不校验基址有效属代码现状，本批仅登记不改。
+ */
 
 static int __exit bcm2835_poweroff_driver_remove(vmm_device_t *dev)
 {
@@ -155,10 +210,25 @@ static vmm_driver_t bcm2835_poweroff_driver = {
     .remove      = bcm2835_poweroff_driver_remove,
 };
 
+/**
+ * @brief BCM2835 关机/复位驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 bcm2835_poweroff_driver，匹配
+ *          "brcm,bcm2835-poweroff" 节点。
+ *
+ * @return VMM_OK 表示注册成功；否则为驱动框架返回的错误码
+ */
+
 static int __init bcm2835_poweroff_init(void)
 {
     return vmm_device_driver_register_driver(&bcm2835_poweroff_driver);
 }
+
+/**
+ * @brief BCM2835 关机/复位驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 bcm2835_poweroff_driver。
+ */
 
 static void __exit bcm2835_poweroff_exit(void)
 {

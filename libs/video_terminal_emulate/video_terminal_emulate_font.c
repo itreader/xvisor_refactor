@@ -18,7 +18,7 @@
  *
  * @file video_terminal_emulate_font.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Video terminal emulation font database
+ * @brief 视频终端仿真所用字体数据库
  */
 
 /*
@@ -92,14 +92,13 @@ static const struct video_terminal_emulate_font *fonts[] = {
 #endif
 
 /**
- *  Find a font
- *  @name: string name of a font
- *
- *  Find a specified font with string name @name.
- *
- *  Returns %NULL if no font found, or a pointer to the
- *  specified font.
- *
+ * @brief 按名称查找已注册的字体
+ * @details 在编译期生成的字体表 fonts[] 中按表项顺序逐个比较
+ *          fonts[i]->name 与 name，返回第一个名字完全相同的字体。
+ *          表中只包含被配置项选中的字体，因此某个字体能否被找到
+ *          取决于编译配置而非本函数。
+ * @param[in] name 字体名称字符串（如 "VGA8x16"），需以 '\0' 结尾
+ * @return 找到时返回该字体的只读描述结构，未找到时返回 NULL
  */
 
 const struct video_terminal_emulate_font *video_terminal_emulate_find_font(const char *name)
@@ -118,18 +117,24 @@ const struct video_terminal_emulate_font *video_terminal_emulate_find_font(const
 VMM_ERR_XPORT_SYMBOL(video_terminal_emulate_find_font);
 
 /**
- *  Get default font
- *  @xres: screen size of X
- *  @yres: screen size of Y
- *      @font_w: bit array of supported widths (1 - 32)
- *      @font_h: bit array of supported heights (1 - 32)
- *
- *  Get the default font for a specified screen size.
- *  Dimensions are in pixels.
- *
- *  Returns %NULL if no font is found, or a pointer to the
- *  chosen font.
- *
+ * @brief 为给定屏幕尺寸挑选最合适的默认字体
+ * @details 对 fonts[] 中的每个字体计算一个整型评分 c：
+ *          1) 以字体自带的偏好值 pref 作为基础分；
+ *          2) 若「屏高小于 400 像素」与「字体高度不超过 8 像素」同真
+ *             或同假，则加 1000 分，即低分辨率屏优先选小字号，高分辨率
+ *             屏优先选大字号；
+ *          3) 若请求的宽度/高度位图分别包含该字体的宽度和高度
+ *             （font_w 的第 width-1 位、font_h 的第 height-1 位为 1），
+ *             再加 1000 分，即优先选用调用者支持的尺寸。
+ *          取得分最高者返回；xres 仅参与 mc68000 平台上的特例判断，
+ *          其余平台只看 yres。
+ * @param[in] xres   屏幕水平分辨率（像素）
+ * @param[in] yres   屏幕垂直分辨率（像素）
+ * @param[in] font_w 支持的字体宽度位图，第 n 位对应宽度 n+1（1~32）
+ * @param[in] font_h 支持的字体高度位图，第 n 位对应高度 n+1（1~32）
+ * @return 评分最高的字体描述结构；字体表为空时返回 NULL
+ * @note 位图按 1<<(f->width-1) 取值，若字体宽度大于 32 将产生未定义的
+ *       移位行为，当前内置字体宽度均远小于 32，属代码现状，本批仅登记不改。
  */
 
 const struct video_terminal_emulate_font *video_terminal_emulate_get_default_font(int xres, int yres, uint32_t font_w, uint32_t font_h)

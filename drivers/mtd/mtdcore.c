@@ -101,6 +101,18 @@ static RADIX_TREE(mtd_radix, GFP_ATOMIC);
 DEFINE_MUTEX(mtd_table_mutex);
 EXPORT_SYMBOL_GPL(mtd_table_mutex);
 
+/**
+ * @brief 按索引在 MTD 基数树中查找设备
+ *
+ * @details 直接调用 radix_tree_lookup() 在全局 mtd_radix 中查找索引 i
+ *          对应的 mtd_info。该接口仅供 mtdblock 等内部模块遍历设备表使用，
+ *          调用者需自行持有 mtd_table_mutex 以保证查找期间设备不被移除。
+ *
+ * @param[in] i 设备索引
+ *
+ * @return 索引对应的 MTD 设备指针；索引空闲时返回 NULL
+ */
+
 struct mtd_info *__mtd_next_device(int i)
 {
     return radix_tree_lookup(&mtd_radix, i);
@@ -113,8 +125,14 @@ static LIST_HEAD(mtd_notifiers);
 #define MTD_DEVT(index) MKDEV(MTD_CHAR_MAJOR, (index) * 2)
 
 #if 0
-/* REVISIT once MTD uses the driver model better, whoever allocates
- * the mtd_info will probably want to use the release() hook...
+/**
+ * @brief 设备释放回调，销毁对应的字符设备节点
+ *
+ * @details 从设备私有数据取出 mtd_info，按 MTD_DEVT() 计算设备号，
+ *          当设备号非零时调用 device_destroy() 删除 index+1 的只读节点。
+ *          当前实现位于 \#if 0 中，不会被编译。
+ *
+ * @param[in] dev 待释放的设备
  */
 static void mtd_release(struct device *dev)
 {
@@ -126,12 +144,35 @@ static void mtd_release(struct device *dev)
         device_destroy(&mtd_class, index + 1);
 }
 
+/**
+ * @brief MTD 设备类挂起回调
+ *
+ * @details 取设备的 mtd_info，存在则调用 mtd_suspend() 挂起该设备，
+ *          设备未绑定 mtd_info 时直接返回 0。当前实现位于 \#if 0 中。
+ *
+ * @param[in] dev 设备
+ * @param[in] state 电源管理消息（未使用）
+ *
+ * @return mtd_suspend() 的返回值，或设备为空时的 0
+ */
+
 static int mtd_cls_suspend(struct device *dev, pm_message_t state)
 {
     struct mtd_info *mtd = dev_get_drvdata(dev);
 
     return mtd ? mtd_suspend(mtd) : 0;
 }
+
+/**
+ * @brief MTD 设备类恢复回调
+ *
+ * @details 取设备的 mtd_info，存在则调用 mtd_resume() 恢复该设备，
+ *          始终返回 0。当前实现位于 \#if 0 中。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 恒为 0
+ */
 
 static int mtd_cls_resume(struct device *dev)
 {
@@ -142,6 +183,20 @@ static int mtd_cls_resume(struct device *dev)
 
     return 0;
 }
+
+/**
+ * @brief 读取设备类型并格式化输出
+ *
+ * @details 将 mtd_info.type 映射为字符串（absent、ram、rom、nor、nand、
+ *          dataflash、ubi、mlc-nand），未知类型输出 unknown，并通过
+ *          snprintf() 以 PAGE_SIZE 为上限写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
 
 static ssize_t mtd_type_show(struct device *dev,
                              struct device_attribute *attr, char *buf)
@@ -190,6 +245,18 @@ static ssize_t mtd_type_show(struct device *dev,
 }
 static DEVICE_ATTR(type, S_IRUGO, mtd_type_show, NULL);
 
+/**
+ * @brief 以十六进制输出设备标志位
+ *
+ * @details 将 mtd_info.flags 按 0x 前缀的十六进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
+
 static ssize_t mtd_flags_show(struct device *dev,
                               struct device_attribute *attr, char *buf)
 {
@@ -199,6 +266,18 @@ static ssize_t mtd_flags_show(struct device *dev,
 
 }
 static DEVICE_ATTR(flags, S_IRUGO, mtd_flags_show, NULL);
+
+/**
+ * @brief 以十进制输出设备总容量
+ *
+ * @details 将 mtd_info.size 按无符号十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
 
 static ssize_t mtd_size_show(struct device *dev,
                              struct device_attribute *attr, char *buf)
@@ -211,6 +290,18 @@ static ssize_t mtd_size_show(struct device *dev,
 }
 static DEVICE_ATTR(size, S_IRUGO, mtd_size_show, NULL);
 
+/**
+ * @brief 输出擦除块大小
+ *
+ * @details 将 mtd_info.erase_size 按无符号十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
+
 static ssize_t mtd_erase_size_show(struct device *dev,
                                    struct device_attribute *attr, char *buf)
 {
@@ -221,6 +312,18 @@ static ssize_t mtd_erase_size_show(struct device *dev,
 }
 static DEVICE_ATTR(erase_size, S_IRUGO, mtd_erase_size_show, NULL);
 
+/**
+ * @brief 输出最小写入单元大小
+ *
+ * @details 将 mtd_info.write_size 按无符号十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
+
 static ssize_t mtd_write_size_show(struct device *dev,
                                    struct device_attribute *attr, char *buf)
 {
@@ -230,6 +333,19 @@ static ssize_t mtd_write_size_show(struct device *dev,
 
 }
 static DEVICE_ATTR(write_size, S_IRUGO, mtd_write_size_show, NULL);
+
+/**
+ * @brief 输出子页大小
+ *
+ * @details 用 write_size 右移 subpage_shift 位得到子页大小，再按无符号
+ *          十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
 
 static ssize_t mtd_subpagesize_show(struct device *dev,
                                     struct device_attribute *attr, char *buf)
@@ -242,6 +358,18 @@ static ssize_t mtd_subpagesize_show(struct device *dev,
 }
 static DEVICE_ATTR(subpagesize, S_IRUGO, mtd_subpagesize_show, NULL);
 
+/**
+ * @brief 输出 OOB 区域大小
+ *
+ * @details 将 mtd_info.oob_size 按无符号十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
+
 static ssize_t mtd_oob_size_show(struct device *dev,
                                  struct device_attribute *attr, char *buf)
 {
@@ -251,6 +379,18 @@ static ssize_t mtd_oob_size_show(struct device *dev,
 
 }
 static DEVICE_ATTR(oob_size, S_IRUGO, mtd_oob_size_show, NULL);
+
+/**
+ * @brief 输出擦除区域个数
+ *
+ * @details 将 mtd_info.num_erase_regions 按无符号十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
 
 static ssize_t mtd_num_erase_regions_show(struct device *dev,
         struct device_attribute *attr, char *buf)
@@ -263,6 +403,18 @@ static ssize_t mtd_num_erase_regions_show(struct device *dev,
 static DEVICE_ATTR(num_erase_regions, S_IRUGO, mtd_num_erase_regions_show,
                    NULL);
 
+/**
+ * @brief 输出 MTD 设备名称
+ *
+ * @details 将 mtd_info.name 写入缓冲区并追加换行符。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
+
 static ssize_t mtd_name_show(struct device *dev,
                              struct device_attribute *attr, char *buf)
 {
@@ -273,6 +425,18 @@ static ssize_t mtd_name_show(struct device *dev,
 }
 static DEVICE_ATTR(name, S_IRUGO, mtd_name_show, NULL);
 
+/**
+ * @brief 输出 ECC 纠错能力
+ *
+ * @details 将 mtd_info.ecc_strength 按无符号十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
+
 static ssize_t mtd_ecc_strength_show(struct device *dev,
                                      struct device_attribute *attr, char *buf)
 {
@@ -282,6 +446,18 @@ static ssize_t mtd_ecc_strength_show(struct device *dev,
 }
 static DEVICE_ATTR(ecc_strength, S_IRUGO, mtd_ecc_strength_show, NULL);
 
+/**
+ * @brief 输出位翻转告警阈值
+ *
+ * @details 将 mtd_info.bitflip_threshold 按无符号十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
+
 static ssize_t mtd_bitflip_threshold_show(struct device *dev,
         struct device_attribute *attr,
         char *buf)
@@ -290,6 +466,20 @@ static ssize_t mtd_bitflip_threshold_show(struct device *dev,
 
     return snprintf(buf, PAGE_SIZE, "%u\n", mtd->bitflip_threshold);
 }
+
+/**
+ * @brief 设置位翻转告警阈值
+ *
+ * @details 使用 kstrtouint()（自动识别 0x 前缀）解析用户输入，成功后将
+ *          结果写回 mtd_info.bitflip_threshold。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[in] buf 用户输入字符串
+ * @param[in] count 输入长度
+ *
+ * @return 成功时返回 count；解析失败时返回 kstrtouint() 的错误码
+ */
 
 static ssize_t mtd_bitflip_threshold_store(struct device *dev,
         struct device_attribute *attr,
@@ -310,6 +500,18 @@ static ssize_t mtd_bitflip_threshold_store(struct device *dev,
 static DEVICE_ATTR(bitflip_threshold, S_IRUGO | S_IWUSR,
                    mtd_bitflip_threshold_show,
                    mtd_bitflip_threshold_store);
+
+/**
+ * @brief 输出 ECC 步长
+ *
+ * @details 将 mtd_info.ecc_step_size 按无符号十进制格式写入缓冲区。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字节数
+ */
 
 static ssize_t mtd_ecc_step_size_show(struct device *dev,
                                       struct device_attribute *attr, char *buf)
@@ -354,13 +556,19 @@ static struct device_type mtd_devtype = {
 #endif
 
 /**
- *  add_mtd_device - register an MTD device
- *  @mtd: pointer to new MTD device info structure
+ * @brief 向 MTD 核心注册一个设备
  *
- *  Add a device to the list of MTD devices present in the system, and
- *  notify each currently active MTD 'user' of its arrival. Returns
- *  zero on success or 1 on failure, which currently will only happen
- *  if there is insufficient memory or a sysfs error.
+ * @details 在 mtd_table_mutex 保护下于 mtd_radix 中寻找空闲索引并插入
+ *          mtd_info，随后设置 index 与 usecount；bitflip_threshold 未指定
+ *          时默认取 ecc_strength；根据 erase_size 与 write_size 是否为 2
+ *          的幂计算对应的 shift 与掩码；对带 MTD_POWERUP_LOCK 的可写设备
+ *          调用 mtd_unlock() 解锁（-EOPNOTSUPP 之外失败仅告警）。之后设置
+ *          设备名、类与私有数据并调用 device_register()，成功则依次调用
+ *          已注册通知者的 add 回调并增加模块引用计数。
+ *
+ * @param[in] mtd 待注册的 MTD 设备
+ *
+ * @return 成功返回 0；基数树无空闲索引、插入失败或设备注册失败返回 1
  */
 
 int add_mtd_device(struct mtd_info *mtd)
@@ -472,13 +680,16 @@ fail_locked:
 }
 
 /**
- *  del_mtd_device - unregister an MTD device
- *  @mtd: pointer to MTD device info structure
+ * @brief 从 MTD 核心注销一个设备
  *
- *  Remove a device from the list of MTD devices present in the system,
- *  and notify each currently active MTD 'user' of its departure.
- *  Returns zero on success or 1 on failure, which currently will happen
- *  if the requested device does not appear to be present in the list.
+ * @details 在 mtd_table_mutex 保护下先确认 mtd_radix 中该索引确实指向
+ *          传入设备，否则返回 -ENODEV；随后调用所有通知者的 remove 回调。
+ *          若 usecount 非零则打印提示并返回 -EBUSY，设备保持注册；否则
+ *          注销设备、删除基数树节点、递减模块引用计数并返回 0。
+ *
+ * @param[in] mtd 待注销的 MTD 设备
+ *
+ * @return 成功返回 0；设备索引不匹配返回 -ENODEV；仍被使用返回 -EBUSY
  */
 
 int del_mtd_device(struct mtd_info *mtd)
@@ -515,32 +726,21 @@ out_error:
 }
 
 /**
- * mtd_device_parse_register - parse partitions and register an MTD device.
+ * @brief 解析分区并注册 MTD 设备
  *
- * @mtd: the MTD device to register
- * @types: the list of MTD partition probes to try, see
- *         'parse_mtd_partitions()' for more information
- * @parser_data: MTD partition parser-specific data
- * @parts: fallback partition information to register, if parsing fails;
- *         only valid if %nr_parts > %0
- * @nr_parts: the number of partitions in parts, if zero then the full
- *            MTD device is registered if no partition info is found
+ * @details 先调用 parse_mtd_partitions() 探测分区；若未探测到（返回值
+ *          不大于 0）且提供了 parts/nr_parts 回退信息，则用 kmemdup()
+ *          复制一份作为分区表。探测或回退得到分区时调用
+ *          add_mtd_partitions() 注册分区并释放临时分区表；否则直接调用
+ *          add_mtd_device() 注册整个设备，并把其返回的 1 转换为 -ENODEV。
  *
- * This function aggregates MTD partitions parsing (done by
- * 'parse_mtd_partitions()') and MTD device and partitions registering. It
- * basically follows the most common pattern found in many MTD drivers:
+ * @param[in] mtd 待注册的 MTD 设备
+ * @param[in] types 分区解析器名称列表，NULL 表示使用默认列表
+ * @param[in] parser_data 解析器私有数据
+ * @param[in] parts 解析失败时使用的回退分区表
+ * @param[in] nr_parts 回退分区表项数，0 表示不回退
  *
- * * It first tries to probe partitions on MTD device @mtd using parsers
- *   specified in @types (if @types is %NULL, then the default list of parsers
- *   is used, see 'parse_mtd_partitions()' for more information). If none are
- *   found this functions tries to fallback to information specified in
- *   @parts/@nr_parts.
- * * If any partitioning info was found, this function registers the found
- *   partitions.
- * * If no partitions were found this function just registers the MTD device
- *   @mtd and exits.
- *
- * Returns zero in case of success and a negative error code in case of failure.
+ * @return 成功返回 0 或 add_mtd_partitions() 的返回值；失败返回负错误码
  */
 int mtd_device_parse_register(
     struct mtd_info *mtd, const char *const *types, struct mtd_part_parser_data *parser_data, const struct mtd_partition *parts, int nr_parts)
@@ -577,10 +777,15 @@ int mtd_device_parse_register(
 EXPORT_SYMBOL_GPL(mtd_device_parse_register);
 
 /**
- * mtd_device_unregister - unregister an existing MTD device.
+ * @brief 注销 MTD 主设备及其所有分区
  *
- * @master: the MTD device to unregister.  This will unregister both the master
- *          and any partitions if registered.
+ * @details 先调用 del_mtd_partitions() 删除该主设备下的全部分区，失败则
+ *          直接返回错误；若主设备尚未注册到设备模型则不重复注销，返回 0；
+ *          否则调用 del_mtd_device() 完成主设备注销。
+ *
+ * @param[in] master 待注销的 MTD 主设备
+ *
+ * @return 成功返回 0；删除分区或注销主设备失败时返回负错误码
  */
 int mtd_device_unregister(struct mtd_info *master)
 {
@@ -602,12 +807,13 @@ int mtd_device_unregister(struct mtd_info *master)
 EXPORT_SYMBOL_GPL(mtd_device_unregister);
 
 /**
- *  register_mtd_user - register a 'user' of MTD devices.
- *  @new: pointer to notifier info structure
+ * @brief 注册 MTD 设备变更通知者
  *
- *  Registers a pair of callbacks function to be called upon addition
- *  or removal of MTD devices. Causes the 'add' callback to be immediately
- *  invoked for each MTD device currently present in the system.
+ * @details 在 mtd_table_mutex 保护下把通知者插入 mtd_notifiers 链表头部，
+ *          增加模块引用计数，并对当前已存在的每个 MTD 设备立即调用其
+ *          add 回调。
+ *
+ * @param[in] new 待注册的通知者
  */
 void register_mtd_user(struct mtd_notifier *new)
 {
@@ -627,13 +833,14 @@ void register_mtd_user(struct mtd_notifier *new)
 EXPORT_SYMBOL_GPL(register_mtd_user);
 
 /**
- *  unregister_mtd_user - unregister a 'user' of MTD devices.
- *  @old: pointer to notifier info structure
+ * @brief 注销 MTD 设备变更通知者
  *
- *  Removes a callback function pair from the list of 'users' to be
- *  notified upon addition or removal of MTD devices. Causes the
- *  'remove' callback to be immediately invoked for each MTD device
- *  currently present in the system.
+ * @details 在 mtd_table_mutex 保护下递减模块引用计数，对当前每个 MTD 设备
+ *          调用通知者的 remove 回调，然后将其从 mtd_notifiers 链表移除。
+ *
+ * @param[in] old 待注销的通知者
+ *
+ * @return 恒为 0
  */
 int unregister_mtd_user(struct mtd_notifier *old)
 {
@@ -653,15 +860,16 @@ int unregister_mtd_user(struct mtd_notifier *old)
 EXPORT_SYMBOL_GPL(unregister_mtd_user);
 
 /**
- *  get_mtd_device - obtain a validated handle for an MTD device
- *  @mtd: last known address of the required MTD device
- *  @num: internal device number of the required MTD device
+ * @brief 按编号或地址获取并校验 MTD 设备
  *
- *  Given a number and NULL address, return the num'th entry in the device
- *  table, if any.  Given an address and num == -1, search the device table
- *  for a device with that address and return if it's still present. Given
- *  both, return the num'th driver only if its address matches. Return
- *  error code if not.
+ * @details num 为 -1 时遍历设备表查找地址等于 mtd 的设备；num 非负时按
+ *          索引在基数树中查找，若同时给出 mtd 则要求两者一致，否则视为
+ *          未找到。找到后调用 __get_mtd_device() 增加引用计数。
+ *
+ * @param[in] mtd 已知的设备地址，可为 NULL
+ * @param[in] num 设备索引，-1 表示按地址查找
+ *
+ * @return 成功返回设备指针；未找到或获取失败时返回 ERR_PTR() 错误指针
  */
 struct mtd_info *get_mtd_device(struct mtd_info *mtd, int num)
 {
@@ -704,6 +912,18 @@ out:
 
 EXPORT_SYMBOL_GPL(get_mtd_device);
 
+/**
+ * @brief 增加 MTD 设备引用计数
+ *
+ * @details 先对设备所属模块调用 try_module_get()，失败返回 -ENODEV；若设备
+ *          提供 _get_device 回调则调用之，失败时释放模块引用并返回其错误；
+ *          全部成功后递增 usecount。调用者需持有 mtd_table_mutex。
+ *
+ * @param[in] mtd MTD 设备
+ *
+ * @return 成功返回 0；模块不可用或 _get_device 失败时返回负错误码
+ */
+
 int __get_mtd_device(struct mtd_info *mtd)
 {
     int err;
@@ -728,12 +948,14 @@ int __get_mtd_device(struct mtd_info *mtd)
 EXPORT_SYMBOL_GPL(__get_mtd_device);
 
 /**
- *  get_mtd_device_nm - obtain a validated handle for an MTD device by
- *  device name
- *  @name: MTD device name to open
+ * @brief 按名称获取并校验 MTD 设备
  *
- *  This function returns MTD device description structure in case of
- *  success and an error code in case of failure.
+ * @details 在 mtd_table_mutex 保护下遍历设备表，用 strcmp() 匹配设备名，
+ *          找到后调用 __get_mtd_device() 增加引用计数。
+ *
+ * @param[in] name 设备名称
+ *
+ * @return 成功返回设备指针；未找到或获取失败时返回 ERR_PTR() 错误指针
  */
 struct mtd_info *get_mtd_device_nm(const char *name)
 {
@@ -770,6 +992,14 @@ out_unlock:
 
 EXPORT_SYMBOL_GPL(get_mtd_device_nm);
 
+/**
+ * @brief 释放 MTD 设备引用
+ *
+ * @details 在 mtd_table_mutex 保护下调用 __put_mtd_device() 完成计数递减。
+ *
+ * @param[in] mtd 待释放的 MTD 设备
+ */
+
 void put_mtd_device(struct mtd_info *mtd)
 {
     mutex_lock(&mtd_table_mutex);
@@ -778,6 +1008,16 @@ void put_mtd_device(struct mtd_info *mtd)
 }
 
 EXPORT_SYMBOL_GPL(put_mtd_device);
+
+/**
+ * @brief 递减 MTD 设备引用计数
+ *
+ * @details 递减 usecount 并在其为负时触发 BUG_ON；若设备提供 _put_device
+ *          回调则调用之，最后释放所属模块的引用。调用者需持有
+ *          mtd_table_mutex。
+ *
+ * @param[in] mtd MTD 设备
+ */
 
 void __put_mtd_device(struct mtd_info *mtd)
 {
@@ -793,12 +1033,19 @@ void __put_mtd_device(struct mtd_info *mtd)
 
 EXPORT_SYMBOL_GPL(__put_mtd_device);
 
-/*
- * Erase is an asynchronous operation.  Device drivers are supposed
- * to call instr->callback() whenever the operation completes, even
- * if it completes with a failure.
- * Callers are supposed to pass a callback function and wait for it
- * to be called before writing to the block.
+/**
+ * @brief 启动一次擦除操作
+ *
+ * @details 校验擦除区间 addr/len 是否位于 [0, size] 内，非可写设备返回
+ *          -EROFS；随后把 fail_addr 置为 MTD_FAIL_ADDR_UNKNOWN。长度为 0
+ *          时直接把状态置为 MTD_ERASE_DONE 并同步调用回调后返回 0，否则
+ *          委托设备驱动的 _erase 回调执行异步擦除。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in,out] instr 擦除请求，回调与状态由驱动填写
+ *
+ * @return 成功返回 0；越界返回 -EINVAL；设备只读返回 -EROFS；
+ *         否则返回 _erase 的错误码
  */
 int mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
@@ -824,8 +1071,22 @@ int mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 EXPORT_SYMBOL_GPL(mtd_erase);
 
 #if 0
-/*
- * This stuff for eXecute-In-Place. phys is optional and may be set to NULL.
+/**
+ * @brief 获取设备物理地址的直写映射（XIP）
+ *
+ * @details 先把 retlen 清零、virt 置 NULL，并在提供 phys 时将其置 0；设备
+ *          不支持 _point 时返回 -EOPNOTSUPP，区间越界返回 -EINVAL，长度
+ *          为 0 直接返回 0，否则委托 _point 完成映射。当前实现位于
+ *          \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] from 起始偏移
+ * @param[in] len 映射长度
+ * @param[out] retlen 实际映射长度
+ * @param[out] virt 映射后的虚拟地址
+ * @param[out] phys 映射后的物理地址，可为 NULL
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；越界返回 -EINVAL
  */
 int mtd_point(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
               void **virt, resource_size_t *phys)
@@ -849,7 +1110,21 @@ int mtd_point(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
 }
 EXPORT_SYMBOL_GPL(mtd_point);
 
-/* We probably shouldn't allow XIP if the unpoint isn't a NULL */
+/**
+ * @brief 解除 mtd_point() 建立的映射
+ *
+ * @details 参数校验后委托设备的 _unpoint 回调解除指定区间的映射；长度为 0
+ *          时直接返回 0。当前实现位于 \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] from 起始偏移
+ * @param[in] len 映射长度
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；越界返回 -EINVAL
+ *
+ * @note 属代码现状，本批仅登记不改。能力检查误用了 _point 而非 _unpoint，
+ *       当驱动只实现 _point 时会对空的 _unpoint 解引用。
+ */
 int mtd_unpoint(struct mtd_info *mtd, loff_t from, size_t len)
 {
     if (!mtd->_point)
@@ -865,10 +1140,18 @@ int mtd_unpoint(struct mtd_info *mtd, loff_t from, size_t len)
 }
 EXPORT_SYMBOL_GPL(mtd_unpoint);
 
-/*
- * Allow NOMMU mmap() to directly map the device (if not NULL)
- * - return the address to which the offset maps
- * - return -ENOSYS to indicate refusal to do the mapping
+/**
+ * @brief 为 NOMMU 映射获取设备地址
+ *
+ * @details 校验 offset/len 未超出设备范围后，委托 _get_unmapped_area 返回
+ *          偏移映射到的地址。当前实现位于 \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] len 映射长度
+ * @param[in] offset 设备内偏移
+ * @param[in] flags 映射标志
+ *
+ * @return 映射地址；不支持返回 -EOPNOTSUPP；越界返回 -EINVAL
  */
 uint64_t mtd_get_unmapped_area(struct mtd_info *mtd, uint64_t len,
                                uint64_t offset, uint64_t flags)
@@ -883,6 +1166,24 @@ uint64_t mtd_get_unmapped_area(struct mtd_info *mtd, uint64_t len,
 }
 EXPORT_SYMBOL_GPL(mtd_get_unmapped_area);
 #endif
+
+/**
+ * @brief 从 MTD 设备读取数据
+ *
+ * @details 先将 retlen 清零并校验读取区间，长度为零直接返回 0；随后调用
+ *          设备 _read 回调，驱动在无错误时返回本次读取中单个 ECC 区域
+ *          修正的最大位翻转数。设备未配置 ECC 时忽略该值，否则当位翻转
+ *          数达到 bitflip_threshold 时返回 -EUCLEAN 提示数据已退化。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] from 起始偏移
+ * @param[in] len 读取长度
+ * @param[out] retlen 实际读取长度
+ * @param[out] buf 数据缓冲区
+ *
+ * @return 成功返回 0；越界返回 -EINVAL；位翻转超阈值返回 -EUCLEAN；
+ *         否则返回 _read 的错误码
+ */
 
 int mtd_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, uint8_t *buf)
 {
@@ -917,6 +1218,23 @@ int mtd_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, uint
 
 EXPORT_SYMBOL_GPL(mtd_read);
 
+/**
+ * @brief 向 MTD 设备写入数据
+ *
+ * @details 先将 retlen 清零并校验写入区间；设备无 _write 回调或未设置
+ *          MTD_WRITEABLE 时返回 -EROFS；长度为零直接返回 0，否则委托
+ *          _write 完成写入。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] to 起始偏移
+ * @param[in] len 写入长度
+ * @param[out] retlen 实际写入长度
+ * @param[in] buf 数据缓冲区
+ *
+ * @return 成功返回 0；越界返回 -EINVAL；只读返回 -EROFS；
+ *         否则返回 _write 的错误码
+ */
+
 int mtd_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const uint8_t *buf)
 {
     *retlen = 0;
@@ -938,12 +1256,22 @@ int mtd_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const
 
 EXPORT_SYMBOL_GPL(mtd_write);
 
-/*
- * In blackbox flight recorder like scenarios we want to make successful writes
- * in interrupt context. panic_write() is only intended to be called when its
- * known the kernel is about to panic and we need the write to succeed. Since
- * the kernel is not going to be running for much longer, this function can
- * break locks and delay to ensure the write succeeds (but not sleep).
+/**
+ * @brief 崩溃前的紧急写入
+ *
+ * @details 供系统即将 panic、必须完成写入的场景使用。设备未提供
+ *          _panic_write 时返回 -EOPNOTSUPP；随后校验区间与
+ *          MTD_WRITEABLE 标志，长度为零直接返回 0，否则调用 _panic_write。
+ *          该路径允许破坏锁和延时，但不得睡眠。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] to 起始偏移
+ * @param[in] len 写入长度
+ * @param[out] retlen 实际写入长度
+ * @param[in] buf 数据缓冲区
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；越界返回 -EINVAL；
+ *         只读返回 -EROFS；否则返回 _panic_write 的错误码
  */
 int mtd_panic_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const uint8_t *buf)
 {
@@ -969,6 +1297,22 @@ int mtd_panic_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen,
 }
 
 EXPORT_SYMBOL_GPL(mtd_panic_write);
+
+/**
+ * @brief 读取数据与带外（OOB）区域
+ *
+ * @details 先把 ops 的 retlen 与 oob_ret_len 清零；设备无 _read_oob 时返回
+ *          -EOPNOTSUPP。调用 _read_oob 后，若返回负值直接透传；设备无 ECC
+ *          时忽略位翻转数，否则位翻转数达到 bitflip_threshold 时返回
+ *          -EUCLEAN。读取模式与长度由 ops 中的字段描述。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] from 起始偏移
+ * @param[in,out] ops OOB 操作描述，输出实际读写长度
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；位翻转超阈值返回 -EUCLEAN；
+ *         否则返回 _read_oob 的错误码
+ */
 
 int mtd_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops)
 {
@@ -1001,10 +1345,17 @@ int mtd_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops)
 EXPORT_SYMBOL_GPL(mtd_read_oob);
 
 #if 0
-/*
- * Method to access the protection register area, present in some flash
- * devices. The user data is one time programmable but the factory data is read
- * only.
+/**
+ * @brief 获取出厂保护寄存器信息
+ *
+ * @details 设备无 _get_fact_prot_info 时返回 -EOPNOTSUPP，len 为 0 时返回
+ *          0，否则委托该回调填写 OTP 区域信息。当前实现位于 \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[out] buf OTP 信息缓冲区
+ * @param[in] len 缓冲区长度
+ *
+ * @return 成功返回写入的条目数；不支持返回 -EOPNOTSUPP
  */
 int mtd_get_fact_prot_info(struct mtd_info *mtd, struct otp_info *buf,
                            size_t len)
@@ -1018,6 +1369,22 @@ int mtd_get_fact_prot_info(struct mtd_info *mtd, struct otp_info *buf,
     return mtd->_get_fact_prot_info(mtd, buf, len);
 }
 EXPORT_SYMBOL_GPL(mtd_get_fact_prot_info);
+
+/**
+ * @brief 读取出厂保护寄存器内容
+ *
+ * @details 先将 retlen 清零；设备无 _read_fact_prot_reg 时返回 -EOPNOTSUPP，
+ *          len 为 0 时返回 0，否则委托该回调执行只读的一次性可编程区域
+ *          读取。当前实现位于 \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] from 起始偏移
+ * @param[in] len 读取长度
+ * @param[out] retlen 实际读取长度
+ * @param[out] buf 数据缓冲区
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；否则返回回调错误码
+ */
 
 int mtd_read_fact_prot_reg(struct mtd_info *mtd, loff_t from, size_t len,
                            size_t *retlen, uint8_t *buf)
@@ -1034,6 +1401,20 @@ int mtd_read_fact_prot_reg(struct mtd_info *mtd, loff_t from, size_t len,
 }
 EXPORT_SYMBOL_GPL(mtd_read_fact_prot_reg);
 
+/**
+ * @brief 获取用户保护寄存器信息
+ *
+ * @details 设备无 _get_user_prot_info 时返回 -EOPNOTSUPP，len 为 0 时返回
+ *          0，否则委托该回调填写用户 OTP 区域信息。当前实现位于
+ *          \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[out] buf OTP 信息缓冲区
+ * @param[in] len 缓冲区长度
+ *
+ * @return 成功返回写入的条目数；不支持返回 -EOPNOTSUPP
+ */
+
 int mtd_get_user_prot_info(struct mtd_info *mtd, struct otp_info *buf,
                            size_t len)
 {
@@ -1046,6 +1427,22 @@ int mtd_get_user_prot_info(struct mtd_info *mtd, struct otp_info *buf,
     return mtd->_get_user_prot_info(mtd, buf, len);
 }
 EXPORT_SYMBOL_GPL(mtd_get_user_prot_info);
+
+/**
+ * @brief 读取用户保护寄存器内容
+ *
+ * @details 先将 retlen 清零；设备无 _read_user_prot_reg 时返回
+ *          -EOPNOTSUPP，len 为 0 时返回 0，否则委托该回调读取用户 OTP
+ *          区域。当前实现位于 \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] from 起始偏移
+ * @param[in] len 读取长度
+ * @param[out] retlen 实际读取长度
+ * @param[out] buf 数据缓冲区
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；否则返回回调错误码
+ */
 
 int mtd_read_user_prot_reg(struct mtd_info *mtd, loff_t from, size_t len,
                            size_t *retlen, uint8_t *buf)
@@ -1062,6 +1459,22 @@ int mtd_read_user_prot_reg(struct mtd_info *mtd, loff_t from, size_t len,
 }
 EXPORT_SYMBOL_GPL(mtd_read_user_prot_reg);
 
+/**
+ * @brief 写入用户保护寄存器内容
+ *
+ * @details 先将 retlen 清零；设备无 _write_user_prot_reg 时返回
+ *          -EOPNOTSUPP，len 为 0 时返回 0，否则委托该回调写入用户 OTP
+ *          区域。当前实现位于 \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] to 起始偏移
+ * @param[in] len 写入长度
+ * @param[out] retlen 实际写入长度
+ * @param[in] buf 数据缓冲区
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；否则返回回调错误码
+ */
+
 int mtd_write_user_prot_reg(struct mtd_info *mtd, loff_t to, size_t len,
                             size_t *retlen, uint8_t *buf)
 {
@@ -1077,6 +1490,20 @@ int mtd_write_user_prot_reg(struct mtd_info *mtd, loff_t to, size_t len,
 }
 EXPORT_SYMBOL_GPL(mtd_write_user_prot_reg);
 
+/**
+ * @brief 锁定用户保护寄存器区域
+ *
+ * @details 设备无 _lock_user_prot_reg 时返回 -EOPNOTSUPP，len 为 0 时返回
+ *          0，否则委托该回调永久锁定 [from, from+len) 区间。当前实现位于
+ *          \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] from 起始偏移
+ * @param[in] len 锁定长度
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；否则返回回调错误码
+ */
+
 int mtd_lock_user_prot_reg(struct mtd_info *mtd, loff_t from, size_t len)
 {
     if (!mtd->_lock_user_prot_reg)
@@ -1090,7 +1517,19 @@ int mtd_lock_user_prot_reg(struct mtd_info *mtd, loff_t from, size_t len)
 EXPORT_SYMBOL_GPL(mtd_lock_user_prot_reg);
 #endif
 
-/* Chip-supported device locking */
+/**
+ * @brief 锁定芯片上的指定区域
+ *
+ * @details 设备无 _lock 回调时返回 -EOPNOTSUPP；区间越界返回 -EINVAL；
+ *          长度为 0 直接返回 0，否则委托 _lock 执行锁定。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] ofs 起始偏移
+ * @param[in] len 锁定长度
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；越界返回 -EINVAL；
+ *         否则返回 _lock 的错误码
+ */
 int mtd_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
     if (!mtd->_lock) {
@@ -1109,6 +1548,20 @@ int mtd_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 }
 
 EXPORT_SYMBOL_GPL(mtd_lock);
+
+/**
+ * @brief 解锁芯片上的指定区域
+ *
+ * @details 设备无 _unlock 回调时返回 -EOPNOTSUPP；区间越界返回 -EINVAL；
+ *          长度为 0 直接返回 0，否则委托 _unlock 执行解锁。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] ofs 起始偏移
+ * @param[in] len 解锁长度
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；越界返回 -EINVAL；
+ *         否则返回 _unlock 的错误码
+ */
 
 int mtd_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
@@ -1129,6 +1582,20 @@ int mtd_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 
 EXPORT_SYMBOL_GPL(mtd_unlock);
 
+/**
+ * @brief 查询指定区域是否被锁定
+ *
+ * @details 设备无 _is_locked 回调时返回 -EOPNOTSUPP；区间越界返回
+ *          -EINVAL；长度为 0 直接返回 0，否则委托 _is_locked 查询。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] ofs 起始偏移
+ * @param[in] len 查询长度
+ *
+ * @return 1 表示已锁定，0 表示未锁定；不支持返回 -EOPNOTSUPP；
+ *         越界返回 -EINVAL；否则返回 _is_locked 的错误码
+ */
+
 int mtd_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
     if (!mtd->_is_locked) {
@@ -1148,6 +1615,19 @@ int mtd_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 
 EXPORT_SYMBOL_GPL(mtd_is_locked);
 
+/**
+ * @brief 查询指定块是否为坏块
+ *
+ * @details 设备未实现 _block_isbad 时按无坏块处理直接返回 0；偏移越界
+ *          返回 -EINVAL，否则委托 _block_isbad 查询。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] ofs 块内任意偏移
+ *
+ * @return 1 表示坏块，0 表示好块或设备不支持坏块管理；越界返回 -EINVAL；
+ *         否则返回 _block_isbad 的错误码
+ */
+
 int mtd_block_isbad(struct mtd_info *mtd, loff_t ofs)
 {
     if (!mtd->_block_isbad) {
@@ -1162,6 +1642,20 @@ int mtd_block_isbad(struct mtd_info *mtd, loff_t ofs)
 }
 
 EXPORT_SYMBOL_GPL(mtd_block_isbad);
+
+/**
+ * @brief 将指定块标记为坏块
+ *
+ * @details 设备无 _block_markbad 回调时返回 -EOPNOTSUPP；偏移越界返回
+ *          -EINVAL；设备只读返回 -EROFS；否则委托 _block_markbad 写入
+ *          坏块标记。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] ofs 块内任意偏移
+ *
+ * @return 成功返回 0；不支持返回 -EOPNOTSUPP；越界返回 -EINVAL；
+ *         只读返回 -EROFS；否则返回 _block_markbad 的错误码
+ */
 
 int mtd_block_markbad(struct mtd_info *mtd, loff_t ofs)
 {
@@ -1183,16 +1677,21 @@ int mtd_block_markbad(struct mtd_info *mtd, loff_t ofs)
 EXPORT_SYMBOL_GPL(mtd_block_markbad);
 
 #if 0
-/*
- * default_mtd_writev - the default writev method
- * @mtd: mtd device description object pointer
- * @vecs: the vectors to write
- * @count: count of vectors in @vecs
- * @to: the MTD device offset to write to
- * @retlen: on exit contains the count of bytes written to the MTD device.
+/**
+ * @brief 默认的分散写入实现
  *
- * This function returns zero in case of success and a negative error code in
- * case of failure.
+ * @details 按顺序遍历 vecs 中的每个向量，跳过长度为 0 的项，逐段调用
+ *          mtd_write() 并在成功后把写偏移前移；累计实际写入长度。遇到
+ *          错误或短写立即停止，最后把累计长度写回 retlen。当前实现位于
+ *          \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] vecs 待写入向量数组
+ * @param[in] count 向量个数
+ * @param[in] to 起始偏移
+ * @param[out] retlen 累计写入长度
+ *
+ * @return 成功返回 0；否则返回 mtd_write() 的错误码
  */
 static int default_mtd_writev(struct mtd_info *mtd, const struct kvec *vecs,
                               uint64_t count, loff_t to, size_t *retlen)
@@ -1219,16 +1718,20 @@ static int default_mtd_writev(struct mtd_info *mtd, const struct kvec *vecs,
     return ret;
 }
 
-/*
- * mtd_writev - the vector-based MTD write method
- * @mtd: mtd device description object pointer
- * @vecs: the vectors to write
- * @count: count of vectors in @vecs
- * @to: the MTD device offset to write to
- * @retlen: on exit contains the count of bytes written to the MTD device.
+/**
+ * @brief 向量方式的 MTD 写入
  *
- * This function returns zero in case of success and a negative error code in
- * case of failure.
+ * @details 先将 retlen 清零；设备不可写返回 -EROFS。设备未提供 _writev
+ *          时退回到 default_mtd_writev() 逐段写入，否则委托 _writev。
+ *          当前实现位于 \#if 0 中。
+ *
+ * @param[in] mtd MTD 设备
+ * @param[in] vecs 待写入向量数组
+ * @param[in] count 向量个数
+ * @param[in] to 起始偏移
+ * @param[out] retlen 累计写入长度
+ *
+ * @return 成功返回 0；只读返回 -EROFS；否则返回具体写入实现的错误码
  */
 int mtd_writev(struct mtd_info *mtd, const struct kvec *vecs,
                uint64_t count, loff_t to, size_t *retlen)
@@ -1246,28 +1749,18 @@ int mtd_writev(struct mtd_info *mtd, const struct kvec *vecs,
 EXPORT_SYMBOL_GPL(mtd_writev);
 
 /**
- * mtd_kmalloc_up_to - allocate a contiguous buffer up to the specified size
- * @mtd: mtd device description object pointer
- * @size: a pointer to the ideal or maximum size of the allocation, points
- *        to the actual allocation size on success.
+ * @brief 申请不超过指定大小的连续内核缓冲区
  *
- * This routine attempts to allocate a contiguous kernel buffer up to
- * the specified size, backing off the size of the request exponentially
- * until the request succeeds or until the allocation size falls below
- * the system page size. This attempts to make sure it does not adversely
- * impact system performance, so when allocating more than one page, we
- * ask the memory allocator to avoid re-trying, swapping, writing back
- * or performing I/O.
+ * @details 先把请求大小限制到 KMALLOC_MAX_SIZE，并取 write_size 与
+ *          PAGE_SIZE 的较大值作为最小分配粒度。当请求大于该粒度时，使用
+ *          禁止告警、回收与重试的 GFP 标志反复尝试 kmalloc()，失败就
+ *          减半并按 write_size 对齐后重试；循环结束后以 GFP_KERNEL 做
+ *          最后一次兜底分配。实际分配大小写回 size。
  *
- * Note, this function also makes sure that the allocated buffer is aligned to
- * the MTD device's min. I/O unit, i.e. the "mtd->write_size" value.
+ * @param[in] mtd MTD 设备，用其 write_size 作为对齐粒度
+ * @param[in,out] size 期望大小，返回实际分配大小
  *
- * This is called, for example by mtd_{read,write} and jffs2_scan_medium,
- * to handle smaller (i.e. degraded) buffer allocations under low- or
- * fragmented-memory situations where such reduced allocations, from a
- * requested ideal, are allowed.
- *
- * Returns a pointer to the allocated buffer on success; otherwise, NULL.
+ * @return 成功返回缓冲区地址；分配失败返回 NULL
  */
 void *mtd_kmalloc_up_to(const struct mtd_info *mtd, size_t *size)
 {
@@ -1297,7 +1790,18 @@ void *mtd_kmalloc_up_to(const struct mtd_info *mtd, size_t *size)
 EXPORT_SYMBOL_GPL(mtd_kmalloc_up_to);
 
 /*====================================================================*/
-/* Init code */
+/**
+ * @brief 初始化并注册一个 MTD 后备设备信息
+ *
+ * @details 先调用 bdi_init()，成功后再调用 bdi_register() 以 name 注册；
+ *          任一步失败都调用 bdi_destroy() 回收资源。当前实现位于
+ *          \#if 0 中。
+ *
+ * @param[in,out] bdi 待初始化的后备设备信息
+ * @param[in] name 注册名称
+ *
+ * @return 成功返回 0；失败返回相应错误码
+ */
 
 static int __init mtd_bdi_init(struct backing_dev_info *bdi, const char *name)
 {
@@ -1316,6 +1820,16 @@ static int __init mtd_bdi_init(struct backing_dev_info *bdi, const char *name)
 
 static struct proc_dir_entry *proc_mtd;
 #endif
+
+/**
+ * @brief 初始化 MTD 子系统
+ *
+ * @details 注册 mtd 设备类，失败则直接跳到错误处理；随后初始化 MTD 字符
+ *          设备层，失败时注销已注册的设备类。后备设备信息与 proc 节点的
+ *          初始化当前位于 \#if 0 中，不会执行。
+ *
+ * @return 成功返回 0；设备类或字符设备层初始化失败时返回负错误码
+ */
 
 int __init init_mtd(void)
 {
@@ -1371,6 +1885,13 @@ err_reg:
     pr_err("Error registering mtd class or bdi: %d\n", ret);
     return ret;
 }
+
+/**
+ * @brief 清理 MTD 子系统
+ *
+ * @details 依次清理 MTD 字符设备层并注销 mtd 设备类；proc 节点与后备设备
+ *          信息的销毁代码当前位于 \#if 0 中，不会执行。
+ */
 
 void __exit cleanup_mtd(void)
 {

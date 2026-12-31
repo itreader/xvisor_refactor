@@ -18,7 +18,7 @@
  *
  * @file s1_page_s2_page_nordwr.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief s1_page_s2_page_nordwr test implementation
+ * @brief 嵌套 MMU 测试：stage-1 4K 页与 stage-2 4K 页的不可读写映射
  *
  * This tests the handling of no-read-write pages in stage1 and
  * stage2 page tables.
@@ -38,6 +38,17 @@
 #define MODULE_INIT      s1_page_s2_page_nordwr_init
 #define MODULE_EXIT      s1_page_s2_page_nordwr_exit
 
+/**
+ * @brief 执行 s1_page_s2_page_nordwr 嵌套 MMU 场景
+ *
+ * @details 先分配 2 个宿主 4K 页（可读写普通内存）作为映射目标；创建 stage-1 与 stage-2 页表，stage-1 按4K 页（VMM_PAGE_SIZE）粒度、stage-2 按4K 页（VMM_PAGE_SIZE）粒度建立映射。stage-1 设置三块区域：第一、三块不可读不可写，第二块可读写；stage-2 对第一、二块使用不可读写映射，对第三块使用可读写映射。随后在每块区域的三个四分之一分片边界处，按 8/16/32 位宽度分别做读、写探测：第一、三块应在 stage-1 产生读/写异常，第二块应通过 stage-1 但在 stage-2 产生读/写异常（输出的中间地址为客户机物理地址），三块均不允许成功访问。任一探测返回错误或地址、故障标志与预期不符时跳转清理并返回。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号（本测试未使用）
+ *
+ * @return 全部探测符合预期返回 VMM_OK；内存分配、页表创建、地址查找、映射或探测失败时返回相应错误码
+ */
 static int s1_page_s2_page_nordwr_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                    rc = VMM_OK;
@@ -210,11 +221,23 @@ static struct white_box_test s1_page_s2_page_nordwr = {
     .run  = s1_page_s2_page_nordwr_run,
 };
 
+/**
+ * @brief 注册 s1_page_s2_page_nordwr 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "nested_mmu" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init s1_page_s2_page_nordwr_init(void)
 {
     return wboxtest_register("nested_mmu", &s1_page_s2_page_nordwr);
 }
 
+/**
+ * @brief 注销 s1_page_s2_page_nordwr 测试
+ *
+ * @details 模块退出时从 "nested_mmu" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit s1_page_s2_page_nordwr_exit(void)
 {
     wboxtest_unregister(&s1_page_s2_page_nordwr);

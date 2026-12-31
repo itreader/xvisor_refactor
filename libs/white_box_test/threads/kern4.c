@@ -18,7 +18,7 @@
  *
  * @file kern4.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief kern4 test implementation
+ * @brief 内核线程 sleep/wakeup 接口测试（kern4）
  *
  * This test verifies vmm_threads_sleep() and vmm_threads_wakeup() APIs
  * by creating four worker threads which sleep using sleep() API and only
@@ -51,12 +51,21 @@
 static vmm_thread_t *workers[NUM_THREADS];
 static volatile int  shared_data[NUM_THREADS];
 
+/**
+ * @brief kern4 工作线程入口
+ *
+ * @details 调用 vmm_threads_sleep() 主动睡眠，被 vmm_threads_wakeup() 唤醒后把 shared_data[thread_id] 置 1，然后再次进入睡眠，循环往复。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return 不可达，线程在无限循环中运行
+ */
 static int kern4_worker_thread_main(void *data)
 {
     /* Pull out thread ID */
     int thread_id = (int)(uint64_t)data;
 
-    while (1) {
+    for (;;) {
         /* Sleep using vmm_threads API */
         vmm_threads_sleep(workers[thread_id]);
 
@@ -70,6 +79,17 @@ static int kern4_worker_thread_main(void *data)
     return 0;
 }
 
+/**
+ * @brief 执行 kern4 测试主体
+ *
+ * @details 启动 4 个同优先级工作线程并等待其进入睡眠；重复 10 轮，对每个线程先清零 shared_data[w]、调用 vmm_threads_wakeup() 唤醒，等待若干时间片后检查该线程是否已置位共享标志。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 未检测到失败时返回 VMM_OK，出现共享标志未更新时返回 VMM_ERR_FAIL
+ *
+ * @note 检查语句固定读取 shared_data[0] 而不是 shared_data[w]：w>0 时无法验证对应线程是否被唤醒，且每次 w=0 的清零会掩盖其他线程的写入。属代码现状，本批仅登记不改。
+ */
 static int kern4_do_test(vmm_char_device_t *cdev)
 {
     int i, w, failures = 0;
@@ -116,6 +136,17 @@ static int kern4_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 kern4 测试
+ *
+ * @details 创建 4 个与当前线程同优先级的工作线程，执行测试后统一销毁；工作线程在测试结束时保持阻塞状态，由销毁流程回收。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 测试通过返回 VMM_OK；线程创建、绑定或测试失败时返回相应错误码
+ */
 static int kern4_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int     i, ret = VMM_OK;
@@ -157,11 +188,23 @@ static struct white_box_test kern4 = {
     .run  = kern4_run,
 };
 
+/**
+ * @brief 注册 kern4 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init kern4_init(void)
 {
     return wboxtest_register("threads", &kern4);
 }
 
+/**
+ * @brief 注销 kern4 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit kern4_exit(void)
 {
     wboxtest_unregister(&kern4);

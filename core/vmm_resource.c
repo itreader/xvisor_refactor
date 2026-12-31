@@ -75,8 +75,8 @@ vmm_resource_t vmm_hostmem_resource = {
  */
 struct resource_constraint {
     resource_size_t min, max, align; /**< 对齐 */
-    resource_size_t (*alignf)(void *, const vmm_resource_t *, resource_size_t, resource_size_t); /**< alignf成员 */
-    void *alignf_data; /**< alignf_data成员 */
+    resource_size_t (*alignf)(void *, const vmm_resource_t *, resource_size_t, resource_size_t);
+    void *alignf_data;
 };
 
 static DEFINE_RWLOCK(resource_lock);
@@ -100,7 +100,7 @@ static vmm_resource_t *next_resource(vmm_resource_t *p, bool sibling_only)
         return p->sibling;
     }
 
-    if (p->child) {
+    if (p->child != NULL) {
         return p->child;
     }
 
@@ -136,10 +136,10 @@ static void *r_next(void *v, loff_t *pos)
  */
 static vmm_resource_t *__request_resource(vmm_resource_t *root, vmm_resource_t *new)
 {
-    resource_size_t start = new->start;
-    resource_size_t end   = new->end;
-    vmm_resource_t *tmp = NULL;
-    vmm_resource_t **p = NULL;
+    resource_size_t  start = new->start;
+    resource_size_t  end   = new->end;
+    vmm_resource_t  *tmp   = NULL;
+    vmm_resource_t **p     = NULL;
 
     if (end < start) {
         return root;
@@ -182,10 +182,10 @@ static vmm_resource_t *__request_resource(vmm_resource_t *root, vmm_resource_t *
  */
 static int __release_resource(vmm_resource_t *old)
 {
-    vmm_resource_t *tmp = NULL;
-    vmm_resource_t **p = NULL;
+    vmm_resource_t  *tmp = NULL;
+    vmm_resource_t **p   = NULL;
 
-    p = &old->parent->child;
+    p                    = &old->parent->child;
 
     for (;;) {
         tmp = *p;
@@ -259,13 +259,13 @@ int vmm_release_resource(vmm_resource_t *old)
 static void __release_child_resources(vmm_resource_t *r)
 {
     vmm_resource_t *tmp = NULL;
-    vmm_resource_t *p = NULL;
+    vmm_resource_t *p   = NULL;
     resource_size_t size;
 
     p        = r->child;
     r->child = NULL;
 
-    while (p) {
+    while (p != NULL) {
         tmp          = p;
         p            = p->sibling;
 
@@ -367,7 +367,7 @@ static int find_next_res(vmm_resource_t *root, vmm_resource_t *res, int *res_lev
     res->flags = p->flags;
 
     /* determine level */
-    if (res_level) {
+    if (res_level != NULL) {
         *res_level = 0;
 
         while (p && p != root) {
@@ -381,15 +381,18 @@ static int find_next_res(vmm_resource_t *root, vmm_resource_t *res, int *res_lev
 
 /**
  * @brief 遍历资源树中的资源节点
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param root 资源树的根节点，先以层级 0 调用其回调
+ * @param arg 透传给 func 的用户参数
+ * @param func 回调函数，参数依次为（名称、起始地址、结束地址、标志、层级、arg）
+ * @return root 回调返回非 0 时直接返回该值；否则返回子资源回调的首个非 0 结果，参数无效或无子资源可遍历时返回 -1
  */
 int vmm_walk_tree_res(
     vmm_resource_t *root, void *arg, int (*func)(const char *name, uint64_t start, uint64_t end, uint64_t flags, int level, void *arg))
 {
     vmm_resource_t res;
     uint64_t       orig_end;
-    int ret = -1;
-    int level = 0;
+    int            ret   = -1;
+    int            level = 0;
 
     if (!root || !func) {
         return -1;
@@ -397,7 +400,7 @@ int vmm_walk_tree_res(
 
     ret = (*func)(root->name, root->start, root->end, root->flags, level, arg);
 
-    if (ret) {
+    if (ret != 0) {
         return ret;
     } else {
         ret = -1;
@@ -411,7 +414,7 @@ int vmm_walk_tree_res(
     while ((res.start < res.end) && (!find_next_res(root, &res, &level, NULL, FALSE, FALSE))) {
         ret = (*func)(res.name, res.start, res.end, res.flags, level, arg);
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
 
@@ -429,7 +432,7 @@ int vmm_walk_tree_res(
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param end 结束位置或结束地址
  * @param arg 参数值
- * @param (*func 指针参数
+ * @param func 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_walk_hostmem_res(char *name, uint64_t flags, uint64_t start, uint64_t end, void *arg, int (*func)(uint64_t, uint64_t, void *))
@@ -446,7 +449,7 @@ int vmm_walk_hostmem_res(char *name, uint64_t flags, uint64_t start, uint64_t en
     while ((res.start < res.end) && (!find_next_res(&vmm_hostmem_resource, &res, NULL, name, TRUE, FALSE))) {
         ret = (*func)(res.start, res.end, arg);
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
 
@@ -462,7 +465,7 @@ int vmm_walk_hostmem_res(char *name, uint64_t flags, uint64_t start, uint64_t en
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param end 结束位置或结束地址
  * @param arg 参数值
- * @param (*func 指针参数
+ * @param func 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_walk_system_ram_res(uint64_t start, uint64_t end, void *arg, int (*func)(uint64_t, uint64_t, void *))
@@ -479,7 +482,7 @@ int vmm_walk_system_ram_res(uint64_t start, uint64_t end, void *arg, int (*func)
     while ((res.start < res.end) && (!find_next_res(&vmm_hostmem_resource, &res, NULL, "System RAM", TRUE, TRUE))) {
         ret = (*func)(res.start, res.end, arg);
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
 
@@ -497,14 +500,14 @@ int vmm_walk_system_ram_res(uint64_t start, uint64_t end, void *arg, int (*func)
  * @param start_pfn 起始页帧号
  * @param nr_pages 页数量
  * @param arg 参数值
- * @param (*func 指针参数
+ * @param func 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_walk_system_ram_range(uint64_t start_pfn, uint64_t nr_pages, void *arg, int (*func)(uint64_t, uint64_t, void *))
 {
     vmm_resource_t res;
-    uint64_t pfn;
-    uint64_t end_pfn;
+    uint64_t       pfn;
+    uint64_t       end_pfn;
     uint64_t       orig_end;
     int            ret = -1;
 
@@ -521,7 +524,7 @@ int vmm_walk_system_ram_range(uint64_t start_pfn, uint64_t nr_pages, void *arg, 
             ret = (*func)(pfn, end_pfn - pfn, arg);
         }
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
 
@@ -577,7 +580,12 @@ static void resource_clip(vmm_resource_t *res, resource_size_t min, resource_siz
  */
 /**
  * @brief 查找可用资源
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param root 资源树的根节点，其子资源之间的空隙作为候选区间
+ * @param old 需要为其腾出位置的原资源（首次分配时为 NULL）
+ * @param new 待定位的资源，其 flags 参与计算，成功时回填 start 与 end
+ * @param size 需要分配的大小（字节数）
+ * @param constraint 范围与对齐约束（min、max、align、alignf、alignf_data）
+ * @return 成功返回VMM_OK，无满足约束的空闲区间返回VMM_ERR_BUSY
  */
 static int __find_resource(
     vmm_resource_t *root, vmm_resource_t *old, vmm_resource_t *new, resource_size_t size, struct resource_constraint *constraint)
@@ -587,7 +595,7 @@ static int __find_resource(
     vmm_resource_t avail;
     vmm_resource_t alloc;
 
-    tmp.start            = root->start;
+    tmp.start = root->start;
 
     /*
      * Skip past an allocated resource that starts at 0, since the assignment
@@ -599,7 +607,7 @@ static int __find_resource(
     }
 
     for (;;) {
-        if (this) {
+        if (this != NULL) {
             tmp.end = (this == old) ? this->end : this->start - 1;
         } else {
             tmp.end = root->end;
@@ -622,7 +630,7 @@ static int __find_resource(
             alloc.start = constraint->alignf(constraint->alignf_data, &avail, size, constraint->align);
             alloc.end   = alloc.start + size - 1;
 
-            if (vmm_resource_contains(&avail, &alloc)) {
+            if (vmm_resource_contains(&avail, &alloc) != 0U) {
                 new->start = alloc.start;
                 new->end   = alloc.end;
                 return 0;
@@ -681,18 +689,18 @@ static int reallocate_resource(vmm_resource_t *root, vmm_resource_t *old, resour
         goto out;
     }
 
-    if (vmm_resource_contains(&new, old)) {
+    if (vmm_resource_contains(&new, old) != 0U) {
         old->start = new.start;
         old->end   = new.end;
         goto out;
     }
 
-    if (old->child) {
+    if (old->child != NULL) {
         err = VMM_ERR_BUSY;
         goto out;
     }
 
-    if (vmm_resource_contains(old, &new)) {
+    if (vmm_resource_contains(old, &new) != 0U) {
         old->start = new.start;
         old->end   = new.end;
     } else {
@@ -709,7 +717,15 @@ out:
 
 /**
  * @brief 分配资源
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param root 资源树的根节点
+ * @param new 待分配的资源，成功时其 start、end 被更新并挂到 root 下
+ * @param size 需要分配的大小（字节数）
+ * @param min 可用区间的最小起始地址
+ * @param max 可用区间的最大结束地址
+ * @param align 起始地址的对齐字节数
+ * @param alignf 自定义对齐回调，为空时使用 simple_align_resource
+ * @param alignf_data 透传给 alignf 的用户参数
+ * @return 成功返回VMM_OK，无满足条件的空闲区间或请求冲突返回VMM_ERR_BUSY
  */
 int vmm_allocate_resource(
     vmm_resource_t *root, vmm_resource_t *new, resource_size_t size, resource_size_t min, resource_size_t max, resource_size_t align,
@@ -719,7 +735,7 @@ int vmm_allocate_resource(
     struct resource_constraint constraint;
 
     if (!alignf) {
-        alignf = simple_align_resource; /**< simple_align_resource成员 */
+        alignf = simple_align_resource;
     }
 
     constraint.min         = min;
@@ -728,7 +744,7 @@ int vmm_allocate_resource(
     constraint.alignf      = alignf;
     constraint.alignf_data = alignf_data;
 
-    if (new->parent) {
+    if (new->parent != NULL) {
         /* resource is already allocated, try reallocating with
            the new constraints */
         return reallocate_resource(root, new, size, &constraint);
@@ -769,19 +785,16 @@ vmm_resource_t *vmm_lookup_resource(vmm_resource_t *root, resource_size_t start)
 }
 
 /**
- * @brief 资源
- * @param __request_resource( 参数
- * @return 成功返回目标指针，失败返回NULL
- */
-/*
- * Insert a resource into the resource tree. If successful, return NULL,
-
- * otherwise return the conflicting resource (compare to __request_resource())
+ * @brief 在资源树中为与父资源冲突的新资源寻找空闲区间并插入
+ *
+ * @param parent 父资源
+ * @param new 待插入的资源
+ * @return 发生冲突的资源指针，成功插入返回 NULL
  */
 static vmm_resource_t *__insert_resource(vmm_resource_t *parent, vmm_resource_t *new)
 {
     vmm_resource_t *first = NULL;
-    vmm_resource_t *next = NULL;
+    vmm_resource_t *next  = NULL;
 
     for (;; parent = first) {
         first = __request_resource(parent, new);
@@ -884,7 +897,7 @@ int vmm_insert_resource(vmm_resource_t *parent, vmm_resource_t *new)
  */
 void vmm_insert_resource_expand_to_fit(vmm_resource_t *root, vmm_resource_t *new)
 {
-    if (new->parent) {
+    if (new->parent != NULL) {
         return;
     }
 
@@ -927,7 +940,7 @@ void vmm_insert_resource_expand_to_fit(vmm_resource_t *root, vmm_resource_t *new
  */
 static int __adjust_resource(vmm_resource_t *res, resource_size_t start, resource_size_t size)
 {
-    vmm_resource_t *tmp = NULL;
+    vmm_resource_t *tmp    = NULL;
     vmm_resource_t *parent = res->parent;
     resource_size_t end    = start + size - 1;
     int             result = VMM_ERR_BUSY;
@@ -1034,7 +1047,7 @@ static void __init __reserve_region_with_split(vmm_resource_t *root, resource_si
     res->end   = end;
     res->flags = VMM_IORESOURCE_BUSY;
 
-    while (1) {
+    for (;;) {
 
         conflict = __request_resource(parent, res);
 
@@ -1369,10 +1382,10 @@ static void devm_resource_release(vmm_device_t *dev, void *ptr)
  */
 int vmm_devm_request_resource(vmm_device_t *dev, vmm_resource_t *root, vmm_resource_t *new)
 {
-    vmm_resource_t *conflict = NULL;
-    vmm_resource_t **ptr = NULL;
+    vmm_resource_t  *conflict = NULL;
+    vmm_resource_t **ptr      = NULL;
 
-    ptr = vmm_device_resource_alloc(devm_resource_release, sizeof(*ptr));
+    ptr                       = vmm_device_resource_alloc(devm_resource_release, sizeof(*ptr));
 
     if (!ptr) {
         return VMM_ERR_NOMEM;
@@ -1382,7 +1395,7 @@ int vmm_devm_request_resource(vmm_device_t *dev, vmm_resource_t *root, vmm_resou
 
     conflict = vmm_request_resource_conflict(root, new);
 
-    if (conflict) {
+    if (conflict != NULL) {
         vmm_printf("%s: resource collision: %pR conflicts with %s %pR\n", dev->name, new, conflict->name, conflict);
         vmm_device_resource_free(ptr);
         return VMM_ERR_BUSY;
@@ -1421,8 +1434,8 @@ void vmm_devm_release_resource(vmm_device_t *dev, vmm_resource_t *new)
  */
 struct region_device_resource {
     vmm_resource_t *parent; /**< 父节点 */
-    resource_size_t start; /**< 起始 */
-    resource_size_t n; /**< n */
+    resource_size_t start;  /**< 起始 */
+    resource_size_t n;
 };
 
 /**
@@ -1446,7 +1459,7 @@ static void devm_region_release(vmm_device_t *dev, void *res)
  */
 static int devm_region_match(vmm_device_t *dev, void *res, void *match_data)
 {
-    struct region_device_resource *this = res;
+    struct region_device_resource *this  = res;
     struct region_device_resource *match = match_data;
 
     return this->parent == match->parent && this->start == match->start && this->n == match->n;
@@ -1478,7 +1491,7 @@ vmm_resource_t *__vmm_devm_request_region(vmm_device_t *dev, vmm_resource_t *par
 
     res        = __vmm_request_region(parent, start, n, name, 0);
 
-    if (res) {
+    if (res != NULL) {
         vmm_device_resource_add(dev, dr);
     } else {
         vmm_device_resource_free(dr);
@@ -1661,11 +1674,11 @@ int vmm_hostmem_is_exclusive(uint64_t addr)
  */
 static int __init strict_hostmem(char *str)
 {
-    if (strstr(str, "relaxed")) {
+    if (strstr(str, "relaxed") != NULL) {
         strict_hostmem_checks = 0;
     }
 
-    if (strstr(str, "strict")) {
+    if (strstr(str, "strict") != NULL) {
         strict_hostmem_checks = 1;
     }
 

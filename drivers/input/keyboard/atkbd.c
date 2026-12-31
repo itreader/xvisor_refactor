@@ -286,9 +286,17 @@ static const uint32_t xl_table[] = {
     ATKBD_RET_BAT, ATKBD_RET_ERR, ATKBD_RET_ACK, ATKBD_RET_NAK, ATKBD_RET_HANJA, ATKBD_RET_HANGEUL,
 };
 
-/*
- * Checks if we should mangle the scancode to extract 'release' bit
- * in translated mode.
+/**
+ * @brief 判断翻译模式下当前扫描码是否需要剥离释放位
+ *
+ * @details EMUL0/EMUL1 前缀字节直接返回 false。若 code 属于 xl_table
+ *          （BAT/ERR/ACK/NAK/HANGEUL/HANJA），返回 xl_bit 中对应位的状态，
+ *          用于区分这些控制码与同码值的按键 make/break；其余码一律返回 true。
+ *
+ * @param[in] xl_bit 各控制码当前状态的位图
+ * @param[in] code 待判断的扫描码
+ *
+ * @return true 表示按 make/break 处理（取 bit7 并清掉高位），false 表示保留原码
  */
 static bool atkbd_need_xlate(uint64_t xl_bit, unsigned char code)
 {
@@ -307,10 +315,16 @@ static bool atkbd_need_xlate(uint64_t xl_bit, unsigned char code)
     return true;
 }
 
-/*
- * Calculates new value of xl_bit so the driver can distinguish
- * between make/break pair of scancodes for select keys and PS/2
- * protocol responses.
+/**
+ * @brief 根据收到的字节更新控制码状态位图
+ *
+ * @details 遍历 xl_table，若 code 与表项仅最高位可能不同
+ *          （(code ^ item) & 0x7f 为 0），则按 code 的 bit7 清零或置位
+ *          atkbd->xl_bit 的对应位并结束。这样可记住 BAT/ERR/ACK/NAK/
+ *          HANGEUL/HANJA 这些与按键码重叠的字节当前处于按下还是释放相位。
+ *
+ * @param[in,out] atkbd 键盘状态，xl_bit 被更新
+ * @param[in] code 收到的原始字节
  */
 static void atkbd_calculate_xl_bit(struct atkbd *atkbd, unsigned char code)
 {
@@ -329,9 +343,16 @@ static void atkbd_calculate_xl_bit(struct atkbd *atkbd, unsigned char code)
     }
 }
 
-/*
- * Encode the scancode, 0xe0 prefix, and high bit into a single integer,
- * keeping kernel 2.4 compatibility for set 2
+/**
+ * @brief 把扫描码、E0 前缀与释放位编码成兼容 2.4 内核的单个整数
+ *
+ * @details set 为 3 时，仅当 emul 为 1 才把 code 加上 0x100；其余情况先把
+ *          bit7 移到 bit8，再在 emul 为 1 时把 bit7 置位作为 E0 前缀标记。
+ *
+ * @param[in] atkbd 键盘状态
+ * @param[in] code 已剥离控制码的扫描码
+ *
+ * @return 编码后的扫描码（可直接作为 keycode 表下标）
  */
 static uint32_t atkbd_compat_scancode(struct atkbd *atkbd, uint32_t code)
 {
@@ -350,9 +371,28 @@ static uint32_t atkbd_compat_scancode(struct atkbd *atkbd, uint32_t code)
     return code;
 }
 
-/*
- * atkbd_interrupt(). Here takes place processing of data received from
- * the keyboard into events.
+/**
+ * @brief 键盘中断处理：把 PS/2 字节转换为输入事件
+ *
+ * @details 先处理非 x86 平台的帧/奇偶校验错误：向键盘写 RESEND 并置
+ *          resend，收到 ACK 后清除。随后把字节交给 ps2_handle_ack/
+ *          ps2_handle_response 处理命令应答，事件处理未启用时直接返回。
+ *          先上报 MSC_RAW，按需调用平台扫描码修正函数；翻译模式下依据
+ *          emul/xl_bit 剥离释放位并更新 xl_bit。
+ *          接着处理 BAT（禁能并触发 serio 重连）、E0/E1 前缀、RELEASE、
+ *          ACK/NAK（限速告警）与 ERR（累加 err_count）；其余码经
+ *          atkbd_compat_scancode 编码为表下标，emul 递减后查 keycode。
+ *          keycode 为 NULL 时忽略；UNKNOWN 时告警并提示用 setkeycodes；
+ *          滚动专用码转换为滚轮、水平滚动或中键；普通键按释放、重复按下
+ *          （结合 last/time 识别东芝笔记本的重复上报）或首次按下计算 value，
+ *          上报 EV_KEY 并同步，若扫描码在 force_release_mask 中则补发释放。
+ *          最后在启用滚动时上报滚轮/水平滚动与中键并同步，清除 release 标志。
+ *
+ * @param[in] serio 产生数据的 serio 端口
+ * @param[in] data 收到的字节
+ * @param[in] flags serio 事件标志（帧错误、奇偶错误、超时等）
+ *
+ * @return IRQ_HANDLED
  */
 
 static irqreturn_t atkbd_interrupt(struct serio *serio, unsigned char data, uint32_t flags)
@@ -449,6 +489,8 @@ static irqreturn_t atkbd_interrupt(struct serio *serio, unsigned char data, uint
             atkbd->err_count++;
             dev_dbg(&serio->dev, "Keyboard on %s reports too many keys pressed.\n", serio->phys);
             goto out;
+        default:
+            break;
     }
 
     code = atkbd_compat_scancode(atkbd, code);
@@ -540,6 +582,19 @@ out:
     return IRQ_HANDLED;
 }
 
+/**
+ * @brief 把重复速率/延迟换算为键盘支持的最接近档位并下发
+ *
+ * @details 在 period[32]（33..500 ms）中找第一个不小于 dev->rep[REP_PERIOD]
+ *          的档位，在 delay[4]（250/500/750/1000 ms）中找第一个不小于
+ *          REP_DELAY 的档位；把选中的档位回写到设备参数，再以
+ *          i | (j << 5) 为参数发送 SETREP。
+ *
+ * @param[in,out] atkbd 键盘状态，dev->rep 提供期望值并被就地修正
+ *
+ * @return ps2_command 的结果，0 表示成功
+ */
+
 static int atkbd_set_repeat_rate(struct atkbd *atkbd)
 {
     const short period[32] = {33,  37,  42,  46,  50,  54,  58,  63,  67,  75,  83,  92,  100, 109, 116, 125,
@@ -566,6 +621,18 @@ static int atkbd_set_repeat_rate(struct atkbd *atkbd)
     return ps2_command(&atkbd->ps2dev, &param, ATKBD_CMD_SETREP);
 }
 
+/**
+ * @brief 把输入设备的 LED 状态同步到键盘
+ *
+ * @details 用 LED_SCROLLL/NUML/CAPSL 组装首字节并通过 SETLEDS 下发；若
+ *          atkbd->extra 为真，再用 LED_COMPOSE/SLEEP/SUSPEND/MISC/MUTE
+ *          组装两字节参数并通过 EX_SETLEDS 下发扩展 LED。
+ *
+ * @param[in] atkbd 键盘状态
+ *
+ * @return 0 表示成功，-1 表示命令失败
+ */
+
 static int atkbd_set_leds(struct atkbd *atkbd)
 {
     input_device_t *dev = atkbd->dev;
@@ -591,10 +658,15 @@ static int atkbd_set_leds(struct atkbd *atkbd)
     return 0;
 }
 
-/*
- * atkbd_event_work() is used to complete processing of events that
- * can not be processed by input_event() which is often called from
- * interrupt context.
+/**
+ * @brief 延迟工作项：在进程上下文完成 LED 与重复速率的硬件设置
+ *
+ * @details 由 work 反查 atkbd 并持有 atkbd->mutex。若设备尚未 enabled
+ *          （serio 端口异步恢复可能仍未就绪），每 100 ms 重新调度自身；
+ *          否则依次处理并清除 LED、REP 事件位，分别调用 atkbd_set_leds
+ *          与 atkbd_set_repeat_rate。
+ *
+ * @param[in] work 内嵌在 atkbd->event_work 中的工作项
  */
 
 static void atkbd_event_work(struct work_struct *work)
@@ -624,9 +696,15 @@ static void atkbd_event_work(struct work_struct *work)
     mutex_unlock(&atkbd->mutex);
 }
 
-/*
- * Schedule switch for execution. We need to throttle requests,
- * otherwise keyboard may become unresponsive.
+/**
+ * @brief 设置事件位并节流调度延迟工作项
+ *
+ * @details 默认延迟 50 ms；若距上次调度已超过 50 ms 则改为立即执行。更新
+ *          event_jiffies，置位 event_mask 中对应位，执行内存屏障后调度
+ *          event_work，避免频繁请求导致键盘无响应。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] event_bit 事件位（ATKBD_LED_EVENT_BIT 或 ATKBD_REP_EVENT_BIT）
  */
 static void atkbd_schedule_event_work(struct atkbd *atkbd, int event_bit)
 {
@@ -642,10 +720,19 @@ static void atkbd_schedule_event_work(struct atkbd *atkbd, int event_bit)
     schedule_delayed_work(&atkbd->event_work, delay);
 }
 
-/*
- * Event callback from the input module. Events that change the state of
- * the hardware are processed here. If action can not be performed in
- * interrupt context it is offloaded to atkbd_event_work.
+/**
+ * @brief 输入核心事件回调：把 LED/重复参数变更转交硬件
+ *
+ * @details atkbd->write 为假时返回 -1（只读控制器无法设置硬件）。EV_LED
+ *          一律调度 LED 事件；EV_REP 仅在非软件重复时调度 REP 事件；其它
+ *          类型返回 -1。实际硬件操作由 atkbd_event_work 在进程上下文完成。
+ *
+ * @param[in] dev 输入设备
+ * @param[in] type 事件类型
+ * @param[in] code 事件码
+ * @param[in] value 事件值
+ *
+ * @return 0 表示已受理，-1 表示不支持
  */
 
 static int atkbd_event(input_device_t *dev, uint32_t type, uint32_t code, int value)
@@ -674,9 +761,13 @@ static int atkbd_event(input_device_t *dev, uint32_t type, uint32_t code, int va
     }
 }
 
-/*
- * atkbd_enable() signals that interrupt handler is allowed to
- * generate input events.
+/**
+ * @brief 允许中断处理产生输入事件
+ *
+ * @details 在 serio_pause_rx 保护下把 atkbd->enabled 置为 true，再恢复
+ *          接收，避免与中断处理竞争。
+ *
+ * @param[in,out] atkbd 键盘状态
  */
 
 static inline void atkbd_enable(struct atkbd *atkbd)
@@ -686,9 +777,13 @@ static inline void atkbd_enable(struct atkbd *atkbd)
     serio_continue_rx(atkbd->ps2dev.serio);
 }
 
-/*
- * atkbd_disable() tells input handler that all incoming data except
- * for ACKs and command response should be dropped.
+/**
+ * @brief 停止中断处理产生输入事件
+ *
+ * @details 在 serio_pause_rx 保护下把 atkbd->enabled 置为 false，再恢复
+ *          接收；此后除 ACK 与命令响应外的数据都被丢弃。
+ *
+ * @param[in,out] atkbd 键盘状态
  */
 
 static inline void atkbd_disable(struct atkbd *atkbd)
@@ -698,8 +793,18 @@ static inline void atkbd_disable(struct atkbd *atkbd)
     serio_continue_rx(atkbd->ps2dev.serio);
 }
 
-/*
- * atkbd_probe() probes for an AT keyboard on a serio port.
+/**
+ * @brief 探测 serio 端口上是否存在 AT 键盘并读取其 ID
+ *
+ * @details atkbd_reset 为真时先发 RESET_BAT，失败仅告警。随后发 GETID：
+ *          命令失败时退而尝试 SETLEDS（顺带关灯），成功则把 id 记为 0xabba
+ *          并返回 0；命令成功时用 ps2_is_keyboard_id 校验首字节，记录
+ *          id 为 (param[0]<<8)|param[1]。若 ID 为 0xaca1 且处于翻译模式，
+ *          报错返回 -1（NCD 终端键盘只支持非翻译控制器）。
+ *
+ * @param[in,out] atkbd 键盘状态，id 字段被写入
+ *
+ * @return 0 表示识别到键盘，-1 表示不是键盘或命令失败
  */
 
 static int atkbd_probe(struct atkbd *atkbd)
@@ -761,10 +866,22 @@ static int atkbd_probe(struct atkbd *atkbd)
     return 0;
 }
 
-/*
- * atkbd_select_set checks if a keyboard has a working Set 3 support, and
- * sets it into that. Unfortunately there are keyboards that can be switched
- * to Set 3, but don't work well in that (BTC Multimedia ...)
+/**
+ * @brief 选择键盘扫描码集（Set 2/3），必要时启用扩展模式
+ *
+ * @details 先清除 extra。翻译模式下直接返回 2；ID 为 0xaca1 时发送
+ *          SSCANSET 3 并返回 3。allow_extra 为真时尝试 EX_ENABLE(0x71)，
+ *          成功则置 extra 并返回 2。atkbd_terminal 为真时发送 SETALL_MB
+ *          并返回 3。target_set 不为 3 时返回 2。否则先用 OK_GETID 探测，
+ *          命令成功时更新 id 并返回 2；再尝试 SSCANSET 3，用 GSCANSET
+ *          回读确认，若不是 3 则改发 SSCANSET 2，最后发送 SETALL_MBR 并
+ *          返回 3。任一步失败均退回 2。
+ *
+ * @param[in,out] atkbd 键盘状态（id/extra 可能被更新）
+ * @param[in] target_set 期望的扫描码集（2 或 3）
+ * @param[in] allow_extra 是否允许启用扩展模式
+ *
+ * @return 实际选定的扫描码集（2 或 3）
  */
 
 static int atkbd_select_set(struct atkbd *atkbd, int target_set, int allow_extra)
@@ -837,6 +954,17 @@ static int atkbd_select_set(struct atkbd *atkbd, int target_set, int allow_extra
     return 3;
 }
 
+/**
+ * @brief 初始化键盘 LED 与自动重复参数
+ *
+ * @details 先以参数 0 发送 SETLEDS 关闭全部 LED；再以参数 0 发送 SETREP，
+ *          把重复延迟和速率设为最快。
+ *
+ * @param[in] atkbd 键盘状态
+ *
+ * @return 0 表示成功，-1 表示命令失败
+ */
+
 static int atkbd_reset_state(struct atkbd *atkbd)
 {
     struct ps2dev *ps2dev = &atkbd->ps2dev;
@@ -865,6 +993,16 @@ static int atkbd_reset_state(struct atkbd *atkbd)
     return 0;
 }
 
+/**
+ * @brief 发送 ENABLE 让键盘开始上报按键
+ *
+ * @details 发送 ATKBD_CMD_ENABLE，失败时打印错误并返回 -1。
+ *
+ * @param[in] atkbd 键盘状态
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
+
 static int atkbd_activate(struct atkbd *atkbd)
 {
     struct ps2dev *ps2dev = &atkbd->ps2dev;
@@ -881,9 +1019,12 @@ static int atkbd_activate(struct atkbd *atkbd)
     return 0;
 }
 
-/*
- * atkbd_cleanup() restores the keyboard state so that BIOS is happy after a
- * reboot.
+/**
+ * @brief 注销前恢复键盘默认状态以便 BIOS/重启使用
+ *
+ * @details 先禁用事件处理，再发送 RESET_DEF 把键盘恢复为默认设置。
+ *
+ * @param[in] serio 键盘所在端口
  */
 
 static void atkbd_cleanup(struct serio *serio)
@@ -894,8 +1035,14 @@ static void atkbd_cleanup(struct serio *serio)
     ps2_command(&atkbd->ps2dev, NULL, ATKBD_CMD_RESET_DEF);
 }
 
-/*
- * atkbd_disconnect() closes and frees.
+/**
+ * @brief 断开 serio 端口并释放键盘资源
+ *
+ * @details 先 atkbd_disable，再注销输入设备；随后同步取消延迟工作项
+ *          （enabled 为假时工作项只会反复自我调度，不会访问已释放的输入
+ *          设备），关闭 serio、清空 drvdata，最后释放 atkbd。
+ *
+ * @param[in] serio 键盘所在端口
  */
 
 static void atkbd_disconnect(struct serio *serio)
@@ -919,8 +1066,15 @@ static void atkbd_disconnect(struct serio *serio)
     kfree(atkbd);
 }
 
-/*
- * generate release events for the keycodes given in data
+/**
+ * @brief 把 DMI 提供的按键列表加入强制释放掩码
+ *
+ * @details data 指向以 -1U 结尾的 uint32_t 数组；仅当扫描码集为 2 时，
+ *          逐项把对应扫描码在 force_release_mask 中置位，使这些键在按下后
+ *          自动补发释放事件。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] data 强制释放扫描码数组
  */
 static void atkbd_apply_forced_release_keylist(struct atkbd *atkbd, const void *data)
 {
@@ -972,9 +1126,16 @@ static uint32_t atkdb_soltech_ta12_forced_release_keys[] = {0xa0, 0xae, 0xb0, -1
  */
 static uint32_t atkbd_volume_forced_release_keys[]       = {0xae, 0xb0, -1U};
 
-/*
- * OQO 01+ multimedia keys (64--66) generate e0 6x upon release whereas
- * they should be generating e4-e6 (0x80 | code).
+/**
+ * @brief 修正 OQO 01+ 多媒体键的释放扫描码
+ *
+ * @details 翻译模式下若 emul 为 1 且 code 为 0x64/0x65/0x66，则清除 emul
+ *          并给 code 置 bit7，把错误的 E0 6x 释放序列改成 E4..E6。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] code 原始扫描码
+ *
+ * @return 修正后的扫描码
  */
 static uint32_t atkbd_oqo_01plus_scancode_fixup(struct atkbd *atkbd, uint32_t code)
 {
@@ -986,9 +1147,17 @@ static uint32_t atkbd_oqo_01plus_scancode_fixup(struct atkbd *atkbd, uint32_t co
     return code;
 }
 
-/*
- * atkbd_set_keycode_table() initializes keyboard's keycode table
- * according to the selected scancode set
+/**
+ * @brief 按当前扫描码集与翻译模式构建键码表
+ *
+ * @details 先清空 keycode 与 force_release_mask。翻译模式下借助
+ *          atkbd_unxlate_table 把 0..127 的集合 2 码映射回来，同时填充按下
+ *          与释放两项，并在启用滚动时替换滚动专用码；set 为 3 时直接复制
+ *          set3 表；否则复制 set2 表并按需替换滚动码。最后把 HANGEUL/HANJA
+ *          映射为 KEY_HANGEUL/KEY_HANJA 并加入强制释放掩码，再调用平台
+ *          fixup 做机型相关调整。
+ *
+ * @param[in,out] atkbd 键盘状态
  */
 
 static void atkbd_set_keycode_table(struct atkbd *atkbd)
@@ -1046,8 +1215,20 @@ static void atkbd_set_keycode_table(struct atkbd *atkbd)
     }
 }
 
-/*
- * atkbd_set_device_attrs() sets up keyboard's input device structure
+/**
+ * @brief 填充输入设备名称、ID、能力位与键码表信息
+ *
+ * @details 根据 extra/translated/set 生成名称，phys 追加 "/input0"；设置
+ *          bustype 为 BUS_I8042、vendor 0x0001、product（翻译模式为 1，
+ *          否则为 set）、version 为键盘 id，并登记 event 回调与父设备。
+ *          evbit 固定含 EV_KEY/EV_REP/EV_MSC，可写时再加 EV_LED 及三个
+ *          标准 LED；extra 时追加扩展 LED。非软件重复时设置 250 ms/33 ms
+ *          默认重复参数。softraw 为真时只上报 MSC_SCAN，否则同时上报
+ *          MSC_RAW。启用滚动时增加 EV_REL、REL_WHEEL/REL_HWHEEL 与
+ *          BTN_MIDDLE。最后登记 keycode 表，并把所有有效且小于
+ *          ATKBD_SPECIAL 的键码加入 keybit。
+ *
+ * @param[in,out] atkbd 键盘状态
  */
 
 static void atkbd_set_device_attrs(struct atkbd *atkbd)
@@ -1109,11 +1290,21 @@ static void atkbd_set_device_attrs(struct atkbd *atkbd)
     }
 }
 
-/*
- * atkbd_connect() is called when the serio module finds an interface
- * that isn't handled yet by an appropriate device driver. We check if
- * there is an AT keyboard out there and if yes, we register ourselves
- * to the input module.
+/**
+ * @brief serio 匹配到 atkbd 后探测并注册键盘
+ *
+ * @details 分配 atkbd 与输入设备，初始化 ps2dev、延迟工作项与互斥锁。按
+ *          serio 类型设置 translated（SERIO_8042_XL）与 write（端口可写）；
+ *          从模块参数复制 softraw/softrepeat/scroll，软件重复时强制
+ *          softraw。打开 serio 后，可写设备依次执行 probe、选择扫描码集、
+ *          复位状态并激活；只读设备固定 set 为 2、id 为 0xab00。随后构建
+ *          键码表与设备属性，启用事件处理并注册输入设备。失败路径按阶段
+ *          关闭 serio、清空 drvdata、释放输入设备与 atkbd。
+ *
+ * @param[in] serio 键盘所在端口
+ * @param[in] drv 本驱动
+ *
+ * @return 0 表示成功，负值表示失败（-ENOMEM、-ENODEV 或注册错误码）
  */
 
 static int atkbd_connect(struct serio *serio, struct serio_driver *drv)
@@ -1146,6 +1337,8 @@ static int atkbd_connect(struct serio *serio, struct serio_driver *drv)
                 atkbd->write = true;
             }
 
+            break;
+        default:
             break;
     }
 
@@ -1204,9 +1397,17 @@ fail1:
     return err;
 }
 
-/*
- * atkbd_reconnect() tries to restore keyboard into a sane state and is
- * most likely called on resume.
+/**
+ * @brief 重新连接（如系统恢复）时恢复键盘状态
+ *
+ * @details drvdata 或 serio->drv 为空时打印调试信息并返回 -1。持有
+ *          atkbd->mutex 后禁用事件处理；可写设备重新 probe、重新选择扫描码
+ *          集（结果与当前不一致则放弃）、激活，并恢复 LED 状态以及非软件
+ *          重复模式下的重复速率。成功后启用事件处理并返回 0，失败返回 -1。
+ *
+ * @param[in] serio 键盘所在端口
+ *
+ * @return 0 表示成功，-1 表示失败
  */
 
 static int atkbd_reconnect(struct serio *serio)
@@ -1293,6 +1494,19 @@ static struct serio_driver atkbd_drv = {
 };
 
 #if 0
+/**
+ * @brief sysfs 属性读取的公共封装（未编译）
+ *
+ * @details 位于 \#if 0 分支。由 device 反查 serio 与 atkbd，直接调用具体
+ *          属性的 handler 写 buf。
+ *
+ * @param[in] dev 属性所属设备
+ * @param[out] buf 输出缓冲区
+ * @param[in] handler 具体属性的读取函数
+ *
+ * @return handler 的返回值
+ */
+
 static ssize_t atkbd_attr_show_helper(struct device *dev, char *buf,
                                       ssize_t (*handler)(struct atkbd *, char *))
 {
@@ -1301,6 +1515,21 @@ static ssize_t atkbd_attr_show_helper(struct device *dev, char *buf,
 
     return handler(atkbd, buf);
 }
+
+/**
+ * @brief sysfs 属性写入的公共封装（未编译）
+ *
+ * @details 位于 \#if 0 分支。由 device 反查 atkbd，以可中断方式获取
+ *          atkbd->mutex，禁用事件处理后调用 handler，再恢复事件处理并释放
+ *          锁。
+ *
+ * @param[in] dev 属性所属设备
+ * @param[in] buf 用户输入缓冲区
+ * @param[in] count 输入长度
+ * @param[in] handler 具体属性的写入函数
+ *
+ * @return handler 的返回值；获取锁被中断时返回对应的负错误码
+ */
 
 static ssize_t atkbd_attr_set_helper(struct device *dev, const char *buf, size_t count,
                                      ssize_t (*handler)(struct atkbd *, const char *, size_t))
@@ -1323,10 +1552,36 @@ static ssize_t atkbd_attr_set_helper(struct device *dev, const char *buf, size_t
     return retval;
 }
 
+/**
+ * @brief 读取 extra 开关（未编译）
+ *
+ * @details 位于 \#if 0 分支；输出 atkbd->extra 的 0/1 值。
+ *
+ * @param[in] atkbd 键盘状态
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t atkbd_show_extra(struct atkbd *atkbd, char *buf)
 {
     return sprintf(buf, "%d\n", atkbd->extra ? 1 : 0);
 }
+
+/**
+ * @brief 设置 extra 开关并重建输入设备（未编译）
+ *
+ * @details 位于 \#if 0 分支。只有可写设备才允许修改；解析 0/1 并校验范围。
+ *          值变化时先分配新输入设备，重新选择扫描码集、复位、激活、重建
+ *          键码表与设备属性后注册，成功后再注销旧设备；注册失败则释放新
+ *          设备，并把扫描码集、键码表与属性恢复到旧值。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，失败返回负错误码
+ */
 
 static ssize_t atkbd_set_extra(struct atkbd *atkbd, const char *buf, size_t count)
 {
@@ -1389,6 +1644,18 @@ static ssize_t atkbd_set_extra(struct atkbd *atkbd, const char *buf, size_t coun
     return count;
 }
 
+/**
+ * @brief 以列表形式输出强制释放扫描码（未编译）
+ *
+ * @details 位于 \#if 0 分支；用 bitmap_scnlistprintf 输出
+ *          force_release_mask，追加换行后返回长度。
+ *
+ * @param[in] atkbd 键盘状态
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t atkbd_show_force_release(struct atkbd *atkbd, char *buf)
 {
     size_t len = bitmap_scnlistprintf(buf, PAGE_SIZE - 2,
@@ -1399,6 +1666,19 @@ static ssize_t atkbd_show_force_release(struct atkbd *atkbd, char *buf)
 
     return len;
 }
+
+/**
+ * @brief 解析用户输入并整体替换强制释放掩码（未编译）
+ *
+ * @details 位于 \#if 0 分支；用 bitmap_parselist 解析到栈上临时位图，成功后
+ *          复制到 atkbd->force_release_mask。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，解析失败返回错误码
+ */
 
 static ssize_t atkbd_set_force_release(struct atkbd *atkbd,
                                        const char *buf, size_t count)
@@ -1417,10 +1697,35 @@ static ssize_t atkbd_set_force_release(struct atkbd *atkbd,
 }
 
 
+/**
+ * @brief 读取滚动开关（未编译）
+ *
+ * @details 位于 \#if 0 分支；输出 atkbd->scroll 的 0/1 值。
+ *
+ * @param[in] atkbd 键盘状态
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t atkbd_show_scroll(struct atkbd *atkbd, char *buf)
 {
     return sprintf(buf, "%d\n", atkbd->scroll ? 1 : 0);
 }
+
+/**
+ * @brief 设置滚动开关并重建输入设备（未编译）
+ *
+ * @details 位于 \#if 0 分支。解析 0/1 并校验范围；值变化时分配新输入设备，
+ *          更新 scroll 后重建键码表与设备属性并注册，成功后再注销旧设备；
+ *          注册失败则释放新设备并恢复 scroll、旧设备、键码表与属性。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，失败返回负错误码
+ */
 
 static ssize_t atkbd_set_scroll(struct atkbd *atkbd, const char *buf, size_t count)
 {
@@ -1470,10 +1775,36 @@ static ssize_t atkbd_set_scroll(struct atkbd *atkbd, const char *buf, size_t cou
     return count;
 }
 
+/**
+ * @brief 读取当前扫描码集（未编译）
+ *
+ * @details 位于 \#if 0 分支；输出 atkbd->set。
+ *
+ * @param[in] atkbd 键盘状态
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t atkbd_show_set(struct atkbd *atkbd, char *buf)
 {
     return sprintf(buf, "%d\n", atkbd->set);
 }
+
+/**
+ * @brief 切换扫描码集并重建输入设备（未编译）
+ *
+ * @details 位于 \#if 0 分支。只有可写设备才允许修改；解析 2/3 并校验范围。
+ *          值变化时分配新输入设备，重新选择扫描码集、复位、激活、重建键码
+ *          表与设备属性后注册，成功后再注销旧设备；注册失败则释放新设备并
+ *          恢复旧扫描码集、旧设备、键码表与属性。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，失败返回负错误码
+ */
 
 static ssize_t atkbd_set_set(struct atkbd *atkbd, const char *buf, size_t count)
 {
@@ -1530,10 +1861,36 @@ static ssize_t atkbd_set_set(struct atkbd *atkbd, const char *buf, size_t count)
     return count;
 }
 
+/**
+ * @brief 读取软件重复开关（未编译）
+ *
+ * @details 位于 \#if 0 分支；输出 atkbd->softrepeat 的 0/1 值。
+ *
+ * @param[in] atkbd 键盘状态
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t atkbd_show_softrepeat(struct atkbd *atkbd, char *buf)
 {
     return sprintf(buf, "%d\n", atkbd->softrepeat ? 1 : 0);
 }
+
+/**
+ * @brief 设置软件重复开关并重建输入设备（未编译）
+ *
+ * @details 位于 \#if 0 分支。只有可写设备才允许修改；解析 0/1 并校验范围。
+ *          值变化时分配新输入设备，更新 softrepeat（为真时同时强制
+ *          softraw 为真），重建设备属性并注册，成功后再注销旧设备；注册
+ *          失败则释放新设备并恢复旧设置与属性。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，失败返回负错误码
+ */
 
 static ssize_t atkbd_set_softrepeat(struct atkbd *atkbd, const char *buf, size_t count)
 {
@@ -1591,10 +1948,35 @@ static ssize_t atkbd_set_softrepeat(struct atkbd *atkbd, const char *buf, size_t
 }
 
 
+/**
+ * @brief 读取软件 raw 模式开关（未编译）
+ *
+ * @details 位于 \#if 0 分支；输出 atkbd->softraw 的 0/1 值。
+ *
+ * @param[in] atkbd 键盘状态
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t atkbd_show_softraw(struct atkbd *atkbd, char *buf)
 {
     return sprintf(buf, "%d\n", atkbd->softraw ? 1 : 0);
 }
+
+/**
+ * @brief 设置软件 raw 模式并重建输入设备（未编译）
+ *
+ * @details 位于 \#if 0 分支。解析 0/1 并校验范围；值变化时分配新输入设备，
+ *          更新 softraw 后重建设备属性并注册，成功后再注销旧设备；注册失败
+ *          则释放新设备并恢复旧值与属性。
+ *
+ * @param[in,out] atkbd 键盘状态
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，失败返回负错误码
+ */
 
 static ssize_t atkbd_set_softraw(struct atkbd *atkbd, const char *buf, size_t count)
 {
@@ -1642,11 +2024,34 @@ static ssize_t atkbd_set_softraw(struct atkbd *atkbd, const char *buf, size_t co
     return count;
 }
 
+/**
+ * @brief 读取错误计数（未编译）
+ *
+ * @details 位于 \#if 0 分支；以十进制输出 atkbd->err_count。
+ *
+ * @param[in] atkbd 键盘状态
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t atkbd_show_err_count(struct atkbd *atkbd, char *buf)
 {
     return sprintf(buf, "%lu\n", atkbd->err_count);
 }
 #endif
+
+/**
+ * @brief DMI 回调：登记强制释放按键修正
+ *
+ * @details 把全局 atkbd_platform_fixup 指向
+ *          atkbd_apply_forced_release_keylist，并把 id->driver_data 保存为
+ *          该修正的按键列表。
+ *
+ * @param[in] id 命中的 DMI 条目
+ *
+ * @return 固定返回 1，表示该条目已被处理
+ */
 
 static int __init atkbd_setup_forced_release(const struct dmi_system_id *id)
 {
@@ -1655,6 +2060,16 @@ static int __init atkbd_setup_forced_release(const struct dmi_system_id *id)
 
     return 1;
 }
+
+/**
+ * @brief DMI 回调：登记扫描码修正函数
+ *
+ * @details 把 id->driver_data 赋给全局 atkbd_platform_scancode_fixup。
+ *
+ * @param[in] id 命中的 DMI 条目
+ *
+ * @return 固定返回 1，表示该条目已被处理
+ */
 
 static int __init atkbd_setup_scancode_fixup(const struct dmi_system_id *id)
 {
@@ -1801,12 +2216,27 @@ static const struct dmi_system_id atkbd_dmi_quirk_table[] __initconst = {
     {}
 };
 
+/**
+ * @brief 模块初始化：应用 DMI 修正并注册 serio 驱动
+ *
+ * @details 先遍历 DMI 表设置平台修正回调，再调用 serio_register_driver
+ *          注册 atkbd_drv。
+ *
+ * @return serio_register_driver 的结果，0 表示成功
+ */
+
 static int __init atkbd_init(void)
 {
     dmi_check_system(atkbd_dmi_quirk_table);
 
     return serio_register_driver(&atkbd_drv);
 }
+
+/**
+ * @brief 模块卸载：注销 serio 驱动
+ *
+ * @details 调用 serio_unregister_driver 注销 atkbd_drv。
+ */
 
 static void __exit atkbd_exit(void)
 {

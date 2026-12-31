@@ -106,10 +106,43 @@ struct hpet_timer {
     struct hpet_block *parent;      /* parent block of this timer */
 };
 
+/**
+ * @brief 初始化并注册基于 HPET 主计数器的时钟源
+ *
+ * @details 填充时钟源的名称、评级、计数位宽掩码、频率与 mult/shift，
+ *          以及 read / enable / disable 操作；随后启动主计数器并连续
+ *          读取两次确认计数器可正常递增，最后停止计数器、清零并注册。
+ *          实际固定使用 DEFAULT_HPET_SYS_TIMER，参数 timer_id 未被使用。
+ *
+ * @param timer_id 定时器 ID（当前实现未使用）
+ * @param chip_name 时钟源名称
+ * @return 定时器不存在时返回 VMM_ERR_NODEV，否则返回 vmm_clocksource_register() 的结果
+ */
 int __init hpet_clocksource_init(timer_id_t timer_id, const char *chip_name);
 
+/**
+ * @brief 初始化并注册指定 HPET 定时器对应的时钟芯片
+ *
+ * @details 先停止并清零主计数器，再按 legacy 模式或中断路由位图确定
+ *          中断引脚，初始化定时器配置后填充时钟芯片的各项参数与
+ *          set_mode / set_next_event 操作，最后注册时钟芯片并绑定中断。
+ *
+ * @param timer_id 定时器 ID（编码了芯片、块与定时器号）
+ * @param chip_name 时钟芯片名称，同时用于中断注册与链表匹配
+ * @param target_cpu 处理该定时器中断的目标 CPU 编号（SMP 配置下使用）
+ * @return 定时器不存在时返回 VMM_ERR_NODEV；SMP 下中断亲和性设置失败透传错误码；成功返回 VMM_OK
+ */
 int hpet_clock_chip_init(timer_id_t timer_id, const char *chip_name, uint32_t target_cpu);
 
+/**
+ * @brief 从设备树枚举 HPET 芯片、块与定时器并注册系统定时器操作
+ *
+ * @details 期望流程是读取 HPET 芯片数量、映射各块基地址、解析能力寄存器
+ *          与定时器周期并挂入链表，最后注册 hpet_sys_timer_ops。当前实现
+ *          在函数开头即返回失败，其后枚举与注册代码全部不可达。
+ *
+ * @return 恒为 VMM_ERR_FAIL
+ */
 int hpet_init(void);
 
 #endif /* __HPET_H */

@@ -1,3 +1,12 @@
+/**
+ * @file gpiolib.c
+ * @brief GPIO 核心库：描述符与芯片管理、方向与电平操作、中断及引脚映射
+ *
+ * 维护全局的 gpio_desc 表与 gpio_chips 链表，向上提供按编号或按描述符的
+ * GPIO 操作接口，向下把操作分派到各 gpio_chip 的回调；同时负责芯片的
+ * sysfs/debugfs 导出、设备树与 ACPI 描述符解析，以及 pinctrl 引脚映射登记。
+ */
+
 #include <linux/acpi.h>
 #include <linux/debugfs.h>
 #include <linux/device.h>
@@ -55,13 +64,27 @@ static DEFINE_MUTEX(gpio_lookup_lock);
 static LIST_HEAD(gpio_lookup_list);
 LIST_HEAD(gpio_chips);
 
+/**
+ * @brief 设置 GPIO 描述符的标签
+ *
+ * 仅保存指针，不复制字符串内容，因此标签必须是调用者保证生命周期的常量。
+ *
+ * @param[in,out] d     待设置标签的描述符
+ * @param[in]     label 标签字符串，可为 NULL
+ */
 static inline void desc_set_label(struct gpio_desc *d, const char *label)
 {
     d->label = label;
 }
 
 /**
- * Convert a GPIO number to its descriptor
+ * @brief 把全局 GPIO 编号转换为描述符
+ *
+ * 编号通过 gpio_is_valid() 校验，非法时触发一次内核告警。
+ *
+ * @param[in] gpio 全局 GPIO 编号
+ *
+ * @return 描述符指针；编号非法时返回 NULL
  */
 struct gpio_desc *gpio_to_desc(unsigned gpio)
 {
@@ -75,7 +98,12 @@ struct gpio_desc *gpio_to_desc(unsigned gpio)
 EXPORT_SYMBOL_GPL(gpio_to_desc);
 
 /**
- * Get the GPIO descriptor corresponding to the given hw number for this chip.
+ * @brief 取芯片内部硬件编号对应的描述符
+ *
+ * @param[in] chip  所属的 GPIO 芯片
+ * @param[in] hwnum 芯片内部的硬件编号，取值 0..ngpio-1
+ *
+ * @return 描述符指针；越界时返回 ERR_PTR(-EINVAL)
  */
 struct gpio_desc *gpiochip_get_desc(struct gpio_chip *chip, uint16_t hwnum)
 {
@@ -87,9 +115,14 @@ struct gpio_desc *gpiochip_get_desc(struct gpio_chip *chip, uint16_t hwnum)
 }
 
 /**
- * Convert a GPIO descriptor to the integer namespace.
- * This should disappear in the future but is needed since we still
- * use GPIO numbers for error messages and sysfs nodes
+ * @brief 由描述符反推全局 GPIO 编号
+ *
+ * 依赖描述符位于全局 gpio_desc 数组内，用地址差换算编号；仅供错误信息与
+ * sysfs 节点等仍以编号为标识的旧接口使用。
+ *
+ * @param[in] desc 描述符
+ *
+ * @return 对应的全局 GPIO 编号
  */
 int desc_to_gpio(const struct gpio_desc *desc)
 {
@@ -99,8 +132,11 @@ int desc_to_gpio(const struct gpio_desc *desc)
 EXPORT_SYMBOL_GPL(desc_to_gpio);
 
 /**
- * gpiod_to_chip - Return the GPIO chip to which a GPIO descriptor belongs
- * @desc:   descriptor to return the chip of
+ * @brief 返回描述符所属的 GPIO 芯片
+ *
+ * @param[in] desc 描述符，可为 NULL
+ *
+ * @return 所属芯片；desc 为空时返回 NULL
  */
 struct gpio_chip *gpiod_to_chip(const struct gpio_desc *desc)
 {
@@ -109,7 +145,19 @@ struct gpio_chip *gpiod_to_chip(const struct gpio_desc *desc)
 
 EXPORT_SYMBOL_GPL(gpiod_to_chip);
 
-/* dynamic allocation of GPIOs, e.g. on a hotplugged device */
+/**
+ * @brief 为动态编号的芯片寻找一段连续空闲编号
+ *
+ * 从编号空间顶端向下扫描已注册芯片（链表按 base 升序），在相邻两项之间
+ * 找到足够大的空洞。
+ *
+ * @param[in] ngpio 需要分配的 GPIO 条数
+ *
+ * @return 可用的起始编号；空间不足时返回 -ENOSPC
+ *
+ * @note 算法假定 gpio_chips 已按 base 升序排列；`chip->base - ngpio` 可能
+ *       算出负值，仅依赖 gpio_is_valid() 兜底。属代码现状，本批仅登记不改。
+ */
 static int gpiochip_find_base(int ngpio)
 {
     struct gpio_chip *chip;
@@ -136,12 +184,14 @@ static int gpiochip_find_base(int ngpio)
 }
 
 /**
- * gpiod_get_direction - return the current direction of a GPIO
- * @desc:   GPIO to get the direction of
+ * @brief 查询 GPIO 的当前方向
  *
- * Return GPIOF_DIR_IN or GPIOF_DIR_OUT, or an error code in case of error.
+ * 调用芯片的 get_direction 回调，并把结果同步到描述符的 FLAG_IS_OUT 缓存位。
+ * 当 gpiod_cansleep() 为真时本函数可能睡眠。
  *
- * This function may sleep if gpiod_cansleep() is true.
+ * @param[in] desc 待查询的描述符
+ *
+ * @return 1 表示输入方向，0 表示输出方向，-EINVAL 表示芯片未实现该回调
  */
 int gpiod_get_direction(const struct gpio_desc *desc)
 {
@@ -176,12 +226,15 @@ int gpiod_get_direction(const struct gpio_desc *desc)
 
 EXPORT_SYMBOL_GPL(gpiod_get_direction);
 
-/*
- * Add a new chip to the global chips list, keeping the list of chips sorted
- * by base order.
+/**
+ * @brief 把芯片按 base 升序插入全局芯片链表
  *
- * Return -EBUSY if the new chip overlaps with some other chip's integer
- * space.
+ * @param[in] chip 待注册的芯片，base 字段必须已确定
+ *
+ * @return 0 表示插入成功；与相邻芯片的编号空间重叠时返回 -EBUSY
+ *
+ * @note 只与插入点的直接前驱比较，正确性依赖链表始终有序；这一前提由本函数
+ *       自身维持。属代码现状，本批仅登记不改。
  */
 static int gpiochip_add_to_list(struct gpio_chip *chip)
 {
@@ -218,21 +271,19 @@ static int gpiochip_add_to_list(struct gpio_chip *chip)
 }
 
 /**
- * gpiochip_add() - register a gpio_chip
- * @chip: the chip to register, with chip->base initialized
- * Context: potentially before irqs or kmalloc will work
+ * @brief 注册一个 GPIO 芯片
  *
- * Returns a negative errno if the chip can't be registered, such as
- * because the chip->base is invalid or already associated with a
- * different chip.  Otherwise it returns zero as a success code.
+ * 校验编号范围，base 为负时动态分配，随后挂入全局链表、初始化描述符、
+ * 注册 OF/ACPI 关联与 sysfs 导出。可在中断与内存分配尚不可用的早期启动阶段调用。
  *
- * When gpiochip_add() is called very early during boot, so that GPIOs
- * can be freely used, the chip->parent device must be registered before
- * the gpio framework's arch_initcall().  Otherwise sysfs initialization
- * for GPIOs will fail rudely.
+ * @param[in,out] chip 待注册芯片，base 字段可为负表示动态分配
  *
- * If chip->base is negative, this requests dynamic assignment of
- * a range of valid GPIOs.
+ * @return 0 表示成功；否则返回负错误码（编号非法为 -EINVAL，空间不足为 -ENOSPC，
+ *         重叠为 -EBUSY，导出失败为 gpiochip_export() 的错误码）
+ *
+ * @note 失败路径直接跳转 fail，既不撤销 of_gpiochip_add()/acpi_gpiochip_add()
+ *       已建立的关联，也不把已插入链表的芯片摘除，重复尝试会残留脏状态；
+ *       属代码现状，本批仅登记不改。
  */
 int gpiochip_add(struct gpio_chip *chip)
 {
@@ -316,10 +367,16 @@ EXPORT_SYMBOL_GPL(gpiochip_add);
 static void gpiochip_irqchip_remove(struct gpio_chip *gpiochip);
 
 /**
- * gpiochip_remove() - unregister a gpio_chip
- * @chip: the chip to unregister
+ * @brief 注销一个 GPIO 芯片
  *
- * A gpio_chip with any GPIOs still requested may not be removed.
+ * 依次解除 ACPI、irqchip、pinctrl 引脚映射与 OF 关联，清空所有描述符的芯片
+ * 指针并摘除链表项，最后撤销 sysfs 导出。
+ *
+ * @param[in,out] chip 待注销的芯片
+ *
+ * @note 仍有 GPIO 被申请时只打印严重告警而继续注销；且在持有 gpio_lock 自旋锁
+ *       期间调用 gpiochip_irqchip_remove()，其中 irq_dispose_mapping() 与
+ *       irq_domain_remove() 可能睡眠。属代码现状，本批仅登记不改。
  */
 void gpiochip_remove(struct gpio_chip *chip)
 {
@@ -352,15 +409,16 @@ void gpiochip_remove(struct gpio_chip *chip)
 EXPORT_SYMBOL_GPL(gpiochip_remove);
 
 /**
- * gpiochip_find() - iterator for locating a specific gpio_chip
- * @data: data to pass to match function
- * @callback: Callback function to check gpio_chip
+ * @brief 按回调条件查找 GPIO 芯片
  *
- * Similar to bus_find_device.  It returns a reference to a gpio_chip as
- * determined by a user supplied @match callback.  The callback should return
- * 0 if the device doesn't match and non-zero if it does.  If the callback is
- * non-zero, this function will return to the caller and not iterate over any
- * more gpio_chips.
+ * 在全局芯片链表中顺序调用 match，返回第一个命中的芯片。
+ *
+ * @param[in] data   透传给 match 的上下文
+ * @param[in] match  匹配回调，返回非零表示命中
+ *
+ * @return 命中的芯片指针；无命中时返回 NULL
+ *
+ * @note match 在 gpio_lock 自旋锁内执行，不得睡眠。属代码现状，本批仅登记不改。
  */
 struct gpio_chip *gpiochip_find(void *data, int (*match)(struct gpio_chip *chip, void *data))
 {
@@ -383,6 +441,14 @@ struct gpio_chip *gpiochip_find(void *data, int (*match)(struct gpio_chip *chip,
 
 EXPORT_SYMBOL_GPL(gpiochip_find);
 
+/**
+ * @brief 按芯片标签匹配的回调
+ *
+ * @param[in] chip 待比较的芯片
+ * @param[in] data 目标标签字符串
+ *
+ * @return 标签完全相同时返回非零，否则返回 0
+ */
 static int gpiochip_match_name(struct gpio_chip *chip, void *data)
 {
     const char *name = data;
@@ -390,6 +456,13 @@ static int gpiochip_match_name(struct gpio_chip *chip, void *data)
     return !strcmp(chip->label, name);
 }
 
+/**
+ * @brief 按标签查找 GPIO 芯片
+ *
+ * @param[in] name 目标芯片标签
+ *
+ * @return 命中的芯片指针；未找到时返回 NULL
+ */
 static struct gpio_chip *find_chip_by_name(const char *name)
 {
     return gpiochip_find((void *)name, gpiochip_match_name);
@@ -402,14 +475,19 @@ static struct gpio_chip *find_chip_by_name(const char *name)
  */
 
 /**
- * gpiochip_set_chained_irqchip() - sets a chained irqchip to a gpiochip
- * @gpiochip: the gpiochip to set the irqchip chain to
- * @irqchip: the irqchip to chain to the gpiochip
- * @parent_irq: the irq number corresponding to the parent IRQ for this
- * chained irqchip
- * @parent_handler: the parent interrupt handler for the accumulated IRQ
- * coming out of the gpiochip. If the interrupt is nested rather than
- * cascaded, pass NULL in this handler argument
+ * @brief 为 GPIO 芯片建立级联中断控制器关系
+ *
+ * 要求芯片已创建 irq_domain；parent_handler 非空时把芯片注册为父中断的
+ * handler_data 并安装级联入口，可睡眠的芯片不允许级联。最后把每条 GPIO 线的
+ * 父中断都指向 parent_irq。
+ *
+ * @param[in] gpiochip       GPIO 芯片
+ * @param[in] irqchip        与之关联的中断控制器（保留参数）
+ * @param[in] parent_irq     父中断号
+ * @param[in] parent_handler 父中断处理函数；嵌套中断模型下传 NULL
+ *
+ * @note 对尚未建立映射的线，irq_find_mapping() 返回 0，仍会执行
+ *       irq_set_parent(0, parent_irq)。属代码现状，本批仅登记不改。
  */
 void gpiochip_set_chained_irqchip(struct gpio_chip *gpiochip, struct irq_chip *irqchip, int parent_irq, irq_flow_handler_t parent_handler)
 {
@@ -451,14 +529,17 @@ EXPORT_SYMBOL_GPL(gpiochip_set_chained_irqchip);
 static struct lock_class_key gpiochip_irq_lock_class;
 
 /**
- * gpiochip_irq_map() - maps an IRQ into a GPIO irqchip
- * @d: the irq_domain used by this irqchip
- * @irq: the global irq number used by this GPIO irqchip irq
- * @hw_irq_num: the local IRQ/GPIO line offset on this gpiochip
+ * @brief irq_domain 映射回调：把一条 GPIO 线接到中断子系统
  *
- * This function will set up the mapping for a certain IRQ line on a
- * gpiochip by assigning the gpiochip as chip data, and using the irqchip
- * stored inside the gpiochip.
+ * 设置 chip_data 与锁类，安装 irqchip 及处理函数；可睡眠且未声明线程化的芯片
+ * 启用嵌套线程处理；ARM 上标记 IRQF_VALID，其他架构禁止探测；芯片声明了默认
+ * 触发类型时同步配置硬件。
+ *
+ * @param[in] d          所属 irq_domain
+ * @param[in] irq        全局中断号
+ * @param[in] hw_irq_num 芯片内的硬件中断/引脚编号
+ *
+ * @return 恒为 0
  */
 static int gpiochip_irq_map(struct irq_domain *d, uint32_t irq, irq_hw_number_t hw_irq_num)
 {
@@ -490,6 +571,14 @@ static int gpiochip_irq_map(struct irq_domain *d, uint32_t irq, irq_hw_number_t 
     return 0;
 }
 
+/**
+ * @brief irq_domain 解除映射回调
+ *
+ * 清除嵌套线程设置以及中断号上的 chip/handler 与 chip_data；ARM 上清零 IRQ 标志。
+ *
+ * @param[in] d   所属 irq_domain
+ * @param[in] irq 待解除的全局中断号
+ */
 static void gpiochip_irq_unmap(struct irq_domain *d, uint32_t irq)
 {
     struct gpio_chip *chip = d->host_data;
@@ -513,6 +602,15 @@ static const struct irq_domain_ops gpiochip_domain_ops = {
     .xlate = irq_domain_xlate_twocell,
 };
 
+/**
+ * @brief 中断资源申请回调
+ *
+ * 通过 gpio_lock_as_irq() 把对应 GPIO 锁定为中断用途，防止被当作输出驱动。
+ *
+ * @param[in] d 中断数据
+ *
+ * @return 0 表示成功；锁定失败返回 -EINVAL
+ */
 static int gpiochip_irq_reqres(struct irq_data *d)
 {
     struct gpio_chip *chip = irq_data_get_irq_chip_data(d);
@@ -525,6 +623,13 @@ static int gpiochip_irq_reqres(struct irq_data *d)
     return 0;
 }
 
+/**
+ * @brief 中断资源释放回调
+ *
+ * 解除 GPIO 的中断独占锁定。
+ *
+ * @param[in] d 中断数据
+ */
 static void gpiochip_irq_relres(struct irq_data *d)
 {
     struct gpio_chip *chip = irq_data_get_irq_chip_data(d);
@@ -532,16 +637,29 @@ static void gpiochip_irq_relres(struct irq_data *d)
     gpio_unlock_as_irq(chip, d->hw_irq_num);
 }
 
+/**
+ * @brief 把芯片内的 GPIO 偏移转换为全局中断号
+ *
+ * @param[in] chip   所属芯片
+ * @param[in] offset 芯片内偏移
+ *
+ * @return irq_domain 中该偏移对应的中断号
+ */
 static int gpiochip_to_irq(struct gpio_chip *chip, unsigned offset)
 {
     return irq_find_mapping(chip->irq_domain, offset);
 }
 
 /**
- * gpiochip_irqchip_remove() - removes an irqchip added to a gpiochip
- * @gpiochip: the gpiochip to remove the irqchip from
+ * @brief 拆除 GPIO 芯片上的中断控制器
  *
- * This is called only from gpiochip_remove()
+ * 释放 ACPI 申请的中断，逐线销毁映射并删除 irq_domain，最后清空芯片的
+ * irqchip 指针及其资源回调。仅由 gpiochip_remove() 调用。
+ *
+ * @param[in,out] gpiochip 待拆除中断控制器的芯片
+ *
+ * @note 调用者持有 gpio_lock 自旋锁，而 irq_dispose_mapping()/irq_domain_remove()
+ *       可能睡眠。属代码现状，本批仅登记不改。
  */
 static void gpiochip_irqchip_remove(struct gpio_chip *gpiochip)
 {
@@ -566,28 +684,22 @@ static void gpiochip_irqchip_remove(struct gpio_chip *gpiochip)
 }
 
 /**
- * gpiochip_irqchip_add() - adds an irqchip to a gpiochip
- * @gpiochip: the gpiochip to add the irqchip to
- * @irqchip: the irqchip to add to the gpiochip
- * @first_irq: if not dynamically assigned, the base (first) IRQ to
- * allocate gpiochip irqs from
- * @handler: the irq handler to use (often a predefined irq core function)
- * @type: the default type for IRQs on this irqchip, pass IRQ_TYPE_NONE
- * to have the core avoid setting up any default type in the hardware.
+ * @brief 为 GPIO 芯片挂接中断控制器
  *
- * This function closely associates a certain irqchip with a certain
- * gpiochip, providing an irq domain to translate the local IRQs to
- * global irqs in the gpiolib core, and making sure that the gpiochip
- * is passed as chip data to all related functions. Driver callbacks
- * need to use container_of() to get their local state containers back
- * from the gpiochip passed as chip data. An irq_domain will be stored
- * in the gpiochip that shall be used by the driver to handle IRQ number
- * translation. The gpiochip will need to be initialized and registered
- * before calling this function.
+ * 记录 irqchip、处理函数与默认触发类型，建立 two-cell 的 irq_domain，接管
+ * 中断资源申请/释放回调，并为所有 GPIO 线预先创建映射、记录首条线的中断基址，
+ * 最后注册 ACPI 中断。
  *
- * This function will handle two cell:ed simple IRQs and assumes all
- * the pins on the gpiochip can generate a unique IRQ. Everything else
- * need to be open coded.
+ * @param[in,out] gpiochip  已注册的 GPIO 芯片
+ * @param[in,out] irqchip   待挂接的中断控制器
+ * @param[in]     first_irq 静态分配时的起始中断号，0 表示由核心动态分配
+ * @param[in]     handler   中断流处理函数
+ * @param[in]     type      默认触发类型，IRQ_TYPE_NONE 表示不配置硬件
+ *
+ * @return 0 表示成功；参数为空、缺少父设备或创建 irq_domain 失败时返回 -EINVAL
+ *
+ * @note irq_domain 创建失败时只回退 irqchip 指针，to_irq/irq_handler 仍保留；
+ *       ngpio 为 0 时 irq_base 不会被记录。属代码现状，本批仅登记不改。
  */
 int gpiochip_irqchip_add(struct gpio_chip *gpiochip, struct irq_chip *irqchip, uint32_t first_irq, irq_flow_handler_t handler, uint32_t type)
 {
@@ -656,14 +768,22 @@ EXPORT_SYMBOL_GPL(gpiochip_irqchip_add);
 
 #else  /* CONFIG_GPIOLIB_IRQCHIP */
 
+/**
+ * @brief 未启用 CONFIG_GPIOLIB_IRQCHIP 时的空实现
+ *
+ * @param[in] gpiochip GPIO 芯片（未使用）
+ */
 static void gpiochip_irqchip_remove(struct gpio_chip *gpiochip) {}
 
 #endif /* CONFIG_GPIOLIB_IRQCHIP */
 
 /**
- * gpiochip_generic_request() - request the gpio function for a pin
- * @chip: the gpiochip owning the GPIO
- * @offset: the offset of the GPIO to request for GPIO function
+ * @brief 通过 pinctrl 把引脚切换为 GPIO 功能
+ *
+ * @param[in] chip   所属 GPIO 芯片
+ * @param[in] offset 芯片内偏移
+ *
+ * @return pinctrl 的申请结果，0 表示成功
  */
 int gpiochip_generic_request(struct gpio_chip *chip, unsigned offset)
 {
@@ -673,9 +793,10 @@ int gpiochip_generic_request(struct gpio_chip *chip, unsigned offset)
 EXPORT_SYMBOL_GPL(gpiochip_generic_request);
 
 /**
- * gpiochip_generic_free() - free the gpio function from a pin
- * @chip: the gpiochip to request the gpio function for
- * @offset: the offset of the GPIO to free from GPIO function
+ * @brief 释放引脚上的 GPIO 功能
+ *
+ * @param[in] chip   所属芯片
+ * @param[in] offset 芯片内偏移
  */
 void gpiochip_generic_free(struct gpio_chip *chip, unsigned offset)
 {
@@ -687,11 +808,21 @@ EXPORT_SYMBOL_GPL(gpiochip_generic_free);
 #ifdef CONFIG_PINCTRL
 
 /**
- * gpiochip_add_pingroup_range() - add a range for GPIO <-> pin mapping
- * @chip: the gpiochip to add the range for
- * @pinctrl: the dev_name() of the pin controller to map to
- * @gpio_offset: the start offset in the current gpio_chip number space
- * @pin_group: name of the pin group inside the pin controller
+ * @brief 以引脚组为单位登记 GPIO 与引脚控制器的映射
+ *
+ * 分配映射记录，填写编号、芯片、基址与引脚控制器，然后加入引脚控制器的
+ * range 列表和芯片自身的映射链表。
+ *
+ * @param[in] chip        所属 GPIO 芯片
+ * @param[in] pctldev     目标引脚控制器
+ * @param[in] gpio_offset 芯片内的起始偏移，同时用作 range 编号
+ * @param[in] pin_group   引脚控制器的组名
+ *
+ * @return 0 表示成功；内存不足返回 -ENOMEM
+ *
+ * @note 解析组内引脚与数量的代码被 `#if 0` 关闭，range.npins 保持 0，导致调试
+ *       信息中的 `gpio_offset + npins - 1` 下溢、映射范围不含任何引脚；
+ *       属代码现状，本批仅登记不改。
  */
 int gpiochip_add_pingroup_range(struct gpio_chip *chip, pinctrl_device_t *pctldev, uint32_t gpio_offset, const char *pin_group)
 {
@@ -740,13 +871,18 @@ int gpiochip_add_pingroup_range(struct gpio_chip *chip, pinctrl_device_t *pctlde
 EXPORT_SYMBOL_GPL(gpiochip_add_pingroup_range);
 
 /**
- * gpiochip_add_pin_range() - add a range for GPIO <-> pin mapping
- * @chip: the gpiochip to add the range for
- * @pinctrl_name: the dev_name() of the pin controller to map to
- * @gpio_offset: the start offset in the current gpio_chip number space
- * @pin_offset: the start offset in the pin controller number space
- * @npins: the number of pins from the offset of each pin space (GPIO and
- *  pin controller) to accumulate in this range
+ * @brief 按连续编号区间登记 GPIO 与引脚的映射
+ *
+ * 分配映射记录并直接填写引脚区间，再按控制器名查找引脚控制器并加入 range；
+ * 查找失败时释放记录。
+ *
+ * @param[in] chip         所属 GPIO 芯片
+ * @param[in] pinctl_name  目标引脚控制器的设备名
+ * @param[in] gpio_offset  芯片内的起始偏移，同时用作 range 编号
+ * @param[in] pin_offset   引脚控制器侧的起始引脚号
+ * @param[in] npins        区间内的引脚数量
+ *
+ * @return 0 表示成功；内存不足返回 -ENOMEM，查找失败返回对应错误码
  */
 int gpiochip_add_pin_range(struct gpio_chip *chip, const char *pinctl_name, uint32_t gpio_offset, uint32_t pin_offset, uint32_t npins)
 {
@@ -787,8 +923,9 @@ int gpiochip_add_pin_range(struct gpio_chip *chip, const char *pinctl_name, uint
 EXPORT_SYMBOL_GPL(gpiochip_add_pin_range);
 
 /**
- * gpiochip_remove_pin_ranges() - remove all the GPIO <-> pin mappings
- * @chip: the chip to remove all the mappings for
+ * @brief 移除芯片登记的全部 GPIO 与引脚映射
+ *
+ * @param[in,out] chip 所属 GPIO 芯片
  */
 void gpiochip_remove_pin_ranges(struct gpio_chip *chip)
 {
@@ -806,9 +943,16 @@ EXPORT_SYMBOL_GPL(gpiochip_remove_pin_ranges);
 
 #endif /* CONFIG_PINCTRL */
 
-/* These "optional" allocation calls help prevent drivers from stomping
- * on each other, and help provide better diagnostics in debugfs.
- * They're called even less than the "set direction" calls.
+/**
+ * @brief 在持锁保护下申请一个 GPIO 描述符
+ *
+ * 以 REQUESTED 标志做互斥与引用，设置标签后调用芯片的 request 回调；
+ * 回调失败时回滚标志与标签。
+ *
+ * @param[in,out] desc  待申请的描述符
+ * @param[in]     label 申请者标签
+ *
+ * @return 0 表示成功；已被申请返回 -EBUSY，芯片回调失败返回其错误码
  */
 static int __gpiod_request(struct gpio_desc *desc, const char *label)
 {
@@ -855,6 +999,17 @@ done:
     return status;
 }
 
+/**
+ * @brief 申请 GPIO 描述符的对外入口
+ *
+ * 先引用芯片所属模块，再委托 __gpiod_request()；失败时撤销模块引用。
+ *
+ * @param[in,out] desc  待申请的描述符
+ * @param[in]     label 申请者标签
+ *
+ * @return 0 表示成功；描述符无效返回 -EINVAL，芯片尚未就绪或模块引用失败返回
+ *         -EPROBE_DEFER，其余为 __gpiod_request() 的错误码
+ */
 int gpiod_request(struct gpio_desc *desc, const char *label)
 {
     int               status = -EPROBE_DEFER;
@@ -888,6 +1043,16 @@ done:
     return status;
 }
 
+/**
+ * @brief 在持锁保护下释放一个 GPIO 描述符
+ *
+ * 先撤销 sysfs 导出，再调用芯片的 free 回调，最后清除标签以及 ACTIVE_LOW、
+ * REQUESTED、OPEN_DRAIN、OPEN_SOURCE 等标志。
+ *
+ * @param[in,out] desc 待释放的描述符
+ *
+ * @return true 表示确实释放了一个已申请的 GPIO；false 表示该描述符原本未被申请
+ */
 static bool __gpiod_free(struct gpio_desc *desc)
 {
     bool              ret = false;
@@ -922,6 +1087,13 @@ static bool __gpiod_free(struct gpio_desc *desc)
     return ret;
 }
 
+/**
+ * @brief 释放 GPIO 描述符的对外入口
+ *
+ * 释放成功后撤销模块引用；描述符为空或原本未被申请时，仅在额外检查模式下告警。
+ *
+ * @param[in,out] desc 待释放的描述符，可为 NULL
+ */
 void gpiod_free(struct gpio_desc *desc)
 {
     if (desc && __gpiod_free(desc)) {
@@ -932,17 +1104,14 @@ void gpiod_free(struct gpio_desc *desc)
 }
 
 /**
- * gpiochip_is_requested - return string iff signal was requested
- * @chip: controller managing the signal
- * @offset: of signal within controller's 0..(ngpio - 1) range
+ * @brief 查询某条 GPIO 是否已被申请
  *
- * Returns NULL if the GPIO is not currently requested, else a string.
- * The string returned is the label passed to gpio_request(); if none has been
- * passed it is a meaningless, non-NULL constant.
+ * 供 GPIO 控制器驱动做诊断与复用检查。
  *
- * This function is for use by GPIO controller drivers.  The label can
- * help with diagnostics, and knowing that the signal is used as a GPIO
- * can help avoid accidentally multiplexing it to another controller.
+ * @param[in] chip   所属芯片
+ * @param[in] offset 芯片内偏移
+ *
+ * @return 已申请时返回申请者标签（未传标签时为占位串 "?"）；越界或未申请返回 NULL
  */
 const char *gpiochip_is_requested(struct gpio_chip *chip, unsigned offset)
 {
@@ -964,15 +1133,16 @@ const char *gpiochip_is_requested(struct gpio_chip *chip, unsigned offset)
 EXPORT_SYMBOL_GPL(gpiochip_is_requested);
 
 /**
- * gpiochip_request_own_desc - Allow GPIO chip to request its own descriptor
- * @desc: GPIO descriptor to request
- * @label: label for the GPIO
+ * @brief 芯片驱动申请自身拥有的 GPIO 描述符
  *
- * Function allows GPIO chip drivers to request and use their own GPIO
- * descriptors via gpiolib API. Difference to gpiod_request() is that this
- * function will not increase reference count of the GPIO chip module. This
- * allows the GPIO chip module to be unloaded as needed (we assume that the
- * GPIO chip driver handles freeing the GPIOs it has requested).
+ * 与 gpiod_request() 的区别是不增加芯片模块的引用计数，允许模块随时卸载，
+ * 由驱动自行负责释放。
+ *
+ * @param[in] chip  所属芯片
+ * @param[in] hwnum 芯片内硬件编号
+ * @param[in] label 申请者标签
+ *
+ * @return 描述符指针；取描述符或申请失败时返回 ERR_PTR()
  */
 struct gpio_desc *gpiochip_request_own_desc(struct gpio_chip *chip, uint16_t hwnum, const char *label)
 {
@@ -996,11 +1166,9 @@ struct gpio_desc *gpiochip_request_own_desc(struct gpio_chip *chip, uint16_t hwn
 EXPORT_SYMBOL_GPL(gpiochip_request_own_desc);
 
 /**
- * gpiochip_free_own_desc - Free GPIO requested by the chip driver
- * @desc: GPIO descriptor to free
+ * @brief 释放芯片驱动自己申请的 GPIO 描述符
  *
- * Function frees the given GPIO requested previously with
- * gpiochip_request_own_desc().
+ * @param[in,out] desc 待释放的描述符，可为 NULL
  */
 void gpiochip_free_own_desc(struct gpio_desc *desc)
 {
@@ -1021,13 +1189,14 @@ EXPORT_SYMBOL_GPL(gpiochip_free_own_desc);
  */
 
 /**
- * gpiod_direction_input - set the GPIO direction to input
- * @desc:   GPIO to set to input
+ * @brief 把 GPIO 配置为输入方向
  *
- * Set the direction of the passed GPIO to input, such as gpiod_get_value() can
- * be called safely on it.
+ * 调用芯片的 direction_input 回调，成功后清除 FLAG_IS_OUT 缓存。
  *
- * Return 0 in case of success, else an error code.
+ * @param[in] desc 目标描述符
+ *
+ * @return 0 表示成功；描述符无效返回 -EINVAL，芯片缺少 get/direction_input
+ *         回调返回 -EIO，否则为芯片回调的错误码
  */
 int gpiod_direction_input(struct gpio_desc *desc)
 {
@@ -1061,6 +1230,17 @@ int gpiod_direction_input(struct gpio_desc *desc)
 
 EXPORT_SYMBOL_GPL(gpiod_direction_input);
 
+/**
+ * @brief 以原始电平把 GPIO 配置为输出
+ *
+ * 作为中断使用的线禁止设为输出；开漏线不允许驱动为 1、开源线不允许驱动为 0，
+ * 这两种情况退化为输入。成功后置 FLAG_IS_OUT 缓存。
+ *
+ * @param[in] desc  目标描述符
+ * @param[in] value 输出电平，不理会 ACTIVE_LOW 标志
+ *
+ * @return 0 表示成功；IRQ 线或芯片缺少 set/direction_output 回调返回 -EIO
+ */
 static int _gpiod_direction_output_raw(struct gpio_desc *desc, int value)
 {
     struct gpio_chip *chip;
@@ -1103,15 +1283,12 @@ static int _gpiod_direction_output_raw(struct gpio_desc *desc, int value)
 }
 
 /**
- * gpiod_direction_output_raw - set the GPIO direction to output
- * @desc:   GPIO to set to output
- * @value:  initial output value of the GPIO
+ * @brief 以原始电平配置 GPIO 输出方向的对外接口
  *
- * Set the direction of the passed GPIO to output, such as gpiod_set_value() can
- * be called safely on it. The initial value of the output must be specified
- * as raw value on the physical line without regard for the ACTIVE_LOW status.
+ * @param[in] desc  目标描述符
+ * @param[in] value 输出电平，不理会 ACTIVE_LOW 标志
  *
- * Return 0 in case of success, else an error code.
+ * @return 0 表示成功；描述符无效返回 -EINVAL，其余见内部实现
  */
 int gpiod_direction_output_raw(struct gpio_desc *desc, int value)
 {
@@ -1126,16 +1303,14 @@ int gpiod_direction_output_raw(struct gpio_desc *desc, int value)
 EXPORT_SYMBOL_GPL(gpiod_direction_output_raw);
 
 /**
- * gpiod_direction_output - set the GPIO direction to output
- * @desc:   GPIO to set to output
- * @value:  initial output value of the GPIO
+ * @brief 以逻辑电平配置 GPIO 输出方向
  *
- * Set the direction of the passed GPIO to output, such as gpiod_set_value() can
- * be called safely on it. The initial value of the output must be specified
- * as the logical value of the GPIO, i.e. taking its ACTIVE_LOW status into
- * account.
+ * 描述符带 ACTIVE_LOW 标志时先把逻辑电平取反，再按原始电平处理。
  *
- * Return 0 in case of success, else an error code.
+ * @param[in] desc  目标描述符
+ * @param[in] value 逻辑输出电平
+ *
+ * @return 0 表示成功；描述符无效返回 -EINVAL，其余见内部实现
  */
 int gpiod_direction_output(struct gpio_desc *desc, int value)
 {
@@ -1154,12 +1329,12 @@ int gpiod_direction_output(struct gpio_desc *desc, int value)
 EXPORT_SYMBOL_GPL(gpiod_direction_output);
 
 /**
- * gpiod_set_debounce - sets @debounce time for a @gpio
- * @gpio: the gpio to set debounce time
- * @debounce: debounce time is microseconds
+ * @brief 设置 GPIO 的消抖时间
  *
- * returns -ENOTSUPP if the controller does not support setting
- * debounce.
+ * @param[in] desc     目标描述符
+ * @param[in] debounce 消抖时间，单位微秒
+ *
+ * @return 0 表示成功；描述符无效返回 -EINVAL，芯片未实现消抖返回 -ENOTSUPP
  */
 int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce)
 {
@@ -1183,10 +1358,11 @@ int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce)
 EXPORT_SYMBOL_GPL(gpiod_set_debounce);
 
 /**
- * gpiod_is_active_low - test whether a GPIO is active-low or not
- * @desc: the gpio descriptor to test
+ * @brief 判断 GPIO 是否为低电平有效
  *
- * Returns 1 if the GPIO is active-low, 0 otherwise.
+ * @param[in] desc 目标描述符
+ *
+ * @return 低电平有效返回 1，否则返回 0
  */
 int gpiod_is_active_low(const struct gpio_desc *desc)
 {
@@ -1195,28 +1371,13 @@ int gpiod_is_active_low(const struct gpio_desc *desc)
 
 EXPORT_SYMBOL_GPL(gpiod_is_active_low);
 
-/* I/O calls are only valid after configuration completed; the relevant
- * "is this a valid GPIO" error checks should already have been done.
+/**
+ * @brief 读取 GPIO 的原始电平
  *
- * "Get" operations are often inlinable as reading a pin value register,
- * and masking the relevant bit in that register.
+ * @param[in] desc 目标描述符
  *
- * When "set" operations are inlinable, they involve writing that mask to
- * one register to set a low value, or a different register to set it high.
- * Otherwise locking is needed, so there may be little value to inlining.
- *
- *------------------------------------------------------------------------
- *
- * IMPORTANT!!!  The hot paths -- get/set value -- assume that callers
- * have requested the GPIO.  That can include implicit requesting by
- * a direction setting call.  Marking a gpio as requested locks its chip
- * in memory, guaranteeing that these table lookups need no more locking
- * and that gpiochip_remove() will fail.
- *
- * REVISIT when debugging, consider adding some instrumentation to ensure
- * that the GPIO was actually requested.
+ * @return 芯片 get 回调的结果；芯片未实现 get 回调时返回 false
  */
-
 static bool _gpiod_get_raw_value(const struct gpio_desc *desc)
 {
     struct gpio_chip *chip;
@@ -1233,14 +1394,16 @@ static bool _gpiod_get_raw_value(const struct gpio_desc *desc)
 }
 
 /**
- * gpiod_get_raw_value() - return a gpio's raw value
- * @desc: gpio whose value will be returned
+ * @brief 读取 GPIO 的原始电平
  *
- * Return the GPIO's raw value, i.e. the value of the physical line disregarding
- * its ACTIVE_LOW status.
+ * 不理会 ACTIVE_LOW 标志，且要求调用上下文不可睡眠。
  *
- * This function should be called from contexts where we cannot sleep, and will
- * complain if the GPIO chip functions potentially sleep.
+ * @param[in] desc 目标描述符
+ *
+ * @return 物理电平；描述符为空返回 0
+ *
+ * @note 若芯片声明 can_sleep 仍走到这里会触发告警，调用者应改用
+ *       gpiod_get_raw_value_cansleep()。属代码现状，本批仅登记不改。
  */
 int gpiod_get_raw_value(const struct gpio_desc *desc)
 {
@@ -1256,14 +1419,13 @@ int gpiod_get_raw_value(const struct gpio_desc *desc)
 EXPORT_SYMBOL_GPL(gpiod_get_raw_value);
 
 /**
- * gpiod_get_value() - return a gpio's value
- * @desc: gpio whose value will be returned
+ * @brief 读取 GPIO 的逻辑电平
  *
- * Return the GPIO's logical value, i.e. taking the ACTIVE_LOW status into
- * account.
+ * 描述符带 ACTIVE_LOW 标志时把物理电平取反；要求调用上下文不可睡眠。
  *
- * This function should be called from contexts where we cannot sleep, and will
- * complain if the GPIO chip functions potentially sleep.
+ * @param[in] desc 目标描述符
+ *
+ * @return 逻辑电平；描述符为空返回 0
  */
 int gpiod_get_value(const struct gpio_desc *desc)
 {
@@ -1287,10 +1449,13 @@ int gpiod_get_value(const struct gpio_desc *desc)
 
 EXPORT_SYMBOL_GPL(gpiod_get_value);
 
-/*
- *  _gpio_set_open_drain_value() - Set the open drain gpio's value.
- * @desc: gpio descriptor whose state need to be set.
- * @value: Non-zero for setting it HIGH otherise it will set to LOW.
+/**
+ * @brief 以开漏方式输出电平
+ *
+ * 输出 1 时切为输入（由外部上拉），输出 0 时驱动为低。
+ *
+ * @param[in,out] desc  目标描述符
+ * @param[in]     value 目标电平
  */
 static void _gpio_set_open_drain_value(struct gpio_desc *desc, bool value)
 {
@@ -1321,10 +1486,13 @@ static void _gpio_set_open_drain_value(struct gpio_desc *desc, bool value)
     }
 }
 
-/*
- *  _gpio_set_open_source_value() - Set the open source gpio's value.
- * @desc: gpio descriptor whose state need to be set.
- * @value: Non-zero for setting it HIGH otherise it will set to LOW.
+/**
+ * @brief 以开源方式输出电平
+ *
+ * 输出 1 时驱动为高，输出 0 时切为输入（由外部下拉）。
+ *
+ * @param[in,out] desc  目标描述符
+ * @param[in]     value 目标电平
  */
 static void _gpio_set_open_source_value(struct gpio_desc *desc, bool value)
 {
@@ -1355,6 +1523,14 @@ static void _gpio_set_open_source_value(struct gpio_desc *desc, bool value)
     }
 }
 
+/**
+ * @brief 按描述符标志分派原始电平写入
+ *
+ * 开漏描述符走开漏路径，开源描述符走开源路径，其余直接调用芯片的 set 回调。
+ *
+ * @param[in,out] desc  目标描述符
+ * @param[in]     value 目标物理电平
+ */
 static void _gpiod_set_raw_value(struct gpio_desc *desc, bool value)
 {
     struct gpio_chip *chip;
@@ -1374,15 +1550,12 @@ static void _gpiod_set_raw_value(struct gpio_desc *desc, bool value)
 }
 
 /**
- * gpiod_set_raw_value() - assign a gpio's raw value
- * @desc: gpio whose value will be assigned
- * @value: value to assign
+ * @brief 写入 GPIO 的原始电平
  *
- * Set the raw value of the GPIO, i.e. the value of its physical line without
- * regard for its ACTIVE_LOW status.
+ * 不理会 ACTIVE_LOW 标志，且要求调用上下文不可睡眠。
  *
- * This function should be called from contexts where we cannot sleep, and will
- * complain if the GPIO chip functions potentially sleep.
+ * @param[in,out] desc  目标描述符
+ * @param[in]     value 目标物理电平
  */
 void gpiod_set_raw_value(struct gpio_desc *desc, int value)
 {
@@ -1398,15 +1571,12 @@ void gpiod_set_raw_value(struct gpio_desc *desc, int value)
 EXPORT_SYMBOL_GPL(gpiod_set_raw_value);
 
 /**
- * gpiod_set_value() - assign a gpio's value
- * @desc: gpio whose value will be assigned
- * @value: value to assign
+ * @brief 写入 GPIO 的逻辑电平
  *
- * Set the logical value of the GPIO, i.e. taking its ACTIVE_LOW status into
- * account
+ * 描述符带 ACTIVE_LOW 标志时先把逻辑电平取反，再写入物理线。
  *
- * This function should be called from contexts where we cannot sleep, and will
- * complain if the GPIO chip functions potentially sleep.
+ * @param[in,out] desc  目标描述符
+ * @param[in]     value 目标逻辑电平
  */
 void gpiod_set_value(struct gpio_desc *desc, int value)
 {
@@ -1427,9 +1597,11 @@ void gpiod_set_value(struct gpio_desc *desc, int value)
 EXPORT_SYMBOL_GPL(gpiod_set_value);
 
 /**
- * gpiod_cansleep() - report whether gpio value access may sleep
- * @desc: gpio to check
+ * @brief 报告访问该 GPIO 是否可能睡眠
  *
+ * @param[in] desc 目标描述符
+ *
+ * @return 芯片允许睡眠时返回非零；描述符为空返回 0
  */
 int gpiod_cansleep(const struct gpio_desc *desc)
 {
@@ -1443,11 +1615,11 @@ int gpiod_cansleep(const struct gpio_desc *desc)
 EXPORT_SYMBOL_GPL(gpiod_cansleep);
 
 /**
- * gpiod_to_irq() - return the IRQ corresponding to a GPIO
- * @desc: gpio whose IRQ will be returned (already requested)
+ * @brief 取得 GPIO 对应的中断号
  *
- * Return the IRQ corresponding to the passed GPIO, or an error code in case of
- * error.
+ * @param[in] desc 已申请的 GPIO 描述符
+ *
+ * @return 对应的全局中断号；描述符为空返回 -EINVAL，芯片未实现 to_irq 返回 -ENXIO
  */
 int gpiod_to_irq(const struct gpio_desc *desc)
 {
@@ -1466,12 +1638,14 @@ int gpiod_to_irq(const struct gpio_desc *desc)
 EXPORT_SYMBOL_GPL(gpiod_to_irq);
 
 /**
- * gpio_lock_as_irq() - lock a GPIO to be used as IRQ
- * @chip: the chip the GPIO to lock belongs to
- * @offset: the offset of the GPIO to lock as IRQ
+ * @brief 把 GPIO 锁定为中断用途
  *
- * This is used directly by GPIO drivers that want to lock down
- * a certain GPIO line to be used for IRQs.
+ * 供 GPIO 驱动在内部直接把某条线专用于中断。
+ *
+ * @param[in] chip   所属芯片
+ * @param[in] offset 芯片内偏移
+ *
+ * @return 0 表示成功；越界返回 -EINVAL，该线已被配置为输出返回 -EIO
  */
 int gpio_lock_as_irq(struct gpio_chip *chip, uint32_t offset)
 {
@@ -1491,12 +1665,10 @@ int gpio_lock_as_irq(struct gpio_chip *chip, uint32_t offset)
 EXPORT_SYMBOL_GPL(gpio_lock_as_irq);
 
 /**
- * gpio_unlock_as_irq() - unlock a GPIO used as IRQ
- * @chip: the chip the GPIO to lock belongs to
- * @offset: the offset of the GPIO to lock as IRQ
+ * @brief 解除 GPIO 的中断独占锁定
  *
- * This is used directly by GPIO drivers that want to indicate
- * that a certain GPIO is no longer used exclusively for IRQ.
+ * @param[in] chip   所属芯片
+ * @param[in] offset 芯片内偏移，越界时直接返回
  */
 void gpio_unlock_as_irq(struct gpio_chip *chip, uint32_t offset)
 {
@@ -1510,13 +1682,11 @@ void gpio_unlock_as_irq(struct gpio_chip *chip, uint32_t offset)
 EXPORT_SYMBOL_GPL(gpio_unlock_as_irq);
 
 /**
- * gpiod_get_raw_value_cansleep() - return a gpio's raw value
- * @desc: gpio whose value will be returned
+ * @brief 在可睡眠上下文读取 GPIO 原始电平
  *
- * Return the GPIO's raw value, i.e. the value of the physical line disregarding
- * its ACTIVE_LOW status.
+ * @param[in] desc 目标描述符
  *
- * This function is to be called from contexts that can sleep.
+ * @return 物理电平；描述符为空返回 0
  */
 int gpiod_get_raw_value_cansleep(const struct gpio_desc *desc)
 {
@@ -1532,13 +1702,11 @@ int gpiod_get_raw_value_cansleep(const struct gpio_desc *desc)
 EXPORT_SYMBOL_GPL(gpiod_get_raw_value_cansleep);
 
 /**
- * gpiod_get_value_cansleep() - return a gpio's value
- * @desc: gpio whose value will be returned
+ * @brief 在可睡眠上下文读取 GPIO 逻辑电平
  *
- * Return the GPIO's logical value, i.e. taking the ACTIVE_LOW status into
- * account.
+ * @param[in] desc 目标描述符
  *
- * This function is to be called from contexts that can sleep.
+ * @return 逻辑电平（已按 ACTIVE_LOW 取反）；描述符为空返回 0
  */
 int gpiod_get_value_cansleep(const struct gpio_desc *desc)
 {
@@ -1562,14 +1730,10 @@ int gpiod_get_value_cansleep(const struct gpio_desc *desc)
 EXPORT_SYMBOL_GPL(gpiod_get_value_cansleep);
 
 /**
- * gpiod_set_raw_value_cansleep() - assign a gpio's raw value
- * @desc: gpio whose value will be assigned
- * @value: value to assign
+ * @brief 在可睡眠上下文写入 GPIO 原始电平
  *
- * Set the raw value of the GPIO, i.e. the value of its physical line without
- * regard for its ACTIVE_LOW status.
- *
- * This function is to be called from contexts that can sleep.
+ * @param[in,out] desc  目标描述符
+ * @param[in]     value 目标物理电平
  */
 void gpiod_set_raw_value_cansleep(struct gpio_desc *desc, int value)
 {
@@ -1585,14 +1749,10 @@ void gpiod_set_raw_value_cansleep(struct gpio_desc *desc, int value)
 EXPORT_SYMBOL_GPL(gpiod_set_raw_value_cansleep);
 
 /**
- * gpiod_set_value_cansleep() - assign a gpio's value
- * @desc: gpio whose value will be assigned
- * @value: value to assign
+ * @brief 在可睡眠上下文写入 GPIO 逻辑电平
  *
- * Set the logical value of the GPIO, i.e. taking its ACTIVE_LOW status into
- * account
- *
- * This function is to be called from contexts that can sleep.
+ * @param[in,out] desc  目标描述符
+ * @param[in]     value 目标逻辑电平（内部按 ACTIVE_LOW 取反）
  */
 void gpiod_set_value_cansleep(struct gpio_desc *desc, int value)
 {
@@ -1612,8 +1772,11 @@ void gpiod_set_value_cansleep(struct gpio_desc *desc, int value)
 EXPORT_SYMBOL_GPL(gpiod_set_value_cansleep);
 
 /**
- * gpiod_add_lookup_table() - register GPIO device consumers
- * @table: table of consumers to register
+ * @brief 注册平台侧的 GPIO 查找表
+ *
+ * 供设备树/ACPI 之外的单板初始化代码声明消费设备与 GPIO 的对应关系。
+ *
+ * @param[in,out] table 待注册的查找表
  */
 void gpiod_add_lookup_table(struct gpiod_lookup_table *table)
 {
@@ -1624,6 +1787,19 @@ void gpiod_add_lookup_table(struct gpiod_lookup_table *table)
     mutex_unlock(&gpio_lookup_lock);
 }
 
+/**
+ * @brief 从设备树解析 GPIO 描述符
+ *
+ * 依次尝试 `<con_id>-gpios`、`<con_id>-gpio`、`gpios`、`gpio` 四个属性名，
+ * 命中或返回 -EPROBE_DEFER 时停止；解析到 OF_GPIO_ACTIVE_LOW 时补充低有效标志。
+ *
+ * @param[in]  dev     消费设备，其 of_node 必须有效
+ * @param[in]  con_id  消费端连接名，可为 NULL
+ * @param[in]  idx     多 GPIO 属性中的索引
+ * @param[out] flags   解析出的查找标志，按需追加 GPIO_ACTIVE_LOW
+ *
+ * @return 描述符指针或 ERR_PTR()
+ */
 static struct gpio_desc *of_find_gpio(struct device *dev, const char *con_id, uint32_t idx, enum gpio_lookup_flags *flags)
 {
     static const char *suffixes[] = {"gpios", "gpio"};
@@ -1657,6 +1833,18 @@ static struct gpio_desc *of_find_gpio(struct device *dev, const char *con_id, ui
     return desc;
 }
 
+/**
+ * @brief 从 ACPI 表解析 GPIO 描述符
+ *
+ * 描述符作为中断使用且低有效时，在查找标志中追加 GPIO_ACTIVE_LOW。
+ *
+ * @param[in]  dev    消费设备
+ * @param[in]  con_id 消费端连接名（当前实现未使用）
+ * @param[in]  idx    ACPI 资源索引
+ * @param[out] flags  解析出的查找标志
+ *
+ * @return 描述符指针或 ERR_PTR()
+ */
 static struct gpio_desc *acpi_find_gpio(struct device *dev, const char *con_id, uint32_t idx, enum gpio_lookup_flags *flags)
 {
     struct acpi_gpio_info info;
@@ -1675,6 +1863,15 @@ static struct gpio_desc *acpi_find_gpio(struct device *dev, const char *con_id, 
     return desc;
 }
 
+/**
+ * @brief 按设备名查找平台 GPIO 查找表
+ *
+ * 表项与设备名都存在时要求字符串相等；任一方为 NULL 时要求双方同为 NULL。
+ *
+ * @param[in] dev 消费设备，可为 NULL 表示系统全局 GPIO
+ *
+ * @return 命中的查找表；未命中返回 NULL
+ */
 static struct gpiod_lookup_table *gpiod_find_lookup_table(struct device *dev)
 {
     const char                *dev_id = dev ? dev_name(dev) : NULL;
@@ -1709,6 +1906,20 @@ found:
     return table;
 }
 
+/**
+ * @brief 依据平台查找表解析 GPIO 描述符
+ *
+ * 先按设备名定位查找表，再要求索引精确相等、连接名（若表项声明）精确匹配，
+ * 通过芯片标签找到芯片并校验硬件编号范围。
+ *
+ * @param[in]  dev    消费设备
+ * @param[in]  con_id 消费端连接名
+ * @param[in]  idx    索引
+ * @param[out] flags  表项中声明的查找标志
+ *
+ * @return 描述符指针；无表项时返回 ERR_PTR(-ENOENT)，芯片缺失为 -ENODEV，
+ *         编号越界为 -EINVAL
+ */
 static struct gpio_desc *gpiod_find(struct device *dev, const char *con_id, uint32_t idx, enum gpio_lookup_flags *flags)
 {
     struct gpio_desc          *desc = ERR_PTR(-ENOENT);
@@ -1756,14 +1967,13 @@ static struct gpio_desc *gpiod_find(struct device *dev, const char *con_id, uint
 }
 
 /**
- * gpiod_get - obtain a GPIO for a given GPIO function
- * @dev:    GPIO consumer, can be NULL for system-global GPIOs
- * @con_id: function within the GPIO consumer
- * @flags:  optional GPIO initialization flags
+ * @brief 为指定功能获取 GPIO（索引固定为 0）
  *
- * Return the GPIO descriptor corresponding to the function con_id of device
- * dev, -ENOENT if no GPIO has been assigned to the requested function, or
- * another IS_ERR() code if an error occured while trying to acquire the GPIO.
+ * @param[in] dev    消费设备，可为 NULL 表示系统全局 GPIO
+ * @param[in] con_id 消费端功能名
+ * @param[in] flags  初始化标志
+ *
+ * @return 描述符指针；无对应 GPIO 返回 ERR_PTR(-ENOENT)，其余为其他错误码
  */
 struct gpio_desc *__must_check __gpiod_get(struct device *dev, const char *con_id, enum gpiod_flags flags)
 {
@@ -1773,14 +1983,15 @@ struct gpio_desc *__must_check __gpiod_get(struct device *dev, const char *con_i
 EXPORT_SYMBOL_GPL(__gpiod_get);
 
 /**
- * gpiod_get_optional - obtain an optional GPIO for a given GPIO function
- * @dev: GPIO consumer, can be NULL for system-global GPIOs
- * @con_id: function within the GPIO consumer
- * @flags: optional GPIO initialization flags
+ * @brief 为指定功能获取可选 GPIO（索引固定为 0）
  *
- * This is equivalent to gpiod_get(), except that when no GPIO was assigned to
- * the requested function it will return NULL. This is convenient for drivers
- * that need to handle optional GPIOs.
+ * 与 __gpiod_get() 的区别是：没有分配 GPIO 时返回 NULL 而非错误码。
+ *
+ * @param[in] dev    消费设备，可为 NULL
+ * @param[in] con_id 消费端功能名
+ * @param[in] flags  初始化标志
+ *
+ * @return 描述符指针；无对应 GPIO 时返回 NULL，其余错误仍以 ERR_PTR() 返回
  */
 struct gpio_desc *__must_check __gpiod_get_optional(struct device *dev, const char *con_id, enum gpiod_flags flags)
 {
@@ -1790,18 +2001,18 @@ struct gpio_desc *__must_check __gpiod_get_optional(struct device *dev, const ch
 EXPORT_SYMBOL_GPL(__gpiod_get_optional);
 
 /**
- * gpiod_get_index - obtain a GPIO from a multi-index GPIO function
- * @dev:    GPIO consumer, can be NULL for system-global GPIOs
- * @con_id: function within the GPIO consumer
- * @idx:    index of the GPIO to obtain in the consumer
- * @flags:  optional GPIO initialization flags
+ * @brief 为多功能 GPIO 获取指定索引的描述符
  *
- * This variant of gpiod_get() allows to access GPIOs other than the first
- * defined one for functions that define several GPIOs.
+ * 优先尝试设备树与 ACPI，二者都无结果时退回平台查找表；取得描述符后申请，
+ * 套用低有效/开漏/开源标志，并按 flags 配置方向。
  *
- * Return a valid GPIO descriptor, -ENOENT if no GPIO has been assigned to the
- * requested function and/or index, or another IS_ERR() code if an error
- * occured while trying to acquire the GPIO.
+ * @param[in] dev    消费设备，可为 NULL
+ * @param[in] con_id 消费端功能名
+ * @param[in] idx    功能内的 GPIO 索引
+ * @param[in] flags  初始化标志，含方向与初值
+ *
+ * @return 描述符指针；查找或申请失败返回 ERR_PTR()，方向配置失败时先 gpiod_put()
+ *         再返回错误
  */
 struct gpio_desc *__must_check __gpiod_get_index(struct device *dev, const char *con_id, uint32_t idx, enum gpiod_flags flags)
 {
@@ -1876,16 +2087,16 @@ struct gpio_desc *__must_check __gpiod_get_index(struct device *dev, const char 
 EXPORT_SYMBOL_GPL(__gpiod_get_index);
 
 /**
- * gpiod_get_index_optional - obtain an optional GPIO from a multi-index GPIO
- *                            function
- * @dev: GPIO consumer, can be NULL for system-global GPIOs
- * @con_id: function within the GPIO consumer
- * @index: index of the GPIO to obtain in the consumer
- * @flags: optional GPIO initialization flags
+ * @brief 为多功能 GPIO 获取指定索引的可选描述符
  *
- * This is equivalent to gpiod_get_index(), except that when no GPIO with the
- * specified index was assigned to the requested function it will return NULL.
- * This is convenient for drivers that need to handle optional GPIOs.
+ * -ENOENT 被转换为 NULL，便于驱动处理可选 GPIO。
+ *
+ * @param[in] dev    消费设备，可为 NULL
+ * @param[in] con_id 消费端功能名
+ * @param[in] index  功能内的 GPIO 索引
+ * @param[in] flags  初始化标志
+ *
+ * @return 描述符指针；无对应 GPIO 时返回 NULL，其余错误仍以 ERR_PTR() 返回
  */
 struct gpio_desc *__must_check __gpiod_get_index_optional(struct device *dev, const char *con_id, uint32_t index, enum gpiod_flags flags)
 {
@@ -1905,10 +2116,11 @@ struct gpio_desc *__must_check __gpiod_get_index_optional(struct device *dev, co
 EXPORT_SYMBOL_GPL(__gpiod_get_index_optional);
 
 /**
- * gpiod_put - dispose of a GPIO descriptor
- * @desc:   GPIO descriptor to dispose of
+ * @brief 释放 GPIO 描述符
  *
- * No descriptor can be used after gpiod_put() has been called on it.
+ * 调用 gpiod_put() 之后不得再使用该描述符。
+ *
+ * @param[in,out] desc 待释放的描述符
  */
 void gpiod_put(struct gpio_desc *desc)
 {
@@ -1917,6 +2129,14 @@ void gpiod_put(struct gpio_desc *desc)
 
 EXPORT_SYMBOL_GPL(gpiod_put);
 
+/**
+ * @brief 在 debugfs 中输出芯片内已申请 GPIO 的状态
+ *
+ * 逐条打印编号、标签、方向、电平、是否用于中断、中断号与标志位；未申请的线跳过。
+ *
+ * @param[in] s    seq_file 输出上下文
+ * @param[in] chip 待输出的芯片
+ */
 static void gpiolib_dbg_show(struct seq_file *s, struct gpio_chip *chip)
 {
     unsigned          i;
@@ -1941,6 +2161,18 @@ static void gpiolib_dbg_show(struct seq_file *s, struct gpio_chip *chip)
 }
 
 #if 0
+
+/**
+ * @brief seq_file 起始回调：定位第 pos 个芯片
+ *
+ * @param[in] s   seq_file 上下文
+ * @param[in] pos 起始索引
+ *
+ * @return 命中的芯片；越界返回 NULL
+ *
+ * @note 函数体处于 `#if 0` 中未参与编译；循环缺少花括号，`if` 直接作为
+ *       list_for_each_entry 的循环体，可读性差。属代码现状，本批仅登记不改。
+ */
 static void *gpiolib_seq_start(struct seq_file *s, loff_t *pos)
 {
     uint64_t flags;
@@ -1962,6 +2194,17 @@ static void *gpiolib_seq_start(struct seq_file *s, loff_t *pos)
     return NULL;
 }
 
+/**
+ * @brief seq_file 迭代回调：取链表中的下一个芯片
+ *
+ * @param[in] s   seq_file 上下文
+ * @param[in] v   当前芯片
+ * @param[in] pos 当前位置
+ *
+ * @return 下一个芯片；已到末尾返回 NULL
+ *
+ * @note 函数体处于 `#if 0` 中未参与编译。属代码现状，本批仅登记不改。
+ */
 static void *gpiolib_seq_next(struct seq_file *s, void *v, loff_t *pos)
 {
     uint64_t flags;
@@ -1983,12 +2226,44 @@ static void *gpiolib_seq_next(struct seq_file *s, void *v, loff_t *pos)
     return ret;
 }
 
+/**
+ * @brief seq_file 停止回调
+ *
+ * 无持有资源需要释放，故为空实现。
+ *
+ * @param[in] s seq_file 上下文
+ * @param[in] v 当前芯片
+ *
+ * @note 函数体处于 `#if 0` 中未参与编译。属代码现状，本批仅登记不改。
+ */
 static void gpiolib_seq_stop(struct seq_file *s, void *v)
 {
 }
 
+/**
+ * @brief 旧版 seq_file 输出回调（与 gpiolib_dump() 共用实现）
+ *
+ * @param[in] s seq_file 上下文
+ * @param[in] v 当前芯片（未使用）
+ *
+ * @return 恒为 0
+ *
+ * @note 该声明处于 `#if 0` 分支，实际编译的是 `#else` 中的 gpiolib_dump()；
+ *       两者共用同一函数体。属代码现状，本批仅登记不改。
+ */
 static int gpiolib_seq_show(struct seq_file *s, void *v)
 #else
+
+/**
+ * @brief 输出所有 GPIO 芯片的概要
+ *
+ * 逐芯片打印编号区间、所属总线/设备、标签与是否可睡眠，随后调用芯片自带的
+ * dbg_show，未提供时使用默认的 gpiolib_dbg_show()。
+ *
+ * @param[in] s seq_file 输出上下文
+ *
+ * @return 恒为 0
+ */
 int gpiolib_dump(struct seq_file *s)
 #endif
 {
@@ -2036,6 +2311,16 @@ static const struct seq_operations gpiolib_seq_ops = {
     .show  = gpiolib_seq_show,
 };
 
+/**
+ * @brief debugfs 文件打开回调
+ *
+ * 用全局 seq_operations 初始化 seq_file。
+ *
+ * @param[in] inode 文件 inode（未使用）
+ * @param[in] file  打开的文件
+ *
+ * @return seq_open() 的返回值
+ */
 static int gpiolib_open(struct inode *inode, struct file *file)
 {
     return seq_open(file, &gpiolib_seq_ops);
@@ -2049,6 +2334,13 @@ static const struct file_operations gpiolib_operations = {
     .release = seq_release,
 };
 
+/**
+ * @brief 在 debugfs 中创建 GPIO 状态节点
+ *
+ * 创建 `/sys/kernel/debug/gpio`，其内容由 gpiolib_dump() 生成。
+ *
+ * @return 恒为 0
+ */
 static int __init gpiolib_debugfs_init(void)
 {
     /* /sys/kernel/debug/gpio */

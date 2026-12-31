@@ -1,6 +1,6 @@
 /**
- * @file
- * Sequential API Internal module
+ * @file api_msg.c
+ * @brief 顺序 API 内部实现：在 tcpip 线程中执行的 netconn 消息处理
  *
  */
 
@@ -72,11 +72,18 @@ static void  do_close_internal(struct netconn *conn);
 
 #if LWIP_RAW
 /**
- * Receive callback function for RAW netconns.
- * Doesn't 'eat' the packet, only references it and sends it to
- * conn->recvmbox
+ * @brief RAW netconn 的接收回调，把数据包投递到 recvmbox
  *
- * @see raw.h (struct raw_pcb.recv) for parameters and return value
+ * @details 当 recvmbox 有效且（开启 LWIP_SO_RCVBUF 时）接收缓冲足够时，
+ *          把数据包复制为新的 PBUF_RAM，封装成记录源地址与协议号的 netbuf，
+ *          再尝试投递到 recvmbox；投递失败则释放 netbuf。
+ *
+ * @param[in] arg 关联的 netconn
+ * @param[in] pcb 收到数据的 raw_pcb
+ * @param[in] p 收到的数据包
+ * @param[in] addr 源 IP 地址，本函数未使用
+ *
+ * @return 固定返回 0，表示不消费该数据包，由上层继续处理
  */
 static u8_t recv_raw(void *arg, struct raw_pcb *pcb, struct pbuf *p, ip_addr_t *addr)
 {
@@ -142,10 +149,20 @@ static u8_t recv_raw(void *arg, struct raw_pcb *pcb, struct pbuf *p, ip_addr_t *
 
 #if LWIP_UDP
 /**
- * Receive callback function for UDP netconns.
- * Posts the packet to conn->recvmbox or deletes it on memory error.
+ * @brief UDP netconn 的接收回调，把数据包投递到 recvmbox
  *
- * @see udp.h (struct udp_pcb.recv) for parameters
+ * @details 校验 netconn 与 recvmbox 有效、接收缓冲未超限后，分配 netbuf
+ *          记录源地址与源端口（按配置还记录目的地址与校验和），尝试投递到
+ *          recvmbox；失败时释放 netbuf（连带其中的 pbuf）。
+ *
+ * @param[in] arg 关联的 netconn
+ * @param[in] pcb 收到数据的 udp_pcb
+ * @param[in] p 收到的数据包
+ * @param[in] addr 源 IP 地址
+ * @param[in] port 源端口
+ *
+ * @note 开启 LWIP_SO_RCVBUF 时会在判空之前先读取 conn->recv_avail，
+ *       arg 为 NULL 会触发空指针访问，属代码现状，本批仅登记不改。
  */
 static void recv_udp(void *arg, struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *addr, u16_t port)
 {
@@ -216,10 +233,21 @@ static void recv_udp(void *arg, struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *
 
 #if LWIP_TCP
 /**
- * Receive callback function for TCP netconns.
- * Posts the packet to conn->recvmbox, but doesn't delete it on errors.
+ * @brief TCP netconn 的接收回调
  *
- * @see tcp.h (struct tcp_pcb.recv) for parameters and return value
+ * @details recvmbox 已销毁时仅归还接收窗口并释放 pbuf；否则记录错误状态、
+ *          把 pbuf 投递到 recvmbox。投递失败时不释放 pbuf，返回 ERR_MEM，
+ *          随后由 tcp_fasttmr 再次递交。
+ *
+ * @param[in] arg 关联的 netconn
+ * @param[in] pcb 收到数据的 tcp_pcb
+ * @param[in] p 收到的 pbuf，NULL 表示对端关闭
+ * @param[in] err 本次接收报告的错误码
+ *
+ * @return ERR_OK 表示已投递或已丢弃；ERR_MEM 表示邮箱已满，需要重试；
+ *         ERR_VAL 表示 arg 为 NULL
+ *
+ * @note 不按 recv_avail 限流，因为 TCP 数据已被确认，丢弃会破坏连接。
  */
 static err_t recv_tcp(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 {
@@ -274,15 +302,17 @@ static err_t recv_tcp(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 }
 
 /**
- * Poll callback function for TCP netconns.
- * Wakes up an application thread that waits for a connection to close
- * or data to be sent. The application thread then takes the
- * appropriate action to go on.
+ * @brief TCP netconn 的 poll 回调，推进挂起的写/关闭并恢复可写事件
  *
- * Signals the conn->sem.
- * netconn_close waits for conn->sem if closing failed.
+ * @details 处于 NETCONN_WRITE 或 NETCONN_CLOSE 时继续执行
+ *          do_writemore()/do_close_internal()；若此前因发送缓冲不足设置了
+ *          CHECK_WRITESPACE，且当前低于低水位，则清除该标记并上报
+ *          NETCONN_EVT_SENDPLUS 事件，使 select 重新标记为可写。
  *
- * @see tcp.h (struct tcp_pcb.poll) for parameters and return value
+ * @param[in] arg 关联的 netconn
+ * @param[in] pcb 对应的 tcp_pcb
+ *
+ * @return 固定返回 ERR_OK
  */
 static err_t poll_tcp(void *arg, struct tcp_pcb *pcb)
 {
@@ -313,11 +343,16 @@ static err_t poll_tcp(void *arg, struct tcp_pcb *pcb)
 }
 
 /**
- * Sent callback function for TCP netconns.
- * Signals the conn->sem and calls API_EVENT.
- * netconn_write waits for conn->sem if send buffer is low.
+ * @brief TCP netconn 的发送完成回调
  *
- * @see tcp.h (struct tcp_pcb.sent) for parameters and return value
+ * @details 继续未完成的写/关闭流程；当发送缓冲与队列低于低水位时清除
+ *          CHECK_WRITESPACE 标记并上报 NETCONN_EVT_SENDPLUS 事件。
+ *
+ * @param[in] arg 关联的 netconn
+ * @param[in] pcb 对应的 tcp_pcb
+ * @param[in] len 本次确认发送的字节数，用于事件上报
+ *
+ * @return 固定返回 ERR_OK
  */
 static err_t sent_tcp(void *arg, struct tcp_pcb *pcb, u16_t len)
 {
@@ -345,11 +380,15 @@ static err_t sent_tcp(void *arg, struct tcp_pcb *pcb, u16_t len)
 }
 
 /**
- * Error callback function for TCP netconns.
- * Signals conn->sem, posts to all conn mboxes and calls API_EVENT.
- * The application thread has then to decide what to do.
+ * @brief TCP netconn 的错误回调，唤醒所有等待中的操作
  *
- * @see tcp.h (struct tcp_pcb.err) for parameters
+ * @details 解除 netconn 与 pcb 的关联、记录致命错误、复位连接状态，向应用
+ *          上报 ERROR/RCVPLUS/SENDPLUS 事件，并向 recvmbox 与 acceptmbox
+ *          投递 NULL 以唤醒阻塞的接收与接受操作；若此前处于写、关闭或连接
+ *          状态，则把错误写入挂起消息并唤醒应用线程。
+ *
+ * @param[in] arg 关联的 netconn
+ * @param[in] err 错误码，一律按致命错误处理
  */
 static void err_tcp(void *arg, err_t err)
 {
@@ -411,10 +450,12 @@ static void err_tcp(void *arg, err_t err)
 }
 
 /**
- * Setup a tcp_pcb with the correct callback function pointers
- * and their arguments.
+ * @brief 为 TCP netconn 的 pcb 安装回调与私有参数
  *
- * @param conn the TCP netconn to setup
+ * @details 依次设置 tcp_arg、tcp_recv、tcp_sent、tcp_poll（间隔 4 个周期）
+ *          与 tcp_err，使 pcb 事件能够驱动 netconn 的状态机。
+ *
+ * @param[in] conn 已关联 tcp pcb 的 netconn
  */
 static void setup_tcp(struct netconn *conn)
 {
@@ -429,10 +470,18 @@ static void setup_tcp(struct netconn *conn)
 }
 
 /**
- * Accept callback function for TCP netconns.
- * Allocates a new netconn and posts that to conn->acceptmbox.
+ * @brief TCP 监听 pcb 的 accept 回调
  *
- * @see tcp.h (struct tcp_pcb_listen.accept) for parameters and return value
+ * @details 为新连接分配 netconn 接管 newpcb 并安装回调，然后投递到监听
+ *          netconn 的 acceptmbox。投递失败时解除 pcb 上的全部回调引用、
+ *          释放 recvmbox 与 netconn，由 tcp_process 负责中止 pcb。
+ *
+ * @param[in] arg 监听中的 netconn
+ * @param[in] newpcb 新建立的 tcp_pcb
+ * @param[in] err 连接建立时报告的错误码
+ *
+ * @return ERR_OK 表示新连接已入队；ERR_VAL 表示 acceptmbox 已失效；
+ *         ERR_MEM 表示内存不足或投递失败
  */
 static err_t accept_function(void *arg, struct tcp_pcb *newpcb, err_t err)
 {
@@ -487,11 +536,15 @@ static err_t accept_function(void *arg, struct tcp_pcb *newpcb, err_t err)
 #endif /* LWIP_TCP */
 
 /**
- * Create a new pcb of a specific type.
- * Called from do_newconn().
+ * @brief 按 netconn 类型创建对应的 pcb 并注册接收回调
  *
- * @param msg the api_msg_msg describing the connection type
- * @return msg->conn->err, but the return value is currently ignored
+ * @details 根据 NETCONNTYPE_GROUP 分别创建 raw/udp/tcp pcb：UDP 还会按
+ *          UDPLITE/NOCHKSUM 类型设置标志；分配失败置 ERR_MEM，不支持的类型
+ *          置 ERR_VAL。
+ *
+ * @param[in,out] msg 消息，出参为 msg->err
+ *
+ * @note 成功路径不写 msg->err，依赖调用者预先把它置为 ERR_OK。
  */
 static void pcb_new(struct api_msg_msg *msg)
 {
@@ -559,10 +612,12 @@ static void pcb_new(struct api_msg_msg *msg)
 }
 
 /**
- * Create a new pcb of a specific type inside a netconn.
- * Called from netconn_new_with_proto_and_callback.
+ * @brief 在 tcpip 线程中为新 netconn 创建 pcb
  *
- * @param msg the api_msg_msg describing the connection type
+ * @details 先把 msg->err 置为 ERR_OK，仅在 pcb 为空时调用 pcb_new()；
+ *          已存在 pcb 时不做任何处理，直接视为成功。
+ *
+ * @param[in,out] msg 指向待初始化连接的消息，出参为 err
  */
 void do_newconn(struct api_msg_msg *msg)
 {
@@ -580,14 +635,16 @@ void do_newconn(struct api_msg_msg *msg)
 }
 
 /**
- * Create a new netconn (of a specific type) that has a callback function.
- * The corresponding pcb is NOT created!
+ * @brief 分配并初始化一个 netconn（不创建 pcb）
  *
- * @param t the type of 'connection' to create (@see enum netconn_type)
- * @param proto the IP protocol for RAW IP pcbs
- * @param callback a function to call on status changes (RX available, TX'ed)
- * @return a newly allocated struct netconn or
- *         NULL on memory error
+ * @details 从 MEMP_NETCONN 内存池取结构，按类型确定 recvmbox 大小，创建
+ *          op_completed 信号量与 recvmbox，并初始化状态、回调、socket 号、
+ *          超时与接收缓冲等字段；任一步失败都会回收已分配资源。
+ *
+ * @param[in] t netconn 类型
+ * @param[in] callback 状态变化回调
+ *
+ * @return 成功返回新 netconn，内存或同步对象不足时返回 NULL
  */
 struct netconn *netconn_alloc(enum netconn_type t, netconn_callback callback)
 {
@@ -675,10 +732,13 @@ free_and_return:
 }
 
 /**
- * Delete a netconn and all its resources.
- * The pcb is NOT freed (since we might not be in the right thread context do this).
+ * @brief 释放 netconn 结构本身
  *
- * @param conn the netconn to free
+ * @details 释放 op_completed 信号量并把 netconn 归还内存池。
+ *
+ * @param[in] conn 待释放的 netconn
+ *
+ * @note 调用前必须已释放 pcb、recvmbox 与 acceptmbox，否则断言失败。
  */
 void netconn_free(struct netconn *conn)
 {
@@ -695,12 +755,16 @@ void netconn_free(struct netconn *conn)
 }
 
 /**
- * Delete rcvmbox and acceptmbox of a netconn and free the left-over data in
- * these mboxes
+ * @brief 清空并释放 netconn 的 recvmbox 与 acceptmbox
  *
- * @param conn the netconn to free
- * @bytes_drained bytes drained from recvmbox
- * @accepts_drained pending connections drained from acceptmbox
+ * @details recvmbox 中：TCP 数据包先归还接收窗口再释放 pbuf，其他类型按
+ *          netbuf 释放；acceptmbox 中：对每个排队的新连接执行 tcp_accepted、
+ *          递归清空其邮箱、中止其 pcb 并释放 netconn；最后释放并使两个邮箱
+ *          失效。
+ *
+ * @param[in] conn 待清空的 netconn
+ *
+ * @note 对 acceptmbox 中的每个新连接递归调用本函数，因此可处理多层嵌套。
  */
 static void netconn_drain(struct netconn *conn)
 {
@@ -771,11 +835,15 @@ static void netconn_drain(struct netconn *conn)
 
 #if LWIP_TCP
 /**
- * Internal helper function to close a TCP netconn: since this sometimes
- * doesn't work at the first attempt, this function is called from multiple
- * places.
+ * @brief 尝试关闭 TCP netconn，失败时等待 poll/sent 回调重试
  *
- * @param conn the TCP netconn to close
+ * @details 按关闭方向复位相应回调后调用 tcp_close() 或 tcp_shutdown()；
+ *          成功则回填结果、复位状态、按方向上报事件并唤醒应用线程；失败则
+ *          恢复回调，等待 poll_tcp 或 sent_tcp 再次调用本函数。
+ *
+ * @param[in] conn 处于 NETCONN_CLOSE 状态的 TCP netconn
+ *
+ * @note 关闭监听 pcb 不应失败，失败路径对此有断言。
  */
 static void do_close_internal(struct netconn *conn)
 {
@@ -866,10 +934,15 @@ static void do_close_internal(struct netconn *conn)
 #endif /* LWIP_TCP */
 
 /**
- * Delete the pcb inside a netconn.
- * Called from netconn_delete.
+ * @brief 在 tcpip 线程中删除 netconn 的 pcb 与邮箱
  *
- * @param msg the api_msg_msg pointing to the connection
+ * @details 连接处于写、关闭等中间状态时返回 ERR_INPROGRESS；否则清空
+ *          recvmbox/acceptmbox，按类型删除 raw/udp pcb，TCP 则转入
+ *          do_close_internal() 并提前返回，最后由该函数唤醒应用线程。
+ *
+ * @param[in,out] msg 指向待删除连接的消息，出参为 err
+ *
+ * @note TCP 分支提前 return，消息的 ACK 由 do_close_internal() 完成。
  */
 void do_delconn(struct api_msg_msg *msg)
 {
@@ -933,11 +1006,12 @@ void do_delconn(struct api_msg_msg *msg)
 }
 
 /**
- * Bind a pcb contained in a netconn
- * Called from netconn_bind.
+ * @brief 在 tcpip 线程中把 pcb 绑定到地址与端口
  *
- * @param msg the api_msg_msg pointing to the connection and containing
- *            the IP address and port to bind to
+ * @details 已有致命错误时直接返回该错误；否则按 netconn 类型调用
+ *          raw_bind/udp_bind/tcp_bind，pcb 为空或类型不支持时返回 ERR_VAL。
+ *
+ * @param[in,out] msg 指向连接及绑定参数的消息，出参为 err
  */
 void do_bind(struct api_msg_msg *msg)
 {
@@ -978,10 +1052,17 @@ void do_bind(struct api_msg_msg *msg)
 
 #if LWIP_TCP
 /**
- * TCP callback function if a connection (opened by tcp_connect/do_connect) has
- * been established (or reset by the remote host).
+ * @brief TCP 连接建立（或被复位）时的回调
  *
- * @see tcp.h (struct tcp_pcb.connected) for parameters and return values
+ * @details 把结果写入挂起的连接消息，连接成功时重新安装 pcb 回调；随后清除
+ *          非阻塞连接标记与连接状态并上报 SENDPLUS 事件；阻塞连接在此唤醒
+ *          等待中的应用线程，非阻塞连接则把 last_err 置为 ERR_OK。
+ *
+ * @param[in] arg 关联的 netconn
+ * @param[in] pcb 对应的 tcp_pcb
+ * @param[in] err 连接结果
+ *
+ * @return 固定返回 ERR_OK；arg 为 NULL 时返回 ERR_VAL
  */
 static err_t do_connected(void *arg, struct tcp_pcb *pcb, err_t err)
 {
@@ -1027,11 +1108,15 @@ static err_t do_connected(void *arg, struct tcp_pcb *pcb, err_t err)
 #endif /* LWIP_TCP */
 
 /**
- * Connect a pcb contained inside a netconn
- * Called from netconn_connect.
+ * @brief 在 tcpip 线程中把 pcb 连接到远端地址与端口
  *
- * @param msg the api_msg_msg pointing to the connection and containing
- *            the IP address and port to connect to
+ * @details pcb 为空（例如重复连接）时返回 ERR_CLSD；否则按类型调用
+ *          raw/udp/tcp connect。TCP 非阻塞连接返回 ERR_INPROGRESS 并立即
+ *          唤醒调用者，阻塞连接则把消息挂起等待 do_connected/err_tcp 通知。
+ *
+ * @param[in,out] msg 指向连接及对端地址的消息，出参为 err
+ *
+ * @note 阻塞 TCP 连接路径提前 return，不在本函数中发送完成信号。
  */
 void do_connect(struct api_msg_msg *msg)
 {
@@ -1093,11 +1178,12 @@ void do_connect(struct api_msg_msg *msg)
 }
 
 /**
- * Connect a pcb contained inside a netconn
- * Only used for UDP netconns.
- * Called from netconn_disconnect.
+ * @brief 在 tcpip 线程中断开 UDP pcb 与对端的关联
  *
- * @param msg the api_msg_msg pointing to the connection to disconnect
+ * @details 仅对 UDP 类型 netconn 调用 udp_disconnect() 并返回 ERR_OK，
+ *          其他类型一律返回 ERR_VAL。
+ *
+ * @param[in,out] msg 指向待断开连接的消息，出参为 err
  */
 void do_disconnect(struct api_msg_msg *msg)
 {
@@ -1117,10 +1203,16 @@ void do_disconnect(struct api_msg_msg *msg)
 
 #if LWIP_TCP
 /**
- * Set a TCP pcb contained in a netconn into listen mode
- * Called from netconn_listen.
+ * @brief 在 tcpip 线程中把 TCP pcb 切换为监听状态
  *
- * @param msg the api_msg_msg pointing to the connection
+ * @details 校验致命错误与当前状态后创建 listen pcb；成功后释放 recvmbox、
+ *          创建 acceptmbox 并安装 accept_function 回调。acceptmbox 创建失败
+ *          时关闭新 pcb 并清空 conn->pcb.tcp。
+ *
+ * @param[in,out] msg 指向待监听连接的消息，出参为 err
+ *
+ * @note 创建 listen pcb 成功后原 pcb 已被释放，因此后续失败路径只能关闭
+ *       新的 lpcb，无法回退。
  */
 void do_listen(struct api_msg_msg *msg)
 {
@@ -1178,10 +1270,13 @@ void do_listen(struct api_msg_msg *msg)
 #endif /* LWIP_TCP */
 
 /**
- * Send some data on a RAW or UDP pcb contained in a netconn
- * Called from netconn_send
+ * @brief 在 tcpip 线程中通过 RAW 或 UDP pcb 发送数据
  *
- * @param msg the api_msg_msg pointing to the connection
+ * @details 已有致命错误时直接返回该错误；netbuf 中地址为任意地址时调用
+ *          已连接发送接口，否则调用带目的地址的发送接口；开启
+ *          LWIP_CHECKSUM_ON_COPY 时还会传递校验和标志。
+ *
+ * @param[in,out] msg 指向连接及待发送 netbuf 的消息，出参为 err
  */
 void do_send(struct api_msg_msg *msg)
 {
@@ -1239,10 +1334,12 @@ void do_send(struct api_msg_msg *msg)
 
 #if LWIP_TCP
 /**
- * Indicate data has been received from a TCP pcb contained in a netconn
- * Called from netconn_recv
+ * @brief 在 tcpip 线程中告知 TCP pcb 应用已消费数据
  *
- * @param msg the api_msg_msg pointing to the connection
+ * @details 监听状态下调用 tcp_accepted() 释放 backlog 名额；否则把
+ *          msg->msg.r.len 拆成不超过 0xffff 的分片循环调用 tcp_recved()。
+ *
+ * @param[in,out] msg 指向连接及已消费字节数的消息，出参为 err
  */
 void do_recv(struct api_msg_msg *msg)
 {
@@ -1272,15 +1369,20 @@ void do_recv(struct api_msg_msg *msg)
 }
 
 /**
- * See if more data needs to be written from a previous call to netconn_write.
- * Called initially from do_write. If the first call can't send all data
- * (because of low memory or empty send-buffer), this function is called again
- * from sent_tcp() or poll_tcp() to send more data. If all data is sent, the
- * blocking application thread (waiting in netconn_write) is released.
+ * @brief 继续执行挂在 netconn 上的 TCP 写操作
  *
- * @param conn netconn (that is currently in state NETCONN_WRITE) to process
- * @return ERR_OK
- *         ERR_MEM if LWIP_TCPIP_CORE_LOCKING=1 and sending hasn't yet finished
+ * @details 依据剩余长度与发送缓冲计算本次写入量并调用 tcp_write()/
+ *          tcp_output()。阻塞模式遇 ERR_MEM 时保留状态，等待 sent_tcp 或
+ *          poll_tcp 再次调用；非阻塞模式只写一次，剩余部分通过
+ *          SENDMINUS/CHECK_WRITESPACE 交给 poll_tcp 处理。写完后回填结果、
+ *          复位状态并唤醒应用线程（核心锁模式下可能延迟唤醒）。
+ *
+ * @param[in] conn 处于 NETCONN_WRITE 状态的 netconn
+ *
+ * @return ERR_OK 表示本轮处理结束；在 LWIP_TCPIP_CORE_LOCKING 下数据尚未
+ *         全部写出时返回 ERR_MEM，由 do_write 继续等待
+ *
+ * @note 发送超时（LWIP_SO_SNDTIMEO）到期时按已写字节数结束本次写操作。
  */
 static err_t do_writemore(struct netconn *conn)
 {
@@ -1422,10 +1524,15 @@ static err_t do_writemore(struct netconn *conn)
 #endif /* LWIP_TCP */
 
 /**
- * Send some data on a TCP pcb contained in a netconn
- * Called from netconn_write
+ * @brief 在 tcpip 线程中通过 TCP pcb 发送数据
  *
- * @param msg the api_msg_msg pointing to the connection
+ * @details 校验致命错误与连接状态后记录挂起消息与写偏移并调用
+ *          do_writemore()；核心锁模式下若数据未写完，则临时释放核心锁并
+ *          等待 op_completed，再重新加锁确认状态。
+ *
+ * @param[in,out] msg 指向连接及待写数据的消息，出参为 err
+ *
+ * @note 走 TCP 写路径时提前 return，ACK 由 do_writemore() 负责。
  */
 void do_write(struct api_msg_msg *msg)
 {
@@ -1480,10 +1587,13 @@ void do_write(struct api_msg_msg *msg)
 }
 
 /**
- * Return a connection's local or remote address
- * Called from netconn_getaddr
+ * @brief 在 tcpip 线程中获取连接的本地或对端地址与端口
  *
- * @param msg the api_msg_msg pointing to the connection
+ * @details pcb 为空时返回 ERR_CONN；否则先复制 IP 地址，再按类型取端口：
+ *          RAW 只支持本地方向（返回协议号），UDP 未连接时对端方向报
+ *          ERR_CONN，TCP 直接取 local_port/remote_port。
+ *
+ * @param[in,out] msg 指向连接及输出位置的消息，出参为 err
  */
 void do_getaddr(struct api_msg_msg *msg)
 {
@@ -1539,10 +1649,13 @@ void do_getaddr(struct api_msg_msg *msg)
 }
 
 /**
- * Close a TCP pcb contained in a netconn
- * Called from netconn_close
+ * @brief 在 tcpip 线程中关闭 TCP pcb
  *
- * @param msg the api_msg_msg pointing to the connection
+ * @details 连接处于写等中间状态时返回 ERR_INPROGRESS；LISTEN 状态不支持
+ *          半关闭；关闭读方向前先清空邮箱；随后转入 do_close_internal()
+ *          并提前返回，由它负责 ACK 消息。非 TCP 连接一律返回 ERR_VAL。
+ *
+ * @param[in,out] msg 指向连接及关闭方式的消息，出参为 err
  */
 void do_close(struct api_msg_msg *msg)
 {
@@ -1581,10 +1694,13 @@ void do_close(struct api_msg_msg *msg)
 
 #if LWIP_IGMP
 /**
- * Join multicast groups for UDP netconns.
- * Called from netconn_join_leave_group
+ * @brief 在 tcpip 线程中让 UDP pcb 加入或离开组播组
  *
- * @param msg the api_msg_msg pointing to the connection
+ * @details 校验致命错误与 pcb 有效性后，根据 join_or_leave 调用
+ *          igmp_joingroup() 或 igmp_leavegroup()；非 UDP 类型返回 ERR_VAL，
+ *          pcb 为空返回 ERR_CONN。
+ *
+ * @param[in,out] msg 指向连接及组播参数的消息，出参为 err
  */
 void do_join_leave_group(struct api_msg_msg *msg)
 {
@@ -1618,9 +1734,17 @@ void do_join_leave_group(struct api_msg_msg *msg)
 
 #if LWIP_DNS
 /**
- * Callback function that is called when DNS name is resolved
- * (or on timeout). A waiting application thread is waked up by
- * signaling the semaphore.
+ * @brief DNS 解析完成（或超时）时的回调
+ *
+ * @details 解析成功时保存地址并把结果置 ERR_OK；ipaddr 为 NULL 表示超时
+ *          或内存错误，结果置 ERR_VAL；最后唤醒等待在
+ *          netconn_gethostbyname() 中的应用线程。
+ *
+ * @param[in] name 被解析的主机名
+ * @param[in] ipaddr 解析结果，NULL 表示失败
+ * @param[in] arg 指向 dns_api_msg 的上下文
+ *
+ * @note name 与请求中的主机名不一致时仅触发断言，随后仍按 ipaddr 处理。
  */
 static void do_dns_found(const char *name, ip_addr_t *ipaddr, void *arg)
 {
@@ -1643,10 +1767,13 @@ static void do_dns_found(const char *name, ip_addr_t *ipaddr, void *arg)
 }
 
 /**
- * Execute a DNS query
- * Called from netconn_gethostbyname
+ * @brief 在 tcpip 线程中发起一次 DNS 查询
  *
- * @param arg the dns_api_msg pointing to the query
+ * @details 调用 dns_gethostbyname() 并把返回值写入消息；若不是
+ *          ERR_INPROGRESS（立即成功或出错）则直接唤醒等待的应用线程，
+ *          否则等待 do_dns_found() 回调完成通知。
+ *
+ * @param[in] arg 指向 dns_api_msg 的查询上下文
  */
 void do_gethostbyname(void *arg)
 {

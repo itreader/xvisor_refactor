@@ -6,6 +6,15 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
+/**
+ * @file clk-integrator.c
+ * @brief ARM Integrator/AP 与 Integrator/CP 的 auxosc 时钟驱动
+ *
+ * 通过设备树节点注册核心模块上的 ICST525 VCO，并按需把核心模块寄存器
+ * 块映射一次后缓存。
+ */
+
 #include <linux/clk-provider.h>
 #include <linux/clk.h>
 #include <linux/clkdev.h>
@@ -18,8 +27,14 @@
 #define INTEGRATOR_HDR_LOCK_OFFSET 0x14
 
 /* Base offset for the core module */
+/*
+ * 核心模块寄存器基址，首次注册 auxosc 时映射，之后所有节点复用。
+ */
 static void __iomem *cm_base;
 
+/*
+ * CP 板 auxosc 的 ICST525 参数表：未填 ref，运行时由父时钟频率更新。
+ */
 static const struct icst_params cp_auxosc_params = {
     .vco_max = ICST525_VCO_MAX_5V,
     .vco_min = ICST525_VCO_MIN,
@@ -31,12 +46,28 @@ static const struct icst_params cp_auxosc_params = {
     .idx2s   = icst525_idx2s,
 };
 
+/*
+ * 核心模块 auxosc 的描述：参数表与 OSC/LOCK 寄存器偏移。
+ */
 static const struct clock_icst_desc __initdata cm_auxosc_desc = {
     .params      = &cp_auxosc_params,
     .vco_offset  = 0x1c,
     .lock_offset = INTEGRATOR_HDR_LOCK_OFFSET,
 };
 
+/**
+ * @brief 为 Integrator 核心模块的 auxosc 节点注册 ICST 时钟
+ *
+ * @details 首次调用时取父节点并映射其寄存器块，地址缓存到全局 cm_base；
+ *          随后取第一个父时钟名并注册 VCO 时钟，成功则把节点登记为
+ *          onecell 时钟提供者。
+ *
+ * @param[in] np auxosc 设备树节点
+ *
+ * @note 映射寄存器前判断的是 np 而不是 of_get_parent 的结果，父节点为空时
+ *       不会被拦截；父时钟名与注册失败也没有日志。映射失败前已缓存的
+ *       cm_base 不会重试成功。属代码现状，本批仅登记不改。
+ */
 static void __init of_integrator_cm_osc_setup(struct device_node *np)
 {
     struct clk                   *clk        = ERR_PTR(-EINVAL);

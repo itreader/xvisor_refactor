@@ -13,6 +13,15 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rk3366.c
+ * @brief Rockchip RK3366 时钟控制器（CRU）的时钟表与初始化。
+ *
+ * 包含 PLL 速率表、CPU 频率表、DDRPHY 分频查表与各路分支时钟描述符，并在
+ * rk3366_clock_init 中注册固定比例时钟、PLL、分支时钟、ARMCLK、软复位与
+ * 重启通知。
+ */
+
 #include <dt-bindings/clock/rk3366-cru.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
@@ -25,6 +34,19 @@
 #define RK3366_UART_FRAC_MAX_PRATE  600000000
 #define RK3366_SPDIF_FRAC_MAX_PRATE 600000000
 
+/**
+ * @enum rk3366_plls
+ * @brief RK3366 各路 PLL 在 rk3366_pll_clocks 数组中的下标。
+ *
+ * - apll：应用处理器 PLL，ARMCLK 主源。
+ * - dpll：DDR PLL，速率表为空。
+ * - cpll：通用 PLL，带速率同步标志。
+ * - gpll：通用 PLL，总线主源，带速率同步标志。
+ * - npll：NPU 相关 PLL，带速率同步标志。
+ * - mpll：多媒体 PLL，带速率同步标志。
+ * - wpll：无线相关 PLL，带速率同步标志。
+ * - bpll：总线 PLL，带速率同步标志。
+ */
 enum rk3366_plls {
     apll,
     dpll,
@@ -36,6 +58,11 @@ enum rk3366_plls {
     bpll,
 };
 
+/*
+ * RK3366 的 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。每项由
+ * RK3036_PLL_RATE 展开为 rate、refdiv、fbdiv、postdiv1、postdiv2、dsmpd 与
+ * frac：输出频率等于 24MHz 乘 fbdiv，再除以 refdiv 与两级后分频之积。
+ */
 static struct rockchip_pll_rate_table rk3366_pll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(1608000000, 1, 67, 1, 1, 1, 0),
@@ -117,6 +144,11 @@ PNAME(mux_mmc_src_p)                                            = {"cpll", "gpll
 PNAME(mux_bt_p)                                                 = {"bpll", "btclk520_pll"};
 PNAME(mux_wifi_pll_p)                                           = {"wpll_wiff", "usbphy_480m_wifi"};
 
+/*
+ * 八路 PLL 描述符，类型 pll_rk3366；PLL_CON 偏移按 0x10 递增，模式寄存器取
+ * 对应 PLL_CON 加 3 的寄存器、模式位固定在第 8 位，锁定状态位从第 0 位起
+ * 递增；除 DPLL 外均带速率表。
+ */
 static struct rockchip_pll_clock rk3366_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3366, PLL_APLL, "apll", mux_pll_p, 0, RK3368_PLL_CON(0), RK3368_PLL_CON(3), 8, 0, 0, rk3366_pll_rates),
     [dpll] = PLL(pll_rk3366, PLL_DPLL, "dpll", mux_pll_p, 0, RK3368_PLL_CON(8), RK3368_PLL_CON(11), 8, 1, 0, NULL),
@@ -128,6 +160,10 @@ static struct rockchip_pll_clock rk3366_pll_clocks[] __initdata = {
     [bpll] = PLL(pll_rk3366, PLL_BPLL, "bpll", mux_pll_p, 0, RK3368_PLL_CON(32), RK3368_PLL_CON(35), 8, 7, ROCKCHIP_PLL_SYNC_RATE, rk3366_pll_rates),
 };
 
+/*
+ * ddrphy 的分频查表：把寄存器编码映射为实际分频值，供 DDRPHY 复合时钟在
+ * 计算频率时使用。
+ */
 static struct clock_div_table div_ddrphy_t[] = {
     {.val = 0, .div = 1},
     {.val = 1, .div = 2},
@@ -140,6 +176,10 @@ static struct clock_div_table div_ddrphy_t[] = {
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 #define IFLAGS ROCKCHIP_INVERTER_HIWORD_MASK
 
+/*
+ * ARMCLK 的寄存器布局：core_reg 指向 CLKSEL_CON(0)；核心分频在第 0 位起、
+ * 掩码 0x1f；复用器在第 6 位、掩码 1。
+ */
 static const struct rockchip_cpuclock_reg_data rk3366_cpuclock_data = {
     .core_reg       = RK3368_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -150,6 +190,10 @@ static const struct rockchip_cpuclock_reg_data rk3366_cpuclock_data = {
     .mux_core_mask  = 0x1,
 };
 
+/*
+ * CPU 频率相关分频位段：ACLKM 位于 CLKSEL 寄存器第 8 位起的 5 位，ATCLK
+ * 位于第 0 位起的 5 位，PCLK_DBG 位于第 8 位起的 5 位。
+ */
 #define RK3366_DIV_ACLKM_MASK     0x1f
 #define RK3366_DIV_ACLKM_SHIFT    8
 #define RK3366_DIV_ATCLK_MASK     0x1f
@@ -157,10 +201,19 @@ static const struct rockchip_cpuclock_reg_data rk3366_cpuclock_data = {
 #define RK3366_DIV_PCLK_DBG_MASK  0x1f
 #define RK3366_DIV_PCLK_DBG_SHIFT 8
 
+/*
+ * 构造 ACLKM 分频设置：reg 为 CLKSEL_CON(0 加 offs)，只覆盖第 12 到 8 位；
+ * offs 为 0 表示大核簇。
+ */
 #define RK3366_CLKSEL0(_offs, _aclkm)                                                                                                                \
     {                                                                                                                                                \
         .reg = RK3368_CLKSEL_CON(0 + _offs), .val = HIWORD_UPDATE(_aclkm, RK3366_DIV_ACLKM_MASK, RK3366_DIV_ACLKM_SHIFT),                            \
     }
+
+/*
+ * 构造 ATCLK 与 PCLK_DBG 分频设置：reg 为 CLKSEL_CON(1 加 offs)，两个
+ * HIWORD_UPDATE 相或，分别覆盖第 4 到 0 位与第 12 到 8 位。
+ */
 #define RK3366_CLKSEL1(_offs, _atclk, _pdbg)                                                                                                         \
     {                                                                                                                                                \
         .reg = RK3368_CLKSEL_CON(1 + _offs),                                                                                                         \
@@ -168,7 +221,10 @@ static const struct rockchip_cpuclock_reg_data rk3366_cpuclock_data = {
                HIWORD_UPDATE(_pdbg, RK3366_DIV_PCLK_DBG_MASK, RK3366_DIV_PCLK_DBG_SHIFT),                                                            \
     }
 
-/* cluster_b: aclkm in clksel0, rest in clksel1 */
+/*
+ * 构造 CPU 频率表条目：prate 为目标主频，divs 前一项写 CLKSEL_CON(0) 的
+ * ACLKM 分频，后一项写 CLKSEL_CON(1) 的 ATCLK 与 PCLK_DBG 分频。
+ */
 #define RK3366_CPUCLK_RATE(_prate, _aclkm, _atclk, _pdbg)                                                                                            \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -178,6 +234,10 @@ static const struct rockchip_cpuclock_reg_data rk3366_cpuclock_data = {
         },                                                                                                                                          \
     }
 
+/*
+ * RK3366 的 CPU 频率与配套分频表，按频率降序排列；切换主频时按 prate 查表
+ * 并同步更新 ACLKM、ATCLK 与 PCLK_DBG 三处分频。
+ */
 static struct rockchip_cpuclock_rate_table rk3366_cpuclock_rates[] __initdata = {
     RK3366_CPUCLK_RATE(1512000000, 1, 5, 5), RK3366_CPUCLK_RATE(1488000000, 1, 4, 4), RK3366_CPUCLK_RATE(1416000000, 1, 4, 4),
     RK3366_CPUCLK_RATE(1296000000, 1, 4, 4), RK3366_CPUCLK_RATE(1200000000, 1, 3, 3), RK3366_CPUCLK_RATE(1104000000, 1, 3, 3),
@@ -186,6 +246,11 @@ static struct rockchip_cpuclock_rate_table rk3366_cpuclock_rates[] __initdata = 
     RK3366_CPUCLK_RATE(216000000, 1, 1, 1),
 };
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在源
+ * 时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT 允许向上游传播
+ * 改频请求。
+ */
 static struct rockchip_clock_branch rk3366_i2s_8ch_fracmux __initdata =
     MUX(0, "i2s_8ch_pre", mux_i2s_8ch_pre_p, CLK_SET_RATE_PARENT, RK3368_CLKSEL_CON(27), 8, 2, MFLAGS);
 
@@ -201,6 +266,15 @@ static struct rockchip_clock_branch rk3366_uart0_fracmux __initdata =
 static struct rockchip_clock_branch rk3366_uart3_fracmux __initdata =
     MUX(SCLK_UART3, "sclock_uart3", mux_uart3_p, CLK_SET_RATE_PARENT, RK3368_CLKSEL_CON(39), 8, 2, MFLAGS);
 
+/*
+ * RK3366 的分支时钟表，按芯片时钟架构图分组：
+ * - GATE 在 CLKGATE_CON 的指定偏移与位号建门控。
+ * - COMPOSITE 在同一 CLKSEL_CON 内组合复用器、分频器与门控。
+ * - COMPOSITE_NOMUX、COMPOSITE_NODIV 与 COMPOSITE_NOGATE 为简化组合。
+ * - COMPOSITE_FRACMUX 为小数分频器加输出复用器，末尾给出父时钟最大频率。
+ * - DIV、FACTOR、FACTOR_GATE、MMC 与 INVERTER 对应纯分频、固定比例、
+ *   带门控比例、MMC 相位与反相时钟。
+ */
 static struct rockchip_clock_branch rk3366_clock_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 1
@@ -666,11 +740,37 @@ static struct rockchip_clock_branch rk3366_clock_branches[] __initdata = {
     GATE(SCLK_TIMER0, "sclock_timer00", "xin24m", CLK_IGNORE_UNUSED, RK3368_CLKGATE_CON(24), 0, GFLAGS),
 };
 
+/*
+ * 关键时钟名单：包含总线、外设与 DDR 相关时钟。注册后统一提升引用计数并
+ * 禁止关闭，避免时钟框架在晚期初始化时误关这些常开时钟。
+ */
 static const char *const rk3366_critical_clocks[] __initconst = {
     "aclock_bus",       "aclock_peri0",      "aclock_peri1", "aclock_video_noc", "aclock_rkvdec_noc", "hclock_peri0",  "hclock_peri1",
     "hclock_video_noc", "hclock_rkvdec_noc", "pclock_peri0", "pclock_peri1",     "pclock_rk_pwm",     "pclock_pd_pmu", "aclock_dmac_bus",
 };
 
+/**
+ * @brief 初始化 RK3366 时钟控制器并注册全部时钟。
+ *
+ * 映射 CRU 寄存器区，失败时打印错误返回；建立提供者上下文，失败时打印
+ * 错误、解除映射并返回。随后注册四个固定比例时钟：
+ * - xin12m 取自 xin24m，比例 1 比 2。
+ * - ddrphy_div4 取自 ddrphy_src，比例 1 比 4。
+ * - hclock_video_pre 取自 hclock_video_pre_v，比例 1 比 4。
+ * - hclock_rkvdec_pre 取自 hclock_rkvdec_pre_v，比例 1 比 4。
+ * 以上任一失败只告警并继续；pclock_wdt 另行取自 pclock_pd_alive（1 比 1），
+ * 成功后按 PCLK_WDT 建立查找项。
+ *
+ * 之后依次注册 PLL 表（GRF 状态偏移 0x480）、分支表与关键时钟，注册
+ * ARMCLK、15 组软复位（基址偏移 0x300）与 0x280 的重启通知，最后登记时钟
+ * 提供者。
+ *
+ * @note 注册 ddrphy_div4 与 hclock_video_pre 失败时的告警文案分别误用了
+ *       xin12m 与 hclock_vcodec_pre 的名字，日志与实际时钟不一致。属代码
+ *       现状，本批仅登记不改。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3366_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

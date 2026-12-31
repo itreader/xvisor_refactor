@@ -42,6 +42,18 @@
 #define MODULE_INIT      uart_8250_driver_init
 #define MODULE_EXIT      uart_8250_driver_exit
 
+/**
+ * @brief 按端口配置的寄存器宽度读取一个 8250 寄存器
+ *
+ * @details 依据 port->reg_width 选择 vmm_inl(4) / vmm_inw(2) / vmm_inb(1)，
+ *          实际地址为 base + (offset << reg_shift)。
+ *
+ * @param[in] port UART 端口结构
+ * @param[in] offset 寄存器偏移（以端口寄存器为单位）
+ *
+ * @return 读到的寄存器值
+ */
+
 static uint8_t uart_8250_in(struct uart_8250_port *port, uint32_t offset)
 {
     uint8_t ret;
@@ -62,6 +74,18 @@ static uint8_t uart_8250_in(struct uart_8250_port *port, uint32_t offset)
 
     return ret;
 }
+
+/**
+ * @brief 按端口配置的寄存器宽度写一个 8250 寄存器
+ *
+ * @details 依据 port->reg_width 选择 vmm_outl(4) / vmm_outw(2) / vmm_outb(1)，
+ *          实际地址为 base + (offset << reg_shift)。若写入的是 LCR 寄存器，
+ *          同时把 val 记录到 port->lcr_last，供 Designware 的 busy 处理恢复。
+ *
+ * @param[in,out] port UART 端口结构，写 LCR 时更新 lcr_last
+ * @param[in] offset 寄存器偏移（以端口寄存器为单位）
+ * @param[in] val 待写入的值
+ */
 
 static void uart_8250_out(struct uart_8250_port *port, uint32_t offset, uint8_t val)
 {
@@ -84,6 +108,15 @@ static void uart_8250_out(struct uart_8250_port *port, uint32_t offset, uint8_t 
     }
 }
 
+/**
+ * @brief 清除接收 FIFO 中的错误条目
+ *
+ * @details 只要 LSR 中仍报告 break/帧/奇偶/溢出错误位，就持续读 RBR 丢弃
+ *          对应数据，直到错误位消失。
+ *
+ * @param[in] port UART 端口结构
+ */
+
 static void uart_8250_clear_errors(struct uart_8250_port *port)
 {
     /* If there was a RX FIFO error (because of framing, parity,
@@ -95,6 +128,16 @@ static void uart_8250_clear_errors(struct uart_8250_port *port)
     };
 }
 
+/**
+ * @brief 查询 8250 接收 FIFO 是否有数据
+ *
+ * @details 读 LSR，检查 DR（数据就绪）位。
+ *
+ * @param[in] port UART 端口结构
+ *
+ * @return 有数据返回 TRUE，否则 FALSE
+ */
+
 bool uart_8250_lowlevel_can_getc(struct uart_8250_port *port)
 {
     if (uart_8250_in(port, UART_LSR_OFFSET) & UART_LSR_DR) {
@@ -103,6 +146,16 @@ bool uart_8250_lowlevel_can_getc(struct uart_8250_port *port)
 
     return FALSE;
 }
+
+/**
+ * @brief 非阻塞地从 8250 读取一个字节
+ *
+ * @details 若 DR 置位则读 RBR 返回数据，否则直接返回 0。
+ *
+ * @param[in] port UART 端口结构
+ *
+ * @return 读到的字节；无数据时返回 0
+ */
 
 uint8_t uart_8250_lowlevel_getc(struct uart_8250_port *port)
 {
@@ -113,6 +166,16 @@ uint8_t uart_8250_lowlevel_getc(struct uart_8250_port *port)
     return 0;
 }
 
+/**
+ * @brief 查询 8250 发送保持寄存器是否为空
+ *
+ * @details 读 LSR，检查 THRE 位。
+ *
+ * @param[in] port UART 端口结构
+ *
+ * @return 可写返回 TRUE，否则 FALSE
+ */
+
 bool uart_8250_lowlevel_can_putc(struct uart_8250_port *port)
 {
     if (uart_8250_in(port, UART_LSR_OFFSET) & UART_LSR_THRE) {
@@ -122,12 +185,34 @@ bool uart_8250_lowlevel_can_putc(struct uart_8250_port *port)
     return FALSE;
 }
 
+/**
+ * @brief 向 8250 写入一个字节（不等待）
+ *
+ * @details 仅当 THRE 置位时才把 ch 写入 THR，否则本次写入被丢弃。
+ *
+ * @param[in] port UART 端口结构
+ * @param[in] ch 待发送字节
+ */
+
 void uart_8250_lowlevel_putc(struct uart_8250_port *port, uint8_t ch)
 {
     if (uart_8250_in(port, UART_LSR_OFFSET) & UART_LSR_THRE) {
         uart_8250_out(port, UART_THR_OFFSET, ch);
     }
 }
+
+/**
+ * @brief 初始化 8250 兼容 UART 控制器
+ *
+ * @details 先置 LCR 的 DLAB 位以便访问分频寄存器；
+ *          skip_baudrate_config 为 FALSE 时按
+ *          bdiv = input_clock / (16 * baudrate) 写 DLL/DLM；
+ *          随后清 DLAB 并设为 8 位无校验（LCR = 0x03），使能 FIFO
+ *          （FCR = 0x01），清 MCR，读 LSR/RBR/SCR 清除残留状态，
+ *          最后把 IER 清零并记录到 port->ier。
+ *
+ * @param[in,out] port UART 端口结构，ier 与 lcr_last 被更新
+ */
 
 void uart_8250_lowlevel_init(struct uart_8250_port *port)
 {
@@ -161,6 +246,26 @@ void uart_8250_lowlevel_init(struct uart_8250_port *port)
     uart_8250_out(port, UART_IER_OFFSET, 0x00);
 }
 
+/**
+ * @brief 8250 兼容 UART 中断处理程序
+ *
+ * @details 读 IIR 与 LSR 后按 IIR 低 4 位分派：
+ *          1. NOINT 直接返回 VMM_IRQ_NONE；
+ *          2. RLSI/RTO/RDI：先清除 break 类错误，DR 置位时循环读 RBR 并
+ *             通过 serial_rx 投递，直到既无数据也无溢出；
+ *          3. BUSY：Designware 专有的未定义 IIR 值，读 0x1f 偏移并把
+ *             lcr_last 写回 LCR 以解除 busy；
+ *          4. 其他情况不处理。
+ *
+ * @param[in] irq_no 中断号（本实现未使用）
+ * @param[in] dev 指向 struct uart_8250_port
+ *
+ * @return VMM_IRQ_HANDLED 或 VMM_IRQ_NONE
+ *
+ * @note 接收分支在 LSR 无 DR 位时进入空的 for(;;) 死循环，会使 CPU 卡死
+ *       在该中断中。
+ */
+
 static vmm_irq_return_t uart_8250_irq_handler(int irq_no, void *dev)
 {
     uint16_t               iir, lsr;
@@ -186,8 +291,8 @@ static vmm_irq_return_t uart_8250_irq_handler(int irq_no, void *dev)
                     serial_rx(port->p, &ch, 1);
                 } while (uart_8250_in(port, UART_LSR_OFFSET) & (UART_LSR_DR | UART_LSR_OE));
             } else {
-                while (1)
-                    ;
+                for (;;) {
+                }
             }
 
             break;
@@ -208,6 +313,19 @@ static vmm_irq_return_t uart_8250_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief 8250 发送回调，供串口框架写出数据
+ *
+ * @details 逐字节检查 THRE 是否置位，可写则写入；不可写时提前退出，
+ *          返回值可能小于 len。
+ *
+ * @param[in] p 串口实例，用于取出 tx private（struct uart_8250_port）
+ * @param[in] src 待发送数据
+ * @param[in] len 待发送字节数
+ *
+ * @return 实际写出的字节数
+ */
+
 static uint32_t uart_8250_tx(struct serial *p, uint8_t *src, size_t len)
 {
     uint32_t               i;
@@ -223,6 +341,26 @@ static uint32_t uart_8250_tx(struct serial *p, uint8_t *src, size_t len)
 
     return i;
 }
+
+/**
+ * @brief 8250 兼容 UART 驱动 probe
+ *
+ * @details 实现要点：
+ *          1. 分配端口结构，按设备树 "address-type" 属性区分 I/O 端口与
+ *             内存映射两种访问方式：I/O 端口用 vmm_device_tree_regaddr
+ *             取物理地址，内存映射则申请 regmap；
+ *          2. 读取 "reg-shift"（默认 0）、"reg-io-width"（默认 1）、
+ *             "baudrate"（默认 115200），时钟缺失时置 skip_baudrate_config；
+ *          3. 获取并使能 uart 时钟，调用底层初始化（其中会关闭 IER）；
+ *          4. 解析并注册中断，以 256 字节接收 FIFO 创建串口实例；
+ *          5. 保存 dev->private 并置 IER 的 RLSI/RDI 打开接收中断。
+ *          失败路径按 free_irq / free_reg / free_port 逆序回收资源，
+ *          仅对内存映射方式解映射。
+ *
+ * @param[in] dev 设备模型中的 8250 UART 设备
+ *
+ * @return VMM_OK 表示成功，否则为负错误码
+ */
 
 static int uart_8250_driver_probe(vmm_device_t *dev)
 {
@@ -340,6 +478,18 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief 8250 兼容 UART 驱动 remove
+ *
+ * @details 清除 IER 中的 RLSI/RDI 屏蔽接收中断，再依次销毁串口实例、
+ *          注销中断、（内存映射方式下）解映射寄存器并释放端口结构，
+ *          最后把 dev->private 置空。
+ *
+ * @param[in] dev 设备模型中的 8250 UART 设备
+ *
+ * @return 恒为 VMM_OK；dev->private 为空时直接返回
+ */
+
 static int uart_8250_driver_remove(vmm_device_t *dev)
 {
     struct uart_8250_port *port = dev->private;
@@ -378,10 +528,23 @@ static vmm_driver_t uart_8250_driver = {
     .remove      = uart_8250_driver_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 8250 兼容 UART 驱动
+ *
+ * @details 匹配表覆盖 ns8250、ns16450、ns16550a、ns16550、ns16750、
+ *          ns16850 与 snps,dw-apb-uart。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init uart_8250_driver_init(void)
 {
     return vmm_device_driver_register_driver(&uart_8250_driver);
 }
+
+/**
+ * @brief 模块退出：注销 8250 兼容 UART 驱动
+ */
 
 static void __exit uart_8250_driver_exit(void)
 {

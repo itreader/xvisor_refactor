@@ -86,7 +86,19 @@ static int vga_compat __read_mostly;
 
 static virtual_addr_t pmi_base_va;
 
-/* --------------------------------------------------------------------- */
+/**
+ * @brief 通过 VBE 保护模式接口切换显示起始地址
+ *
+ * @details 仅在 i386 上生效：把以像素为单位的目标偏移换算成以 4 字节为
+ *          单位的值，然后调用 BIOS 的 0x4F07 功能（设置显示起始），
+ *          高 16 位经 EDX 传入。其它架构或未启用 ypan 时（probe 会把
+ *          该回调置 NULL）函数什么也不做。
+ *
+ * @param[in] var 新的显示参数，只用到 @c xoffset/@c yoffset
+ * @param[in] info 帧缓冲信息，用于取行跨度
+ *
+ * @return 恒为 0
+ */
 
 static int vesafb_pan_display(struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info)
 {
@@ -105,6 +117,22 @@ static int vesafb_pan_display(struct frame_buffer_var_screeninfo *var, struct fr
 #endif
     return 0;
 }
+
+/**
+ * @brief 设置单个调色板表项
+ *
+ * @details 先按 @c 16-depth 右移把颜色缩放到硬件位宽。若 VGA 兼容，
+ *          直接写 VGA DAC 寄存器（索引 0x3C8、数据 0x3C9）设置该表项；
+ *          失败（或非 VGA 兼容）且启用 @c pmi_setpal 时，在 i386 上改用
+ *          保护模式接口的 0x4F09 功能一次性设置一个表项。
+ *
+ * @param[in] regno 调色板表项索引
+ * @param[in] red 红色分量（16 位定点）
+ * @param[in] green 绿色分量（16 位定点）
+ * @param[in] blue 蓝色分量（16 位定点）
+ *
+ * @return 0 表示已通过任一途径设置成功，-EINVAL 表示两条途径都不可用
+ */
 
 static int vesa_setpalette(int regno, unsigned red, unsigned green, unsigned blue)
 {
@@ -152,6 +180,25 @@ static int vesa_setpalette(int regno, unsigned red, unsigned green, unsigned blu
     return err;
 }
 
+/**
+ * @brief 设置帧缓冲的单个颜色寄存器
+ *
+ * @details 索引超出 @c info->cmap.len 时返回 1 表示无效。8bpp 伪彩模式
+ *          直接调用 @c vesa_setpalette 修改硬件调色板；其它位深只在
+ *          @p regno 小于 16 时把颜色换算后写入 @c pseudo_palette：16bpp
+ *          按时序区分 1:5:5:5 与 0:5:6:5 两种打包，24/32bpp 则按
+ *          @c var 中的位域偏移移位组合。透明度参数未使用。
+ *
+ * @param[in] regno 颜色表索引
+ * @param[in] red 红色分量（16 位定点）
+ * @param[in] green 绿色分量（16 位定点）
+ * @param[in] blue 蓝色分量（16 位定点）
+ * @param[in] transp 透明度（本驱动忽略）
+ * @param[in,out] info 帧缓冲信息，可写其 @c pseudo_palette
+ *
+ * @return 0 表示成功，1 表示索引越界，其余为 @c vesa_setpalette 的错误码
+ */
+
 static int vesafb_setcolreg(unsigned regno, unsigned red, unsigned green, unsigned blue, unsigned transp, struct frame_buffer_info *info)
 {
     int err = 0;
@@ -190,11 +237,25 @@ static int vesafb_setcolreg(unsigned regno, unsigned red, unsigned green, unsign
                 ((uint32_t *)(info->pseudo_palette))[regno] =
                     (red << info->var.red.offset) | (green << info->var.green.offset) | (blue << info->var.blue.offset);
                 break;
+            default:
+                break;
         }
     }
 
     return err;
 }
+
+/**
+ * @brief 释放帧缓冲占用的资源
+ *
+ * @details 依次释放调色板、解除显存映射、归还 probe 阶段申请的显存
+ *          资源区间，最后调用 @c framebuffer_release 释放帧缓冲结构。
+ *          注意归还区间时使用的是 @c apertures->ranges[0] 中记录的大小。
+ *
+ * @param[in,out] info 待销毁的帧缓冲信息
+ *
+ * @return 无
+ */
 
 static void vesafb_destroy(struct frame_buffer_info *info)
 {
@@ -216,6 +277,21 @@ static struct fb_ops vesafb_ops = {
     .frame_buffer_copyarea  = cframe_buffer_copyarea,
     .frame_buffer_imageblit = cframe_buffer_imageblit,
 };
+
+/**
+ * @brief 解析驱动启动选项字符串
+ *
+ * @details 选项以逗号分隔并就地切分，逐项匹配：@c inverse 打开反色、
+ *          @c redraw/@c ypan/@c ywrap 设置滚动方式（ypan 取 0/1/2）、
+ *          @c vgapal/@c pmipal 选择调色板设置途径、@c mtrr: 加数值与
+ *          @c nomtrr 设置 MTRR 类型、@c vtotal: 加数值（MB）与
+ *          @c vremap: 加数值（MB）覆盖显存总量与映射量。无法识别的选项被
+ *          静默忽略。
+ *
+ * @param[in] options 以 NUL 结尾的选项字符串，可为 NULL
+ *
+ * @return 恒为 0
+ */
 
 static int vesafb_setup(char *options)
 {
@@ -255,6 +331,27 @@ static int vesafb_setup(char *options)
 
     return 0;
 }
+
+/**
+ * @brief 探测并注册 VESA 帧缓冲设备
+ *
+ * @details 仅当 @c screen_info 表明当前显示为 VESA VBE 线性帧缓冲
+ *          时才继续，否则返回 -ENODEV；随后从设备树读取 @c options
+ *          交给 @c vesafb_setup 解析。接着由 @c screen_info 填充
+ *          @c vesafb_defined 与 @c vesaframe_buffer_fix（模式尺寸、行跨度、
+ *          颜色位域），按“当前模式所需内存/显存总量/映射量”三个尺寸做
+ *          下限夹取并申请显存资源区间。分配帧缓冲并设置
+ *          @c pseudo_palette 与 APERTURE 后，处理保护模式接口信息
+ *          （映射 PMI 段、取得 set-display-start/set-palette 入口、
+ *          检测不支持的端口表）、确定滚动方式与 @c yres_virtual，
+ *          填好虚拟分辨率与伪时序参数。最后按 @c mtrr 选项选择缓存属性
+ *          映射显存、分配调色板并调用 @c register_framebuffer 注册。
+ *          任一失败路径都会回滚已申请的资源。
+ *
+ * @param[in] dev 匹配到的平台设备，其设备树节点提供 @c options 属性
+ *
+ * @return 0 表示注册成功，负值为错误码（-ENODEV/-ENOMEM/-EIO/-EINVAL 等）
+ */
 
 static int vesafb_probe(vmm_device_t *dev)
 {
@@ -518,7 +615,8 @@ static int vesafb_probe(vmm_device_t *dev)
 
         case 4: /* write-through */
         default:
-            info->screen_base = (char *)vmm_host_memory_map(vesaframe_buffer_fix.smem_start, vesaframe_buffer_fix.smem_len, VMM_MEMORY_FLAGS_NORMAL_WT);
+            info->screen_base =
+                (char *)vmm_host_memory_map(vesaframe_buffer_fix.smem_start, vesaframe_buffer_fix.smem_len, VMM_MEMORY_FLAGS_NORMAL_WT);
             break;
     }
 
@@ -568,6 +666,17 @@ err:
     return err;
 }
 
+/**
+ * @brief 卸载 VESA 帧缓冲设备
+ *
+ * @details 从设备私有数据取出帧缓冲信息并清空，注销帧缓冲、释放调色板
+ *          与显存映射，最后释放帧缓冲结构并归还显存资源区间。
+ *
+ * @param[in,out] dev 待移除的平台设备，其 @c private 指向帧缓冲信息
+ *
+ * @return 恒为 0
+ */
+
 static int vesafb_remove(vmm_device_t *dev)
 {
     struct frame_buffer_info *info = dev->private;
@@ -602,10 +711,28 @@ static vmm_driver_t vesafb_driver = {
     .remove      = vesafb_remove,
 };
 
+/**
+ * @brief 模块初始化入口
+ *
+ * @details 向设备驱动框架注册 @c vesafb_driver，注册后由框架按
+ *          兼容字符串 "vesafb" 匹配设备并调用 @c vesafb_probe。
+ *
+ * @return 驱动注册结果，0 表示成功
+ */
+
 static int __init vesafb_init(void)
 {
     return vmm_device_driver_register_driver(&vesafb_driver);
 }
+
+/**
+ * @brief 模块退出入口
+ *
+ * @details 从设备驱动框架注销 @c vesafb_driver，已绑定设备会先触发
+ *          @c vesafb_remove。
+ *
+ * @return 无
+ */
 
 static void __exit vesafb_exit(void)
 {

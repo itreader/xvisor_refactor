@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file memp.c
+ * @brief lwIP 固定大小内存池管理器。
+ *
  * Dynamic pool memory manager
  *
  * lwIP has dedicated pools for many structures (netconn, protocol control blocks,
@@ -176,7 +178,12 @@ static u8_t memp_memory
 
 #if MEMP_SANITY_CHECK
 /**
- * Check that memp-lists don't form a circle, using "Floyd's cycle-finding algorithm".
+ * @brief 检查各内存池的空闲链表是否成环。
+ *
+ * @details 对每个池使用 Floyd 判圈算法：慢指针每次前进一个元素，快指针每次
+ *          前进两个元素，若两者相遇说明链表存在环。
+ *
+ * @return 所有池的链表均无环时返回 1，发现环时返回 0
  */
 static int memp_sanity(void)
 {
@@ -207,11 +214,14 @@ static const char *memp_overflow_names[] = {
 #endif
 
 /**
- * Check if a memp element was victim of an overflow
- * (e.g. the restricted area after it has been altered)
+ * @brief 检查一个内存池元素尾部的保护区域是否被改写。
  *
- * @param p the memp element to check
- * @param memp_type the pool p comes from
+ * @details 保护区域位于元素数据之后，长度为 MEMP_SANITY_REGION_AFTER_ALIGNED，
+ *          初始化时全部填 0xcd。逐个字节比较，发现不等于 0xcd 时拼接出错池号
+ *          与池名并触发断言。
+ *
+ * @param[in] p         待检查的内存池元素
+ * @param[in] memp_type 该元素所属的池编号
  */
 static void memp_overflow_check_element_overflow(struct memp *p, u16_t memp_type)
 {
@@ -243,11 +253,14 @@ static void memp_overflow_check_element_overflow(struct memp *p, u16_t memp_type
 }
 
 /**
- * Check if a memp element was victim of an underflow
- * (e.g. the restricted area before it has been altered)
+ * @brief 检查一个内存池元素头部的保护区域是否被改写。
  *
- * @param p the memp element to check
- * @param memp_type the pool p comes from
+ * @details 保护区域位于元素数据之前，长度为 MEMP_SANITY_REGION_BEFORE_ALIGNED，
+ *          初始化时全部填 0xcd。逐个字节比较，发现不等于 0xcd 时拼接出错池号
+ *          与池名并触发断言。
+ *
+ * @param[in] p         待检查的内存池元素
+ * @param[in] memp_type 该元素所属的池编号
  */
 static void memp_overflow_check_element_underflow(struct memp *p, u16_t memp_type)
 {
@@ -279,9 +292,14 @@ static void memp_overflow_check_element_underflow(struct memp *p, u16_t memp_typ
 }
 
 /**
- * Do an overflow check for all elements in every pool.
+ * @brief 遍历所有池的所有元素，检查头部与尾部保护区。
  *
- * @see memp_overflow_check_element for a description of the check
+ * @details 第一轮从 memp_memory 起始按池顺序逐个元素调用
+ *          memp_overflow_check_element_overflow()，第二轮再调用
+ *          memp_overflow_check_element_underflow()。
+ *
+ * @note 该检查逐个元素扫描全部池，开销很大，仅在 MEMP_OVERFLOW_CHECK >= 2
+ *       时于每次 memp_malloc()/memp_free() 中调用。
  */
 static void memp_overflow_check_all(void)
 {
@@ -312,7 +330,11 @@ static void memp_overflow_check_all(void)
 }
 
 /**
- * Initialize the restricted areas of all memp elements in every pool.
+ * @brief 把所有内存池元素的头部、尾部保护区初始化为 0xcd。
+ *
+ * @details 从 memp_memory 起始按池顺序遍历每个元素，按
+ *          MEMP_SANITY_REGION_BEFORE_ALIGNED / MEMP_SANITY_REGION_AFTER_ALIGNED
+ *          的长度分别用 memset() 填充 0xcd，便于后续检测越界写。
  */
 static void memp_overflow_init(void)
 {
@@ -341,9 +363,12 @@ static void memp_overflow_init(void)
 #endif /* MEMP_OVERFLOW_CHECK */
 
 /**
- * Initialize this module.
+ * @brief 初始化内存池模块。
  *
- * Carves out memp_memory into linked lists for each pool-type.
+ * @details 先把每个池的 used/max/err 统计清零、avail 置为池元素个数；随后对
+ *          每个池把 memp_memory（或 MEMP_SEPARATE_POOLS 下的 memp_bases[i]）
+ *          切分成 memp_num[i] 个元素并头插成空闲单链表，memp_tab[i] 指向表头。
+ *          若开启 MEMP_OVERFLOW_CHECK，最后初始化保护区并完整自检一次。
  */
 void memp_init(void)
 {
@@ -388,15 +413,19 @@ void memp_init(void)
 }
 
 /**
- * Get an element from a specific pool.
+ * @brief 从指定内存池中取出一个空闲元素。
  *
- * @param type the pool to get an element from
+ * @details 先断言 type 小于 MEMP_MAX；加中断保护后（MEMP_OVERFLOW_CHECK >= 2
+ *          时先做全池检查），取 memp_tab[type] 表头元素并把表头后移；调试配置
+ *          下记录调用者的文件名与行号，递增 used 统计，最后返回跳过元素头
+ *          （MEMP_SIZE）后的数据地址。池为空时不修改链表，仅递增 err 统计并
+ *          返回 NULL。
  *
- * the debug version has two more parameters:
- * @param file file name calling this function
- * @param line number of line where this function is called
+ * @param[in] type         要分配的池编号
+ * @param[in] file         调用者文件名（仅 MEMP_OVERFLOW_CHECK 版本）
+ * @param[in] line         调用者行号（仅 MEMP_OVERFLOW_CHECK 版本）
  *
- * @return a pointer to the allocated memory or a NULL pointer on error
+ * @return 成功时返回池元素的数据指针；池已耗尽时返回 NULL
  */
 void *
 #if !MEMP_OVERFLOW_CHECK
@@ -438,10 +467,15 @@ memp_malloc_fn(memp_t type, const char *file, const int line)
 }
 
 /**
- * Put an element back into its pool.
+ * @brief 把一个元素归还到它所属的内存池。
  *
- * @param type the pool where to put mem
- * @param mem the memp element to free
+ * @details NULL 直接返回；校验指针对齐后由数据指针减去 MEMP_SIZE 得到元素头。
+ *          加中断保护后（MEMP_OVERFLOW_CHECK 开启时先做保护区检查），递减 used
+ *          统计，把元素头插到 memp_tab[type] 链表首部；若开启 MEMP_SANITY_CHECK
+ *          再断言链表无环。
+ *
+ * @param[in] type 元素所属的池编号
+ * @param[in] mem  待归还的元素指针（memp_malloc() 的返回值）
  */
 void memp_free(memp_t type, void *mem)
 {

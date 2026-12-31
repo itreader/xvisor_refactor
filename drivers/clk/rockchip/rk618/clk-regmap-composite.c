@@ -15,8 +15,32 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-regmap-composite.c
+ * @brief RK618 的 regmap 型复合时钟实现。
+ *
+ * 复合时钟把父时钟选择器、分频器与门控三种构件拼成一个对外时钟：
+ * 每个回调先把自己的 clk 与 core 指针复制给子构件，再转交给子构件的
+ * 同名回调，由子构件完成真正的寄存器读写。
+ */
 #include "clk-regmap.h"
 
+/**
+ * @struct clock_regmap_composite
+ * @brief 复合时钟的私有数据。
+ *
+ * 三类子构件按需创建，可以为空；操作集是内嵌副本，注册前按子构件能力
+ * 逐项填充，避免引用未实现的方法。
+ * - dev：所属设备，仅用于调试。
+ * - hw：内嵌的硬件时钟句柄，注册后代表整个复合时钟。
+ * - ops：内嵌的操作集副本，注册时逐项填入可用的回调。
+ * - mux_hw：父时钟选择子构件的硬件句柄，没有时为 NULL。
+ * - rate_hw：分频子构件的硬件句柄，没有时为 NULL。
+ * - gate_hw：门控子构件的硬件句柄，没有时为 NULL。
+ * - mux_ops：选择器的操作集，父时钟读写转交给它。
+ * - rate_ops：分频器的操作集，频率相关运算转交给它。
+ * - gate_ops：门控的操作集，开关时钟转交给它。
+ */
 struct clock_regmap_composite {
     struct device   *dev;
     struct clock_hw  hw;
@@ -31,8 +55,23 @@ struct clock_regmap_composite {
     const struct clock_ops *gate_ops;
 };
 
+/**
+ * @brief 由硬件时钟句柄反查外层复合时钟。
+ *
+ * 以 hw 成员为锚点做 container_of，得到 clock_regmap_composite 指针。
+ * @param _hw 内嵌的硬件时钟句柄。
+ * @return 外层 clock_regmap_composite 指针。
+ */
 #define to_clock_regmap_composite(_hw) container_of(_hw, struct clock_regmap_composite, hw)
 
+/**
+ * @brief 读取复合时钟当前选中的父时钟下标。
+ *
+ * 先把复合时钟的 clk 与 core 指针复制给 mux 子构件，再调用选择器的
+ * get_parent 读寄存器，使子构件沿用复合时钟在框架中的身份。
+ * @param hw 复合时钟的硬件句柄。
+ * @return 选择器返回的父时钟下标。
+ */
 static uint8_t clock_regmap_composite_get_parent(struct clock_hw *hw)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -44,6 +83,14 @@ static uint8_t clock_regmap_composite_get_parent(struct clock_hw *hw)
     return mux_ops->get_parent(mux_hw);
 }
 
+/**
+ * @brief 切换复合时钟的父时钟。
+ *
+ * 绑定子构件身份后转交选择器的 set_parent，由它按高字写使能约定写寄存器。
+ * @param hw 复合时钟的硬件句柄。
+ * @param index 新的父时钟下标。
+ * @return 选择器 set_parent 的返回值，0 表示成功。
+ */
 static int clock_regmap_composite_set_parent(struct clock_hw *hw, uint8_t index)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -55,6 +102,15 @@ static int clock_regmap_composite_set_parent(struct clock_hw *hw, uint8_t index)
     return mux_ops->set_parent(mux_hw, index);
 }
 
+/**
+ * @brief 按分频子构件的当前值重算输出频率。
+ *
+ * 绑定子构件身份后转交分频器的 recalc_rate，寄存器读取与位段截取都在
+ * 分频器内完成。
+ * @param hw 复合时钟的硬件句柄。
+ * @param parent_rate 父时钟频率，单位赫兹。
+ * @return 重算得到的输出频率。
+ */
 static uint64_t clock_regmap_composite_recalc_rate(struct clock_hw *hw, uint64_t parent_rate)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -66,6 +122,24 @@ static uint64_t clock_regmap_composite_recalc_rate(struct clock_hw *hw, uint64_t
     return rate_ops->recalc_rate(rate_hw, parent_rate);
 }
 
+/**
+ * @brief 为请求频率挑选父时钟与分频值。
+ *
+ * 按能力分三条路径处理：
+ * 其一，分频子构件自带 determine_rate 时直接转交，由它一次定好父时钟与频率；
+ * 其二，分频子构件只有 round_rate 且选择器可切换父时钟时，若带
+ * CLK_SET_RATE_NO_REPARENT 标志则只在当前父时钟上取整，否则遍历全部父时钟，
+ * 逐个取整后与请求频率求差，保留差值最小者，遇到差值为 0 立即返回；
+ * 其三，前两条都不成立但选择器自带 determine_rate 时转交给选择器。
+ * 三条路径都不满足时返回 -EINVAL。
+ * @param hw 复合时钟的硬件句柄。
+ * @param req 频率请求，携带目标频率并回填最优父时钟、父频率与可达频率。
+ * @return 成功返回 0，无可用的取整或选取方法时返回 -EINVAL。
+ * @note 求频差时把 64 位差值直接传给取绝对值函数，参数会先被截断成
+ * 32 位整数，频差较大时比较结果失真；另外所有父时钟都取整失败时会以
+ * 可达频率 0 返回成功。
+ * 属代码现状，本批仅登记不改。
+ */
 static int clock_regmap_composite_determine_rate(struct clock_hw *hw, struct clock_rate_request *req)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -143,6 +217,15 @@ static int clock_regmap_composite_determine_rate(struct clock_hw *hw, struct clo
     return 0;
 }
 
+/**
+ * @brief 对期望频率做取整。
+ *
+ * 绑定子构件身份后转交分频器的 round_rate，位宽与取整策略都由分频器决定。
+ * @param hw 复合时钟的硬件句柄。
+ * @param rate 期望的输出频率。
+ * @param prate 输入父频率，输出为取整后实际使用的父频率。
+ * @return 取整后可达的输出频率。
+ */
 static long clock_regmap_composite_round_rate(struct clock_hw *hw, uint64_t rate, uint64_t *prate)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -154,6 +237,15 @@ static long clock_regmap_composite_round_rate(struct clock_hw *hw, uint64_t rate
     return rate_ops->round_rate(rate_hw, rate, prate);
 }
 
+/**
+ * @brief 设置复合时钟的输出频率。
+ *
+ * 绑定子构件身份后转交分频器的 set_rate，实际写寄存器由分频器完成。
+ * @param hw 复合时钟的硬件句柄。
+ * @param rate 期望的输出频率。
+ * @param parent_rate 父时钟频率。
+ * @return 分频器 set_rate 的返回值，0 表示成功。
+ */
 static int clock_regmap_composite_set_rate(struct clock_hw *hw, uint64_t rate, uint64_t parent_rate)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -165,6 +257,13 @@ static int clock_regmap_composite_set_rate(struct clock_hw *hw, uint64_t rate, u
     return rate_ops->set_rate(rate_hw, rate, parent_rate);
 }
 
+/**
+ * @brief 查询复合时钟是否已打开。
+ *
+ * 绑定子构件身份后转交门控的 is_prepared，由门控读寄存器判断门控位。
+ * @param hw 复合时钟的硬件句柄。
+ * @return 门控位为 0 表示已打开时返回 1，否则返回 0。
+ */
 static int clock_regmap_composite_is_prepared(struct clock_hw *hw)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -176,6 +275,13 @@ static int clock_regmap_composite_is_prepared(struct clock_hw *hw)
     return gate_ops->is_prepared(gate_hw);
 }
 
+/**
+ * @brief 打开复合时钟。
+ *
+ * 绑定子构件身份后转交门控的 prepare，由其清除门控位。
+ * @param hw 复合时钟的硬件句柄。
+ * @return 门控 prepare 的返回值，0 表示成功。
+ */
 static int clock_regmap_composite_prepare(struct clock_hw *hw)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -187,6 +293,12 @@ static int clock_regmap_composite_prepare(struct clock_hw *hw)
     return gate_ops->prepare(gate_hw);
 }
 
+/**
+ * @brief 关闭复合时钟。
+ *
+ * 绑定子构件身份后转交门控的 unprepare，由其置位门控位。
+ * @param hw 复合时钟的硬件句柄。
+ */
 static void clock_regmap_composite_unprepare(struct clock_hw *hw)
 {
     struct clock_regmap_composite *composite = to_clock_regmap_composite(hw);
@@ -198,6 +310,32 @@ static void clock_regmap_composite_unprepare(struct clock_hw *hw)
     gate_ops->unprepare(gate_hw);
 }
 
+/**
+ * @brief 注册一个 regmap 型复合时钟。
+ *
+ * 先按入参决定创建哪些子构件：候选父时钟多于一个才建 mux，门控寄存器
+ * 偏移非 0 才建 gate，分频位宽大于 0 才建 div；每块内存都由 devm_kzalloc
+ * 分配，归设备托管。随后把子构件挂到复合时钟上，并只把子构件真正实现了
+ * 的回调填进内嵌操作集；任何一步校验失败都返回错误指针。注册成功后把
+ * 返回的 clk 指针回填给各子构件，供子构件在调试与命名时使用。栈上的
+ * 初始化结构在注册调用内即被复制，返回后不再解引用。
+ * @param dev 所属设备，同时作为各构件托管内存的归属者。
+ * @param name 时钟名。
+ * @param parent_names 候选父时钟名数组。
+ * @param num_parents 候选父时钟个数，大于 1 时才创建选择器。
+ * @param regmap CRU 寄存器映射。
+ * @param mux_reg 父时钟选择寄存器偏移。
+ * @param mux_shift 选择字段最低位号。
+ * @param mux_width 选择字段宽度。
+ * @param div_reg 分频控制寄存器偏移。
+ * @param div_shift 分频位段最低位号。
+ * @param div_width 分频位段宽度，为 0 时不创建分频器。
+ * @param gate_reg 门控位所在寄存器偏移，为 0 时不创建门控。
+ * @param gate_shift 门控位位号。
+ * @param flags 时钟框架标志。
+ * @return 成功返回时钟句柄，内存不足返回 -ENOMEM 编码的错误指针，
+ * 子构件缺少必需回调返回 -EINVAL 编码的错误指针。
+ */
 struct clk *devm_clock_regmap_register_composite(
     struct device *dev, const char *name, const char *const *parent_names, uint8_t num_parents, struct regmap *regmap, uint32_t mux_reg,
     uint8_t mux_shift, uint8_t mux_width, uint32_t div_reg, uint8_t div_shift, uint8_t div_width, uint32_t gate_reg, uint8_t gate_shift,

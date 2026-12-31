@@ -18,7 +18,7 @@
  *
  * @file vmm_platform_msi.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 平台MSI实现
+ * @brief 平台 MSI（Platform MSI）域实现
  */
 
 #include <libs/idr.h>
@@ -30,27 +30,26 @@
 #define DEV_ID_SHIFT    21
 #define MAX_DEVICE_MSIS (1 << (32 - DEV_ID_SHIFT))
 
-/*
- * Internal data structure containing a (made up, but unique) devid
- * and the callback to write the MSI message.
- */
 /**
- * @brief 平台MSI私有数据结构，保存设备ID和消息写入回调
+ * @brief 平台 MSI 私有数据结构，保存（虚构但唯一的）设备 ID 与消息写入回调
  */
 struct vmm_platform_msi_priv_data {
-    vmm_device_t           *dev; /**< 设备 */
-    void                   *host_data; /**< host_data成员 */
-    vmm_msi_alloc_info_t    arg; /**< 参数 */
-    vmm_irq_write_msi_msg_t write_msg; /**< write_msg成员 */
-    int                     devid; /**< devid成员 */
+    vmm_device_t           *dev;       /**< 所属设备 */
+    void                   *host_data; /**< MSI 控制器私有数据 */
+    vmm_msi_alloc_info_t    arg;       /**< 中断分配信息 */
+    vmm_irq_write_msi_msg_t write_msg; /**< 写入 MSI 消息的回调 */
+    int                     devid;     /**< 设备 ID（由 IDA 分配器分配） */
 };
 
-/* The devid allocator */
+/* 设备 ID 分配器 */
 static DEFINE_IDA(platform_msi_devid_ida);
 
-/*
- * Convert an msi_desc to a globaly unique identifier (per-device
- * devid + msi_desc position in the msi_list).
+/**
+ * @brief          将 MSI 描述符换算为全局唯一的硬件中断号
+ *
+ * @param[in]      desc MSI 描述符指针
+ *
+ * @return         硬件中断号（由设备 ID 与描述符在 MSI 列表中的位置组合而成）
  */
 static uint32_t platform_msi_calc_hw_irq(struct vmm_msi_descriptor *desc)
 {
@@ -60,32 +59,36 @@ static uint32_t platform_msi_calc_hw_irq(struct vmm_msi_descriptor *desc)
 }
 
 /**
- * @brief 设置平台MSI的中断描述符
- * @param arg 参数值
-* @param desc MSI描述符结构体指针
+ * @brief          填充平台 MSI 的中断分配信息
+ *
+ * @param[in,out]  arg  中断分配信息（回填描述符指针与硬件中断号）
+ * @param[in]      desc MSI 描述符指针
  */
 static void platform_msi_set_desc(vmm_msi_alloc_info_t *arg, struct vmm_msi_descriptor *desc)
 {
-    arg->desc  = desc;
+    arg->desc       = desc;
     arg->hw_irq_num = platform_msi_calc_hw_irq(desc);
 }
 
 /**
- * @brief 平台MSI写入中断消息
- * @param domain 域结构体指针
- * @param desc MSI描述符结构体指针
- * @param hirq 中断号
- * @param hw_irq_num 硬件中断号
- * @param msg MSI消息结构体
+ * @brief          转发 MSI 消息写入请求到底层回调
+ *
+ * @param[in]      domain     MSI 域指针（未使用）
+ * @param[in]      desc       MSI 描述符指针
+ * @param[in]      hirq       主机中断号（未使用）
+ * @param[in]      hw_irq_num 硬件中断号（未使用）
+ * @param[in]      msg        待写入的 MSI 消息
  */
-static void platform_msi_write_msg(vmm_msi_domain_t *domain, struct vmm_msi_descriptor *desc, uint32_t hirq, uint32_t hw_irq_num, struct vmm_msi_msg *msg)
+static void platform_msi_write_msg(
+    vmm_msi_domain_t *domain, struct vmm_msi_descriptor *desc, uint32_t hirq, uint32_t hw_irq_num, struct vmm_msi_msg *msg)
 {
     desc->platform.msi_priv_data->write_msg(desc, msg);
 }
 
 /**
- * @brief 更新平台MSI域的操作回调函数集
- * @param ops 操作集结构体指针
+ * @brief          为平台 MSI 域补充默认操作回调
+ *
+ * @param[in,out]  ops MSI 域操作集（缺失的回调将被填入默认实现）
  */
 static void platform_msi_update_dom_ops(struct vmm_msi_domain_ops *ops)
 {
@@ -99,8 +102,15 @@ static void platform_msi_update_dom_ops(struct vmm_msi_domain_ops *ops)
 }
 
 /**
- * @brief 创建平台MSI中断域
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          创建平台 MSI 中断域
+ *
+ * @param[in]      fwnode 设备树节点指针
+ * @param[in,out]  ops    MSI 域操作集
+ * @param[in]      parent 父中断域指针
+ * @param[in]      flags  创建标志（如 VMM_MSI_FLAG_USE_DEF_DOM_OPS）
+ * @param[in]      data   控制器私有数据
+ *
+ * @return         创建成功的 MSI 域指针；失败返回 NULL
  */
 vmm_msi_domain_t *vmm_platform_msi_create_domain(
     vmm_device_tree_node_t *fwnode, struct vmm_msi_domain_ops *ops, struct vmm_host_irq_domain *parent, uint64_t flags, void *data)
@@ -109,7 +119,7 @@ vmm_msi_domain_t *vmm_platform_msi_create_domain(
         return NULL;
     }
 
-    if (flags & VMM_MSI_FLAG_USE_DEF_DOM_OPS) {
+    if ((flags & VMM_MSI_FLAG_USE_DEF_DOM_OPS) != 0) {
         platform_msi_update_dom_ops(ops);
     }
 
@@ -117,8 +127,9 @@ vmm_msi_domain_t *vmm_platform_msi_create_domain(
 }
 
 /**
- * @brief 销毁平台MSI中断域
- * @param domain 域结构体指针
+ * @brief          销毁平台 MSI 中断域
+ *
+ * @param[in]      domain 待销毁的 MSI 域指针
  */
 void vmm_platform_msi_destroy_domain(vmm_msi_domain_t *domain)
 {
@@ -126,26 +137,22 @@ void vmm_platform_msi_destroy_domain(vmm_msi_domain_t *domain)
 }
 
 /**
- * @brief 为平台MSI分配私有数据
- * @param dev 设备结构体指针
- * @param nvec 向量数量
- * @param write_msi_msg MSI消息写入回调函数
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          为平台 MSI 分配私有数据
+ *
+ * @param[in]      dev           设备指针
+ * @param[in]      nvec          申请的向量数量
+ * @param[in]      write_msi_msg MSI 消息写入回调
+ *
+ * @return         成功返回分配的私有数据指针；失败返回错误指针（用 VMM_IS_ERR 判定）
  */
 static struct vmm_platform_msi_priv_data *platform_msi_alloc_priv_data(vmm_device_t *dev, uint32_t nvec, vmm_irq_write_msi_msg_t write_msi_msg)
 {
     struct vmm_platform_msi_priv_data *datap;
 
-    /**
- * @brief accordingly
- * @return 成功返回分配的内存指针，失败返回NULL
- */
     /*
-     * Limit the number of interrupts to 256 per device. Should we
-     * need to bump this up, DEV_ID_SHIFT should be adjusted
-
-     * accordingly (which would impact the max number of MSI
-     * capable devices).
+     * 每设备的中断数量上限为 MAX_DEVICE_MSIS。
+     * 若需要提高该上限，应调整 DEV_ID_SHIFT，
+     * 但这会影响可支持 MSI 的设备数量上限。
      */
     if (!dev->msi_domain || !write_msi_msg || !nvec || nvec > MAX_DEVICE_MSIS) {
         return VMM_ERR_RR_PTR(VMM_ERR_INVALID);
@@ -156,7 +163,7 @@ static struct vmm_platform_msi_priv_data *platform_msi_alloc_priv_data(vmm_devic
         return VMM_ERR_RR_PTR(VMM_ERR_INVALID);
     }
 
-    /* Already had a helping of MSI? Greed... */
+    /* 该设备已分配过 MSI，拒绝重复分配 */
     if (!list_empty(dev_to_msi_list(dev))) {
         return VMM_ERR_RR_PTR(VMM_ERR_BUSY);
     }
@@ -182,8 +189,11 @@ static struct vmm_platform_msi_priv_data *platform_msi_alloc_priv_data(vmm_devic
 }
 
 /**
- * @brief 释放平台MSI的私有数据
- * @param d 数据或设备指针
+ * @brief          释放平台 MSI 私有数据
+ *
+ * @param[in]      d 待释放的私有数据指针
+ *
+ * @note           同时释放其占用的设备 ID
  */
 static void platform_msi_free_priv_data(struct vmm_platform_msi_priv_data *d)
 {
@@ -192,15 +202,16 @@ static void platform_msi_free_priv_data(struct vmm_platform_msi_priv_data *d)
 }
 
 /**
- * @brief 释放平台MSI描述符
- * @param dev 设备结构体指针
- * @param base 起始基地址
- * @param nvec 向量数量
+ * @brief          释放指定范围的平台 MSI 描述符
+ *
+ * @param[in]      dev  设备指针
+ * @param[in]      base 起始 MSI 索引
+ * @param[in]      nvec 索引范围长度
  */
 static void platform_msi_free_descs(vmm_device_t *dev, int base, int nvec)
 {
     struct vmm_msi_descriptor *desc = NULL;
-    struct vmm_msi_descriptor *tmp = NULL;
+    struct vmm_msi_descriptor *tmp  = NULL;
 
     list_for_each_entry_safe(desc, tmp, dev_to_msi_list(dev), list)
     {
@@ -212,23 +223,25 @@ static void platform_msi_free_descs(vmm_device_t *dev, int base, int nvec)
 }
 
 /**
- * @brief 为平台MSI分配描述符并关联中断
- * @param dev 设备结构体指针
- * @param hirq 主机中断号
- * @param nvec 向量数量
- * @param data 用户自定义数据指针
- * @return 中断处理结果
+ * @brief          为平台 MSI 分配描述符并关联主机中断
+ *
+ * @param[in]      dev  设备指针
+ * @param[in]      hirq 起始主机中断号（为 0 时暂不关联）
+ * @param[in]      nvec 向量数量
+ * @param[in]      data 私有数据指针
+ *
+ * @return         0 表示成功；VMM_ERR_NOMEM 表示描述符分配失败
  */
 static int platform_msi_alloc_descs_with_irq(vmm_device_t *dev, int hirq, int nvec, struct vmm_platform_msi_priv_data *data)
 
 {
     struct vmm_msi_descriptor *desc;
-    int i;
-    int base = 0;
+    int                        i;
+    int                        base = 0;
 
     if (!list_empty(dev_to_msi_list(dev))) {
-        desc = list_last_entry(dev_to_msi_list(dev), struct vmm_msi_descriptor, list); /**< list)成员 */
-        base = desc->msi_index + 1; /**< 1 */
+        desc = list_last_entry(dev_to_msi_list(dev), struct vmm_msi_descriptor, list);
+        base = desc->msi_index + 1;
     }
 
     for (i = 0; i < nvec; i++) {
@@ -247,7 +260,7 @@ static int platform_msi_alloc_descs_with_irq(vmm_device_t *dev, int hirq, int nv
     }
 
     if (i != nvec) {
-        /* Clean up the mess */
+        /* 清理已分配的残留描述符 */
         platform_msi_free_descs(dev, base, nvec);
 
         return VMM_ERR_NOMEM;
@@ -257,11 +270,13 @@ static int platform_msi_alloc_descs_with_irq(vmm_device_t *dev, int hirq, int nv
 }
 
 /**
- * @brief 为平台MSI分配描述符
- * @param dev 设备结构体指针
- * @param nvec 向量数量
- * @param data 用户自定义数据指针
- * @return 中断处理结果
+ * @brief          为平台 MSI 分配描述符（不关联主机中断）
+ *
+ * @param[in]      dev  设备指针
+ * @param[in]      nvec 向量数量
+ * @param[in]      data 私有数据指针
+ *
+ * @return         0 表示成功；其它为错误码
  */
 static int platform_msi_alloc_descs(vmm_device_t *dev, int nvec, struct vmm_platform_msi_priv_data *data)
 
@@ -270,11 +285,13 @@ static int platform_msi_alloc_descs(vmm_device_t *dev, int nvec, struct vmm_plat
 }
 
 /**
- * @brief 在平台MSI域中分配中断
- * @param dev 设备结构体指针
- * @param nvec 向量数量
- * @param write_msi_msg MSI消息写入回调函数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          在平台 MSI 域中为设备分配中断
+ *
+ * @param[in]      dev           设备指针
+ * @param[in]      nvec          向量数量
+ * @param[in]      write_msi_msg MSI 消息写入回调
+ *
+ * @return         0 表示成功；其它为错误码
  */
 int vmm_platform_msi_domain_alloc_irqs(vmm_device_t *dev, uint32_t nvec, vmm_irq_write_msi_msg_t write_msi_msg)
 {
@@ -283,19 +300,19 @@ int vmm_platform_msi_domain_alloc_irqs(vmm_device_t *dev, uint32_t nvec, vmm_irq
 
     priv_data = platform_msi_alloc_priv_data(dev, nvec, write_msi_msg);
 
-    if (VMM_IS_ERR(priv_data)) {
+    if (VMM_IS_ERR(priv_data) != 0) {
         return VMM_PTR_ERR(priv_data);
     }
 
     err = platform_msi_alloc_descs(dev, nvec, priv_data);
 
-    if (err) {
+    if (err != 0) {
         goto out_free_priv_data;
     }
 
     err = vmm_msi_domain_alloc_irqs(dev->msi_domain, dev, nvec);
 
-    if (err) {
+    if (err != 0) {
         goto out_free_desc;
     }
 
@@ -310,8 +327,9 @@ out_free_priv_data:
 }
 
 /**
- * @brief 释放平台MSI域中的中断
- * @param dev 设备结构体指针
+ * @brief          释放平台 MSI 域中为设备分配的中断
+ *
+ * @param[in]      dev 设备指针
  */
 void vmm_platform_msi_domain_free_irqs(vmm_device_t *dev)
 {

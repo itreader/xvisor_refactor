@@ -118,12 +118,37 @@ static const struct alps_model_info alps_model_data[] = {
  * isn't valid per PS/2 spec.
  */
 
-/* Packet formats are described in Documentation/input/alps.txt */
+/**
+ * @brief 判断首字节是否符合指定 ALPS 型号的掩码约定
+ *
+ * @details 用 model->mask0 屏蔽 data 后与 model->byte0 比较，供组包阶段
+ *          拒绝不属于当前型号的数据包。
+ *
+ * @param[in] model 当前识别出的 ALPS 型号描述
+ * @param[in] data 待检查的数据包首字节
+ *
+ * @return true 表示首字节合法，false 表示不合法
+ */
 
 static bool alps_is_valid_first_byte(const struct alps_model_info *model, unsigned char data)
 {
     return (data & model->mask0) == model->byte0;
 }
+
+/**
+ * @brief 按按键当前归属把左/右/中键事件上报到对应设备
+ *
+ * @details 触摸板与指点杆共享按键：若 dev2 上某个按键当前已处于按下状态，
+ *          该按键事件继续走 dev2，否则走 dev1；三个按键分别判断。函数最后
+ *          对参数 dev2 调用 input_sync，dev1 的同步由调用者负责。
+ *
+ * @param[in] psmouse 保留参数，当前实现未使用
+ * @param[in] dev1 触摸板输入设备
+ * @param[in] dev2 指点杆/双点输入设备
+ * @param[in] left 左键状态，非 0 表示按下
+ * @param[in] right 右键状态，非 0 表示按下
+ * @param[in] middle 中键状态，非 0 表示按下
+ */
 
 static void alps_report_buttons(struct psmouse *psmouse, input_device_t *dev1, input_device_t *dev2, int left, int right, int middle)
 {
@@ -149,6 +174,22 @@ static void alps_report_buttons(struct psmouse *psmouse, input_device_t *dev1, i
      */
     input_sync(dev2);
 }
+
+/**
+ * @brief 解析并上报 V1/V2 协议的 6 字节触摸板数据包
+ *
+ * @details 先按 model->proto_version 解码按键、坐标和压力：V1 与 V2 的位域
+ *          布局不同。若型号带 ALPS_DUALPOINT 且 z 为 127，则把该包解释为
+ *          指点杆相对位移，按 768/512 做中心偏移并取反 Y 后经 dev2 上报，
+ *          随后直接返回。V2 还支持 ALPS_FW_BK_1/ALPS_FW_BK_2 前后键，
+ *          其中 ALPS_FW_BK_2 在两个键同时按下时改报中键。
+ *          硬件轻击（ges 且非 fin）被转换为 z=40；当 ges、fin 同时成立且上次
+ *          fin 为 0 时，先补发一次 z=0 的 tap-drag 释放序列。z>30 置
+ *          BTN_TOUCH，z<25 清除，只有 z>0 时才更新 ABS_X/ABS_Y。最后按型号
+ *          能力上报滚轮、前进/后退键或四个方向键，并向 dev 发 SYN。
+ *
+ * @param[in] psmouse 处于组包完成状态的 PS/2 设备
+ */
 
 static void alps_process_packet_v1_v2(struct psmouse *psmouse)
 {
@@ -260,15 +301,24 @@ static void alps_process_packet_v1_v2(struct psmouse *psmouse)
     input_sync(dev);
 }
 
-/*
- * Process bitmap data from v3 and v4 protocols. Returns the number of
- * fingers detected. A return value of 0 means at least one of the
- * bitmaps was empty.
+/**
+ * @brief 从 X/Y 位图推算接触点包围盒及手指数
  *
- * The bitmaps don't have enough data to track fingers, so this function
- * only generates points representing a bounding box of all contacts.
- * These points are returned in x1, y1, x2, and y2 when the return value
- * is greater than 0.
+ * @details 任一方向位图为 0 时返回 0。X 位图从低位向高位扫描连续置位的段，
+ *          得到 x_low（第一段）与 x_high（第二段）；Y 位图的方向相反，先左移
+ *          对齐到高 ALPS_BITMAP_Y_BITS 位，再从最高位向低位扫描。手指数取
+ *          两轴段数的较大值。当手指数大于 1 而某一轴只有一段时，把该段对半
+ *          拆成两段，以近似被合并的两个接触点。最后按 ALPS_V3_X_MAX/Y_MAX
+ *          与位宽把段中心换算为坐标写入 x1/y1，手指数大于 1 时再写 x2/y2。
+ *
+ * @param[in] x_map X 方向接触位图
+ * @param[in] y_map Y 方向接触位图
+ * @param[out] x1 第一个接触点的 X 坐标
+ * @param[out] y1 第一个接触点的 Y 坐标
+ * @param[out] x2 第二个接触点的 X 坐标（仅手指数大于 1 时有效）
+ * @param[out] y2 第二个接触点的 Y 坐标（仅手指数大于 1 时有效）
+ *
+ * @return 检测到的手指数；0 表示至少一个方向位图为空
  */
 static int alps_process_bitmap(uint32_t x_map, uint32_t y_map, int *x1, int *y1, int *x2, int *y2)
 {
@@ -391,6 +441,19 @@ static int alps_process_bitmap(uint32_t x_map, uint32_t y_map, int *x1, int *y1,
     return fingers;
 }
 
+/**
+ * @brief 设置单个半 MT 槽位的状态与坐标
+ *
+ * @details 先选中 slot，再以 MT_TOOL_FINGER 上报该槽位是否激活；仅当 active
+ *          为真时更新 ABS_MT_POSITION_X/Y，未激活的槽位不写坐标。
+ *
+ * @param[in,out] dev 输入设备
+ * @param[in] slot MT 槽位索引
+ * @param[in] active 槽位是否有接触
+ * @param[in] x 接触点 X 坐标
+ * @param[in] y 接触点 Y 坐标
+ */
+
 static void alps_set_slot(input_device_t *dev, int slot, bool active, int x, int y)
 {
     input_mt_slot(dev, slot);
@@ -402,11 +465,39 @@ static void alps_set_slot(input_device_t *dev, int slot, bool active, int x, int
     }
 }
 
+/**
+ * @brief 以半 MT 方式上报最多两个接触点
+ *
+ * @details 槽 0 在 num_fingers 非 0 时激活并写入 (x1,y1)；槽 1 仅在
+ *          num_fingers 等于 2 时激活并写入 (x2,y2)。
+ *
+ * @param[in,out] dev 输入设备
+ * @param[in] num_fingers 手指数
+ * @param[in] x1 第一个接触点 X 坐标
+ * @param[in] y1 第一个接触点 Y 坐标
+ * @param[in] x2 第二个接触点 X 坐标
+ * @param[in] y2 第二个接触点 Y 坐标
+ */
+
 static void alps_report_semi_mt_data(input_device_t *dev, int num_fingers, int x1, int y1, int x2, int y2)
 {
     alps_set_slot(dev, 0, num_fingers != 0, x1, y1);
     alps_set_slot(dev, 1, num_fingers == 2, x2, y2);
 }
+
+/**
+ * @brief 解析并上报 V3 协议中的指点杆数据包
+ *
+ * @details 要求 packet[0] 的 bit6 置位，否则打印调试信息并丢弃。packet[1]、
+ *          packet[2]、packet[4] 全为 0x7f 的包被视为数据流结束标记而忽略。
+ *          X/Y 由 packet[0] 的高位与 packet[1]/packet[2] 的低 7 位拼成有符号
+ *          8 位数，再除以 8 缩小，REL_Y 取反后上报。按键取自 packet[3] 低
+ *          3 位：首次看到任一按键按下时置 ALPS_QUIRK_TRACKSTICK_BUTTONS，
+ *          只有该 quirk 生效后才上报按键，避免与触摸板包中的指点杆按键重复。
+ *          压力 z 的解析位于 \#if 0 分支，当前未使用。最后同步 dev2。
+ *
+ * @param[in] psmouse 处于组包完成状态的 PS/2 设备
+ */
 
 static void alps_process_trackstick_packet_v3(struct psmouse *psmouse)
 {
@@ -474,6 +565,26 @@ static void alps_process_trackstick_packet_v3(struct psmouse *psmouse)
     input_sync(dev);
     return;
 }
+
+/**
+ * @brief 解析并上报 V3 协议的触摸板位置包与位图包
+ *
+ * @details 位图包与位置包无法由单个字节区分，只能依赖"位图包总是跟随在
+ *          packet[4] bit6 置位的位置包之后"这一规律。multi_packet 置位时，
+ *          若当前包 packet[0] bit6 置位，则从中解析手指数与 X/Y 位图，调用
+ *          alps_process_bitmap 得到包围盒；若位图手指数小于 2 而声明的手指数
+ *          大于 1，则把声明值降为位图结果。随后改用缓存的位置包继续处理；
+ *          当前包不是位图包时清除 multi_packet。
+ *          位置包 packet[0] bit6 置位视为可疑数据（如手掌平贴）直接丢弃；
+ *          若此前没有待处理位图包且 packet[4] bit6 置位，则缓存该包并返回。
+ *          之后解码按键与 x/y/z，丢弃 x、y 非 0 但 z 为 0 的异常包。没有
+ *          MT 数据时退回单点 (x,y)，手指数由 z 是否大于 0 决定。z>=64 置
+ *          BTN_TOUCH，否则清除；上报半 MT、手指数、按键、ABS_X/Y（z>0）与
+ *          压力后同步。若指点杆按键 quirk 未置位，再把 packet[3] 的
+ *          bit4..6 作为指点杆按键上报到 dev2 并同步。
+ *
+ * @param[in] psmouse 处于组包完成状态的 PS/2 设备
+ */
 
 static void alps_process_touchpad_packet_v3(struct psmouse *psmouse)
 {
@@ -605,6 +716,16 @@ static void alps_process_touchpad_packet_v3(struct psmouse *psmouse)
     }
 }
 
+/**
+ * @brief 按末字节区分 V3 指点杆包与触摸板包并分发
+ *
+ * @details packet[5] 等于 0x3f 时视为指点杆包，交给
+ *          alps_process_trackstick_packet_v3；其余交给
+ *          alps_process_touchpad_packet_v3。
+ *
+ * @param[in] psmouse 处于组包完成状态的 PS/2 设备
+ */
+
 static void alps_process_packet_v3(struct psmouse *psmouse)
 {
     unsigned char *packet = psmouse->packet;
@@ -624,6 +745,21 @@ static void alps_process_packet_v3(struct psmouse *psmouse)
 
     alps_process_touchpad_packet_v3(psmouse);
 }
+
+/**
+ * @brief 解析并上报 V4 协议的 8 字节数据包
+ *
+ * @details V4 的位图数据分散在连续 3 个包的 packet[6]/packet[7] 中。
+ *          packet[6] bit6 置位表示新一轮位图序列开始，先清零 multi_packet；
+ *          multi_packet 大于 2 时触发 WARN_ON_ONCE 并丢弃该包。按
+ *          2*multi_packet 的偏移缓存两个字节，累计到第 3 包时重组 X/Y 位图，
+ *          调用 alps_process_bitmap，并把结果保存到 private 的
+ *          fingers/x1/x2/y1/y2。随后解码左右键与 x/y/z：若缓存的 fingers
+ *          小于 2 则退回单点 (x,y)，否则使用缓存的 MT 坐标。z>=64 置
+ *          BTN_TOUCH；上报半 MT、手指数、按键、ABS_X/Y（z>0）与压力后同步。
+ *
+ * @param[in] psmouse 处于组包完成状态的 PS/2 设备
+ */
 
 static void alps_process_packet_v4(struct psmouse *psmouse)
 {
@@ -719,6 +855,16 @@ static void alps_process_packet_v4(struct psmouse *psmouse)
     input_sync(dev);
 }
 
+/**
+ * @brief 按型号协议版本分发数据包处理
+ *
+ * @details V1/V2 调用 alps_process_packet_v1_v2，V3 调用
+ *          alps_process_packet_v3，V4 调用 alps_process_packet_v4；
+ *          未知版本不做任何处理。
+ *
+ * @param[in] psmouse 处于组包完成状态的 PS/2 设备
+ */
+
 static void alps_process_packet(struct psmouse *psmouse)
 {
     struct alps_data *private           = psmouse->private;
@@ -737,8 +883,22 @@ static void alps_process_packet(struct psmouse *psmouse)
         case ALPS_PROTO_V4:
             alps_process_packet_v4(psmouse);
             break;
+        default:
+            break;
     }
 }
+
+/**
+ * @brief 把夹在 ALPS 包中的标准 PS/2 三字节包上报到 dev2
+ *
+ * @details report_buttons 为真时先按 packet[0] 的低 3 位上报左右中键；
+ *          然后把 packet[1]/packet[2] 与 packet[0] 中的符号位组合成 REL_X/
+ *          REL_Y（对应分量为 0 时位移报 0），最后同步 dev2。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] packet 指向三字节 PS/2 包起始处的缓冲区
+ * @param[in] report_buttons 是否同时上报按键
+ */
 
 static void alps_report_bare_ps2_packet(struct psmouse *psmouse, unsigned char packet[], bool report_buttons)
 {
@@ -754,6 +914,24 @@ static void alps_report_bare_ps2_packet(struct psmouse *psmouse, unsigned char p
 
     input_sync(dev2);
 }
+
+/**
+ * @brief 处理 ALPS 包中夹带的标准 PS/2 包
+ *
+ * @details pktcnt 小于 6 时继续收包；等于 6 时启动 20 ms 定时器（等待判断
+ *          后续是否还有数据）并继续；达到 7 字节后先删除定时器。若
+ *          packet[6] 最高位为 1，说明前 6 字节是完整 ALPS 包：要求
+ *          packet[3..5] 最高位均为 0 且 packet[6] 是合法首字节，否则返回
+ *          PSMOUSE_BAD_DATA；合法则处理该包，再把 packet[6] 移到 packet[0]、
+ *          pktcnt 置 1 继续解析。最高位为 0 说明夹着 PS/2 包：以
+ *          &packet[3] 上报三字节相对位移（不上报按键），再把
+ *          packet[6]&0xf7 放回 packet[3]、pktcnt 置 4，避免同一位置被再次
+ *          当作 interleaved 包处理。
+ *
+ * @param[in] psmouse 正在接收的 PS/2 设备
+ *
+ * @return PSMOUSE_GOOD_DATA 表示继续收包，PSMOUSE_BAD_DATA 表示数据非法
+ */
 
 static psmouse_ret_t alps_handle_interleaved_ps2(struct psmouse *psmouse)
 {
@@ -831,10 +1009,33 @@ static psmouse_ret_t alps_handle_interleaved_ps2(struct psmouse *psmouse)
 }
 
 #if 0
+/**
+ * @brief 定时器回调：超时后处理已收满的 ALPS 包（旧接口）
+ *
+ * @details 该定义位于 \#if 0 分支，参数是以整数伪装的 psmouse 指针，实际
+ *          参与编译的是 struct timer_list 版本。逻辑为：暂停 serio 接收；
+ *          若 pktcnt 等于 pktsize，说明一段时间内没有更多数据，校验
+ *          packet[3..5] 最高位，合法则处理整包，否则仅打印拒绝日志；随后
+ *          清零 pktcnt 并恢复接收。
+ *
+ * @param[in] data 以整数形式传入的 psmouse 指针
+ */
+
 static void alps_flush_packet(uint64_t data)
 {
     struct psmouse *psmouse = (struct psmouse *)data;
 #else
+/**
+ * @brief 定时器回调：超时后处理已收满的 ALPS 包
+ *
+ * @details 从 tl->private 取回 psmouse。暂停 serio 接收；若 pktcnt 等于
+ *          pktsize，说明一段时间内没有更多数据，校验 packet[3..5] 最高位均为
+ *          0 后调用 alps_process_packet，否则打印拒绝日志；无论是否处理都
+ *          清零 pktcnt，最后恢复接收。
+ *
+ * @param[in] tl 定时器对象，其 private 字段指向 psmouse
+ */
+
 static void alps_flush_packet(struct timer_list *tl)
 {
     struct psmouse *psmouse = (struct psmouse *)tl->private;
@@ -861,6 +1062,22 @@ static void alps_flush_packet(struct timer_list *tl)
 
     serio_continue_rx(psmouse->ps2dev.serio);
 }
+
+/**
+ * @brief ALPS 协议逐字节接收与组包入口
+ *
+ * @details 若首字节满足标准 PS/2 包特征 (packet[0]&0xc8)==0x08，则在收满
+ *          3 字节时按裸 PS/2 包上报并返回 PSMOUSE_FULL_PACKET，否则继续收包。
+ *          对带 ALPS_PS2_INTERLEAVED 的型号，已收至少 4 字节且 packet[3]
+ *          低半字节为 0xf 时交给 alps_handle_interleaved_ps2。首字节不满足
+ *          型号的 mask0/byte0 时返回 PSMOUSE_BAD_DATA；第 2 字节起至 pktsize
+ *          的最高位必须为 0，否则同样返回 PSMOUSE_BAD_DATA。收满 pktsize 后
+ *          处理整包并返回 PSMOUSE_FULL_PACKET，否则返回 PSMOUSE_GOOD_DATA。
+ *
+ * @param[in] psmouse 正在接收的 PS/2 设备
+ *
+ * @return PSMOUSE_GOOD_DATA、PSMOUSE_FULL_PACKET 或 PSMOUSE_BAD_DATA
+ */
 
 static psmouse_ret_t alps_process_byte(struct psmouse *psmouse)
 {
@@ -901,6 +1118,20 @@ static psmouse_ret_t alps_process_byte(struct psmouse *psmouse)
     return PSMOUSE_GOOD_DATA;
 }
 
+/**
+ * @brief 向命令模式发送一个半字节命令
+ *
+ * @details 先断言 nibble 不大于 0xf，再从 private->nibble_commands 取出
+ *          命令字。若命令字的 bit8..11 非 0（ps2_command 需要接收响应），
+ *          使用局部的 dummy 缓冲区；否则把命令表中对应的 data 字节作为
+ *          单字节参数发送给设备。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] nibble 0..15 的半字节值
+ *
+ * @return 0 表示成功，-1 表示 ps2_command 失败
+ */
+
 static int alps_command_mode_send_nibble(struct psmouse *psmouse, int nibble)
 {
     struct ps2dev *ps2dev     = &psmouse->ps2dev;
@@ -920,6 +1151,19 @@ static int alps_command_mode_send_nibble(struct psmouse *psmouse, int nibble)
 
     return 0;
 }
+
+/**
+ * @brief 在命令模式下设置寄存器地址
+ *
+ * @details 先发送 private->addr_command，再从高到低依次发送 addr 的 4 个
+ *          半字节（bit15..0），每个半字节由 alps_command_mode_send_nibble
+ *          完成；任一命令失败立即返回 -1。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] addr 待设置的寄存器地址
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
 
 static int alps_command_mode_set_addr(struct psmouse *psmouse, int addr)
 {
@@ -942,6 +1186,18 @@ static int alps_command_mode_set_addr(struct psmouse *psmouse, int addr)
     return 0;
 }
 
+/**
+ * @brief 读取命令模式寄存器并校验回显地址
+ *
+ * @details 发送 GETINFO 取 4 字节响应；响应前两字节按高位在前拼成被读地址，
+ *          必须与 addr 相同，否则返回 -1；成功时返回第三个字节。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] addr 期望读取的寄存器地址
+ *
+ * @return 寄存器值（0..255），-1 表示命令失败或地址不匹配
+ */
+
 static int __alps_command_mode_read_reg(struct psmouse *psmouse, int addr)
 {
     struct ps2dev *ps2dev = &psmouse->ps2dev;
@@ -963,6 +1219,18 @@ static int __alps_command_mode_read_reg(struct psmouse *psmouse, int addr)
     return param[2];
 }
 
+/**
+ * @brief 先设置地址再读取命令模式寄存器
+ *
+ * @details 调用 alps_command_mode_set_addr 设置 addr，成功后调用
+ *          __alps_command_mode_read_reg 读取并校验回显地址。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] addr 待读取的寄存器地址
+ *
+ * @return 寄存器值（0..255），-1 表示失败
+ */
+
 static int alps_command_mode_read_reg(struct psmouse *psmouse, int addr)
 {
     if (alps_command_mode_set_addr(psmouse, addr)) {
@@ -971,6 +1239,18 @@ static int alps_command_mode_read_reg(struct psmouse *psmouse, int addr)
 
     return __alps_command_mode_read_reg(psmouse, addr);
 }
+
+/**
+ * @brief 向当前寄存器地址写入一个字节
+ *
+ * @details 先发送 value 的高 4 位，再发送低 4 位，任一步失败返回 -1；
+ *          调用前必须已通过 alps_command_mode_set_addr 设置好地址。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] value 待写入的字节
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
 
 static int __alps_command_mode_write_reg(struct psmouse *psmouse, uint8_t value)
 {
@@ -985,6 +1265,19 @@ static int __alps_command_mode_write_reg(struct psmouse *psmouse, uint8_t value)
     return 0;
 }
 
+/**
+ * @brief 设置寄存器地址后写入一个字节
+ *
+ * @details 先调用 alps_command_mode_set_addr 设置 addr，再通过
+ *          __alps_command_mode_write_reg 发送 value 的高、低半字节。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] addr 目标寄存器地址
+ * @param[in] value 待写入的字节
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
+
 static int alps_command_mode_write_reg(struct psmouse *psmouse, int addr, uint8_t value)
 {
     if (alps_command_mode_set_addr(psmouse, addr)) {
@@ -993,6 +1286,24 @@ static int alps_command_mode_write_reg(struct psmouse *psmouse, int addr, uint8_
 
     return __alps_command_mode_write_reg(psmouse, value);
 }
+
+/**
+ * @brief 通过三次 RESET_WRAP 加 GETINFO 进入命令模式
+ *
+ * @details 连续发送 3 次 PSMOUSE_CMD_RESET_WRAP，再发送 GETINFO，任一命令
+ *          失败即报错并返回 -1。随后要求响应前两字节分别为 0x88 和 0x07，
+ *          不符时打印调试信息并返回 -1；resp 非空时把 param[2] 返回给调用者，
+ *          供型号识别使用。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[out] resp 可为 NULL；非空时写入响应第 3 字节
+ *
+ * @return 0 表示成功，-1 表示失败
+ *
+ * @note 判定条件使用 && 而非 ||：只要 param[0]==0x88 或 param[1]==0x07 之一
+ *       成立就会被接受，与"两字节都必须匹配"的意图不符。属代码现状，本批
+ *       仅登记不改。
+ */
 
 static int alps_enter_command_mode(struct psmouse *psmouse, unsigned char *resp)
 {
@@ -1017,6 +1328,17 @@ static int alps_enter_command_mode(struct psmouse *psmouse, unsigned char *resp)
     return 0;
 }
 
+/**
+ * @brief 发送 SETSTREAM 退出命令模式
+ *
+ * @details 仅在命令模式下调用；SETSTREAM 失败时返回 -1。ALPS 设备停留在
+ *          命令模式会无法正常上报数据，因此退出路径必须调用本函数。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
+
 static inline int alps_exit_command_mode(struct psmouse *psmouse)
 {
     struct ps2dev *ps2dev = &psmouse->ps2dev;
@@ -1027,6 +1349,24 @@ static inline int alps_exit_command_mode(struct psmouse *psmouse)
 
     return 0;
 }
+
+/**
+ * @brief 通过 E6/E7 报告识别 ALPS 触摸板型号
+ *
+ * @details 先做 E6 报告：SETRES 参数 0，随后三次 SETSCALE11，再 GETINFO。
+ *          要求 param[0] 除低 3 位外为 0、param[1] 为 0、param[2] 为 10 或
+ *          100，否则返回 NULL。再做 E7 报告：SETRES 参数 0，随后三次
+ *          SETSCALE21，再 GETINFO。version 非空时按
+ *          (param[0]<<8)|(param[1]<<4)|速率表下标 组合版本号。用 E7 的三字节
+ *          响应与 alps_model_data 的 signature 匹配型号；若匹配到的型号协议
+ *          高于 V2，还需进入命令模式，用 command_mode_resp 再次匹配，随后
+ *          退出命令模式；最终无法匹配时返回 NULL。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[out] version 可为 NULL；非空时写入识别出的版本号
+ *
+ * @return 匹配到的型号描述，未识别或命令失败时返回 NULL
+ */
 
 static const struct alps_model_info *alps_get_model(struct psmouse *psmouse, int *version)
 {
@@ -1122,10 +1462,17 @@ static const struct alps_model_info *alps_get_model(struct psmouse *psmouse, int
     return model;
 }
 
-/*
- * For DualPoint devices select the device that should respond to
- * subsequent commands. It looks like glidepad is behind stickpointer,
- * I'd thought it would be other way around...
+/**
+ * @brief 切换 V2 双点设备的 passthrough（指点杆直通）模式
+ *
+ * @details enable 为真时连续发送 3 次 SETSCALE21，否则发送 3 次 SETSCALE11，
+ *          最后发送 DISABLE；随后用 ps2_drain 丢弃最多 3 字节、超时 100 ms
+ *          的残留数据。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] enable true 开启 passthrough，false 关闭
+ *
+ * @return 0 表示成功，-1 表示命令失败
  */
 static int alps_passthrough_mode_v2(struct psmouse *psmouse, bool enable)
 {
@@ -1142,6 +1489,17 @@ static int alps_passthrough_mode_v2(struct psmouse *psmouse, bool enable)
 
     return 0;
 }
+
+/**
+ * @brief 用 ALPS 魔术序列把 V1/V2 设备切到绝对模式
+ *
+ * @details 连续发送 4 次 DISABLE 后再发送 1 次 ENABLE 完成魔术敲击，最后
+ *          发送 SETPOLL 进入轮询模式，避免运动数据干扰后续命令。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示命令失败
+ */
 
 static int alps_absolute_mode_v1_v2(struct psmouse *psmouse)
 {
@@ -1161,6 +1519,18 @@ static int alps_absolute_mode_v1_v2(struct psmouse *psmouse)
     return ps2_command(&psmouse->ps2dev, NULL, PSMOUSE_CMD_SETPOLL);
 }
 
+/**
+ * @brief 读取 V1/V2 设备状态
+ *
+ * @details 连续发送 3 次 DISABLE 后发送 GETINFO，响应写入 param（使用前 3
+ *          字节），并打印调试日志。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[out] param 接收状态字节的缓冲区，至少 4 字节
+ *
+ * @return 0 表示成功，-1 表示命令失败
+ */
+
 static int alps_get_status(struct psmouse *psmouse, unsigned char *param)
 {
     struct ps2dev *ps2dev = &psmouse->ps2dev;
@@ -1176,14 +1546,17 @@ static int alps_get_status(struct psmouse *psmouse, unsigned char *param)
     return 0;
 }
 
-/*
- * Turn touchpad tapping on or off. The sequences are:
- * 0xE9 0xF5 0xF5 0xF3 0x0A to enable,
- * 0xE9 0xF5 0xF5 0xE8 0x00 to disable.
- * My guess that 0xE9 (GetInfo) is here as a sync point.
- * For models that also have stickpointer (DualPoints) its tapping
- * is controlled separately (0xE6 0xE6 0xE6 0xF3 0x14|0x0A) but
- * we don't fiddle with it.
+/**
+ * @brief 打开或关闭 V1/V2 触摸板的硬件轻击
+ *
+ * @details 先发送 GETINFO 作为同步点，再连续发送 2 次 DISABLE；enable 非 0
+ *          时发送 SETRATE 参数 0x0a，否则发送 SETRES 参数 0x00。最后调用
+ *          alps_get_status 读取状态确认。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] enable 非 0 开启轻击，0 关闭
+ *
+ * @return 0 表示成功，-1 表示命令失败
  */
 static int alps_tap_mode(struct psmouse *psmouse, int enable)
 {
@@ -1204,9 +1577,18 @@ static int alps_tap_mode(struct psmouse *psmouse, int enable)
     return 0;
 }
 
-/*
- * alps_poll() - poll the touchpad for current motion packet.
- * Used in resync.
+/**
+ * @brief 在 resync 时主动轮询触摸板当前数据包
+ *
+ * @details 若型号带 ALPS_PASS，先开启 passthrough；按 pktsize 发送 POLL
+ *          命令把结果读入 buf，再关闭 passthrough。轮询失败或首字节不满足
+ *          型号的 mask0/byte0 时返回 -1。若 psmouse->badbyte 呈标准 PS/2
+ *          包特征，说明后面还有指点杆数据，再轮询 3 字节并忽略内容。成功后
+ *          把 buf 复制到 psmouse->packet。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示轮询失败或数据不合法
  */
 static int alps_poll(struct psmouse *psmouse)
 {
@@ -1241,6 +1623,18 @@ static int alps_poll(struct psmouse *psmouse)
     return 0;
 }
 
+/**
+ * @brief 初始化 V1/V2 协议触摸板
+ *
+ * @details 若型号带 ALPS_PASS，先开启 passthrough；随后打开硬件轻击，执行
+ *          魔术序列进入绝对模式，再关闭 passthrough，最后发送 SETSTREAM。
+ *          ALPS 必须处于流模式才会持续上报数据。任一步失败返回 -1。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
+
 static int alps_hw_init_v1_v2(struct psmouse *psmouse)
 {
     struct alps_data *private           = psmouse->private;
@@ -1273,9 +1667,17 @@ static int alps_hw_init_v1_v2(struct psmouse *psmouse)
     return 0;
 }
 
-/*
- * Enable or disable passthrough mode to the trackstick. Must be in
- * command mode when calling this function.
+/**
+ * @brief 通过寄存器 0x0008 的 bit0 切换 V3 passthrough
+ *
+ * @details 必须在命令模式下调用。读取寄存器 0x0008，enable 为真时置 bit0，
+ *          否则清 bit0，然后用 __alps_command_mode_write_reg 写回（无需再次
+ *          设置地址）。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] enable true 开启 passthrough，false 关闭
+ *
+ * @return 0 表示成功，-1 表示读或写失败
  */
 static int alps_passthrough_mode_v3(struct psmouse *psmouse, bool enable)
 {
@@ -1300,7 +1702,15 @@ static int alps_passthrough_mode_v3(struct psmouse *psmouse, bool enable)
     return 0;
 }
 
-/* Must be in command mode when calling this function */
+/**
+ * @brief 置位寄存器 0x0004 的 bit1/bit2 使 V3 进入绝对模式
+ *
+ * @details 必须在命令模式下调用；读取 0x0004，或上 0x06 后写回。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示读或写失败
+ */
 static int alps_absolute_mode_v3(struct psmouse *psmouse)
 {
     int reg_val;
@@ -1319,6 +1729,25 @@ static int alps_absolute_mode_v3(struct psmouse *psmouse)
 
     return 0;
 }
+
+/**
+ * @brief 初始化 V3 协议触摸板（含指点杆探测）
+ *
+ * @details 选用 V3 半字节命令表与 RESET_WRAP 地址命令，先进入命令模式。
+ *          读取寄存器 0x0008，若 bit7 置位则判定存在指点杆：开启 passthrough，
+ *          退出命令模式后做指点杆 E7 报告；报告成功时再发送一段"魔术 E6"
+ *          序列（三次 SETSCALE11 加半字节 0x9、0x4），随后重新进入命令模式
+ *          并关闭 passthrough。接着进入绝对模式，置位 0x0006/0x0007 的 bit0，
+ *          并依次写 0x0144=0x04、0x0159=0x03、0x0163=0x03、0x0162=0x04，
+ *          最后写 0x0008=0x82 以固定指点杆包格式。退出命令模式后以
+ *          SETRATE 0x64 加 ENABLE 开启数据上报。失败路径 error_passthrough
+ *          会尝试重新进入命令模式并关闭 passthrough，error 统一退出命令模式，
+ *          避免设备停留在命令模式而不可用。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
 
 static int alps_hw_init_v3(struct psmouse *psmouse)
 {
@@ -1485,7 +1914,15 @@ error:
     return -1;
 }
 
-/* Must be in command mode when calling this function */
+/**
+ * @brief 置位寄存器 0x0004 的 bit1 使 V4 进入绝对模式
+ *
+ * @details 必须在命令模式下调用；读取 0x0004，或上 0x02 后写回。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示读或写失败
+ */
 static int alps_absolute_mode_v4(struct psmouse *psmouse)
 {
     int reg_val;
@@ -1504,6 +1941,21 @@ static int alps_absolute_mode_v4(struct psmouse *psmouse)
 
     return 0;
 }
+
+/**
+ * @brief 初始化 V4 协议触摸板
+ *
+ * @details 选用 V4 半字节命令表与 DISABLE 地址命令，进入命令模式并切到
+ *          绝对模式；随后依次写 0x0007=0x8c、0x0149=0x03、0x0160=0x03、
+ *          0x017f=0x15、0x0151=0x01、0x0168=0x03、0x014a=0x03、0x0161=0x03，
+ *          再退出命令模式。之后依次发送 SETRATE 0xc8、0x64、0x50，再发
+ *          GETID，使输出从 9 字节压缩为 8 字节格式；最后 SETRATE 0x64 加
+ *          ENABLE 开启数据上报。失败时退出命令模式，避免设备停留在命令模式。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
 
 static int alps_hw_init_v4(struct psmouse *psmouse)
 {
@@ -1591,6 +2043,17 @@ error:
     return -1;
 }
 
+/**
+ * @brief 按协议版本调用对应的硬件初始化函数
+ *
+ * @details V1/V2 调用 alps_hw_init_v1_v2，V3 调用 alps_hw_init_v3，V4 调用
+ *          alps_hw_init_v4；未知版本保持 ret 为 -1。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
+
 static int alps_hw_init(struct psmouse *psmouse)
 {
     struct alps_data *private           = psmouse->private;
@@ -1610,10 +2073,23 @@ static int alps_hw_init(struct psmouse *psmouse)
         case ALPS_PROTO_V4:
             ret = alps_hw_init_v4(psmouse);
             break;
+        default:
+            break;
     }
 
     return ret;
 }
+
+/**
+ * @brief 设备重新连接后的恢复流程
+ *
+ * @details 先复位 PS/2 设备，再重新识别型号；识别失败返回 -1，否则重新执行
+ *          alps_hw_init 恢复硬件工作模式。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示失败
+ */
 
 static int alps_reconnect(struct psmouse *psmouse)
 {
@@ -1630,6 +2106,15 @@ static int alps_reconnect(struct psmouse *psmouse)
     return alps_hw_init(psmouse);
 }
 
+/**
+ * @brief 注销 ALPS 设备并释放驱动资源
+ *
+ * @details 复位触摸板，同步删除刷新定时器（确保 alps_flush_packet 不再
+ *          运行），注销 second device（private->dev2），最后释放 private。
+ *
+ * @param[in] psmouse PS/2 设备
+ */
+
 static void alps_disconnect(struct psmouse *psmouse)
 {
     struct alps_data *private = psmouse->private;
@@ -1639,6 +2124,31 @@ static void alps_disconnect(struct psmouse *psmouse)
     input_unregister_device(private->dev2);
     kfree(private);
 }
+
+/**
+ * @brief 探测成功后初始化 ALPS 触摸板并注册输入设备
+ *
+ * @details 分配 private 与第二个 input_device（用于指点杆、双点或裸 PS/2
+ *          鼠标），初始化 20 ms 刷新定时器并把 private 挂到 psmouse。复位后
+ *          识别型号并执行硬件初始化，然后撤销 psmouse 核心为相对设备设置的
+ *          EV_REL/REL_X/REL_Y。按协议配置第一设备能力：V1/V2 使用绝对坐标
+ *          0..1023 与 0..767；V3/V4 标记 INPUT_PROPERTIES_SEMI_MT、初始化
+ *          2 个 MT 槽、设置 0..2000/0..1400 的 MT 与 ABS 坐标范围，并支持
+ *          双击、三击、四击按键；所有型号都支持 0..127 的压力。再按型号
+ *          flags 启用滚轮、前进/后退键或四个方向键，否则启用中键。第二设备
+ *          名称在带 ALPS_DUALPOINT 时为 "DualPoint Stick"，否则为
+ *          "PS/2 Mouse"，id 为 BUS_I8042/0x0002/PSMOUSE_ALPS，注册成功后
+ *          设置协议处理、轮询、断开/重连回调与 pktsize（V4 为 8，其余为 6），
+ *          并禁用 resync（ALPS 难以重新同步）。
+ *
+ * @param[in] psmouse PS/2 设备，其 dev 字段为触摸板输入设备
+ *
+ * @return 0 表示成功，-1 表示失败（失败时复位设备并释放已分配资源）
+ *
+ * @note 第二设备初始化处把 serio 的 vmm_device 整体赋值给 dev2->dev（Linux
+ *       原意是设置 dev.parent），会复制设备状态与链表节点。属代码现状，
+ *       本批仅登记不改。
+ */
 
 int alps_init(struct psmouse *psmouse)
 {
@@ -1712,6 +2222,8 @@ int alps_init(struct psmouse *psmouse)
             input_set_abs_params(dev1, ABS_X, 0, ALPS_V3_X_MAX, 0, 0);
             input_set_abs_params(dev1, ABS_Y, 0, ALPS_V3_Y_MAX, 0, 0);
             break;
+        default:
+            break;
     }
 
     input_set_abs_params(dev1, ABS_PRESSURE, 0, 127, 0, 0);
@@ -1774,6 +2286,20 @@ init_fail:
     psmouse->private = NULL;
     return -1;
 }
+
+/**
+ * @brief 探测 ALPS 设备并按需填充 psmouse 属性
+ *
+ * @details 调用 alps_get_model 识别型号，失败返回 -1。set_properties 为真时
+ *          设置 vendor 为 "ALPS"，根据 ALPS_DUALPOINT 选择名称
+ *          "DualPoint TouchPad" 或 "GlidePoint"，并把识别出的版本号写入
+ *          psmouse->model。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] set_properties 是否写入 vendor/name/model
+ *
+ * @return 0 表示识别成功，-1 表示未识别到 ALPS 设备
+ */
 
 int alps_detect(struct psmouse *psmouse, bool set_properties)
 {

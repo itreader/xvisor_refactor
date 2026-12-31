@@ -18,7 +18,7 @@
  *
  * @file vmm_command_manager.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 命令管理器实现
+ * @brief 命令管理器（Command Manager）实现
  */
 
 #include <libs/stringlib.h>
@@ -34,19 +34,24 @@
 #define VMM_CMD_ARG_DELIM_CHAR1 '\t'
 
 /**
- * @brief 命令管理器控制结构，管理命令的注册和查找
+ * @brief 命令管理器控制结构
  */
 struct vmm_command_manager_ctrl {
-    vmm_mutex_t   cmd_list_lock; /**< 命令链表锁 */
-    double_list_t cmd_list; /**< 命令链表 */
+    vmm_mutex_t   cmd_list_lock; /**< 保护命令链表的互斥锁 */
+    double_list_t cmd_list;      /**< 已注册命令的双向链表 */
 };
 
 static struct vmm_command_manager_ctrl cmctrl;
 
 /**
- * @brief 注册命令到命令管理器
- * @param cmd 命令标识或命令结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          向命令管理器注册一个命令
+ *
+ * @param[in]      cmd 待注册的命令结构体指针
+ *
+ * @return         VMM_OK 表示注册成功；VMM_ERR_FAIL 表示 cmd 为空；
+ *                 VMM_ERR_INVALID 表示同名命令已存在
+ *
+ * @note           同名命令不允许重复注册
  */
 int vmm_command_manager_register_cmd(vmm_command_t *cmd)
 {
@@ -84,9 +89,12 @@ int vmm_command_manager_register_cmd(vmm_command_t *cmd)
 }
 
 /**
- * @brief 从命令管理器注销命令
- * @param cmd 命令标识或命令结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          从命令管理器注销一个命令
+ *
+ * @param[in]      cmd 待注销的命令结构体指针
+ *
+ * @return         VMM_OK 表示注销成功；VMM_ERR_FAIL 表示 cmd 为空或
+ *                 命令链表为空；VMM_ERR_NOTAVAIL 表示该命令未注册
  */
 int vmm_command_manager_unregister_cmd(vmm_command_t *cmd)
 {
@@ -99,7 +107,7 @@ int vmm_command_manager_unregister_cmd(vmm_command_t *cmd)
 
     vmm_mutex_lock(&cmctrl.cmd_list_lock);
 
-    if (list_empty(&cmctrl.cmd_list)) {
+    if (list_empty(&cmctrl.cmd_list) != 0) {
         vmm_mutex_unlock(&cmctrl.cmd_list_lock);
         return VMM_ERR_FAIL;
     }
@@ -127,9 +135,11 @@ int vmm_command_manager_unregister_cmd(vmm_command_t *cmd)
 }
 
 /**
- * @brief 在命令管理器中查找指定名称的命令
- * @param cmd_name 命令名称字符串
- * @return 成功返回匹配的对象指针，未找到返回NULL
+ * @brief          按名称查找已注册的命令
+ *
+ * @param[in]      cmd_name 命令名称字符串
+ *
+ * @return         匹配的命令结构体指针；未找到或参数非法时返回 NULL
  */
 vmm_command_t *vmm_command_manager_find_cmd(const char *cmd_name)
 {
@@ -163,9 +173,11 @@ vmm_command_t *vmm_command_manager_find_cmd(const char *cmd_name)
 }
 
 /**
- * @brief 获取命令管理器的命令
- * @param index 数组中的索引位置
- * @return 成功返回匹配的对象指针，未找到返回NULL
+ * @brief          按索引获取已注册的命令
+ *
+ * @param[in]      index 命令链表中的索引（从 0 开始）
+ *
+ * @return         命令结构体指针；索引越界时返回 NULL
  */
 vmm_command_t *vmm_command_manager_get_cmd(int index)
 {
@@ -201,8 +213,9 @@ vmm_command_t *vmm_command_manager_get_cmd(int index)
 }
 
 /**
- * @brief 获取命令管理器命令的数量
- * @return 数量值
+ * @brief          获取已注册命令的数量
+ *
+ * @return         命令管理器中的命令数量
  */
 uint32_t vmm_command_manager_cmd_count(void)
 {
@@ -224,20 +237,22 @@ uint32_t vmm_command_manager_cmd_count(void)
 }
 
 /**
- * @brief 在命令管理器中查找并执行指定命令
- * @param cdev 字符设备指针
- * @param argc 参数个数
- * @param argv 参数数组
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          查找并执行一条命令
+ *
+ * @param[in]      cdev 用于输出错误信息的字符设备
+ * @param[in]      argc 参数个数（包含命令名）
+ * @param[in]      argv 参数数组，argv[0] 为命令名
+ *
+ * @return         命令回调的返回值；命令不存在时返回 VMM_ERR_NOTAVAIL
  */
 int vmm_command_manager_execute_cmd(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int            ret = VMM_OK;
     vmm_command_t *cmd = NULL;
 
-    /* Find & execute the commad */
+    /* 查找并执行命令 */
     if ((cmd = vmm_command_manager_find_cmd(argv[0]))) {
-        /* Found a matching command so execute it. */
+        /* 找到匹配命令，执行其回调 */
         if ((ret = cmd->exec(cdev, argc, argv))) {
             vmm_cdev_printf(
                 cdev,
@@ -246,7 +261,7 @@ int vmm_command_manager_execute_cmd(vmm_char_device_t *cdev, int argc, char **ar
                 argv[0], ret);
         }
     } else {
-        /* Did not find command. */
+        /* 未找到命令 */
         vmm_cdev_printf(cdev, "Error: unknown command %s\n", argv[0]);
         ret = VMM_ERR_NOTAVAIL;
     }
@@ -255,22 +270,30 @@ int vmm_command_manager_execute_cmd(vmm_char_device_t *cdev, int argc, char **ar
 }
 
 /**
- * @brief 解析命令字符串并在命令管理器中执行
- * @param cdev 字符设备指针
- * @param cmds 命令数组指针
- * @param (*filter 布尔值
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          解析命令字符串并逐条执行其中的命令
+ *
+ * @param[in]      cdev   用于输出信息的字符设备
+ * @param[in,out]  cmds   待解析的命令字符串；解析过程会就地
+ *                        把分隔符替换为 '\0'
+ * @param[in]      filter 可选的命令过滤回调；返回 TRUE 时跳过该
+ *                        命令并打印提示，可为 NULL
+ *
+ * @return         VMM_OK 表示全部命令执行成功；否则返回首个失败
+ *                 命令的错误码
+ *
+ * @note           命令之间以 ';' 分隔；单条命令的参数个数最多为
+ *                 VMM_CMD_ARG_MAXCOUNT 个
  */
 int vmm_command_manager_execute_cmdstr(vmm_char_device_t *cdev, char *cmds, bool (*filter)(vmm_char_device_t *cdev, int argc, char **argv))
 {
-    int argc;
-    int ret;
+    int   argc;
+    int   ret;
     char *argv[VMM_CMD_ARG_MAXCOUNT];
     char *c   = cmds;
     bool  eos = 0;
     argc      = 0;
 
-    while (*c) {
+    while ((*c) != 0) {
         while (*c == VMM_CMD_ARG_DELIM_CHAR || *c == VMM_CMD_ARG_DELIM_CHAR1) {
             c++;
         }
@@ -305,7 +328,7 @@ int vmm_command_manager_execute_cmdstr(vmm_char_device_t *cdev, char *cmds, bool
             } else {
                 ret = vmm_command_manager_execute_cmd(cdev, argc, argv);
 
-                if (ret) {
+                if (ret != 0) {
                     return ret;
                 }
             }
@@ -324,7 +347,7 @@ int vmm_command_manager_execute_cmdstr(vmm_char_device_t *cdev, char *cmds, bool
     if (argc > 0) {
         ret = vmm_command_manager_execute_cmd(cdev, argc, argv);
 
-        if (ret) {
+        if (ret != 0) {
             return ret;
         }
     }
@@ -333,8 +356,9 @@ int vmm_command_manager_execute_cmdstr(vmm_char_device_t *cdev, char *cmds, bool
 }
 
 /**
- * @brief 输出命令管理器中所有已注册命令的使用信息
- * @param cdev 字符设备指针
+ * @brief          输出 help 命令的用法说明
+ *
+ * @param[in]      cdev 输出目标字符设备
  */
 static void cmd_help_usage(vmm_char_device_t *cdev)
 {
@@ -344,16 +368,20 @@ static void cmd_help_usage(vmm_char_device_t *cdev)
 }
 
 /**
- * @brief 执行help命令，显示所有可用命令列表
- * @param cdev 字符设备指针
- * @param argc 参数个数
- * @param argv 参数数组
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          执行 help 命令
+ *
+ * @param[in]      cdev 用于输出命令列表的字符设备
+ * @param[in]      argc 参数个数（包含命令名）
+ * @param[in]      argv 参数数组；不带额外参数时列出全部命令，
+ *                      否则逐个显示指定命令的描述与用法
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_NOTAVAIL 表示查询了
+ *                 不存在的命令
  */
 static int cmd_help_exec(vmm_char_device_t *cdev, int argc, char **argv)
 {
-    uint32_t i;
-    uint32_t cmd_count;
+    uint32_t       i;
+    uint32_t       cmd_count;
     vmm_command_t *cmd;
 
     if (argc == 1) {
@@ -376,6 +404,7 @@ static int cmd_help_exec(vmm_char_device_t *cdev, int argc, char **argv)
 
             vmm_printf("\n");
         }
+    } else {
     }
 
     return VMM_OK;
@@ -389,8 +418,9 @@ static vmm_command_t help_cmd = {
 };
 
 /**
- * @brief 初始化命令管理器
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化命令管理器
+ *
+ * @return         VMM_OK 表示初始化成功；否则返回注册内置命令的错误码
  */
 int __init vmm_command_manager_init(void)
 {

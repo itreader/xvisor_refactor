@@ -60,8 +60,28 @@
 #define FB_READL  fb_readq
 #endif
 
-/*
- *  Generic bitwise copy algorithm
+/**
+ * @brief 正向逐字按位拷贝一段像素数据
+ *
+ * @details 以机器字长 @p bits 为单位，把源区域从位偏移 @p src_idx 开始、
+ *          共 @p n 位的数据复制到目标区域位偏移 @p dst_idx 处，仅覆盖
+ *          目标位的掩码范围，不破坏字内其它像素。实现按源/目标是否同
+ *          对齐分为四条路径：同对齐单字、同对齐多字、异对齐单字、异
+ *          异对齐多字；异对齐时通过相邻两字的移位拼接重建目标字，并在
+ *          未提供硬件同步时用读-改-写写回。@p p 仅用于查询大小端及像素
+ *          反序相关的移位掩码。调用者需保证源与目标不构成“目标在后”的
+ *          重叠（该情形由 bitcpy_rev 处理）。
+ *
+ * @param[in] p 帧缓冲信息，用于获取像素序相关的移位/掩码规则
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 目标区域在 @p dst 首字内的起始位偏移
+ * @param[in] src 源区域所在的字对齐基址
+ * @param[in] src_idx 源区域在 @p src 首字内的起始位偏移
+ * @param[in] bits 机器字长度（位），通常为 @c BITS_PER_LONG
+ * @param[in] n 需要拷贝的位数
+ * @param[in] bswapmask 字节内像素反序掩码，由 @c fb_compute_bswapmask 得到
+ *
+ * @return 无
  */
 
 static void bitcpy(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t *src, int src_idx, int bits, unsigned n, uint32_t bswapmask)
@@ -230,8 +250,24 @@ static void bitcpy(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint
     }
 }
 
-/*
- *  Generic bitwise copy algorithm, operating backward
+/**
+ * @brief 反向（从高位端向低位端）逐字按位拷贝一段像素数据
+ *
+ * @details 语义与 @c bitcpy 相同，但先把指针推进到区间末字并从后向前
+ *          写回，用于目标区域与源区域重叠且目标位于源之后（右移或下移）
+ *          的场景，避免尚未读取的源数据被提前覆盖。函数开头先把 @p dst
+ *          与 @p src 推进到第 (n-1) 位所在字，并据此重算两个位偏移。
+ *
+ * @param[in] p 帧缓冲信息，用于获取像素序相关的移位/掩码规则
+ * @param[in,out] dst 目标区域末字所在的字对齐基址
+ * @param[in] dst_idx 目标区域末位在对应字内的位偏移
+ * @param[in] src 源区域末字所在的字对齐基址
+ * @param[in] src_idx 源区域末位在对应字内的位偏移
+ * @param[in] bits 机器字长度（位），通常为 @c BITS_PER_LONG
+ * @param[in] n 需要拷贝的位数，必须大于 0
+ * @param[in] bswapmask 字节内像素反序掩码，由 @c fb_compute_bswapmask 得到
+ *
+ * @return 无
  */
 
 static void bitcpy_rev(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t *src, int src_idx, int bits, unsigned n, uint32_t bswapmask)
@@ -409,6 +445,23 @@ static void bitcpy_rev(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, 
         }
     }
 }
+
+/**
+ * @brief 在帧缓冲中把一块矩形像素区域复制到另一位置
+ *
+ * @details 逐行把 @p area 指定的源矩形（@c sx/@c sy 起，宽 @c width、
+ *          高 @c height）复制到目标位置（@c dx/@c dy）。若目标行号更大，
+ *          或同一行而目标列更靠右，则按行逆序调用 @c bitcpy_rev 处理，
+ *          否则按行正序调用 @c bitcpy。帧缓冲状态不是 RUNNING 时直接返回。
+ *          每行开始前把像素坐标换算成“字基址 + 字内位偏移”，并在真正
+ *          搬运前调用驱动可选的 @c fb_sync 回调冲刷未决写入。
+ *
+ * @param[in] p 目标帧缓冲信息，要求 @c screen_base、@c fix.line_length、
+ *              @c var.bits_per_pixel 与 @c fbops 均已初始化
+ * @param[in] area 复制区域描述，坐标以像素为单位且含宽高
+ *
+ * @return 无
+ */
 
 void cframe_buffer_copyarea(struct frame_buffer_info *p, const struct frame_buffer_copyarea *area)
 {

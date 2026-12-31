@@ -424,16 +424,20 @@ const struct fb_videomode vesa_modes[] = {
 #endif /* CONFIG_FB_MODE_HELPERS */
 
 /**
- *  fb_try_mode - test a video mode
- *  @var: frame buffer user defined part of display
- *  @info: frame buffer info structure
- *  @mode: frame buffer video mode structure
- *  @bpp: color depth in bits per pixel
+ * @brief 用驱动回调试算一个显示模式是否可用
  *
- *  Tries a video mode to test it's validity for device @info.
+ * @details 把 @p mode 的分辨率、时序参数、同步极性与 @p bpp 写入 @p var，
+ *          并把虚拟分辨率与偏移复位为零，临时置上
+ *          @c FB_ACTIVATE_TEST 后调用驱动的 @c fb_check_var 校验，
+ *          返回后再清除该测试标志，避免影响后续正式设置。驱动未提供
+ *          @c fb_check_var 时视为该模式可用。注意 @p var 会被就地改写。
  *
- *  Returns 1 on success.
+ * @param[in,out] var 试算用的显示参数，函数会整体覆盖其时序字段
+ * @param[in] info 目标帧缓冲信息，提供 @c fb_check_var 回调
+ * @param[in] mode 待试算的显示模式
+ * @param[in] bpp 试算使用的每像素位数
  *
+ * @return 0 表示驱动接受该模式，非 0 为驱动返回的错误码
  */
 
 static int fb_try_mode(struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info, const struct fb_videomode *mode, uint32_t bpp)
@@ -468,45 +472,31 @@ static int fb_try_mode(struct frame_buffer_var_screeninfo *var, struct frame_buf
 }
 
 /**
- *  fb_find_mode - finds a valid video mode
- *  @var: frame buffer user defined part of display
- *  @info: frame buffer info structure
- *  @mode_option: string video mode to find
- *  @db: video mode database
- *  @dbsize: size of @db
- *  @default_mode: default video mode to fall back to
- *  @default_bpp: default color depth in bits per pixel
+ * @brief 按用户描述符查找一个可用的显示模式
  *
- *  Finds a suitable video mode, starting with the specified mode
- *  in @mode_option with fallback to @default_mode.  If
- *  @default_mode fails, all modes in the video mode database will
- *  be tried.
+ * @details 描述符支持两种形式：@c xres x yres 加可选后缀（@c M 用 CVT
+ *          计算时序、@c R 缩减消隐、@c m 加边距、@c i 隔行、@c -bpp、
+ *          以及 at 符号后接刷新率），或直接给出模式名加可选 @c -bpp
+ *          或 at 符号加刷新率。
+ *          函数从字符串末尾向前扫描解析各字段，遇到非法字符或字段次序
+ *          错误即停止解析。若指定了 @c M 则先按 CVT 生成模式并试算，
+ *          失败再回退到模式表。随后在模式表中按名称或分辨率匹配，未指定
+ *          刷新率时：使用自定义表且显示器能力完整则取最高刷新率，否则
+ *          取最接近 60Hz 者；命中多个时取刷新率最接近的一个。仍失败则
+ *          在表中挑选分辨率最接近且不小于请求值的模式（过小的模式会被
+ *          惩罚加分）。最后依次尝试默认模式与表中任一可用模式。
  *
- *  Valid mode specifiers for @mode_option:
+ * @param[in,out] var 输出所用的显示参数，函数不会预先清零
+ * @param[in] info 目标帧缓冲信息，提供校验回调与显示器能力
+ * @param[in] mode_option 模式描述符，为 NULL 时改用全局 @c fb_mode_option
+ * @param[in] db 候选模式表，为 NULL 时使用内置 @c modedb
+ * @param[in] dbsize 模式表项数，@p db 为 NULL 时忽略
+ * @param[in] default_mode 兜底默认模式，为 NULL 时取 @p db 首项
+ * @param[in] default_bpp 兜底每像素位数，为 0 时取 8
  *
- *  <xres>x<yres>[M][R][-<bpp>][@<refresh>][i][m] or
- *  <name>[-<bpp>][@<refresh>]
- *
- *  with <xres>, <yres>, <bpp> and <refresh> decimal numbers and
- *  <name> a string.
- *
- *      If 'M' is present after yres (and before refresh/bpp if present),
- *      the function will compute the timings using VESA(tm) Coordinated
- *      Video Timings (CVT).  If 'R' is present after 'M', will compute with
- *      reduced blanking (for flatpanels).  If 'i' is present, compute
- *      interlaced mode.  If 'm' is present, add margins equal to 1.8%
- *      of xres rounded down to 8 pixels, and 1.8% of yres. The char
- *      'i' and 'm' must be after 'M' and 'R'. Example:
- *
- *      1024x768MR-8@60m - Reduced blank with margins at 60Hz.
- *
- *  NOTE: The passed struct @var is _not_ cleared!  This allows you
- *  to supply values for e.g. the grayscale and accel_flags fields.
- *
- *  Returns zero for failure, 1 if using specified @mode_option,
- *  2 if using specified @mode_option with an ignored refresh rate,
- *  3 if default mode is used, 4 if fall back to any valid mode.
- *
+ * @return 0 表示失败，1 表示使用指定模式，2 表示使用指定模式但忽略刷新率，
+ *         3 表示使用默认模式，4 表示回退到表中任一可用模式，5 表示使用
+ *         表中分辨率最接近的模式
  */
 
 int fb_find_mode(
@@ -749,9 +739,17 @@ int fb_find_mode(
 VMM_ERR_XPORT_SYMBOL(fb_find_mode);
 
 /**
- * Convert frame_buffer_var_screeninfo to fb_videomode
- * @mode: pointer to struct fb_videomode
- * @var: pointer to struct frame_buffer_var_screeninfo
+ * @brief 把帧缓冲显示参数转换为显示模式
+ *
+ * @details 复制分辨率、像素时钟、各边距、同步宽度、极性与 @c vmode
+ *          （仅保留 @c FB_VMODE_MASK 内的位），并把 @c flag 标记为
+ *          @c FB_MODE_IS_FROM_VAR。像素时钟非零时再反算刷新率：由行总数
+ *          （隔行减半、双扫翻倍）与像素时钟依次得到行频与场频。
+ *
+ * @param[out] mode 输出的显示模式
+ * @param[in] var 输入的显示参数
+ *
+ * @return 无
  */
 void frame_buffer_var_to_videomode(struct fb_videomode *mode, const struct frame_buffer_var_screeninfo *var)
 {
@@ -796,9 +794,16 @@ void frame_buffer_var_to_videomode(struct fb_videomode *mode, const struct frame
 VMM_ERR_XPORT_SYMBOL(frame_buffer_var_to_videomode);
 
 /**
- * Convert fb_videomode to frame_buffer_var_screeninfo
- * @var: pointer to struct frame_buffer_var_screeninfo
- * @mode: pointer to struct fb_videomode
+ * @brief 把显示模式转换为帧缓冲显示参数
+ *
+ * @details 复制分辨率、时序参数、同步极性与 @c vmode（屏蔽掉
+ *          @c FB_VMODE_MASK 之外的标志），并把虚拟分辨率设为实际分辨率、
+ *          偏移清零；颜色位域等其它字段保持原值不变。
+ *
+ * @param[out] var 输出的显示参数
+ * @param[in] mode 输入的显示模式
+ *
+ * @return 无
  */
 void fb_videomode_to_var(struct frame_buffer_var_screeninfo *var, const struct fb_videomode *mode)
 {
@@ -822,12 +827,15 @@ void fb_videomode_to_var(struct frame_buffer_var_screeninfo *var, const struct f
 VMM_ERR_XPORT_SYMBOL(fb_videomode_to_var);
 
 /**
- * Compare 2 videomodes
- * @mode1: first videomode
- * @mode2: second videomode
+ * @brief 判断两个显示模式的时间参数是否完全一致
  *
- * RETURNS:
- * 1 if equal, 0 if not
+ * @details 逐项比较分辨率、像素时钟、水平/垂直同步宽度、四个边距、
+ *          同步极性与 @c vmode；不比较名称、刷新率与标志位。
+ *
+ * @param[in] mode1 待比较的模式
+ * @param[in] mode2 待比较的模式
+ *
+ * @return 非 0 表示一致，0 表示不一致
  */
 int fb_mode_is_equal(const struct fb_videomode *mode1, const struct fb_videomode *mode2)
 {
@@ -841,21 +849,16 @@ int fb_mode_is_equal(const struct fb_videomode *mode1, const struct fb_videomode
 VMM_ERR_XPORT_SYMBOL(fb_mode_is_equal);
 
 /**
- * Find best matching videomode
- * @var: pointer to struct frame_buffer_var_screeninfo
- * @head: pointer to double_list_t of modelist
+ * @brief 在模式链表中查找不小于请求分辨率且最接近的模式
  *
- * RETURNS:
- * struct fb_videomode, NULL if none found
+ * @details 遍历 @p head，仅在 @c xres 与 @c yres 都不小于 @p var 请求值
+ *          的条目中挑选“宽高差之和”最小者；差值相同时选刷新率更高的一个。
+ *          调用者需保证链表中所有模式均已校验可用。
  *
- * IMPORTANT:
- * This function assumes that all modelist entries in
- * info->modelist are valid.
+ * @param[in] var 请求的显示参数，只用其 @c xres 与 @c yres 两个字段
+ * @param[in] head 模式链表头
  *
- * NOTES:
- * Finds best matching videomode which has an equal or greater dimension than
- * var->xres and var->yres.  If more than 1 videomode is found, will return
- * the videomode with the highest refresh rate
+ * @return 选中的模式指针，无合适模式时为 NULL
  */
 const struct fb_videomode *fb_find_best_mode(const struct frame_buffer_var_screeninfo *var, double_list_t *head)
 {
@@ -888,14 +891,15 @@ const struct fb_videomode *fb_find_best_mode(const struct frame_buffer_var_scree
 VMM_ERR_XPORT_SYMBOL(fb_find_best_mode);
 
 /**
- * Find closest videomode
+ * @brief 在模式链表中查找分辨率最接近的模式
  *
- * @mode: pointer to struct fb_videomode
- * @head: pointer to modelist
+ * @details 允许模式比请求值更大或更小，以宽高差的绝对值之和衡量距离，
+ *          距离相同时再比较刷新率差值的绝对值，取更接近者。
  *
- * Finds best matching videomode, smaller or greater in dimension.
- * If more than 1 videomode is found, will return the videomode with
- * the closest refresh rate.
+ * @param[in] mode 请求的模式，只用其分辨率与刷新率
+ * @param[in] head 模式链表头
+ *
+ * @return 选中的模式指针，链表为空时为 NULL
  */
 const struct fb_videomode *fb_find_nearest_mode(const struct fb_videomode *mode, double_list_t *head)
 {
@@ -933,12 +937,15 @@ const struct fb_videomode *fb_find_nearest_mode(const struct fb_videomode *mode,
 VMM_ERR_XPORT_SYMBOL(fb_find_nearest_mode);
 
 /**
- * Find a videomode which exactly matches the timings in var
- * @var: pointer to struct frame_buffer_var_screeninfo
- * @head: pointer to double_list_t of modelist
+ * @brief 在模式链表中查找与显示参数完全匹配的模式
  *
- * RETURNS:
- * struct fb_videomode, NULL if none found
+ * @details 先把 @p var 转成 @c fb_videomode，再逐个用
+ *          @c fb_mode_is_equal 与链表条目比较，返回第一个完全一致者。
+ *
+ * @param[in] var 待匹配的显示参数
+ * @param[in] head 模式链表头
+ *
+ * @return 匹配到的模式指针，未找到时为 NULL
  */
 const struct fb_videomode *fb_match_mode(const struct frame_buffer_var_screeninfo *var, double_list_t *head)
 {
@@ -962,12 +969,15 @@ const struct fb_videomode *fb_match_mode(const struct frame_buffer_var_screeninf
 VMM_ERR_XPORT_SYMBOL(fb_match_mode);
 
 /**
- * Adds videomode entry to modelist
- * @mode: videomode to add
- * @head: list_head_t of modelist
+ * @brief 向模式链表追加一个模式（去重）
  *
- * NOTES:
- * Will only add unmatched mode entries
+ * @details 先遍历链表，若已存在参数完全相同的模式则不做任何操作；
+ *          否则分配 @c fb_modelist 节点、复制模式内容并插入到 @p head。
+ *
+ * @param[in] mode 待添加的模式
+ * @param[in,out] head 模式链表头
+ *
+ * @return 0 表示已存在或添加成功，@c VMM_ERR_NOMEM 表示内存不足
  */
 int fb_add_videomode(const struct fb_videomode *mode, double_list_t *head)
 {
@@ -1004,12 +1014,15 @@ int fb_add_videomode(const struct fb_videomode *mode, double_list_t *head)
 VMM_ERR_XPORT_SYMBOL(fb_add_videomode);
 
 /**
- * Removed videomode entry from modelist
- * @mode: videomode to remove
- * @head: list_head_t of modelist
+ * @brief 从模式链表中删除所有匹配的模式
  *
- * NOTES:
- * Will remove all matching mode entries
+ * @details 使用安全遍历逐个比较，凡与 @p mode 参数完全一致的节点都会被
+ *          从链表摘除并释放，因此同一模式的多份副本会被一并清除。
+ *
+ * @param[in] mode 待删除的模式
+ * @param[in,out] head 模式链表头
+ *
+ * @return 无
  */
 void fb_delete_videomode(const struct fb_videomode *mode, double_list_t *head)
 {
@@ -1032,8 +1045,14 @@ void fb_delete_videomode(const struct fb_videomode *mode, double_list_t *head)
 VMM_ERR_XPORT_SYMBOL(fb_delete_videomode);
 
 /**
- * Destroy modelist
- * @head: list_head_t of modelist
+ * @brief 销毁整个模式链表并释放全部节点
+ *
+ * @details 使用安全遍历逐个摘除节点并释放其内存，结束后链表头被置为
+ *          空链状态但本身不被释放。
+ *
+ * @param[in,out] head 待清空的模式链表头
+ *
+ * @return 无
  */
 void fb_destroy_modelist(double_list_t *head)
 {
@@ -1049,10 +1068,17 @@ void fb_destroy_modelist(double_list_t *head)
 VMM_ERR_XPORT_SYMBOL(fb_destroy_modelist);
 
 /**
- * Convert mode array to mode list
- * @modedb: array of struct fb_videomode
- * @num: number of entries in array
- * @head: list_head_t of modelist
+ * @brief 把模式数组整体转换为模式链表
+ *
+ * @details 先初始化 @p head 为空链，再按顺序调用 @c fb_add_videomode
+ *          逐个添加；任一次添加失败（内存不足）即中止，已添加的条目
+ *          保留在链表中。
+ *
+ * @param[in] modedb 模式数组
+ * @param[in] num 数组项数
+ * @param[in,out] head 模式链表头，内容会被重置
+ *
+ * @return 无
  */
 void fb_videomode_to_modelist(const struct fb_videomode *modedb, int num, double_list_t *head)
 {
@@ -1068,6 +1094,22 @@ void fb_videomode_to_modelist(const struct fb_videomode *modedb, int num, double
 }
 
 VMM_ERR_XPORT_SYMBOL(fb_videomode_to_modelist);
+
+/**
+ * @brief 依据显示器能力从模式链表中挑选首选的显示模式
+ *
+ * @details 链表为空时直接返回 NULL。遍历时记录第一个模式与第一个带
+ *          @c FB_MODE_IS_FIRST 标志的详细模式：若 @c specs->misc 含
+ *          @c FB_MISC_1ST_DETAIL 则优先返回该详细模式；否则在显示器给出
+ *          物理尺寸时按 7200/254 换算成请求分辨率并调用
+ *          @c fb_find_best_mode 挑选不小于该尺寸的最接近模式；再退化为
+ *          详细模式；最终兜底返回链表中的第一个模式。
+ *
+ * @param[in] specs 显示器能力集，提供首选模式标志与物理尺寸
+ * @param[in] head 模式链表头
+ *
+ * @return 选中的模式指针，链表为空时为 NULL
+ */
 
 const struct fb_videomode *fb_find_best_display(const struct fb_monspecs *specs, double_list_t *head)
 {

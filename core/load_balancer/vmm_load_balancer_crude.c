@@ -59,11 +59,11 @@
  * @brief 简单负载均衡控制结构，跟踪各主机CPU上VCPU的存活/活跃计数和空闲时间
  */
 struct crude_control {
-    uint32_t alive_count[CONFIG_CPU_COUNT][VMM_VCPU_MAX_PRIORITY + 1]; /**< 存活计数 */
+    uint32_t alive_count[CONFIG_CPU_COUNT][VMM_VCPU_MAX_PRIORITY + 1];  /**< 存活计数 */
     uint32_t active_count[CONFIG_CPU_COUNT][VMM_VCPU_MAX_PRIORITY + 1]; /**< 活跃计数 */
-    uint64_t idle_ns[CONFIG_CPU_COUNT]; /**< idle_ns成员 */
-    uint64_t idle_period_ns[CONFIG_CPU_COUNT]; /**< idle_period_ns成员 */
-    uint32_t idle_percent[CONFIG_CPU_COUNT]; /**< idle_percent成员 */
+    uint64_t idle_ns[CONFIG_CPU_COUNT];
+    uint64_t idle_period_ns[CONFIG_CPU_COUNT];
+    uint32_t idle_percent[CONFIG_CPU_COUNT];
 };
 
 /**
@@ -74,14 +74,14 @@ struct crude_control {
  */
 static int crude_analyze_count_iter(vmm_vcpu_t *vcpu, void *private)
 {
-    uint32_t host_cpu;
-    uint32_t state;
+    uint32_t              host_cpu;
+    uint32_t              state;
     struct crude_control *crude = private;
 
     state                       = vmm_manager_vcpu_get_state(vcpu);
 
     if (state != VMM_VCPU_STATE_READY && state != VMM_VCPU_STATE_RUNNING && state != VMM_VCPU_STATE_PAUSED) {
-        return VMM_OK; /**< VMM_OK成员 */
+        return VMM_OK;
     }
 
     vmm_manager_vcpu_get_hcpu(vcpu, &host_cpu);
@@ -203,12 +203,12 @@ static uint32_t crude_worst_idle_hcpu(struct crude_control *crude)
  * @brief 负载均衡迁移上下文，记录待迁移VCPU的优先级、状态及新旧主机CPU
  */
 struct crude_balance_hcpu {
-    struct crude_control *crude; /**< crude成员 */
-    uint8_t               prio; /**< 优先级 */
+    struct crude_control *crude;
+    uint8_t               prio;  /**< 优先级 */
     uint32_t              state; /**< 状态 */
-    uint32_t              old_hcpu; /**< old_hcpu成员 */
-    uint32_t              new_hcpu; /**< new_hcpu成员 */
-    uint32_t              done; /**< 完成标志 */
+    uint32_t              old_hcpu;
+    uint32_t              new_hcpu;
+    uint32_t              done;  /**< 完成标志 */
 };
 
 /**
@@ -220,13 +220,13 @@ struct crude_balance_hcpu {
 static int crude_balance_hcpu_iter(vmm_vcpu_t *vcpu, void *private)
 {
     int                        rc;
-    uint32_t host_cpu;
-    uint32_t state;
+    uint32_t                   host_cpu;
+    uint32_t                   state;
     const vmm_cpumask_t       *aff;
     struct crude_balance_hcpu *crude_bhp = private;
 
-    if (crude_bhp->done) {
-        return VMM_OK; /**< VMM_OK成员 */
+    if (crude_bhp->done != 0U) {
+        return VMM_OK;
     }
 
     if (crude_bhp->prio != vcpu->priority) {
@@ -259,7 +259,7 @@ static int crude_balance_hcpu_iter(vmm_vcpu_t *vcpu, void *private)
 
     rc = vmm_manager_vcpu_set_hcpu(vcpu, crude_bhp->new_hcpu);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -275,10 +275,10 @@ static int crude_balance_hcpu_iter(vmm_vcpu_t *vcpu, void *private)
 static void crude_balance(struct vmm_load_balancer_algo *algo)
 {
     uint8_t                   prio;
-    uint32_t best_hcpu;
-    uint32_t best_hcpu_idle;
-    uint32_t worst_hcpu;
-    uint32_t worst_hcpu_idle;
+    uint32_t                  best_hcpu;
+    uint32_t                  best_hcpu_idle;
+    uint32_t                  worst_hcpu;
+    uint32_t                  worst_hcpu_idle;
     struct crude_balance_hcpu crude_bhp;
     struct crude_control     *crude = vmm_load_balancer_get_algo_private(algo);
 
@@ -330,7 +330,7 @@ static int crude_start(struct vmm_load_balancer_algo *algo)
     crude = vmm_zalloc(sizeof(*crude));
 
     if (!crude) {
-        return VMM_ERR_NOMEM; /**< VMM_ERR_NOMEM成员 */
+        return VMM_ERR_NOMEM;
     }
 
     vmm_load_balancer_set_algo_private(algo, crude);

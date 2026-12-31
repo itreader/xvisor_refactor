@@ -31,6 +31,7 @@
  *
  * @file mxc_hdmi_i2c.c
  * @author Jean Guyomarc'h (jean.guyomarch@openwide.fr)
+ * @brief MXC HDMI 控制器的 I2C 适配器驱动
  */
 
 #include <vmm_device_driver.h>
@@ -61,12 +62,35 @@
 
 static struct i2c_client *hdmi_i2c = NULL;
 
+/**
+ * @brief 获取 HDMI I2C 适配器对应的 i2c_client
+ *
+ * @details 返回 probe 阶段保存的全局 @c hdmi_i2c 指针，供 HDMI 驱动在
+ *          读取 EDID 等操作时直接复用该适配器。驱动未 probe 成功时为
+ *          NULL，调用者需自行判空。
+ *
+ * @return 已注册的 HDMI I2C 客户端指针，未就绪时为 NULL
+ */
+
 struct i2c_client *mxc_hdmi_get_i2c_client(void)
 {
     return hdmi_i2c;
 }
 
 EXPORT_SYMBOL(mxc_hdmi_get_i2c_client);
+
+/**
+ * @brief I2C 驱动探测回调
+ *
+ * @details 检查控制器是否同时支持 SMBus 字节传输与原生 I2C 传输，
+ *          两者缺一即视为不满足 HDMI DDC 访问需求并返回错误；检查通过
+ *          则把 @p client 记录到全局变量 @c hdmi_i2c 供后续使用。
+ *
+ * @param[in] client 匹配到的 I2C 客户端
+ * @param[in] id 匹配的设备 ID 表项（本函数未使用）
+ *
+ * @return @c VMM_OK 表示成功，@c VMM_ERR_NODEV 表示适配器能力不足
+ */
 
 static int hdmi_i2c_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
@@ -78,6 +102,16 @@ static int hdmi_i2c_probe(struct i2c_client *client, const struct i2c_device_id 
     hdmi_i2c = client;
     return VMM_OK;
 }
+
+/**
+ * @brief I2C 驱动移除回调
+ *
+ * @details 清空全局 @c hdmi_i2c 指针，避免解除绑定后仍被其它模块引用。
+ *
+ * @param[in] client 被移除的 I2C 客户端（本函数未使用）
+ *
+ * @return 恒为 @c VMM_OK
+ */
 
 static int hdmi_i2c_remove(struct i2c_client *client)
 {
@@ -108,10 +142,28 @@ static struct i2c_driver hdmi_i2c_driver = {
     .id_table = hdmi_i2c_id,
 };
 
+/**
+ * @brief 模块初始化入口
+ *
+ * @details 向 I2C 核心注册 @c hdmi_i2c_driver，注册成功后由 I2C 核心
+ *          按设备树兼容字符串 "fsl,imx6-hdmi-i2c" 匹配并调用 probe。
+ *
+ * @return I2C 驱动注册结果，@c VMM_OK 表示成功
+ */
+
 static int __init hdmi_i2c_init(void)
 {
     return i2c_add_driver(&hdmi_i2c_driver);
 }
+
+/**
+ * @brief 模块退出入口
+ *
+ * @details 从 I2C 核心注销 @c hdmi_i2c_driver，若已绑定设备会先触发
+ *          remove 回调。
+ *
+ * @return 无
+ */
 
 static void __exit hdmi_i2c_exit(void)
 {

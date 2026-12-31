@@ -18,7 +18,12 @@
  *
  * @file pckbd.c
  * @author Himanshu Chauhan <hschauhan@nulltrace.org>
- * @brief i8042 Keyboard Emulator.
+ * @brief i8042 键盘/鼠标控制器模拟器
+ *
+ * @details 本源文件实现 i8042（8042 键盘控制器）模拟器，负责命令寄存器、
+ *          数据寄存器、状态寄存器、输出端口 P2 以及 IRQ1（键盘）/IRQ12
+ *          （鼠标）中断的模拟；具体的键盘、鼠标协议字节由 PS/2 设备模型
+ *          （ps2_emu）产生和消费。
  *
  * The source has been largely adapted from QEMU hw/input/pckbd.c
  *
@@ -34,6 +39,7 @@
 #include <vmm_heap.h>
 #include <vmm_modules.h>
 
+/** 模块静态描述信息，供 VMM_DECLARE_MODULE 使用 */
 #define MODULE_DESC      "i8042 Emulator"
 #define MODULE_AUTHOR    "Himanshu Chauhan"
 #define MODULE_LICENSE   "GPL"
@@ -41,9 +47,10 @@
 #define MODULE_INIT      i8042_emulator_init
 #define MODULE_EXIT      i8042_emulator_exit
 
-/* debug PC keyboard */
+/* PC 键盘调试开关：打开 DEBUG_KBD 后 DPRINTF 才会真正输出 */
 // #define DEBUG_KBD
 #ifdef DEBUG_KBD
+/** @brief 以 "KBD: " 为前缀输出键盘调试信息；未定义 DEBUG_KBD 时展开为空 */
 #define DPRINTF(fmt, ...)                                                                                                                            \
     do {                                                                                                                                             \
         printf("KBD: " fmt, ##__VA_ARGS__);                                                                                                          \
@@ -52,120 +59,163 @@
 #define DPRINTF(fmt, ...)
 #endif
 
-/*  Keyboard Controller Commands */
-#define KBD_CCMD_READ_MODE     0x20  /* Read mode bits */
-#define KBD_CCMD_WRITE_MODE    0x60  /* Write mode bits */
-#define KBD_CCMD_GET_VERSION   0xA1  /* Get controller version */
-#define KBD_CCMD_MOUSE_DISABLE 0xA7  /* Disable mouse interface */
-#define KBD_CCMD_MOUSE_ENABLE  0xA8  /* Enable mouse interface */
-#define KBD_CCMD_TEST_MOUSE    0xA9  /* Mouse interface test */
-#define KBD_CCMD_SELF_TEST     0xAA  /* Controller self test */
-#define KBD_CCMD_KBD_TEST      0xAB  /* Keyboard interface test */
-#define KBD_CCMD_KBD_DISABLE   0xAD  /* Keyboard interface disable */
-#define KBD_CCMD_KBD_ENABLE    0xAE  /* Keyboard interface enable */
-#define KBD_CCMD_READ_INPORT   0xC0  /* read input port */
-#define KBD_CCMD_READ_OUTPORT  0xD0  /* read output port */
-#define KBD_CCMD_WRITE_OUTPORT 0xD1  /* write output port */
-#define KBD_CCMD_WRITE_OBUF    0xD2
+/** @name 键盘控制器命令（写入命令寄存器 0x64 的字节）
+ *  @{
+ */
+#define KBD_CCMD_READ_MODE     0x20  /**< 读取方式寄存器 */
+#define KBD_CCMD_WRITE_MODE    0x60  /**< 写入方式寄存器（后续一字节为方式值） */
+#define KBD_CCMD_GET_VERSION   0xA1  /**< 读取控制器版本 */
+#define KBD_CCMD_MOUSE_DISABLE 0xA7  /**< 禁止鼠标接口 */
+#define KBD_CCMD_MOUSE_ENABLE  0xA8  /**< 使能鼠标接口 */
+#define KBD_CCMD_TEST_MOUSE    0xA9  /**< 鼠标接口测试 */
+#define KBD_CCMD_SELF_TEST     0xAA  /**< 控制器自身测试（成功回 0x55） */
+#define KBD_CCMD_KBD_TEST      0xAB  /**< 键盘接口测试 */
+#define KBD_CCMD_KBD_DISABLE   0xAD  /**< 禁止键盘接口 */
+#define KBD_CCMD_KBD_ENABLE    0xAE  /**< 使能键盘接口 */
+#define KBD_CCMD_READ_INPORT   0xC0  /**< 读取输入端口 P1 */
+#define KBD_CCMD_READ_OUTPORT  0xD0  /**< 读取输出端口 P2 */
+#define KBD_CCMD_WRITE_OUTPORT 0xD1  /**< 写入输出端口 P2（后续一字节为端口值） */
+#define KBD_CCMD_WRITE_OBUF    0xD2  /**< 将后续一字节写入键盘输出缓冲 */
 #define KBD_CCMD_WRITE_AUX_OBUF                                                                                                                      \
-    0xD3                             /* Write to output buffer as if                                                                                 \
-                    initiated by the auxiliary device */
-#define KBD_CCMD_WRITE_MOUSE    0xD4 /* Write the following byte to the mouse */
-#define KBD_CCMD_DISABLE_A20    0xDD /* HP vectra only ? */
-#define KBD_CCMD_ENABLE_A20     0xDF /* HP vectra only ? */
-#define KBD_CCMD_PULSE_BITS_3_0 0xF0 /* Pulse bits 3-0 of the output port P2. */
-#define KBD_CCMD_RESET          0xFE /* Pulse bit 0 of the output port P2 = CPU reset. */
-#define KBD_CCMD_NO_OP          0xFF /* Pulse no bits of the output port P2. */
+    0xD3                             /**< 将后续一字节写入输出缓冲，如同由辅助（鼠标）
+                                        设备发起 */
+#define KBD_CCMD_WRITE_MOUSE    0xD4 /**< 将后续一字节发给鼠标 */
+#define KBD_CCMD_DISABLE_A20    0xDD /**< 关闭 A20 地址线（仅 HP vectra 支持？） */
+#define KBD_CCMD_ENABLE_A20     0xDF /**< 打开 A20 地址线（仅 HP vectra 支持？） */
+#define KBD_CCMD_PULSE_BITS_3_0 0xF0 /**< 脉冲输出端口 P2 的 bit3-0 */
+#define KBD_CCMD_RESET          0xFE /**< 脉冲 P2 的 bit0，即令 CPU 复位 */
+#define KBD_CCMD_NO_OP          0xFF /**< 不脉冲 P2 的任何位（空操作） */
+/** @} */
 
-/* Keyboard Commands */
-#define KBD_CMD_SET_LEDS        0xED /* Set keyboard leds */
-#define KBD_CMD_ECHO            0xEE
-#define KBD_CMD_GET_ID          0xF2 /* get keyboard ID */
-#define KBD_CMD_SET_RATE        0xF3 /* Set typematic rate */
-#define KBD_CMD_ENABLE          0xF4 /* Enable scanning */
-#define KBD_CMD_RESET_DISABLE   0xF5 /* reset and disable scanning */
-#define KBD_CMD_RESET_ENABLE    0xF6 /* reset and enable scanning */
-#define KBD_CMD_RESET           0xFF /* Reset */
+/** @name 键盘命令（发给键盘设备的数据字节）
+ *  @{
+ */
+#define KBD_CMD_SET_LEDS        0xED /**< 设置键盘指示灯 */
+#define KBD_CMD_ECHO            0xEE /**< 回显命令 */
+#define KBD_CMD_GET_ID          0xF2 /**< 读取键盘 ID */
+#define KBD_CMD_SET_RATE        0xF3 /**< 设置重复（typematic）速率 */
+#define KBD_CMD_ENABLE          0xF4 /**< 使能扫描 */
+#define KBD_CMD_RESET_DISABLE   0xF5 /**< 复位并禁止扫描 */
+#define KBD_CMD_RESET_ENABLE    0xF6 /**< 复位并使能扫描 */
+#define KBD_CMD_RESET           0xFF /**< 复位键盘 */
+/** @} */
 
-/* Keyboard Replies */
-#define KBD_REPLY_POR           0xAA /* Power on reset */
-#define KBD_REPLY_ACK           0xFA /* Command ACK */
-#define KBD_REPLY_RESEND        0xFE /* Command NACK, send the cmd again */
+/** @name 键盘应答字节
+ *  @{
+ */
+#define KBD_REPLY_POR           0xAA /**< 上电复位完成 */
+#define KBD_REPLY_ACK           0xFA /**< 命令应答（ACK） */
+#define KBD_REPLY_RESEND        0xFE /**< 命令未应答（NACK），请重发 */
+/** @} */
 
-/* Status Register Bits */
-#define KBD_STAT_OBF            0x01 /* Keyboard output buffer full */
-#define KBD_STAT_IBF            0x02 /* Keyboard input buffer full */
-#define KBD_STAT_SELFTEST       0x04 /* Self test successful */
-#define KBD_STAT_CMD            0x08 /* Last write was a command write (0=data) */
-#define KBD_STAT_UNLOCKED       0x10 /* Zero if keyboard locked */
-#define KBD_STAT_MOUSE_OBF      0x20 /* Mouse output buffer full */
-#define KBD_STAT_GTO            0x40 /* General receive/xmit timeout */
-#define KBD_STAT_PERR           0x80 /* Parity error */
+/** @name 状态寄存器位定义
+ *  @{
+ */
+#define KBD_STAT_OBF            0x01 /**< 键盘输出缓冲非空 */
+#define KBD_STAT_IBF            0x02 /**< 键盘输入缓冲满 */
+#define KBD_STAT_SELFTEST       0x04 /**< 自身测试通过 */
+#define KBD_STAT_CMD            0x08 /**< 上次写入为命令（0 表示数据） */
+#define KBD_STAT_UNLOCKED       0x10 /**< 键盘未锁定（为 0 表示已锁定） */
+#define KBD_STAT_MOUSE_OBF      0x20 /**< 鼠标输出缓冲非空 */
+#define KBD_STAT_GTO            0x40 /**< 通用收发超时 */
+#define KBD_STAT_PERR           0x80 /**< 奇偶校验错误 */
+/** @} */
 
-/* Controller Mode Register Bits */
-#define KBD_MODE_KBD_INT        0x01 /* Keyboard data generate IRQ1 */
-#define KBD_MODE_MOUSE_INT      0x02 /* Mouse data generate IRQ12 */
-#define KBD_MODE_SYS            0x04 /* The system flag (?) */
-#define KBD_MODE_NO_KEYLOCK     0x08 /* The keylock doesn't affect the keyboard if set */
-#define KBD_MODE_DISABLE_KBD    0x10 /* Disable keyboard interface */
-#define KBD_MODE_DISABLE_MOUSE  0x20 /* Disable mouse interface */
-#define KBD_MODE_KCC            0x40 /* Scan code conversion to PC format */
-#define KBD_MODE_RFU            0x80
+/** @name 控制器方式寄存器位定义
+ *  @{
+ */
+#define KBD_MODE_KBD_INT        0x01 /**< 键盘数据触发 IRQ1 */
+#define KBD_MODE_MOUSE_INT      0x02 /**< 鼠标数据触发 IRQ12 */
+#define KBD_MODE_SYS            0x04 /**< 系统标志位（用途待定） */
+#define KBD_MODE_NO_KEYLOCK     0x08 /**< 置位时 keylock 不影响键盘 */
+#define KBD_MODE_DISABLE_KBD    0x10 /**< 禁止键盘接口 */
+#define KBD_MODE_DISABLE_MOUSE  0x20 /**< 禁止鼠标接口 */
+#define KBD_MODE_KCC            0x40 /**< 扫描码转换为 PC 格式 */
+#define KBD_MODE_RFU            0x80 /**< 保留位 */
+/** @} */
 
-/* Output Port Bits */
-#define KBD_OUT_RESET           0x01 /* 1=normal mode, 0=reset */
-#define KBD_OUT_A20             0x02 /* x86 only */
-#define KBD_OUT_OBF             0x10 /* Keyboard output buffer full */
-#define KBD_OUT_MOUSE_OBF       0x20 /* Mouse output buffer full */
+/** @name 输出端口 P2 位定义
+ *  @{
+ */
+#define KBD_OUT_RESET           0x01 /**< 1 为正常工作，0 为复位 */
+#define KBD_OUT_A20             0x02 /**< A20 地址线门控（仅 x86） */
+#define KBD_OUT_OBF             0x10 /**< 键盘输出缓冲非空 */
+#define KBD_OUT_MOUSE_OBF       0x20 /**< 鼠标输出缓冲非空 */
+/** @} */
 
-/* Mouse Commands */
-#define AUX_SET_SCALE11         0xE6 /* Set 1:1 scaling */
-#define AUX_SET_SCALE21         0xE7 /* Set 2:1 scaling */
-#define AUX_SET_RES             0xE8 /* Set resolution */
-#define AUX_GET_SCALE           0xE9 /* Get scaling factor */
-#define AUX_SET_STREAM          0xEA /* Set stream mode */
-#define AUX_POLL                0xEB /* Poll */
-#define AUX_RESET_WRAP          0xEC /* Reset wrap mode */
-#define AUX_SET_WRAP            0xEE /* Set wrap mode */
-#define AUX_SET_REMOTE          0xF0 /* Set remote mode */
-#define AUX_GET_TYPE            0xF2 /* Get type */
-#define AUX_SET_SAMPLE          0xF3 /* Set sample rate */
-#define AUX_ENABLE_DEV          0xF4 /* Enable aux device */
-#define AUX_DISABLE_DEV         0xF5 /* Disable aux device */
-#define AUX_SET_DEFAULT         0xF6
-#define AUX_RESET               0xFF /* Reset aux device */
-#define AUX_ACK                 0xFA /* Command byte ACK. */
+/** @name 鼠标（辅助设备）命令与应答
+ *  @{
+ */
+#define AUX_SET_SCALE11         0xE6 /**< 设置 1:1 缩放 */
+#define AUX_SET_SCALE21         0xE7 /**< 设置 2:1 缩放 */
+#define AUX_SET_RES             0xE8 /**< 设置分辨率 */
+#define AUX_GET_SCALE           0xE9 /**< 读取缩放因子 */
+#define AUX_SET_STREAM          0xEA /**< 设置流模式 */
+#define AUX_POLL                0xEB /**< 立即上报一个数据包 */
+#define AUX_RESET_WRAP          0xEC /**< 退出回环（wrap）模式 */
+#define AUX_SET_WRAP            0xEE /**< 进入回环（wrap）模式 */
+#define AUX_SET_REMOTE          0xF0 /**< 设置远程模式 */
+#define AUX_GET_TYPE            0xF2 /**< 读取鼠标类型 */
+#define AUX_SET_SAMPLE          0xF3 /**< 设置采样率 */
+#define AUX_ENABLE_DEV          0xF4 /**< 使能辅助设备 */
+#define AUX_DISABLE_DEV         0xF5 /**< 禁止辅助设备 */
+#define AUX_SET_DEFAULT         0xF6 /**< 恢复默认参数 */
+#define AUX_RESET               0xFF /**< 复位辅助设备 */
+#define AUX_ACK                 0xFA /**< 命令应答（ACK） */
+/** @} */
 
-#define MOUSE_STATUS_REMOTE     0x40
-#define MOUSE_STATUS_ENABLED    0x20
-#define MOUSE_STATUS_SCALE21    0x10
+/** @name 鼠标状态寄存器位
+ *  @{
+ */
+#define MOUSE_STATUS_REMOTE     0x40 /**< 处于远程模式 */
+#define MOUSE_STATUS_ENABLED    0x20 /**< 设备已使能 */
+#define MOUSE_STATUS_SCALE21    0x10 /**< 处于 2:1 缩放 */
+/** @} */
 
-#define KBD_PENDING_KBD         1
-#define KBD_PENDING_AUX         2
+/** @name 待取数据设备位掩码（s->pending 的取值）
+ *  @{
+ */
+#define KBD_PENDING_KBD         1    /**< 键盘有数据待取 */
+#define KBD_PENDING_AUX         2    /**< 鼠标（辅助设备）有数据待取 */
+/** @} */
 
+/**
+ * @brief i8042 键盘控制器模拟器的内部状态
+ */
 typedef struct i8042_emu_state {
-    struct vmm_guest        *guest;
-    struct ps2_emu_keyboard *kbd;
-    struct ps2_emu_mouse    *mouse;
+    struct vmm_guest        *guest;      /**< 所属客户机，中断注入时使用 */
+    struct ps2_emu_keyboard *kbd;        /**< 键盘 PS/2 设备模型 */
+    struct ps2_emu_mouse    *mouse;      /**< 鼠标 PS/2 设备模型 */
 
-    uint8_t is_mouse;
-    uint8_t write_cmd; /* if non zero, write data to port 60 is expected */
-    uint8_t status;
-    uint8_t mode;
-    uint8_t outport;
-    /* Bitmask of devices with data available.  */
-    uint8_t pending;
+    uint8_t is_mouse;                    /**< 移除时据此决定释放鼠标还是键盘 */
+    uint8_t write_cmd;                   /**< 非 0 表示数据端口的下一次写入是命令的后续数据字节 */
+    uint8_t status;                      /**< 状态寄存器（KBD_STAT_* 位） */
+    uint8_t mode;                        /**< 方式寄存器（KBD_MODE_* 位） */
+    uint8_t outport;                     /**< 输出端口 P2 的当前值 */
+    uint8_t pending;                     /**< 已有数据待取的设备位掩码（KBD_PENDING_*） */
 
-    uint32_t        irq_kbd;
-    uint32_t        irq_mouse;
-    uint32_t       *a20_out;
-    physical_addr_t mask;
-    vmm_spinlock_t  lock;
+    uint32_t        irq_kbd;             /**< 键盘中断号（对应 IRQ1） */
+    uint32_t        irq_mouse;           /**< 鼠标中断号（对应 IRQ12） */
+    uint32_t       *a20_out;             /**< A20 门控输出（本实现未支持，仅打印提示） */
+    physical_addr_t mask;                /**< 内存映射接口的地址掩码，用于区分状态/数据端口 */
+    vmm_spinlock_t  lock;                /**< 保护上述寄存器状态的自旋锁 */
 } i8042_emu_state_t;
 
-/* update irq and KBD_STAT_[MOUSE_]OBF */
-/* XXX: not generating the irqs if KBD_MODE_DISABLE_KBD is set may be
-   incorrect, but it avoids having to simulate exact delays */
+/**
+ * @brief          依据 pending 与方式寄存器刷新状态/输出端口，并向 guest 注入键盘、鼠标中断
+ *
+ * @param[in,out]  s  i8042 状态结构指针，读取 pending/mode 并更新 status、outport，
+ *                   最终按计算出的电平注入 irq_kbd、irq_mouse
+ *
+ * @details        先清掉 KBD_STAT_OBF/KBD_STAT_MOUSE_OBF 与对应的输出端口位；
+ *                 pending 非 0 时置 OBF（键盘数据优先级高于鼠标数据），仅当
+ *                 pending 为 KBD_PENDING_AUX 时才额外置 MOUSE_OBF，并按方式
+ *                 寄存器的鼠标/键盘中断使能位决定中断电平。
+ *
+ * @note           锁内只更新寄存器，中断注入在释放锁后进行。
+ * @note           XXX：KBD_MODE_DISABLE_KBD 置位时不产生键盘中断的做法可能不
+ *                 准确，但可避免模拟精确的时序延迟。
+ */
 static void i8042_update_irq(i8042_emu_state_t *s)
 {
     int irq_kbd_level, irq_mouse_level;
@@ -200,6 +250,16 @@ static void i8042_update_irq(i8042_emu_state_t *s)
     vmm_device_emulate_emulate_irq(s->guest, s->irq_mouse, irq_mouse_level);
 }
 
+/**
+ * @brief          键盘 PS/2 设备的 IRQ 更新回调：记录键盘数据是否待取
+ *
+ * @param[in]      opaque  i8042 状态结构指针（由 PS/2 设备回传的上下文）
+ * @param[in]      level   中断电平：非 0 表示键盘队列有数据，置 KBD_PENDING_KBD；
+ *                         0 表示清除该挂起位
+ *
+ * @details        更新 pending 位后立即调用 i8042_update_irq() 重新计算状态
+ *                 寄存器与 IRQ1 电平。
+ */
 static void kbd_update_kbd_irq(void *opaque, int level)
 {
     i8042_emu_state_t *s = (i8042_emu_state_t *)opaque;
@@ -213,6 +273,15 @@ static void kbd_update_kbd_irq(void *opaque, int level)
     i8042_update_irq(s);
 }
 
+/**
+ * @brief          鼠标 PS/2 设备的 IRQ 更新回调：记录鼠标数据是否待取
+ *
+ * @param[in]      opaque  i8042 状态结构指针（由 PS/2 设备回传的上下文）
+ * @param[in]      level   中断电平：非 0 时置 KBD_PENDING_AUX，0 时清除该挂起位
+ *
+ * @details        更新 pending 位后调用 i8042_update_irq()，据此刷新状态寄存器
+ *                 与 IRQ12 电平。
+ */
 static void kbd_update_aux_irq(void *opaque, int level)
 {
     i8042_emu_state_t *s = (i8042_emu_state_t *)opaque;
@@ -226,6 +295,15 @@ static void kbd_update_aux_irq(void *opaque, int level)
     i8042_update_irq(s);
 }
 
+/**
+ * @brief          读取 i8042 状态寄存器（命令/状态端口 0x64）
+ *
+ * @param[in]      opaque  i8042 状态结构指针
+ * @param[in]      addr    访问地址，本回调不使用（由调用方端口选择保证）
+ * @param[in]      size    访问宽度，本回调不使用
+ *
+ * @return         状态寄存器 s->status 的当前值（低 8 位有效）
+ */
 static uint64_t kbd_read_status(void *opaque, physical_addr_t addr, unsigned size)
 {
     i8042_emu_state_t *s = opaque;
@@ -235,6 +313,13 @@ static uint64_t kbd_read_status(void *opaque, physical_addr_t addr, unsigned siz
     return val;
 }
 
+/**
+ * @brief          把一个字节压入指定 PS/2 设备的数据队列
+ *
+ * @param[in]      s    i8042 状态结构指针，提供 kbd 与 mouse 设备模型
+ * @param[in]      b    待入队的应答/数据字节
+ * @param[in]      aux  非 0 表示目标为鼠标（辅助设备），0 表示键盘
+ */
 static void kbd_queue(i8042_emu_state_t *s, int b, int aux)
 {
     if (aux) {
@@ -244,6 +329,15 @@ static void kbd_queue(i8042_emu_state_t *s, int b, int aux)
     }
 }
 
+/**
+ * @brief          写入输出端口 P2 并处理 A20 门控与 CPU 复位请求
+ *
+ * @param[in,out]  s    i8042 状态结构指针，val 存入其 outport 字段
+ * @param[in]      val  输出端口值，bit0 为复位（0 表示请求复位），bit1 为 A20 门控
+ *
+ * @note           A20 中断输出与 guest 复位请求当前只打印提示信息，尚未真正
+ *                 实现（QEMU 对应接口被注释掉）。
+ */
 static void outport_write(i8042_emu_state_t *s, uint32_t val)
 {
     DPRINTF("kbd: write outport=0x%02x\n", val);
@@ -260,6 +354,26 @@ static void outport_write(i8042_emu_state_t *s, uint32_t val)
     }
 }
 
+/**
+ * @brief          处理写入命令寄存器（0x64）的控制器命令
+ *
+ * @param[in]      opaque  i8042 状态结构指针
+ * @param[in]      addr    访问地址，本回调不使用（由调用方端口选择保证）
+ * @param[in]      val     控制器命令字节（KBD_CCMD_* 取值）
+ * @param[in]      size    访问宽度，本回调不使用
+ *
+ * @details        读取类命令（读方式、读输入/输出端口、自检等）通过 kbd_queue()
+ *                 把结果字节压入键盘队列；写入类命令（写方式、写输出端口、写
+ *                 输出缓冲、写鼠标数据）记录到 s->write_cmd，等待下一次数据端口
+ *                 写入由 kbd_write_data() 完成。使能/禁止键盘接口会同步更新
+ *                 KBD_MODE_DISABLE_KBD 并刷新中断。
+ *
+ * @note           高 4 位全为 1 的 0xF? 命令属于脉冲命令族（判断依据为
+ *                 KBD_CCMD_PULSE_BITS_3_0），此处按 bit0 把它改写成
+ *                 KBD_CCMD_RESET（bit0 为 0）或 KBD_CCMD_NO_OP（bit0 为 1），
+ *                 模拟脉冲输出端口 P2 bit0 以触发 CPU 复位的行为。
+ * @note           未知命令仅打印告警，不会回送 NACK。
+ */
 static void kbd_write_command(void *opaque, physical_addr_t addr, uint64_t val, unsigned size)
 {
     i8042_emu_state_t *s = opaque;
@@ -366,6 +480,16 @@ static void kbd_write_command(void *opaque, physical_addr_t addr, uint64_t val, 
     }
 }
 
+/**
+ * @brief          读取数据寄存器（0x60），即取走一个 PS/2 设备应答字节
+ *
+ * @param[in]      opaque  i8042 状态结构指针
+ * @param[in]      addr    访问地址，本回调不使用（由调用方端口选择保证）
+ * @param[in]      size    访问宽度，本回调不使用
+ *
+ * @return         鼠标（pending 为 KBD_PENDING_AUX）或键盘队列中的一个字节；
+ *                 队列已空时 ps2_emu_read_data() 会重复返回上一个字节
+ */
 static uint64_t kbd_read_data(void *opaque, physical_addr_t addr, unsigned size)
 {
     i8042_emu_state_t *s = opaque;
@@ -381,6 +505,21 @@ static uint64_t kbd_read_data(void *opaque, physical_addr_t addr, unsigned size)
     return val;
 }
 
+/**
+ * @brief          处理写入数据端口（0x60）的数据字节
+ *
+ * @param[in]      opaque  i8042 状态结构指针
+ * @param[in]      addr    访问地址，本回调不使用（由调用方端口选择保证）
+ * @param[in]      val     数据端口写入值，作为上一条控制器命令的后续数据字节
+ * @param[in]      size    访问宽度，本回调不使用
+ *
+ * @details        依据 s->write_cmd 分派：为 0 时把 val 交给键盘设备模型
+ *                 （ps2_emu_write_keyboard）；否则按上一条控制器命令处理——
+ *                 写方式寄存器（同时按 KBD_MODE_KCC 设置键盘扫描码转换）、
+ *                 写输出缓冲（键盘或鼠标）、写输出端口 P2、写鼠标命令。
+ *
+ * @note           分派结束后无条件把 s->write_cmd 清零。
+ */
 static void kbd_write_data(void *opaque, physical_addr_t addr, uint64_t val, unsigned size)
 {
     i8042_emu_state_t *s = opaque;
@@ -423,6 +562,15 @@ static void kbd_write_data(void *opaque, physical_addr_t addr, uint64_t val, uns
 }
 
 /* Memory mapped interface */
+/**
+ * @brief          内存映射方式读取一个字节
+ *
+ * @param[in]      s     i8042 状态结构指针，提供地址掩码 mask
+ * @param[in]      addr  寄存器偏移，仅按 addr 与 mask 相与的结果区分端口
+ *
+ * @return         addr 与 mask 相与非 0 时返回状态寄存器值，否则返回数据
+ *                 寄存器值，两者均截断为 8 位
+ */
 static uint32_t kbd_mm_readb(i8042_emu_state_t *s, physical_addr_t addr)
 {
     if (addr & s->mask) {
@@ -432,6 +580,17 @@ static uint32_t kbd_mm_readb(i8042_emu_state_t *s, physical_addr_t addr)
     }
 }
 
+/**
+ * @brief          内存映射方式写入一个字节
+ *
+ * @param[in]      s      i8042 状态结构指针，提供地址掩码 mask
+ * @param[in]      addr   寄存器偏移，仅按 addr 与 mask 相与的结果区分端口
+ * @param[in]      value  待写入的字节值，写入前截断为 8 位
+ *
+ * @details        addr 与 mask 相与非 0 时视为写命令寄存器（转给
+ *                 kbd_write_command），否则视为写数据寄存器（转给
+ *                 kbd_write_data）。
+ */
 static void kbd_mm_writeb(i8042_emu_state_t *s, physical_addr_t addr, uint32_t value)
 {
     if (addr & s->mask) {
@@ -441,18 +600,46 @@ static void kbd_mm_writeb(i8042_emu_state_t *s, physical_addr_t addr, uint32_t v
     }
 }
 
+/**
+ * @brief          读取 i8042 的一个 8 位寄存器
+ *
+ * @param[in]      s     i8042 状态结构指针
+ * @param[in]      offset 寄存器偏移，透传给 kbd_mm_readb() 选择端口
+ * @param[out]     dst   存放读回值的输出参数（低 8 位有效）
+ *
+ * @return         恒为 VMM_OK
+ */
 static int i8042_reg_read(i8042_emu_state_t *s, uint32_t offset, uint32_t *dst)
 {
     *dst = kbd_mm_readb(s, offset);
     return VMM_OK;
 }
 
+/**
+ * @brief          写入 i8042 的一个 8 位寄存器
+ *
+ * @param[in]      s         i8042 状态结构指针
+ * @param[in]      offset    寄存器偏移，透传给 kbd_mm_writeb() 选择端口
+ * @param[in]      src_mask  写掩码，本实现未使用（寄存器为 8 位，整字节覆盖写入）
+ * @param[in]      val       待写入的值，kbd_mm_writeb() 内部截断为 8 位
+ *
+ * @return         恒为 VMM_OK
+ */
 static int i8042_reg_write(i8042_emu_state_t *s, uint32_t offset, uint32_t src_mask, uint32_t val)
 {
     kbd_mm_writeb(s, offset, val);
     return VMM_OK;
 }
 
+/**
+ * @brief          模拟器 8 位读回调
+ *
+ * @param[in]      edev    模拟器设备，private 字段为 i8042 状态结构
+ * @param[in]      offset  设备内的字节偏移
+ * @param[out]     dst     读回值低 8 位的存放地址；读失败时不被写
+ *
+ * @return         读成功返回 VMM_OK，否则返回 i8042_reg_read() 的错误码
+ */
 static int i8042_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t *dst)
 {
     int      rc;
@@ -467,6 +654,17 @@ static int i8042_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t offs
     return rc;
 }
 
+/**
+ * @brief          模拟器 16 位读回调
+ *
+ * @param[in]      edev    模拟器设备，private 字段为 i8042 状态结构
+ * @param[in]      offset  设备内偏移
+ * @param[out]     dst     读回值的存放地址；读失败时不被写
+ *
+ * @return         读成功返回 VMM_OK，否则返回 i8042_reg_read() 的错误码
+ *
+ * @note           i8042 只有 8 位寄存器，故高字节恒为 0。
+ */
 static int i8042_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t *dst)
 {
     int      rc;
@@ -481,26 +679,83 @@ static int i8042_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t off
     return rc;
 }
 
+/**
+ * @brief          模拟器 32 位读回调
+ *
+ * @param[in]      edev    模拟器设备，private 字段为 i8042 状态结构
+ * @param[in]      offset  设备内偏移
+ * @param[out]     dst     读回值的存放地址
+ *
+ * @return         直接返回 i8042_reg_read() 的结果（当前实现恒为 VMM_OK）
+ *
+ * @note           i8042 只有 8 位寄存器，读回的 32 位值高 24 位恒为 0。
+ */
 static int i8042_emulator_read32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst)
 {
     return i8042_reg_read(edev->private, offset, dst);
 }
 
+/**
+ * @brief          模拟器 8 位写回调
+ *
+ * @param[in]      edev    模拟器设备，private 字段为 i8042 状态结构
+ * @param[in]      offset  设备内偏移
+ * @param[in]      src     待写入的字节值
+ *
+ * @return         直接返回 i8042_reg_write() 的结果（当前实现恒为 VMM_OK）
+ *
+ * @note           传给 i8042_reg_write() 的写掩码固定为 0xFFFFFF00，但该掩码
+ *                 在底层未被使用，实际是整字节覆盖写入。
+ */
 static int i8042_emulator_write8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t src)
 {
     return i8042_reg_write(edev->private, offset, 0xFFFFFF00, src);
 }
 
+/**
+ * @brief          模拟器 16 位写回调
+ *
+ * @param[in]      edev    模拟器设备，private 字段为 i8042 状态结构
+ * @param[in]      offset  设备内偏移
+ * @param[in]      src     待写入的值，底层只保留低 8 位
+ *
+ * @return         直接返回 i8042_reg_write() 的结果（当前实现恒为 VMM_OK）
+ */
 static int i8042_emulator_write16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t src)
 {
     return i8042_reg_write(edev->private, offset, 0xFFFF0000, src);
 }
 
+/**
+ * @brief          模拟器 32 位写回调
+ *
+ * @param[in]      edev    模拟器设备，private 字段为 i8042 状态结构
+ * @param[in]      offset  设备内偏移
+ * @param[in]      src     待写入的值，底层只保留低 8 位
+ *
+ * @return         直接返回 i8042_reg_write() 的结果（当前实现恒为 VMM_OK）
+ */
 static int i8042_emulator_write32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t src)
 {
     return i8042_reg_write(edev->private, offset, 0x00000000, src);
 }
 
+/**
+ * @brief          模拟器 reset 回调：把控制器寄存器恢复为上电默认值
+ *
+ * @param[in]      edev  模拟器设备，private 字段为 i8042 状态结构
+ *
+ * @return         键盘与鼠标均复位成功返回 VMM_OK，否则返回 PS/2 复位失败的
+ *                 错误码
+ *
+ * @details        锁内将方式寄存器置为键盘/鼠标中断使能，状态寄存器置为
+ *                 KBD_STAT_CMD|KBD_STAT_UNLOCKED，输出端口置为
+ *                 KBD_OUT_RESET|KBD_OUT_A20（正常模式且 A20 打开），并清空
+ *                 pending；随后依次复位鼠标和键盘的 PS/2 设备模型。
+ *
+ * @note           鼠标复位失败时直接返回，不再复位键盘；键盘复位失败只打印
+ *                 提示，但错误码仍会返回给调用方。
+ */
 static int i8042_emulator_reset(vmm_emulate_device_t *edev)
 {
     int                rc = VMM_OK;
@@ -527,6 +782,26 @@ static int i8042_emulator_reset(vmm_emulate_device_t *edev)
     return rc;
 }
 
+/**
+ * @brief          模拟器 probe 回调：分配并初始化 i8042 状态与 PS/2 设备模型
+ *
+ * @param[in]      guest  承载该模拟器的客户机，存入状态供中断注入使用
+ * @param[in]      edev   模拟器设备；读取其设备树节点的 interrupts 属性，
+ *                        成功后把新建状态写回 edev->private
+ * @param[in]      eid    匹配到的设备树节点描述符，本函数未使用
+ *
+ * @return         成功返回 VMM_OK；内存不足返回 VMM_ERR_NOMEM，设备名拼接
+ *                 超出 64 字节缓冲区返回 VMM_ERR_OVERFLOW，读取中断属性
+ *                 失败返回设备树的错误码
+ *
+ * @details        interrupts 属性的第 0 个单元作为键盘中断号、第 1 个单元
+ *                 作为鼠标中断号；设备名由 "客户机名/DT 节点名" 拼成，
+ *                 并分别创建键盘（回调 kbd_update_kbd_irq）与鼠标
+ *                 （回调 kbd_update_aux_irq）的 PS/2 设备模型。
+ *
+ * @note           中途失败时只释放状态结构本身，已创建的键盘/鼠标对象
+ *                 不会被销毁。
+ */
 static int i8042_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     int                rc = VMM_OK;
@@ -588,6 +863,17 @@ i8042_emulator_probe_fail:
     return rc;
 }
 
+/**
+ * @brief          模拟器 remove 回调：销毁 PS/2 设备模型并释放状态
+ *
+ * @param[in]      edev  模拟器设备，其 private 字段为待释放的 i8042 状态
+ *
+ * @return         private 为空时返回 VMM_OK，否则返回 ps2_emu_free_mouse()
+ *                 或 ps2_emu_free_keyboard() 的结果
+ *
+ * @note           分支依据是 s->is_mouse，而该字段在本文件从未被赋值
+ *                 （分配时清零，故恒为 0），实际只会释放键盘，鼠标对象泄漏。
+ */
 static int i8042_emulator_remove(vmm_emulate_device_t *edev)
 {
     int                rc = VMM_OK;
@@ -608,6 +894,7 @@ static int i8042_emulator_remove(vmm_emulate_device_t *edev)
     return rc;
 }
 
+/** @brief i8042 模拟器的设备树匹配表：输入类节点，compatible 为 i8042,keyboard,mouse */
 static struct vmm_device_tree_nodeid i8042_emuid_table[] = {
     {
      .type       = "input",
@@ -617,6 +904,12 @@ static struct vmm_device_tree_nodeid i8042_emuid_table[] = {
     {/* end of list */},
 };
 
+/**
+ * @brief i8042 模拟器操作表
+ *
+ * @details 以小端方式向 guest 暴露 8/16/32 位读写接口，并挂接 probe、reset、
+ *          remove 回调；寄存器实际都是 8 位，宽读只做零扩展，宽写只取低字节。
+ */
 static vmm_emulator_t i8042_emulator = {
     .name        = "i8042",
     .match_table = i8042_emuid_table,
@@ -632,11 +925,20 @@ static vmm_emulator_t i8042_emulator = {
     .remove      = i8042_emulator_remove,
 };
 
+/**
+ * @brief          模块初始化：向设备模拟框架注册 i8042 模拟器
+ *
+ * @return         返回 vmm_device_emulate_register_emulator() 的结果，
+ *                 注册成功时为 VMM_OK
+ */
 static int __init i8042_emulator_init(void)
 {
     return vmm_device_emulate_register_emulator(&i8042_emulator);
 }
 
+/**
+ * @brief  模块退出：从设备模拟框架注销 i8042 模拟器
+ */
 static void __exit i8042_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&i8042_emulator);

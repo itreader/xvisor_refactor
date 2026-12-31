@@ -43,44 +43,194 @@
 #include "mx25.h"
 #endif
 
+/**
+ * @brief 主 PLL（MPLL）控制寄存器偏移
+ *
+ * 寄存器内容由 imx_clock_pllv1 按 PLL v1 布局解析。
+ */
 #define CCM_MPCTL 0x00
+/**
+ * @brief USB PLL（UPLL）控制寄存器偏移
+ *
+ * 与 MPCTL 同布局，用来派生 usb_div 等 USB 时钟。
+ */
 #define CCM_UPCTL 0x04
+/**
+ * @brief 时钟控制寄存器偏移
+ *
+ * 内含 cpu 源选择（第 14 位）、USB 分频（第 16 位起 6 位）、ahb 分频（第 28
+ * 位起 2 位）与 cpu 分频（第 30 位起 2 位）。
+ */
 #define CCM_CCTL  0x08
+/**
+ * @brief 门控寄存器 0 偏移
+ *
+ * 第 0 到 15 位依次是 per0 到 per15 的门控，其后是各 ahb 外设门控。
+ */
 #define CCM_CGCR0 0x0C
+/**
+ * @brief 门控寄存器 1 偏移
+ *
+ * 承载 can、cspi、esdhc、fec、gpt 等 ipg 外设的门控位。
+ */
 #define CCM_CGCR1 0x10
+/**
+ * @brief 门控寄存器 2 偏移
+ *
+ * 承载 pwm、sdma、uart、ssi、wdt 等 ipg 外设的门控位。
+ */
 #define CCM_CGCR2 0x14
+/**
+ * @brief 外设分频寄存器 0 偏移
+ *
+ * 每 8 位放一个从零开始的 6 位分频值，对应 per0 到 per3。
+ */
 #define CCM_PCDR0 0x18
+/**
+ * @brief 外设分频寄存器 1 偏移
+ *
+ * 同样按字节分区，对应 per4 到 per7。
+ */
 #define CCM_PCDR1 0x1C
+/**
+ * @brief 外设分频寄存器 2 偏移
+ *
+ * 同样按字节分区，对应 per8 到 per11。
+ */
 #define CCM_PCDR2 0x20
+/**
+ * @brief 外设分频寄存器 3 偏移
+ *
+ * 同样按字节分区，对应 per12 到 per15。
+ */
 #define CCM_PCDR3 0x24
+/**
+ * @brief 时钟源与复位状态寄存器偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_RCSR  0x28
+/**
+ * @brief 时钟复位寄存器偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_CRDR  0x2C
+/**
+ * @brief 保留寄存器 0 偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_DCVR0 0x30
+/**
+ * @brief 保留寄存器 1 偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_DCVR1 0x34
+/**
+ * @brief 保留寄存器 2 偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_DCVR2 0x38
+/**
+ * @brief 保留寄存器 3 偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_DCVR3 0x3c
+/**
+ * @brief 保留寄存器 4 偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_LTR0  0x40
+/**
+ * @brief 保留寄存器 5 偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_LTR1  0x44
+/**
+ * @brief 保留寄存器 6 偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_LTR2  0x48
+/**
+ * @brief 保留寄存器 7 偏移
+ *
+ * 本文件只登记偏移，没有任何时钟对象使用它。
+ */
 #define CCM_LTR3  0x4c
+/**
+ * @brief 杂项控制寄存器偏移
+ *
+ * 低 16 位是 per0 到 per15 的源选择，第 20 位起 4 位是 cko 源选择，第 24
+ * 位起 6 位是 cko 分频，第 30 位是 cko 门控。
+ */
 #define CCM_MCR   0x64
 
+/**
+ * @brief 把 CCM 寄存器偏移折算成可直接访问的地址
+ *
+ * 展开为偏移加上 ccm_base，因此只能在存在同名基址形参（或同名可见变量）的
+ * 函数里使用，实际只服务于 __mx25_clocks_init。
+ */
 #define ccm(x)    (ccm_base + (x))
 
+/**
+ * @brief 单表时钟提供者的描述结构
+ *
+ * 在设备树初始化末尾填入 clk 数组与元素个数，交给 of_clock_add_provider，
+ * 之后按索引查找时钟都走这张表。
+ */
 static struct clock_onecell_data clock_data;
 
+/**
+ * @brief cpu 时钟源备选名，供 cpu_sel 多路选择器使用
+ *
+ * 0 号是主 PLL，1 号是主 PLL 的 3/4 分频。
+ */
 static const char *cpu_sel_clocks[] = {
     "mpll",
     "mpll_cpu_3_4",
 };
+/**
+ * @brief 外设时钟源备选名，供 per0 到 per15 的选择器使用
+ *
+ * 0 号是 ahb，1 号是 USB PLL。
+ */
 static const char *per_sel_clocks[] = {
     "ahb",
     "upll",
 };
+/**
+ * @brief CLKO 引脚输出源备选名
+ *
+ * 共 16 项，按 CCM_MCR 中 cko 源选择字段取值索引；未实现的档位用 dummy
+ * 占位，保证下标与硬件编码一一对应。
+ */
 static const char *cko_sel_clocks[] = {
     "dummy", "osc", "cpu", "ahb", "ipg", "dummy", "dummy", "dummy", "dummy", "dummy", "per0", "per2", "per13", "per14", "usbotg_ahb", "dummy",
 };
 
+/**
+ * @enum mx25_clocks
+ * @brief i.MX25 时钟表的下标
+ *
+ * 枚举顺序就是 clk 数组的下标，也是单表提供者对外的索引，因此增删枚举项
+ * 会直接改变外部按索引取到的时钟。
+ * - dummy、osc、mpll、upll、mpll_cpu_3_4：根时钟与两个 PLL
+ * - cpu_sel 到 ipg：cpu 通路上的选择器、分频器与 ipg 固定二分频
+ * - per0_sel 到 per15_sel：16 个外设时钟源选择器
+ * - per0 到 per15：16 个外设分频器
+ * - 带 ipg_per、ahb、ipg 后缀的项：各外设的门控时钟
+ * - reserved 系列：保留占位，维持与硬件编码一致的顺序
+ * - cko_div、cko_sel、cko：CLKO 输出通路
+ * - clock_max：数组长度哨兵，本身不对应任何时钟
+ */
 enum mx25_clocks {
     dummy,
     osc,
@@ -215,8 +365,29 @@ enum mx25_clocks {
     clock_max
 };
 
+/**
+ * @brief 全部 i.MX25 时钟句柄的索引表
+ *
+ * 以 mx25_clocks 枚举为下标，初始化时逐项注册；同时直接作为单表时钟提供者
+ * 的数据源，因此注册失败的错误指针也会留在表里。
+ */
 static struct clk *clk[clock_max];
 
+/**
+ * @brief 注册 i.MX25 的全部时钟
+ *
+ * 以 osc_rate 为振荡器频率、ccm_base 为 CCM 基址，按树形顺序逐项注册：先
+ * 建 dummy 与 osc 根时钟，再由 MPCTL/UPCTL 建两个 PLL，接着是 cpu 通路的
+ * 选择器与分频器、16 路外设选择器与分频器，最后按 CCM_CGCR0 到 CCM_CGCR2
+ * 的位序建各个门控；保留位只在源码注释里标注，不建时钟。注册完用
+ * imx_check_clocks 统一检查并打印错误，然后使能 emi_ahb，把 per5 的源切到
+ * ahb（gpt 需要），把 cko_sel 的源切到 ipg（部分板卡用 CLKO 给音频编解码
+ * 供时钟）。ccm_base 为空会触发 BUG_ON。
+ *
+ * @param[in] osc_rate 振荡器频率（Hz）
+ * @param[in] ccm_base CCM 寄存器基址，不可为空
+ * @return 恒为 0，注册过程中的错误只打印不返回
+ */
 static int __init __mx25_clocks_init(uint64_t osc_rate, void __iomem *ccm_base)
 {
     BUG_ON(!ccm_base);
@@ -367,6 +538,15 @@ static int __init __mx25_clocks_init(uint64_t osc_rate, void __iomem *ccm_base)
 }
 
 #if 0
+/**
+ * @brief 板级旧路径下的 i.MX25 时钟初始化
+ *
+ * 处于零恒假预处理分支内，当前不参与编译：先 ioremap 出 16KB 的 CCM 空间，
+ * 以 24 MHz 振荡器调用 __mx25_clocks_init，然后为 gpt、uart、usb、sdhc 等
+ * 设备逐个注册时钟别名，最后初始化 GPT1 定时器。
+ *
+ * @return 恒为 0
+ */
 int __init mx25_clocks_init(void)
 {
     void __iomem *ccm;
@@ -442,6 +622,17 @@ int __init mx25_clocks_init(void)
 }
 #endif
 
+/**
+ * @brief 设备树上初始化 i.MX25 时钟
+ *
+ * 振荡器频率固定取 24 MHz，解析设备树频率的那段代码位于零恒假预处理分支，
+ * 当前不生效。随后通过 vmm_device_tree_request_regmap 映射 CCM 寄存器，失败
+ * 时打印错误并直接返回，成功则调用 __mx25_clocks_init 注册全部时钟。最后把
+ * clk 数组与长度填入 clock_data，用 of_clock_add_provider 注册单表时钟提供者，
+ * 供其他设备按索引取时钟。
+ *
+ * @param[in] np 时钟控制器对应的设备树节点
+ */
 static void __init mx25_clocks_init_dt(struct device_node *np)
 {
 #if 0
@@ -484,4 +675,9 @@ static void __init mx25_clocks_init_dt(struct device_node *np)
     of_clock_add_provider(np, of_clock_src_onecell_get, &clock_data);
 }
 
+/**
+ * @brief 把 mx25_clocks_init_dt 挂到 fsl,imx25-ccm 兼容串上
+ *
+ * 设备树出现该兼容串时由框架回调初始化函数。
+ */
 CLK_OF_DECLARE(imx25_ccm, "fsl,imx25-ccm", mx25_clocks_init_dt);

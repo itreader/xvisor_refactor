@@ -685,12 +685,41 @@ int              __clock_mux_determine_rate_closest(struct clock_hw *hw, struct 
 void             clock_hw_reparent(struct clock_hw *hw, struct clock_hw *new_parent);
 void             clock_hw_set_rate_range(struct clock_hw *hw, uint64_t min_rate, uint64_t max_rate);
 
+/**
+ * @brief 把源硬件时钟关联的 clk 与 core 复制给目标硬件时钟
+ *
+ * 组合时钟（composite）内部由 mux、divider、gate 等多个子 hardware clock
+ * 拼成，注册时必须让每个子硬件都指向同一个顶层 clk 与 clock_core，本函数
+ * 就是完成这一步的：只复制 `clk` 和 `core` 两个字段，其余字段（ops、父级、
+ * 频率等）保持目标自身的不变。
+ *
+ * @param[out] dst 子硬件时钟，其 clk 与 core 将被覆盖
+ * @param[in]  src 顶层硬件时钟，提供 clk 与 core
+ *
+ * @note 本函数不加锁也不做任何校验，调用方须保证两个硬件时钟都已初始化且
+ *       只在注册阶段调用。
+ */
 static inline void __clock_hw_set_clock(struct clock_hw *dst, struct clock_hw *src)
 {
     dst->clk  = src->clk;
     dst->core = src->core;
 }
 
+/**
+ * @brief 按本时钟当前父级折算分频后的输出频率
+ *
+ * 是 divider_round_rate_parent() 的便捷封装：取 hw 当前的父级作为上游，
+ * 其余参数原样透传。
+ *
+ * @param[in]     hw    分频器硬件时钟
+ * @param[in]     rate  期望的输出频率（Hz）
+ * @param[in,out] prate 入参为已知的上游频率建议值，出参为选中分频比时父级应
+ *                      提供的频率
+ * @param[in]     table 可选的分频比表，为空时按 2 的幂枚举
+ * @param[in]     width 分频寄存器的位宽
+ * @param[in]     flags 分频器标志（CLK_DIVIDER_*）
+ * @return 折算后最接近且不超过期望值的输出频率；枚举不到时按最大分频比计算
+ */
 static inline long divider_round_rate(
     struct clock_hw *hw, uint64_t rate, uint64_t *prate, const struct clock_div_table *table, uint8_t width, uint64_t flags)
 {
@@ -736,18 +765,45 @@ void             of_clock_init(const struct vmm_device_tree_nodeid *matches);
 
 #else  /* !CONFIG_OF */
 
+/** *
+ * @brief 未启用设备树时注册时钟提供方的桩
+ *
+ * @param[in] np             提供方节点，本实现未使用
+ * @param[in] clock_src_get  解析时钟的取用回调，本实现未使用
+ * @param[in] data           传给回调的上下文，本实现未使用
+ *
+ * @return 恒为 0，不会登记任何提供方
+ */
 static inline int of_clock_add_provider(
     vmm_device_tree_node_t *np, struct clk *(*clock_src_get)(struct vmm_device_tree_phandle_args *args, void *data), void *data)
 {
     return 0;
 }
 
+/** *
+ * @brief 未启用设备树时注册硬件时钟提供方的桩
+ *
+ * @param[in] np   提供方节点，本实现未使用
+ * @param[in] get  解析 clock_hw 的取用回调，本实现未使用
+ * @param[in] data 传给回调的上下文，本实现未使用
+ *
+ * @return 恒为 0，不会登记任何提供方
+ */
 static inline int of_clock_add_hw_provider(
     vmm_device_tree_node_t *np, struct clock_hw *(*get)(struct vmm_device_tree_phandle_args *clkspec, void *data), void *data)
 {
     return 0;
 }
 
+/** *
+ * @brief 未启用设备树时以资源管理方式注册硬件时钟提供方的桩
+ *
+ * @param[in] dev  作为资源归属者的设备，本实现未使用
+ * @param[in] get  解析 clock_hw 的取用回调，本实现未使用
+ * @param[in] data 传给回调的上下文，本实现未使用
+ *
+ * @return 恒为 0，不会登记任何提供方或 devres 记录
+ */
 static inline int devm_of_clock_add_hw_provider(
     vmm_device_t *dev, struct clock_hw *(*get)(struct vmm_device_tree_phandle_args *clkspec, void *data), void *data)
 {
@@ -758,41 +814,110 @@ static inline void of_clock_del_provider(vmm_device_tree_node_t *np) {}
 
 static inline void devm_of_clock_del_provider(vmm_device_t *dev) {}
 
+/** *
+ * @brief 未启用设备树时简单取时钟的桩
+ *
+ * @param[in] clkspec 解析后的时钟说明符，本实现未使用
+ * @param[in] data    提供方注册时给出的时钟对象，本实现未使用
+ *
+ * @return 恒为 VMM_ERR_RR_PTR(VMM_ERR_NOENT)，调用方须按错误指针处理
+ */
 static inline struct clk *of_clock_src_simple_get(struct vmm_device_tree_phandle_args *clkspec, void *data)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOENT);
 }
 
+/** *
+ * @brief 未启用设备树时简单取硬件时钟的桩
+ *
+ * @param[in] clkspec 解析后的时钟说明符，本实现未使用
+ * @param[in] data    提供方注册时给出的硬件时钟，本实现未使用
+ *
+ * @return 恒为 VMM_ERR_RR_PTR(VMM_ERR_NOENT)，调用方须按错误指针处理
+ */
 static inline struct clock_hw *of_clock_hw_simple_get(struct vmm_device_tree_phandle_args *clkspec, void *data)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOENT);
 }
 
+/** *
+ * @brief 未启用设备树时按单 cell 索引取时钟的桩
+ *
+ * @param[in] clkspec 解析后的时钟说明符，本实现未使用
+ * @param[in] data    clock_onecell_data 数组容器，本实现未使用
+ *
+ * @return 恒为 VMM_ERR_RR_PTR(VMM_ERR_NOENT)，调用方须按错误指针处理
+ */
 static inline struct clk *of_clock_src_onecell_get(struct vmm_device_tree_phandle_args *clkspec, void *data)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOENT);
 }
 
+/** *
+ * @brief 未启用设备树时按单 cell 索引取硬件时钟的桩
+ *
+ * @param[in] clkspec 解析后的时钟说明符，本实现未使用
+ * @param[in] data    clock_hw_onecell_data 数组容器，本实现未使用
+ *
+ * @return 恒为 VMM_ERR_RR_PTR(VMM_ERR_NOENT)，调用方须按错误指针处理
+ */
 static inline struct clock_hw *of_clock_hw_onecell_get(struct vmm_device_tree_phandle_args *clkspec, void *data)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOENT);
 }
 
+/** *
+ * @brief 未启用设备树时统计可选父级数量的桩
+ *
+ * @param[in] np 待统计的节点，本实现未使用
+ *
+ * @return 恒为 0，表示没有可用父级
+ */
 static inline uint32_t of_clock_get_parent_count(vmm_device_tree_node_t *np)
 {
     return 0;
 }
 
+/** *
+ * @brief 未启用设备树时批量填写父级名字的桩
+ *
+ * @param[in]  np      待查询的节点，本实现未使用
+ * @param[out] parents 父级名字数组，本实现未写入
+ * @param[in]  size    数组容量，本实现未使用
+ *
+ * @return 恒为 0，表示填写了 0 个父级
+ */
 static inline int of_clock_parent_fill(vmm_device_tree_node_t *np, const char **parents, uint32_t size)
 {
     return 0;
 }
 
+/** *
+ * @brief 未启用设备树时查询单个父级名字的桩
+ *
+ * @param[in] np    待查询的节点，本实现未使用
+ * @param[in] index 父级下标，本实现未使用
+ *
+ * @return 恒为 NULL
+ */
 static inline const char *of_clock_get_parent_name(vmm_device_tree_node_t *np, int index)
 {
     return NULL;
 }
 
+/** *
+ * @brief 未启用设备树时检测关键时钟标志的桩
+ *
+ * CONFIG_OF 打开时该函数只有声明、仓库内没有定义，也无人调用；
+ * 若将来有代码在 CONFIG_OF 配置下调用它，会在链接阶段失败。
+ * 属代码现状，本批仅登记不改。
+ *
+ * @param[in]  np    待检查的节点，本实现未使用
+ * @param[in]  index 父级下标，本实现未使用
+ * @param[out] flags 用于回填 CLK_IS_CRITICAL 等标志，本实现未写入
+ *
+ * @return 恒为 0，表示未命中关键时钟
+ */
 static inline int of_clock_detect_critical(vmm_device_tree_node_t *np, int index, uint64_t *flags)
 {
     return 0;
@@ -808,11 +933,27 @@ static inline void of_clock_init(const struct vmm_device_tree_nodeid *matches) {
 
 #ifdef CONFIG_PPC
 
+/**
+ * @brief 以大端字节序读取时钟寄存器（PPC 平台）
+ *
+ * 仅 CONFIG_PPC 编译，转发到 vmm_ioread32be()。
+ *
+ * @param[in] reg 寄存器映射地址
+ * @return 读出的 32 位值
+ */
 static inline uint32_t clock_readl(uint32_t *reg)
 {
     return vmm_ioread32be(reg);
 }
 
+/**
+ * @brief 以大端字节序写入时钟寄存器（PPC 平台）
+ *
+ * 仅 CONFIG_PPC 编译，转发到 vmm_iowrite32be()。
+ *
+ * @param[in] val 待写入的 32 位值
+ * @param[in] reg 寄存器映射地址
+ */
 static inline void clock_writel(uint32_t val, uint32_t *reg)
 {
     vmm_iowrite32be(val, reg);
@@ -820,11 +961,27 @@ static inline void clock_writel(uint32_t val, uint32_t *reg)
 
 #else  /* platform dependent I/O accessors */
 
+/**
+ * @brief 以本机字节序读取时钟寄存器
+ *
+ * 非 PPC 平台使用，转发到 vmm_readl()。
+ *
+ * @param[in] reg 寄存器映射地址
+ * @return 读出的 32 位值
+ */
 static inline uint32_t clock_readl(uint32_t *reg)
 {
     return vmm_readl(reg);
 }
 
+/**
+ * @brief 以本机字节序写入时钟寄存器
+ *
+ * 非 PPC 平台使用，转发到 vmm_writel()。
+ *
+ * @param[in] val 待写入的 32 位值
+ * @param[in] reg 寄存器映射地址
+ */
 static inline void clock_writel(uint32_t val, uint32_t *reg)
 {
     vmm_writel(val, reg);

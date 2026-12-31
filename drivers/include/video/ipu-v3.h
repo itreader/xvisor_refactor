@@ -613,6 +613,15 @@ int32_t ipu_channel_disable(struct ipu_chan *ipu_chan, bool wait_for_stop);
 
 void ipu_disable_hsp_clock(struct ipu_soc *ipu);
 
+/**
+ * @brief 判断某旋转模式能否原位处理（不改宽高）
+ *
+ * IPU v3D 只有水平镜像及以上才需要交换宽高，其他版本从 90 度右旋起就需要，
+ * 因此阈值随 `CONFIG_MXC_IPU_V3D` 变化。
+ *
+ * @param[in] rot 请求的旋转/镜像模式
+ * @return 可原位处理返回真
+ */
 static inline bool ipu_can_rotate_in_place(ipu_rotate_mode_t rot)
 {
 #ifdef CONFIG_MXC_IPU_V3D
@@ -704,6 +713,20 @@ int32_t ipu_csi_get_sensor_protocol(struct ipu_soc *ipu, uint32_t csi);
 
 int32_t ipu_csi_enable_mclk(struct ipu_soc *ipu, int src, bool flag, bool wait);
 
+/**
+ * @brief 按 CSI 编号使能/关闭传感器主时钟（兼容旧签名的包装）
+ *
+ * @note 形参 `src` 从未被使用，转调 `ipu_csi_enable_mclk()` 时把 `csi`
+ *       传给了对方的 `src` 形参，CSI 编号在包装层被丢弃。
+ *       属代码现状，本批仅登记不改。
+ *
+ * @param[in] ipu  IPU 实例
+ * @param[in] src  时钟源，本实现未使用
+ * @param[in] csi  CSI 编号，实际被当作时钟源传入
+ * @param[in] flag 真为使能，假为关闭
+ * @param[in] wait 是否等待生效
+ * @return 下层 `ipu_csi_enable_mclk()` 的返回值
+ */
 static inline int32_t ipu_csi_enable_mclock_if(struct ipu_soc *ipu, int src, uint32_t csi, bool flag, bool wait)
 {
     return ipu_csi_enable_mclk(ipu, csi, flag, wait);

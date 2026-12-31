@@ -103,6 +103,14 @@ irqreturn_t serio_interrupt(struct serio *serio, unsigned char data, uint32_t fl
 
 void __serio_register_port(struct serio *serio);
 
+/**
+ * @brief 注册一个 serio 端口
+ *
+ * 直接转发到 `__serio_register_port()`；端口对象须由调用方保证生命周期，
+ * 注册成功后由 serio 核心负责其后续注销。
+ *
+ * @param[in,out] serio 待注册的端口
+ */
 static inline void serio_register_port(struct serio *serio)
 {
     __serio_register_port(serio);
@@ -113,6 +121,12 @@ void serio_unregister_child_port(struct serio *serio);
 
 int __serio_register_driver(struct serio_driver *drv);
 
+/**
+ * @brief 注册一个 serio 驱动
+ *
+ * @param[in] drv 待注册的驱动
+ * @return 成功返回 0，否则为负错误码
+ */
 static inline int serio_register_driver(struct serio_driver *drv)
 {
     return __serio_register_driver(drv);
@@ -120,6 +134,15 @@ static inline int serio_register_driver(struct serio_driver *drv)
 
 void serio_unregister_driver(struct serio_driver *drv);
 
+/**
+ * @brief 通过端口的写回调发送一个字节
+ *
+ * @param[in] serio 目标端口
+ * @param[in] data  待发送字节
+ * @return 写回调的返回值；端口未提供写回调时返回 -1（不是标准负错误码）
+ *
+ * @note 用 -1 表示"无写回调"，与 `VMM_ERR_*` 体系不一致，调用方需单独识别。属代码现状，本批仅登记不改。
+ */
 static inline int serio_write(struct serio *serio, unsigned char data)
 {
     if (serio->write) {
@@ -129,6 +152,13 @@ static inline int serio_write(struct serio *serio, unsigned char data)
     }
 }
 
+/**
+ * @brief 通知驱动"可以继续写"的唤醒回调
+ *
+ * 仅在端口已绑定驱动且驱动实现了 `write_wakeup` 时调用，否则静默返回。
+ *
+ * @param[in] serio 目标端口
+ */
 static inline void serio_drv_write_wakeup(struct serio *serio)
 {
     if (serio->drv && serio->drv->write_wakeup) {
@@ -140,11 +170,25 @@ static inline void serio_drv_write_wakeup(struct serio *serio)
  * Use the following functions to manipulate serio's per-port
  * driver-specific data.
  */
+/**
+ * @brief 取得端口的驱动私有数据
+ *
+ * 复用内嵌 `struct device` 的 drvdata 字段存放。
+ *
+ * @param[in] serio 目标端口
+ * @return 此前通过 `serio_set_drvdata()` 存放的指针
+ */
 static inline void *serio_get_drvdata(struct serio *serio)
 {
     return dev_get_drvdata(&serio->dev);
 }
 
+/**
+ * @brief 设置端口的驱动私有数据
+ *
+ * @param[in,out] serio 目标端口
+ * @param[in]     data  私有数据指针
+ */
 static inline void serio_set_drvdata(struct serio *serio, void *data)
 {
     dev_set_drvdata(&serio->dev, data);
@@ -154,11 +198,26 @@ static inline void serio_set_drvdata(struct serio *serio, void *data)
  * Use the following functions to protect critical sections in
  * driver code from port's interrupt handler
  */
+/**
+ * @brief 暂停端口的接收处理（进入临界区）
+ *
+ * 获取端口自旋锁并关中断，中断处理函数因此无法并发访问端口状态；
+ * 必须与 `serio_continue_rx()` 成对使用。
+ *
+ * @param[in,out] serio 目标端口
+ */
 static inline void serio_pause_rx(struct serio *serio)
 {
     spin_lock_irq(&serio->lock);
 }
 
+/**
+ * @brief 恢复端口的接收处理（离开临界区）
+ *
+ * 释放 `serio_pause_rx()` 获取的自旋锁并恢复中断。
+ *
+ * @param[in,out] serio 目标端口
+ */
 static inline void serio_continue_rx(struct serio *serio)
 {
     spin_unlock_irq(&serio->lock);

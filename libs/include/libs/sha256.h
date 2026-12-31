@@ -23,6 +23,8 @@
 #ifndef __SHA_256_H_
 #define __SHA_256_H_
 
+#include <vmm_types.h>
+
 typedef struct sha256_context {
     uint8_t  data[64];
     uint32_t datalen;

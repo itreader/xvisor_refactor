@@ -107,10 +107,40 @@ struct vgic_ops {
     void (*clear_lr)(uint32_t lr);
 };
 
+/**
+ * @brief 探测 GICv2 硬件并填充虚拟 GIC 的 ops 与 params
+ *
+ * @param ops 输出参数，填入 GICv2 的状态保存/恢复、列表寄存器读写等回调函数
+ * @param params 输出参数，填入 VGIC_V2 类型、vCPU 接口物理地址、维护中断号、LR 数量等参数
+ * @return 成功返回 VMM_OK；设备树中未找到匹配的 GIC 节点或无维护中断返回 VMM_ERR_NODEV，
+ *         寄存器映射失败返回相应 VMM_ERR_xxx 错误码
+ */
 int  vgic_v2_probe(struct vgic_ops *ops, struct vgic_params *params);
+
+/**
+ * @brief 移除 GICv2，释放寄存器映射并放开设备树节点
+ *
+ * @param ops 虚拟 GIC 操作表（当前实现未使用）
+ * @param params 虚拟 GIC 参数（当前实现未使用）
+ */
 void vgic_v2_remove(struct vgic_ops *ops, struct vgic_params *params);
 
+/**
+ * @brief 探测 GICv3 硬件并填充虚拟 GIC 的 ops 与 params
+ *
+ * @param ops 输出参数，填入 GICv3 的状态保存/恢复、列表寄存器读写等回调函数
+ * @param params 输出参数，填入 VGIC_V3 类型、vCPU 接口物理地址、维护中断号、LR 数量等参数
+ * @return 成功返回 VMM_OK；设备树中未找到 "arm,gic-v3" 节点或无维护中断返回 VMM_ERR_NODEV，
+ *         寄存器映射失败返回相应 VMM_ERR_xxx 错误码
+ */
 int  vgic_v3_probe(struct vgic_ops *ops, struct vgic_params *params);
+
+/**
+ * @brief 移除 GICv3，释放 vCPU 接口映射并放开设备树节点
+ *
+ * @param ops 虚拟 GIC 操作表（当前实现未使用）
+ * @param params 虚拟 GIC 参数（当前实现未使用）
+ */
 void vgic_v3_remove(struct vgic_ops *ops, struct vgic_params *params);
 
 #endif /* __VGIC_H__ */

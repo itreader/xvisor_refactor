@@ -19,7 +19,7 @@
  * @file vmm_host_extend_irq.c
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
  * @author Anup Patel (anup@brainfault.org)
- * @brief 扩展IRQ支持，类似Linux IRQ域的Xvisor兼容实现
+ * @brief 主机扩展中断（Extended IRQ）支持实现
  */
 
 #include <libs/list.h>
@@ -35,17 +35,18 @@
  * @brief 主机扩展中断控制结构，管理扩展中断的注册状态
  */
 struct vmm_host_extend_irq_ctrl {
-    vmm_rwlock_t          lock; /**< 自旋锁 */
-    uint32_t              count; /**< 计数 */
-    uint64_t             *bitmap; /**< bitmap成员 */
-    vmm_host_irq_t **irqs; /**< 中断上下文 */
+    vmm_rwlock_t     lock;   /**< 保护扩展中断表的读写锁 */
+    uint32_t         count;  /**< 当前扩展中断数量 */
+    uint64_t        *bitmap; /**< 扩展中断分配位图 */
+    vmm_host_irq_t **irqs;   /**< 扩展中断描述符指针数组 */
 };
 
 static struct vmm_host_extend_irq_ctrl iectrl;
 
 /**
- * @brief 获取主机扩展中断的数量
- * @return 数量值
+ * @brief          获取主机扩展中断的数量
+ *
+ * @return         当前扩展中断数量
  */
 uint32_t vmm_host_extend_irq_count(void)
 {
@@ -60,13 +61,15 @@ uint32_t vmm_host_extend_irq_count(void)
 }
 
 /**
- * @brief 获取主机扩展中断控制器
- * @param hirq 中断号
- * @return 目标对象指针，不存在返回NULL
+ * @brief          获取指定主机中断号对应的扩展中断描述符
+ *
+ * @param[in]      hirq 主机中断号
+ *
+ * @return         中断描述符指针；非扩展中断或不存在时返回 NULL
  */
 vmm_host_irq_t *__vmm_host_extend_irq_get(uint32_t hirq)
 {
-    irq_flags_t          flags;
+    irq_flags_t     flags;
     vmm_host_irq_t *irq = NULL;
 
     if (hirq < CONFIG_HOST_IRQ_COUNT) {
@@ -87,8 +90,9 @@ vmm_host_irq_t *__vmm_host_extend_irq_get(uint32_t hirq)
 }
 
 /**
- * @brief 输出主机扩展中断的调试信息
- * @param cdev 字符设备指针
+ * @brief          将扩展中断的统计与位图信息输出到字符设备
+ *
+ * @param[in]      cdev 输出目标字符设备
  */
 void vmm_host_extend_irq_debug_dump(vmm_char_device_t *cdev)
 {
@@ -114,11 +118,13 @@ void vmm_host_extend_irq_debug_dump(vmm_char_device_t *cdev)
 }
 
 /**
- * @brief realloc
- * @param ptr 通用指针
- * @param old_size 大小
- * @param new_size 大小
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          重新分配内存并保留原有数据
+ *
+ * @param[in]      ptr      原内存块指针（可为 NULL）
+ * @param[in]      old_size 原内存块大小（字节）
+ * @param[in]      new_size 新内存块大小（字节）
+ *
+ * @return         新内存块指针；失败返回 NULL；new_size 小于 old_size 时原样返回 ptr
  */
 static void *realloc(void *ptr, uint32_t old_size, uint32_t new_size)
 {
@@ -143,17 +149,18 @@ static void *realloc(void *ptr, uint32_t old_size, uint32_t new_size)
 }
 
 /**
- * @brief 扩展中断号范围
- * @return 中断处理结果
+ * @brief          扩展中断表：追加一个块（HOST_IRQEXT_CHUNK 位）的容量
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_NOMEM 表示内存分配失败
  */
 static int _extend_irq_expand(void)
 {
-    uint32_t              old_size = iectrl.count;
-    uint32_t              new_size = iectrl.count + HOST_IRQEXT_CHUNK;
+    uint32_t         old_size = iectrl.count;
+    uint32_t         new_size = iectrl.count + HOST_IRQEXT_CHUNK;
     vmm_host_irq_t **irqs     = NULL;
-    uint64_t             *bitmap   = NULL;
+    uint64_t        *bitmap   = NULL;
 
-    irqs                           = realloc(iectrl.irqs, old_size * sizeof(vmm_host_irq_t *), new_size * sizeof(vmm_host_irq_t *));
+    irqs                      = realloc(iectrl.irqs, old_size * sizeof(vmm_host_irq_t *), new_size * sizeof(vmm_host_irq_t *));
 
     if (!irqs) {
         vmm_printf(
@@ -185,16 +192,20 @@ static int _extend_irq_expand(void)
 }
 
 /**
- * @brief 分配主机扩展中断区域
- * @param size 大小
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          在扩展中断空间中分配一段连续的位图区域
+ *
+ * @param[in]      size 请求的连续中断数量
+ *
+ * @return         成功返回分配的起始主机中断号；失败返回负错误码
+ *
+ * @note           分配失败时会尝试自动扩容后重试（最多重试 tries 次）
  */
 int vmm_host_extend_irq_alloc_region(uint32_t size)
 {
     irq_flags_t flags;
-    int tries;
-    int size_log = 0;
-    int pos = -1;
+    int         tries;
+    int         size_log = 0;
+    int         pos      = -1;
 
     while ((1 << size_log) < size) {
         ++size_log;
@@ -212,11 +223,10 @@ try_again:
 
     if (pos < 0) {
         /*
-         * Give a second try, reallocate some memory for extended
-         * IRQs
+         * 扩容后重试
          */
         if (VMM_OK == _extend_irq_expand()) {
-            if (tries) {
+            if (tries != 0) {
                 tries--;
                 goto try_again;
             }
@@ -234,17 +244,19 @@ try_again:
 }
 
 /**
- * @brief 释放主机扩展中断区域
- * @param hirq 中断号
- * @param size 大小
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          释放扩展中断空间中已分配的位图区域
+ *
+ * @param[in]      hirq 区域起始主机中断号
+ * @param[in]      size 区域大小（中断数量）
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_INVALID 表示参数无效
  */
 int vmm_host_extend_irq_free_region(uint32_t hirq, uint32_t size)
 {
     irq_flags_t flags;
-    int rc = VMM_OK;
-    int size_log = 0;
-    int pos = 0;
+    int         rc       = VMM_OK;
+    int         size_log = 0;
+    int         pos      = 0;
 
     if (hirq < CONFIG_HOST_IRQ_COUNT) {
         return VMM_ERR_INVALID;
@@ -272,15 +284,18 @@ done:
 }
 
 /**
- * @brief 创建主机扩展中断映射
- * @param hirq 中断号
- * @param hw_irq_num 数量
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          为扩展中断创建描述符映射
+ *
+ * @param[in]      hirq       主机中断号
+ * @param[in]      hw_irq_num 硬件中断号
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_INVALID 表示中断号非法；
+ *                 VMM_ERR_NOMEM 表示描述符分配失败
  */
 int vmm_host_extend_irq_create_mapping(uint32_t hirq, uint32_t hw_irq_num)
 {
-    int                  rc = VMM_OK;
-    irq_flags_t          flags;
+    int             rc = VMM_OK;
+    irq_flags_t     flags;
     vmm_host_irq_t *irq = NULL;
 
     if (hirq < CONFIG_HOST_IRQ_COUNT) {
@@ -296,7 +311,7 @@ int vmm_host_extend_irq_create_mapping(uint32_t hirq, uint32_t hw_irq_num)
 
     irq = iectrl.irqs[hirq - CONFIG_HOST_IRQ_COUNT];
 
-    if (irq) {
+    if (irq != NULL) {
         rc = VMM_OK;
         goto done;
     }
@@ -318,14 +333,16 @@ done:
 }
 
 /**
- * @brief 释放主机扩展中断映射
- * @param hirq 中断号
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          释放扩展中断的描述符映射
+ *
+ * @param[in]      hirq 主机中断号
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_INVALID 表示中断号非法
  */
 int vmm_host_extend_irq_dispose_mapping(uint32_t hirq)
 {
-    int                  rc = VMM_OK;
-    irq_flags_t          flags;
+    int             rc = VMM_OK;
+    irq_flags_t     flags;
     vmm_host_irq_t *irq = NULL;
 
     if (hirq < CONFIG_HOST_IRQ_COUNT) {
@@ -342,8 +359,8 @@ int vmm_host_extend_irq_dispose_mapping(uint32_t hirq)
     irq                                       = iectrl.irqs[hirq - CONFIG_HOST_IRQ_COUNT];
     iectrl.irqs[hirq - CONFIG_HOST_IRQ_COUNT] = NULL;
 
-    if (irq) {
-        if (irq->name) {
+    if (irq != NULL) {
+        if (irq->name != NULL) {
             vmm_free((void *)irq->name);
         }
 
@@ -357,8 +374,9 @@ done:
 }
 
 /**
- * @brief 初始化主机扩展中断
- * @return 中断处理结果
+ * @brief          初始化主机扩展中断子系统
+ *
+ * @return         VMM_OK 表示成功
  */
 int __init vmm_host_extend_irq_init(void)
 {

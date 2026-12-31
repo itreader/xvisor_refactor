@@ -3,6 +3,15 @@
  * Copyright (c) 2018 Fuzhou Rockchip Electronics Co., Ltd
  * Author: Elaine Zhang <zhangqing@rock-chips.com>
  */
+
+/**
+ * @file clk-rk1808.c
+ * @brief Rockchip RK1808 时钟控制器（CRU）的时钟表与初始化。
+ *
+ * 包含 PLL 速率表、CPU 频率表、各路分支时钟描述符，并在 rk1808_clock_init
+ * 中注册 CRU 与 PMU 区域的 PLL、分支时钟、ARMCLK、软复位与重启通知；同时
+ * 提供 panic 时的寄存器转储。
+ */
 #include <dt-bindings/clock/rk1808-cru.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
@@ -17,6 +26,17 @@
 #define RK1808_VOP_RAW_FRAC_MAX_PRATE  300000000
 #define RK1808_VOP_LITE_FRAC_MAX_PRATE 400000000
 
+/**
+ * @enum rk1808_plls
+ * @brief RK1808 各路 PLL 在 rk1808_pll_clocks 数组中的下标。
+ *
+ * - apll：应用处理器 PLL，ARMCLK 的主源。
+ * - dpll：DDR PLL，速率表为空，按硬件当前配置运行。
+ * - cpll：通用 PLL，可作为 CPU 备用源。
+ * - gpll：通用 PLL，外设与总线主源。
+ * - npll：NPU 专用 PLL，带完整速率表。
+ * - ppll：PMU 区 PLL，寄存器位于 CRU 基址加 0x4000 的 PMU 窗口。
+ */
 enum rk1808_plls {
     apll,
     dpll,
@@ -26,6 +46,12 @@ enum rk1808_plls {
     ppll,
 };
 
+/*
+ * RK1808 的 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。
+ * 每项由 RK3036_PLL_RATE 展开为 rate、refdiv、fbdiv、postdiv1、postdiv2、dsmpd 与
+ * frac：输出频率等于 24MHz 乘 fbdiv，再除以 refdiv 与两级后分频之积；
+ * dsmpd 为 1 表示关闭小数分频，frac 为小数部分。
+ */
 static struct rockchip_pll_rate_table rk1808_pll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(1608000000, 1, 67, 1, 1, 1, 0),
@@ -77,11 +103,21 @@ static struct rockchip_pll_rate_table rk1808_pll_rates[] = {
     {/* sentinel */},
 };
 
+/*
+ * CPU 频率相关分频位段的掩码与移位：ACLKM 位于 CLKSEL 寄存器第 12 位起的
+ * 3 位，PCLK_DBG 位于第 8 位起的 4 位。常量只描述位段，写入时要与高
+ * 16 位写使能掩码组合。
+ */
 #define RK1808_DIV_ACLKM_MASK     0x7
 #define RK1808_DIV_ACLKM_SHIFT    12
 #define RK1808_DIV_PCLK_DBG_MASK  0xf
 #define RK1808_DIV_PCLK_DBG_SHIFT 8
 
+/*
+ * 构造 CPU 频率表中的一条分频设置：reg 指向 CLKSEL_CON(0)，val 由两次 HIWORD_UPDATE
+ * 相或而成，低 16 位放分频值、高 16 位放同宽度掩码，一次写只改 ACLKM 与
+ * PCLK_DBG 两个位段。
+ */
 #define RK1808_CLKSEL0(_aclock_core, _pclock_dbg)                                                                                                    \
     {                                                                                                                                                \
         .reg = RK1808_CLKSEL_CON(0),                                                                                                                 \
@@ -89,6 +125,10 @@ static struct rockchip_pll_rate_table rk1808_pll_rates[] = {
                HIWORD_UPDATE(_pclock_dbg, RK1808_DIV_PCLK_DBG_MASK, RK1808_DIV_PCLK_DBG_SHIFT),                                                      \
     }
 
+/*
+ * 构造 CPU 频率表条目：prate 为目标主频，divs 数组保存该频率下要同步写入的
+ * 分频寄存器与值，RK1808 只有一项。
+ */
 #define RK1808_CPUCLK_RATE(_prate, _aclock_core, _pclock_dbg)                                                                                        \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -97,6 +137,10 @@ static struct rockchip_pll_rate_table rk1808_pll_rates[] = {
         },                                                                                                                                          \
     }
 
+/*
+ * RK1808 的 CPU 频率与配套分频表，按频率降序排列。切换主频时按 prate 查表并
+ * 写入对应分频值，使 ACLKM 与调试口分频随主频同步调整。
+ */
 static struct rockchip_cpuclock_rate_table rk1808_cpuclock_rates[] __initdata = {
     RK1808_CPUCLK_RATE(1608000000, 1, 7), RK1808_CPUCLK_RATE(1512000000, 1, 7), RK1808_CPUCLK_RATE(1488000000, 1, 5),
     RK1808_CPUCLK_RATE(1416000000, 1, 5), RK1808_CPUCLK_RATE(1392000000, 1, 5), RK1808_CPUCLK_RATE(1296000000, 1, 5),
@@ -106,6 +150,11 @@ static struct rockchip_cpuclock_rate_table rk1808_cpuclock_rates[] __initdata = 
     RK1808_CPUCLK_RATE(216000000, 1, 1),  RK1808_CPUCLK_RATE(96000000, 1, 1),
 };
 
+/*
+ * ARMCLK 的寄存器布局：core_reg 指向 CLKSEL_CON(0)；核心分频在第 0 位起、掩码
+ * 0xf；复用器在第 6 位起取 2 位，0 选择主时钟 apll_core，
+ * 2 选择备用时钟路径。
+ */
 static const struct rockchip_cpuclock_reg_data rk1808_cpuclock_data = {
     .core_reg       = RK1808_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -117,6 +166,10 @@ static const struct rockchip_cpuclock_reg_data rk1808_cpuclock_data = {
     .pll_name       = "pll_apll",
 };
 
+/*
+ * 各时钟的父时钟名数组，数组下标就是复用器寄存器中的取值；PNAME 宏把它定义
+ * 为 init 段中的静态常量字符指针数组，供分支描述符按下标引用。
+ */
 PNAME(mux_pll_p)                    = {"xin24m", "xin32k"};
 PNAME(mux_usb480m_p)                = {"xin24m", "usb480m_phy", "xin32k"};
 PNAME(mux_armclock_p)               = {"apll_core", "cpll_core", "gpll_core"};
@@ -170,6 +223,11 @@ PNAME(mux_pciephy_ref_p)            = {"xin24m", "clock_pciephy_src"};
 PNAME(mux_ppll_xin24m_p)            = {"ppll", "xin24m"};
 PNAME(mux_xin24m_32k_p)             = {"xin24m", "xin32k"};
 
+/*
+ * RK1808 的 PLL 描述符数组，下标与 PLL 枚举一致。每项记录 PLL 类型 pll_rk3036、
+ * 平台时钟编号、名字、父时钟名、标志、PLL_CON 偏移、模式寄存器偏移与模式
+ * 位、锁定状态位以及速率表；GPLL 与 PPLL 使用不同寄存器窗口，PPLL 位于 PMU 区。
+ */
 static struct rockchip_pll_clock rk1808_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3036, PLL_APLL, "apll", mux_pll_p, 0, RK1808_PLL_CON(0), RK1808_MODE_CON, 0, 0, 0, rk1808_pll_rates),
     [dpll] = PLL(pll_rk3036, PLL_DPLL, "dpll", mux_pll_p, 0, RK1808_PLL_CON(8), RK1808_MODE_CON, 2, 1, 0, NULL),
@@ -179,10 +237,21 @@ static struct rockchip_pll_clock rk1808_pll_clocks[] __initdata = {
     [ppll] = PLL(pll_rk3036, PLL_PPLL, "ppll", mux_pll_p, 0, RK1808_PMU_PLL_CON(0), RK1808_PMU_MODE_CON, 0, 4, 0, rk1808_pll_rates),
 };
 
+/*
+ * 分支时钟通用标志：
+ * - MFLAGS 为复用器高位掩码写，只改目标位段。
+ * - DFLAGS 为分频器高位掩码写，只改目标位段。
+ * - GFLAGS 为门控高位掩码写加“写 1 关闭门控”极性。
+ */
 #define MFLAGS CLK_MUX_HIWORD_MASK
 #define DFLAGS CLK_DIVIDER_HIWORD_MASK
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在源
+ * 时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT 允许向上游传播
+ * 改频请求。
+ */
 static struct rockchip_clock_branch rk1808_uart1_fracmux __initdata =
     MUX(0, "clock_uart1_mux", mux_uart1_p, CLK_SET_RATE_PARENT, RK1808_CLKSEL_CON(39), 14, 2, MFLAGS);
 
@@ -228,6 +297,15 @@ static struct rockchip_clock_branch rk1808_rtc32k_pmu_fracmux __initdata =
 static struct rockchip_clock_branch rk1808_uart0_pmu_fracmux __initdata =
     MUX(0, "clock_uart0_pmu_mux", mux_uart0_pmu_p, CLK_SET_RATE_PARENT, RK1808_PMU_CLKSEL_CON(4), 14, 2, MFLAGS);
 
+/*
+ * RK1808 的主分支时钟表，按芯片时钟架构图分组：
+ * - GATE 在 CLKGATE_CON 的指定偏移与位号建门控。
+ * - COMPOSITE 在同一 CLKSEL_CON 内组合复用器、分频器与门控。
+ * - COMPOSITE_NOMUX 与 COMPOSITE_NODIV 省略复用器或分频器。
+ * - COMPOSITE_FRACMUX 为小数分频器加输出复用器，末尾给出父时钟最大频率。
+ * - DIV、FACTOR、FACTOR_GATE、MMC 分别对应纯分频、固定比例、带门控比例与
+ *   MMC 相位时钟。寄存器偏移由 RK1808_CLKSEL_CON 与 CLKGATE_CON 宏换算。
+ */
 static struct rockchip_clock_branch rk1808_clock_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 1
@@ -796,6 +874,10 @@ static struct rockchip_clock_branch rk1808_clock_branches[] __initdata = {
     GATE(PCLK_I2C0_PMU, "pclock_i2c0_pmu", "pclock_pmu_pre", 0, RK1808_PMU_CLKGATE_CON(0), 9, GFLAGS),
 };
 
+/*
+ * 关键时钟名单：包含总线、外设与 DDR 相关时钟。注册后统一提升引用计数并
+ * 禁止关闭，避免时钟框架在晚期初始化时误关这些常开时钟。
+ */
 static const char *const rk1808_critical_clocks[] __initconst = {
     "msclock_core_niu", "aclock_gic_niu",   "aclock_npu_niu",   "hclock_npu_niu",   "aclock_imem0_niu", "aclock_imem1_niu",
     "aclock_imem2_niu", "aclock_imem3_niu", "msclock_peri_niu", "lsclock_peri_niu", "hsclock_bus_niu",  "msclock_bus_niu",
@@ -804,6 +886,12 @@ static const char *const rk1808_critical_clocks[] __initconst = {
 
 static void __iomem *rk1808_cru_base;
 
+/**
+ * @brief 打印 RK1808 CRU 寄存器快照，用于死机定位。
+ *
+ * 仅当 CRU 基址已成功映射时输出：以 32 字节每行、4 字节分组的格式转储
+ * CRU 起始 0x500 字节与 PMU 窗口 0x4000 偏移处的 0x100 字节。基址为空时直接返回，不产生任何输出。
+ */
 void rk1808_dump_cru(void)
 {
     if (rk1808_cru_base) {
@@ -815,6 +903,17 @@ void rk1808_dump_cru(void)
 
 EXPORT_SYMBOL_GPL(rk1808_dump_cru);
 
+/**
+ * @brief panic 通知回调，触发 CRU 寄存器转储。
+ *
+ * 忽略全部入参，只调用转储函数后返回 NOTIFY_DONE，表示通知链继续执行。
+ *
+ * @param[in] this 通知块自身，未使用。
+ * @param[in] ev 事件编号，未使用。
+ * @param[in] ptr 事件附加数据，未使用。
+ *
+ * @return 固定返回 NOTIFY_DONE。
+ */
 static int rk1808_clock_panic(struct notifier_block *this, uint64_t ev, void *ptr)
 {
     rk1808_dump_cru();
@@ -825,6 +924,23 @@ static struct notifier_block rk1808_clock_panic_block = {
     .notifier_call = rk1808_clock_panic,
 };
 
+/**
+ * @brief 初始化 RK1808 时钟控制器并注册全部时钟。
+ *
+ * 步骤与失败路径：
+ * - 映射 CRU 寄存器区；失败时打印错误后返回。
+ * - 保存基址并调用 rockchip_clock_init 建立提供者上下文；失败时打印错误、
+ *   解除映射并返回，不注册任何时钟。
+ * - 依次注册 PLL 表（GRF 状态偏移 0x480）、分支时钟表、
+ *   ARMCLK 与关键时钟保护。
+ * - 注册 16 组软复位寄存器（基址偏移 0x300，高位掩码写），以
+ *   0x100 的 GLB_SRST_FST 注册重启通知，最后把上下文登记为设备树时钟提供者。
+
+ * @note 初始化失败路径解除映射后没有清空 rk1808_cru_base，panic 通知仍可能
+ *       按该地址转储已解除映射的寄存器。属代码现状，本批仅登记不改。
+
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk1808_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

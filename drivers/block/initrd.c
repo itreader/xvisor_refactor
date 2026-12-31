@@ -37,6 +37,13 @@
 
 static struct ram_backed_device *initrd_rbd;
 
+/**
+ * @brief 销毁 INITRD 对应的 RAM 后备块设备
+ *
+ * @details 若全局 initrd_rbd 有效则销毁该实例并把指针清零；未创建过实例时
+ *          直接返回，可安全重复调用。
+ */
+
 void initrd_ram_backed_device_destroy(void)
 {
     if (initrd_rbd) {
@@ -47,12 +54,36 @@ void initrd_ram_backed_device_destroy(void)
 
 VMM_ERR_XPORT_SYMBOL(initrd_ram_backed_device_destroy);
 
+/**
+ * @brief 获取 INITRD 对应的 RAM 后备块设备
+ *
+ * @return INITRD 驱动已创建实例时返回该实例指针，否则返回 NULL
+ */
+
 struct ram_backed_device *initrd_ram_backed_device_get(void)
 {
     return initrd_rbd;
 }
 
 VMM_ERR_XPORT_SYMBOL(initrd_ram_backed_device_get);
+
+/**
+ * @brief 更新设备树 /chosen 节点中 INITRD 的位置
+ *
+ * @details 先校验 start 小于 end 且当前尚未创建 INITRD 实例；随后取得
+ *          /chosen 节点，依次写入 64 位的 initrd-start 与 initrd-end 属性。
+ *          写入前两处失败会在释放节点引用后返回对应错误码。
+ *
+ * @param[in] start INITRD 起始物理地址
+ * @param[in] end INITRD 结束物理地址（不含）
+ *
+ * @return VMM_OK 表示更新成功；VMM_ERR_INVALID 表示区间非法；VMM_ERR_BUSY
+ *         表示 INITRD 实例已存在；VMM_ERR_NODEV 表示缺少 /chosen 节点；
+ *         其他为设置属性返回的错误码
+ *
+ * @note 该接口只在 INITRD 驱动初始化前有效，之后再调用会因实例已存在而
+ *       返回 VMM_ERR_BUSY。
+ */
 
 int initrd_device_tree_update(uint64_t start, uint64_t end)
 {
@@ -96,6 +127,21 @@ done:
 }
 
 VMM_ERR_XPORT_SYMBOL(initrd_device_tree_update);
+
+/**
+ * @brief INITRD 驱动初始化
+ *
+ * @details 从 /chosen 节点读取 initrd 起止地址：优先使用
+ *          linux,initrd-start/linux,initrd-end，取不到时回退到
+ *          initrd-start/initrd-end；校验 end 大于 start 后，以起止区间创建
+ *          名为 initrd 的 RAM 后备块设备（ignore_overlap 为真，只保留其中
+ *          空闲的页帧），并打印区间信息。
+ *
+ * @return 恒为 VMM_OK
+ *
+ * @note 缺少 /chosen、缺少属性、区间非法或创建设备失败时只打印错误并跳转到
+ *       错误标签，模块初始化仍返回成功，属代码现状，本批仅登记不改。
+ */
 
 static int __init initrd_driver_init(void)
 {
@@ -146,6 +192,12 @@ error:
 
     return VMM_OK;
 }
+
+/**
+ * @brief INITRD 驱动卸载
+ *
+ * @details 销毁初始化阶段创建的 INITRD RAM 后备块设备。
+ */
 
 static void __exit initrd_driver_exit(void)
 {

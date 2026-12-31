@@ -16,7 +16,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file arm_asm_macros.h
+ * @file arm_asm_macro.h
  * @author Sukanto Ghosh (sukantoghosh@gmail.com)
  * @brief  common assembly macros for ARM test code
  */

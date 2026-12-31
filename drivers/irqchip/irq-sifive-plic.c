@@ -145,6 +145,16 @@ static bool     plic_cpu_hotplug_setup_done;
 static uint32_t plic_parent_irq;
 static DEFINE_PER_CPU(struct plic_context *, handlers);
 
+/**
+ * @brief 在单个 PLIC 上下文上关闭某中断源
+ *
+ * @details 上下文的使能位图每 32 个中断占一个字，用 hw_irq_num/32 选中
+ *          字、hw_irq_num%32 选中位；在 reg_enable_lock 保护下读改写，
+ *          清除该位。cntx 未绑定硬件（cntx->hw 为空）时直接返回。
+ *
+ * @param[in] cntx PLIC 上下文
+ * @param[in] hw_irq_num 硬件中断源编号
+ */
 static void plic_context_disable_irq(struct plic_context *cntx, int hw_irq_num)
 {
     uint32_t    mask, *reg;
@@ -162,6 +172,15 @@ static void plic_context_disable_irq(struct plic_context *cntx, int hw_irq_num)
     vmm_spin_unlock_irq_restore_lite(&cntx->reg_enable_lock, flags);
 }
 
+/**
+ * @brief 在单个 PLIC 上下文上打开某中断源
+ *
+ * @details 与关闭操作对称，在锁保护下把使能位图中的对应位置 1。
+ *          cntx 未绑定硬件时直接返回。
+ *
+ * @param[in] cntx PLIC 上下文
+ * @param[in] hw_irq_num 硬件中断源编号
+ */
 static void plic_context_enable_irq(struct plic_context *cntx, int hw_irq_num)
 {
     uint32_t    bit, *reg;
@@ -179,6 +198,18 @@ static void plic_context_enable_irq(struct plic_context *cntx, int hw_irq_num)
     vmm_spin_unlock_irq_restore_lite(&cntx->reg_enable_lock, flags);
 }
 
+/**
+ * @brief 按给定 CPU 掩码使能 PLIC 中断
+ *
+ * @details 先把 mask 与“本控制器可用 CPU 且在线”的交集求出，取其中
+ *          任一个 CPU 对应的上下文，然后设置该中断源的优先级为 1 并在
+ *          该上下文上打开它。PLIC 的中断只对选中上下文所在 HART 生效。
+ *
+ * @param[in] d 主机中断描述符，chip_data 指向 plic_hw
+ * @param[in] mask 允许的目标 CPU 位图
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int plic_irq_enable_with_mask(vmm_host_irq_t *d, const vmm_cpumask_t *mask)
 {
     int                  cpu;
@@ -196,11 +227,28 @@ static int plic_irq_enable_with_mask(vmm_host_irq_t *d, const vmm_cpumask_t *mas
     return VMM_OK;
 }
 
+/**
+ * @brief 以使能回调形式打开 PLIC 中断
+ *
+ * @details 取该中断当前的亲和性掩码作为目标 CPU 集合，转调
+ *          plic_irq_enable_with_mask。
+ *
+ * @param[in] d 主机中断描述符
+ */
 static void plic_irq_enable(vmm_host_irq_t *d)
 {
     plic_irq_enable_with_mask(d, vmm_host_irq_get_affinity(d));
 }
 
+/**
+ * @brief 全局关闭 PLIC 中断源
+ *
+ * @details 先把中断源优先级写 0，使其在任何上下文上都不会被仲裁，
+ *          然后遍历所有上下文清除该源的使能位。用于亲和性变更前的
+ *          彻底关闭。
+ *
+ * @param[in] d 主机中断描述符，chip_data 指向 plic_hw
+ */
 static void plic_irq_disable(vmm_host_irq_t *d)
 {
     int             i;
@@ -213,6 +261,18 @@ static void plic_irq_disable(vmm_host_irq_t *d)
     }
 }
 
+/**
+ * @brief 重新设置 PLIC 中断的目标 CPU
+ *
+ * @details PLIC 不提供原子迁移，因此先对所有上下文关闭该中断源，再按
+ *          新掩码在选中的上下文上重新使能。force 参数被忽略。
+ *
+ * @param[in] d 主机中断描述符
+ * @param[in] mask 新的目标 CPU 位图
+ * @param[in] force 是否强制设置（本实现未使用）
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int plic_irq_set_affinity(vmm_host_irq_t *d, const vmm_cpumask_t *mask, bool force)
 {
     /* Disable IRQ for all HARTs */
@@ -229,6 +289,19 @@ static vmm_host_irq_chip_t plic_chip = {
     .irq_set_affinity = plic_irq_set_affinity,
 };
 
+/**
+ * @brief PLIC 级联中断处理函数
+ *
+ * @details PLIC 采用 claim/complete 协议：读 CONTEXT_CLAIM 得到中断源
+ *          编号（0 表示无中断），换算为主机中断号后分发执行，再把同一
+ *          编号写回该寄存器完成应答。循环处理直到 claim 读到 0，从而在
+ *          一次中断中处理完所有挂起源。
+ *
+ * @param[in] irq 父控制器中断号（本实现未使用）
+ * @param[in] dev 注册时传入的 plic_context 指针
+ *
+ * @return 至少处理过一个中断返回 VMM_IRQ_HANDLED，否则 VMM_IRQ_NONE
+ */
 static vmm_irq_return_t plic_chained_handle_irq(int irq, void *dev)
 {
     int                  hw_irq_num, hirq;
@@ -252,6 +325,19 @@ static vmm_irq_return_t plic_chained_handle_irq(int irq, void *dev)
     return (have_irq) ? VMM_IRQ_HANDLED : VMM_IRQ_NONE;
 }
 
+/**
+ * @brief PLIC 中断域映射回调
+ *
+ * @details 为新建的主机中断绑定 plic_chip、以 plic_hw 作为 chip_data，
+ *          并选择 simple 中断处理方式（该控制器自行完成 claim/complete，
+ *          无需屏蔽语义）。
+ *
+ * @param[in] dom IRQ 域，host_data 指向 plic_hw
+ * @param[in] hirq 主机中断号
+ * @param[in] hw_irq_num 硬件中断源编号
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int plic_irq_domain_map(struct vmm_host_irq_domain *dom, uint32_t hirq, uint32_t hw_irq_num)
 {
     struct plic_hw *hw = dom->host_data;
@@ -268,6 +354,15 @@ static struct vmm_host_irq_domain_ops plic_ops = {
     .map   = plic_irq_domain_map,
 };
 
+/**
+ * @brief 为单个上下文注册父中断并打开优先级门限
+ *
+ * @details 仅当存在父中断且上下文已绑定硬件时继续：在 plic_parent_irq
+ *          上以该上下文为私有数据注册级联处理函数，注册成功后把
+ *          CONTEXT_THRESHOLD 置 0，使优先级大于 0 的中断源都能触发。
+ *
+ * @param[in] cntx PLIC 上下文
+ */
 static void plic_context_init(struct plic_context *cntx)
 {
     /* Check if context has parent IRQ or parent HW device */
@@ -284,6 +379,17 @@ static void plic_context_init(struct plic_context *cntx)
     vmm_writel(0, cntx->reg_base + CONTEXT_THRESHOLD);
 }
 
+/**
+ * @brief CPU 上线时的 PLIC 上下文初始化
+ *
+ * @details 取该 CPU 的 per-CPU 上下文，若不存在或未绑定硬件则报错；
+ *          否则调用 plic_context_init 完成父中断注册。
+ *
+ * @param[in] cpu_hotplug 热插拔通知对象（未使用）
+ * @param[in] cpu 上线的 CPU 编号
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_INVALID 表示该 CPU 无有效上下文
+ */
 static int plic_cpu_init(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     struct plic_context *cntx = per_cpu(handlers, cpu);
@@ -303,6 +409,25 @@ static vmm_cpu_hotplug_notify_t plic_cpu_hotplug = {
     .startup = plic_cpu_init,
 };
 
+/**
+ * @brief 探测并注册 SiFive PLIC 控制器
+ *
+ * @details 读取 "riscv,ndev" 得到中断源数量（缺省 MAX_DEVICES，并加 1
+ *          以包含 0 号保留项），以节点中断条数作为上下文数量；映射
+ *          寄存器后逐个上下文解析其目标 HART 与 CPU，只保留父中断为
+ *          IRQ_S_EXT 的上下文，将其挂到 per-CPU handlers 并计入
+ *          lmask，同时关闭该上下文上的全部中断源。随后创建以 hw 为
+ *          host_data 的 IRQ 域；若当前 CPU 已有上下文则注册 CPU 热插拔
+ *          通知（全局只注册一次）。
+ *
+ * @param[in] node "riscv,plic0" 节点
+ *
+ * @return VMM_OK 表示成功；内存不足、寄存器地址解析或映射失败、域
+ *         创建失败、热插拔注册失败时返回相应错误码
+ *
+ * @note 未检查 vmm_request_mem_region 的返回值；属代码现状，本批仅
+ *       登记不改。
+ */
 static int __init plic_init(vmm_device_tree_node_t *node)
 {
     uint32_t                            cpu;

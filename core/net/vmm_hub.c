@@ -41,13 +41,18 @@
 #endif
 
 /**
- *  Thread body responsible for sending the RX buffer packets
- *  to the destination port(s)
+ * @brief Hub 接收处理：把数据包广播到除源端口外的所有端口
+ *
+ * @param nsw 网络交换机
+ * @param src 源端口
+ * @param mbuf 数据包
+ * @return VMM_OK 表示成功，否则返回错误码
  */
 static int hub_rx_handler(struct vmm_netswitch *nsw, struct vmm_netport *src, struct vmm_mbuf *mbuf)
 {
     irq_flags_t         f;
-    double_list_t      *l, *l1;
+    double_list_t      *l;
+    double_list_t      *l1;
     struct vmm_netport *port;
 
     /* Broadcast mbuf to all ports except source port */
@@ -70,18 +75,41 @@ static int hub_rx_handler(struct vmm_netswitch *nsw, struct vmm_netport *src, st
     return VMM_OK;
 }
 
+/**
+ * @brief Hub 端口添加回调（当前无额外操作）
+ *
+ * @param nsw 网络交换机
+ * @param port 端口
+ * @return 始终返回 VMM_OK
+ */
 static int hub_port_add(struct vmm_netswitch *nsw, struct vmm_netport *port)
 {
     /* For now nothing to do here. */
     return VMM_OK;
 }
 
+/**
+ * @brief Hub 端口移除回调（当前无额外操作）
+ *
+ * @param nsw 网络交换机
+ * @param port 端口
+ * @return 始终返回 VMM_OK
+ */
 static int hub_port_remove(struct vmm_netswitch *nsw, struct vmm_netport *port)
 {
     /* For now nothing to do here. */
     return VMM_OK;
 }
 
+/**
+ * @brief 创建 Hub 网络交换机实例
+ *
+ * @param policy 网络交换机策略
+ * @param name 实例名称
+ * @param argc 参数个数
+ * @param argv 参数数组
+ * @return 交换机指针，失败返回 NULL
+ */
 static struct vmm_netswitch *hub_create(struct vmm_netswitch_policy *policy, const char *name, int argc, char **argv)
 {
     int                   rc;
@@ -90,7 +118,7 @@ static struct vmm_netswitch *hub_create(struct vmm_netswitch_policy *policy, con
     nsw                       = vmm_netswitch_alloc(policy, name);
 
     if (!nsw) {
-        goto hub_netswitch_alloc_failed; /**< hub_netswitch_alloc_failed成员 */
+        goto hub_netswitch_alloc_failed;
     }
 
     nsw->port2switch_xfer = hub_rx_handler;
@@ -99,7 +127,7 @@ static struct vmm_netswitch *hub_create(struct vmm_netswitch_policy *policy, con
 
     rc                    = vmm_netswitch_register(nsw, NULL, NULL);
 
-    if (rc) {
+    if (rc != 0) {
         goto hub_netswitch_register_fail;
     }
 
@@ -111,6 +139,12 @@ hub_netswitch_alloc_failed:
     return NULL;
 }
 
+/**
+ * @brief 销毁 Hub 网络交换机实例
+ *
+ * @param policy 网络交换机策略
+ * @param nsw 网络交换机
+ */
 static void hub_destroy(struct vmm_netswitch_policy *policy, struct vmm_netswitch *nsw)
 {
     vmm_netswitch_unregister(nsw);
@@ -124,11 +158,19 @@ static struct vmm_netswitch_policy hub = {
     .destroy = hub_destroy,
 };
 
+/**
+ * @brief 注册 Hub 网络交换机策略
+ *
+ * @return VMM_OK 表示成功，否则返回错误码
+ */
 int __init vmm_hub_init(void)
 {
     return vmm_netswitch_policy_register(&hub);
 }
 
+/**
+ * @brief 注销 Hub 网络交换机策略
+ */
 void __exit vmm_hub_exit(void)
 {
     vmm_netswitch_policy_unregister(&hub);

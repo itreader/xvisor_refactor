@@ -28,6 +28,17 @@
 #include <vmm_scheduler.h>
 #include <vmm_stdio.h>
 
+/**
+ * @brief 向虚拟 CPU 注入未定义指令（Undefined Instruction）异常
+ *
+ * @param vcpu 虚拟 CPU 指针
+ * @param regs 虚拟 CPU 当前寄存器组
+ * @return 成功返回 VMM_OK；参数为空返回 VMM_ERR_FAIL
+ *
+ * @details 切到 UND 模式并关闭 IRQ/异步中止：保存旧 CPSR 到 SPSR_und，
+ *          按 THUMB 位把 LR_und 设为 pc-2 或 pc-4，再依据 SCTLR.V/TE/EE 位
+ *          计算异常向量地址与新 CPSR 写回 regs。仅可对当前调度的 VCPU 调用。
+ */
 int cpu_vcpu_inject_undef(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     uint32_t old_cpsr, new_cpsr, sctlr;
@@ -75,6 +86,20 @@ int cpu_vcpu_inject_undef(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     return VMM_OK;
 }
 
+/**
+ * @brief 向虚拟 CPU 注入预取/数据中止（Abort）异常的公共实现
+ *
+ * @param vcpu 虚拟 CPU 指针
+ * @param regs 虚拟 CPU 当前寄存器组
+ * @param is_pabt 为 TRUE 注入预取中止（PABT），FALSE 注入数据中止（DABT）
+ * @param addr 触发中止的访问地址，写入 FAR
+ * @return 成功返回 VMM_OK；参数为空返回 VMM_ERR_FAIL
+ *
+ * @details 切到 Abort 模式并关闭异步中止与 IRQ；LR_abt 按 THUMB 位设为
+ *          pc-4 或 pc，PC 指向中止向量（PABT 偏移 12、DABT 偏移 16）。
+ *          依据 TTBCR 第 31 位（LPAE/EAE）选择 LPAE 或 Legacy ARMv6 格式填写
+ *          IFAR/IFSR 或 DFAR/DFSR（translation fault）。仅可对当前 VCPU 调用。
+ */
 static int __cpu_vcpu_inject_abt(vmm_vcpu_t *vcpu, arch_regs_t *regs, bool is_pabt, virtual_addr_t addr)
 {
     uint32_t old_cpsr, new_cpsr, sctlr, ttbcr;
@@ -145,11 +170,26 @@ static int __cpu_vcpu_inject_abt(vmm_vcpu_t *vcpu, arch_regs_t *regs, bool is_pa
     return VMM_OK;
 }
 
+/**
+ * @brief 向虚拟 CPU 注入预取中止（Prefetch Abort）异常
+ *
+ * @param vcpu 虚拟 CPU 指针
+ * @param regs 虚拟 CPU 当前寄存器组；其 pc 作为中止地址写入 IFAR
+ * @return 返回 __cpu_vcpu_inject_abt 的结果
+ */
 int cpu_vcpu_inject_pabt(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     return __cpu_vcpu_inject_abt(vcpu, regs, TRUE, regs->pc);
 }
 
+/**
+ * @brief 向虚拟 CPU 注入数据中止（Data Abort）异常
+ *
+ * @param vcpu 虚拟 CPU 指针
+ * @param regs 虚拟 CPU 当前寄存器组
+ * @param addr 触发数据中止的访问地址，写入 DFAR
+ * @return 返回 __cpu_vcpu_inject_abt 的结果
+ */
 int cpu_vcpu_inject_dabt(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr)
 {
     return __cpu_vcpu_inject_abt(vcpu, regs, FALSE, addr);

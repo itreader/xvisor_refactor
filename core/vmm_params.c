@@ -16,8 +16,9 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
+ * @file vmm_params.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
- * @brief 启动时或早期参数源文件
+ * @brief 启动参数（boot params）解析实现
  */
 
 #include <libs/stringlib.h>
@@ -30,9 +31,11 @@
 extern const vmm_setup_param_t __setup_start[], __setup_end[];
 
 /**
- * @brief 将参数名中的短横线转换为下划线
- * @param c 字符设备指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          将参数名中的短横线转换为下划线
+ *
+ * @param[in]      c 待转换的字符
+ *
+ * @return         若 c 为 '-' 则返回 '_'；否则原样返回
  */
 static char dash2underscore(char c)
 {
@@ -44,11 +47,15 @@ static char dash2underscore(char c)
 }
 
 /**
- * @brief 检查参数等式是否匹配
- * @param a 参数值
- * @param b 字节值或缓冲区
- * @param n 起始位置编号
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          比较两个参数名前 n 个字符是否等价
+ *
+ * @param[in]      a 第一个参数名
+ * @param[in]      b 第二个参数名
+ * @param[in]      n 要比较的字符数
+ *
+ * @return         等价返回 true，否则返回 false
+ *
+ * @note           比较时忽略 '-' 与 '_' 的差异
  */
 static bool parameqn(const char *a, const char *b, size_t n)
 {
@@ -65,11 +72,15 @@ static bool parameqn(const char *a, const char *b, size_t n)
 
 /* Check for early params. */
 /**
- * @brief 解析并执行早期启动参数
- * @param param 参数结构体指针
- * @param val 待写入的值
- * @param unused 未使用的字符串参数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          早期参数处理回调：调用注册为 early 的 setup 函数
+ *
+ * @param[in]      param  参数名
+ * @param[in]      val    参数值（可为 NULL）
+ * @param[in]      unused 未使用的字符串参数
+ *
+ * @return         始终返回 0（此阶段接受所有参数）
+ *
+ * @note           除匹配 early 标记的 setup 项外，"console" 参数会映射到 "earlycon"
  */
 static int __init do_early_param(char *param, char *val, const char *unused)
 {
@@ -88,18 +99,22 @@ static int __init do_early_param(char *param, char *val, const char *unused)
 /* You can use " around spaces, but can't escape ". */
 /* Hyphens and underscores equivalent in parameter names. */
 /**
- * @brief 下一个 参数
- * @param args 参数数组指针
- * @param param 参数结构体指针
- * @param val 待写入的值
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          从参数串中切分出下一个参数
+ *
+ * @param[in]      args  参数串当前位置（会被就地修改，写入 '\0' 分隔符）
+ * @param[out]     param 解析出的参数名
+ * @param[out]     val   解析出的参数值；无 '=' 时为 NULL
+ *
+ * @return         剩余参数字符串（已跳过尾部空白）；无剩余时指向 '\0'
+ *
+ * @note           支持双引号包裹含空格的参数值；参数名中的 '-' 与 '_' 等价
  */
 static char *next_arg(char *args, char **param, char **val)
 {
     uint32_t i;
-    uint32_t equals = 0;
-    int in_quote = 0;
-    int quoted = 0;
+    uint32_t equals   = 0;
+    int      in_quote = 0;
+    int      quoted   = 0;
     char    *next;
 
     if (*args == '"') {
@@ -146,7 +161,7 @@ static char *next_arg(char *args, char **param, char **val)
         }
     }
 
-    if (args[i]) {
+    if (args[i] != 0U) {
         args[i] = '\0';
         next    = args + i + 1;
     } else {
@@ -159,27 +174,35 @@ static char *next_arg(char *args, char **param, char **val)
 
 /* Args looks like "foo=bar,bar2 baz=fuz wiz". */
 /**
- * @brief 解析 参数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          解析参数字符串并逐项调用回调
+ *
+ * @param[in]      doing     解析阶段名称（用于回调标识来源）
+ * @param[in]      args      待解析的参数串（会被就地修改）
+ * @param[in]      num       未使用（保留参数）
+ * @param[in]      min_level 未使用（保留参数）
+ * @param[in]      max_level 未使用（保留参数）
+ * @param[in]      unknown   处理每个参数的回调；返回非 0 时终止解析
+ *
+ * @return         全部解析完成返回 0；回调返回非 0 时直接返回该值
  */
 static int parse_args(
     const char *doing, char *args, unsigned num, int16_t min_level, int16_t max_level, int (*unknown)(char *param, char *val, const char *doing))
 {
     char *param = NULL;
-    char *val = NULL;
+    char *val   = NULL;
 
     /* Chew leading spaces */
-    args = skip_spaces(args);
+    args        = skip_spaces(args);
 
-    while (*args) {
+    while ((*args) != 0) {
         int ret;
 
         args = next_arg(args, &param, &val);
 
-        if (unknown) {
+        if (unknown != NULL) {
             ret = unknown(param, val, doing);
 
-            if (ret) {
+            if (ret != 0) {
                 return ret;
             }
         }
@@ -190,10 +213,15 @@ static int parse_args(
 }
 
 /**
- * @brief 获取启动参数选项
- * @param str 待处理的字符串
- * @param pint 输出整数指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          解析一个十进制整数选项
+ *
+ * @param[in,out]  str  指向待解析字符串的指针；解析后指向剩余部分
+ * @param[out]     pint 解析出的整数值
+ *
+ * @return         0 表示无可解析的整数；
+ *                 1 表示解析出一个整数；
+ *                 2 表示整数后紧跟逗号（已跳过该逗号）；
+ *                 3 表示整数后紧跟 '-'（可继续解析范围形式的第二个值）
  */
 int vmm_get_option(char **str, int *pint)
 {
@@ -222,9 +250,9 @@ int vmm_get_option(char **str, int *pint)
 }
 
 /**
- * @brief 解析早期启动选项
- * @param cmdline 命令行字符串
- * @return 获取到的值，失败返回错误码
+ * @brief          解析早期启动命令行参数
+ *
+ * @param[in]      cmdline 命令行字符串
  */
 void __init vmm_parse_early_options(const char *cmdline)
 {

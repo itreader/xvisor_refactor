@@ -30,26 +30,72 @@ typedef uint32_t         irq_hw_number_t;
 
 #define irq_data_get_irq_chip_data(d) vmm_host_irq_get_chip_data(d)
 
+/**
+ * @brief 申请中断处理函数（Linux 兼容入口）
+ *
+ * `flags` 在本兼容层被完全丢弃，只把号、名字、处理函数与设备指针
+ * 转交给 `vmm_host_irq_register()`；因此触发沿、共享与线程化等
+ * Linux 中断标志在 Xvisor 中不产生任何效果。
+ *
+ * @param[in] irq   虚拟中断号
+ * @param[in] func  中断处理回调
+ * @param[in] flags Linux `IRQF_*` 掩码，本实现未使用
+ * @param[in] name  注册用的中断名称
+ * @param[in] dev   设备标识，须与 `free_irq()` 一致
+ * @return 成功返回 0，否则为负错误码
+ */
 static inline int request_irq(uint32_t irq, vmm_host_irq_function_t func, uint64_t flags, const char *name, void *dev)
 {
     return vmm_host_irq_register(irq, name, func, dev);
 }
 
+/**
+ * @brief 释放此前通过 `request_irq()` 登记的中断处理函数
+ *
+ * @param[in] irq 中断号
+ * @param[in] dev 注册时传入的设备标识，用于匹配登记项
+ */
 static inline void free_irq(uint32_t irq, void *dev)
 {
     vmm_host_irq_unregister(irq, dev);
 }
 
+/**
+ * @brief 等待指定中断上正在运行的处理函数结束
+ *
+ * @note 空实现（注释原文即"For now do nothing."），调用方以为已同步，
+ *       实际不等待任何在途处理；释放共享资源时据此判断安全是错的。
+ *       属代码现状，本批仅登记不改。
+ *
+ * @param[in] irq 待同步的中断号，本实现未使用
+ */
 static inline void synchronize_irq(uint32_t irq)
 {
     /* For now do nothing. */
 }
 
+/**
+ * @brief 使能指定中断
+ *
+ * @note 直接落到 `vmm_host_irq_enable()`，没有 Linux 的 enable/disable
+ *       引用计数，重复调用之间不配对。属代码现状，本批仅登记不改。
+ *
+ * @param[in] irq 待使能的中断号
+ */
 static inline void enable_irq(uint32_t irq)
 {
     vmm_host_irq_enable(irq);
 }
 
+/**
+ * @brief 屏蔽指定中断
+ *
+ * @note 只关断使能位，不等待在途处理函数退出，语义等同 Linux 的
+ *       `disable_irq_nosync()`（宏 `disable_irq_nosync` 也直接别名到此）。
+ *       属代码现状，本批仅登记不改。
+ *
+ * @param[in] irq 待屏蔽的中断号
+ */
 static inline void disable_irq(uint32_t irq)
 {
     vmm_host_irq_disable(irq);

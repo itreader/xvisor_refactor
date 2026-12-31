@@ -122,6 +122,17 @@ BxExceptionInfo exceptions_info[32] = {
     {BX_ET_BENIGN,       BX_EXCEPTION_CLASS_FAULT, 0}
 };
 
+/**
+ * @brief 审计当前 VMCS 配置是否可用于 VM 进入
+ *
+ * @details 从 VMX 能力 MSR 读取各执行/退出/进入控制支持位与 CR0/CR4 固定位掩码，
+ *          分配 VMCS 缓存副本并读入宿主状态，最后调用 CheckVMXState 完成字段校验。
+ *
+ * @param IsVMResume 指示校验的进入方式（VMLAUNCH 或 VMRESUME）语义的标志
+ * @param RevisionID VMCS 修订标识符
+ * @param VMXON_Pointer 当前处理器的 VMXON 区域物理地址
+ * @return 校验通过时返回 CheckVMXState 的结果；VMCS 缓存分配失败时返回 VMM_ERR_FAIL
+ */
 int audit_vmcs(BOOLEAN IsVMResume, UINT64 RevisionID, UINT64 VMXON_Pointer)
 {
     /*  MSR_IA32_VMX_PINBASED_CTLS          0x481 */
@@ -181,6 +192,12 @@ int audit_vmcs(BOOLEAN IsVMResume, UINT64 RevisionID, UINT64 VMXON_Pointer)
         _vmx_vmfunc_supported_bits, _cr0_suppmask_0, _cr0_suppmask_1, _cr4_suppmask_0, _cr4_suppmask_1);
 }
 
+/**
+ * @brief 打印导致 VM-Exit 的配置问题信息
+ *
+ * @param reason 模拟的 VM-Exit 原因编码
+ * @param qualification 模拟的 VM-Exit 限定码（Exit Qualification）
+ */
 void VMexit(Bit32u reason, Bit64u qualification)
 {
     vmm_printf(
@@ -189,16 +206,35 @@ void VMexit(Bit32u reason, Bit64u qualification)
         reason, qualification);
 }
 
+/**
+ * @brief 打印 VMfail 失败的错误码信息
+ *
+ * @param error_code VMX 指令失败（VMfail）的错误码
+ */
 void VMfail(Bit32u error_code)
 {
     vmm_printf("\n\n[*] VMFail called with code (0x%x).\n", error_code);
 }
 
+/**
+ * @brief 校验物理地址是否合法（未设置保留位）
+ *
+ * @param addr 待校验的物理地址
+ * @return 地址合法返回真，含保留位则返回假
+ */
 bx_bool IsValidPhyAddr(bx_phy_address addr)
 {
     return ((addr & BX_PHY_ADDRESS_RESERVED_BITS) == 0);
 }
 
+/**
+ * @brief 校验 PAE 模式下的 PDPTR 表项是否合法
+ *
+ * @details 对每个已置有效位（bit 0）的 PDPTE，检查其是否设置了 PAE 保留位。
+ *
+ * @param pdptr 指向 4 个 PDPTR 表项数组的指针
+ * @return 全部 PDPTR 合法返回真，任一表项保留位非法返回假
+ */
 bx_bool CheckPDPTR(Bit64u *pdptr)
 {
     for (unsigned n = 0; n < 4; n++) {
@@ -212,6 +248,11 @@ bx_bool CheckPDPTR(Bit64u *pdptr)
     return 1; /* PDPTRs are fine */
 }
 
+/**
+ * @brief 判断当前是否运行在长模式（x86-64）下
+ *
+ * @return 编译支持 x86-64 时恒返回真（驱动到达此处即处于长模式），否则返回假
+ */
 bx_bool long_mode()
 {
 #if BX_SUPPORT_X86_64
@@ -222,6 +263,16 @@ bx_bool long_mode()
 #endif
 }
 
+/**
+ * @brief 依据编译期能力构造支持的 VMX 扩展特性位图
+ *
+ * @details 始终置虚拟 NMI 位；x86-64 支持时补充 TPR shadow、APIC 虚拟化与
+ *          WBINVD 退出；VMX 版本大于等于 2 时再补充抢占定时器、PAT、EFER、
+ *          EPT、VPID、unrestricted guest、描述符表退出、x2APIC 虚拟化、
+ *          PAUSE 循环退出、EPT 访问/脏位、虚拟中断投递、VMCS shadowing、
+ *          EPTP switching、EPT 违例以及 SAVE_DEBUGCTL/perf global ctrl 等位，
+ *          最终结果写入 vmx_extensions_bitmask。
+ */
 void init_vmx_extensions_bitmask()
 {
     Bit32u features_bitmask = 0;
@@ -249,6 +300,12 @@ void init_vmx_extensions_bitmask()
     vmx_extensions_bitmask = features_bitmask;
 }
 
+/**
+ * @brief 分解 16 位段选择子为其字段
+ *
+ * @param raw_selector 原始段选择子值
+ * @param selector 输出参数，填充解析后的选择子结构（value/index/ti/rpl）
+ */
 void parse_selector(Bit16u raw_selector, bx_selector_t *selector)
 {
     selector->value = raw_selector;
@@ -257,6 +314,20 @@ void parse_selector(Bit16u raw_selector, bx_selector_t *selector)
     selector->rpl   = raw_selector & 0x03;
 }
 
+/**
+ * @brief 用 VMCS 中的段选择子与访问权限字节填充段寄存器缓存
+ *
+ * @details 先解析选择子，再从 ar_data 提取存在位、DPL、段类型等缓存字段；
+ *          数据/代码段填充基址、限长与粒度标志，系统段仅支持 LDT 与 TSS 类型。
+ *
+ * @param seg 目标段寄存器结构指针
+ * @param valid 段描述符是否有效的标志
+ * @param raw_selector 原始段选择子值
+ * @param base 段基址
+ * @param limit_scaled 换算后的段限长
+ * @param ar_data 16 位段访问权限数据
+ * @return 返回写入的段有效标志 d->valid
+ */
 bx_bool set_segment_ar_data(bx_segment_reg_t *seg, bx_bool valid, Bit16u raw_selector, bx_address base, Bit32u limit_scaled, Bit16u ar_data)
 {
     parse_selector(raw_selector, &seg->selector);
@@ -305,6 +376,15 @@ bx_bool set_segment_ar_data(bx_segment_reg_t *seg, bx_bool valid, Bit16u raw_sel
     return d->valid;
 }
 
+/**
+ * @brief 校验 EPT 指针（EPTPTR）字段是否合法
+ *
+ * @details 检查 [2:0] 内存类型仅允许 UC 或 WB，[5:3] 页表.walk 长度必须为 4 级
+ *          （值 3），并在 CPU 不支持 EPT 访问/脏标志时禁止 bit 6 置位。
+ *
+ * @param eptptr 待校验的 EPT 指针值
+ * @return EPTPTR 合法返回真，否则返回假
+ */
 bx_bool is_eptptr_valid(Bit64u eptptr)
 {
     // [2:0] EPT paging-structure memory type
@@ -334,6 +414,16 @@ bx_bool is_eptptr_valid(Bit64u eptptr)
     return 1;
 }
 
+/**
+ * @brief 校验段限长与访问权限中的粒度位 G 是否一致
+ *
+ * @details G=1 时限长低 12 位必须全为 1；G=0 时限长高 12 位必须全为 0；
+ *          同时访问权限的保留位（0xfffe0f00）必须为零。
+ *
+ * @param limit 段限长
+ * @param ar 段访问权限字段
+ * @return 限长与访问权限一致返回真，否则返回假
+ */
 bx_bool IsLimitAccessRightsConsistent(Bit32u limit, Bit32u ar)
 {
     bx_bool g = (ar >> 15) & 1;
@@ -359,22 +449,54 @@ bx_bool IsLimitAccessRightsConsistent(Bit32u limit, Bit32u ar)
 }
 
 #if BX_SUPPORT_X86_64
+
+/**
+ * @brief 判断线性地址是否为规范地址
+ *
+ * @details 把地址按 BX_LIN_ADDRESS_WIDTH-1 位算术右移后加一，若结果仍小于 2，
+ *          说明高位全部与符号位相同，即 bit63 到 bit(width-1) 均为符号扩展。
+ *
+ * @param[in] offset 待检查的线性地址
+ *
+ * @return 是规范地址返回真，否则返回假
+ */
 bx_bool IsCanonical(bx_address offset)
 {
     return ((Bit64u)((((Bit64s)(offset)) >> (BX_LIN_ADDRESS_WIDTH - 1)) + 1) < 2);
 }
 #endif
 
+/**
+ * @brief 校验物理地址合法且按页对齐
+ *
+ * @param addr 待校验的物理地址
+ * @return 地址无保留位且低 12 位为零（页对齐）返回真，否则返回假
+ */
 BOOLEAN IsValidPageAlignedPhyAddr(bx_phy_address addr)
 {
     return ((addr & (BX_PHY_ADDRESS_RESERVED_BITS | 0xfff)) == 0);
 }
 
+/**
+ * @brief 将 32 位值循环右移 8 位
+ *
+ * @param val_32 待旋转的 32 位值
+ * @return 循环右移 8 位后的结果
+ */
 Bit32u rotate_r(Bit32u val_32)
 {
     return (val_32 >> 8) | (val_32 << 24);
 }
 
+/**
+ * @brief 将 VMCS 段访问权限字节还原为内部表示
+ *
+ * @details 清零 bit 16 后把 bit 11（Null 位）复制回 bit 16，再清除 bit 17-31
+ *          与 bit 8-11 等保留位。
+ *
+ * @param ar_field 32 位段访问权限字段
+ * @return 规整后的访问权限值
+ */
 Bit32u vmx_from_ar_byte_rd(Bit32u ar_field)
 {
     // return rotate_r(ar_byte);
@@ -390,6 +512,12 @@ Bit32u vmx_from_ar_byte_rd(Bit32u ar_field)
     return ar_field;
 }
 
+/**
+ * @brief 判断内存类型是否为 MTRR 支持的有效类型
+ *
+ * @param memtype 内存类型编码
+ * @return 属于 UC/WC/WT/WP/WB 之一返回真，否则返回假
+ */
 bx_bool isMemTypeValidMTRR(unsigned memtype)
 {
     switch (memtype) {
@@ -405,12 +533,31 @@ bx_bool isMemTypeValidMTRR(unsigned memtype)
     }
 }
 
+/**
+ * @brief 判断内存类型是否为 PAT 支持的有效类型
+ *
+ * @param memtype 内存类型编码
+ * @return 类型为 UC-（0x07）或 MTRR 有效类型时返回真，否则返回假
+ */
 bx_bool isMemTypeValidPAT(unsigned memtype)
 {
     return (memtype == 0x07) /* UC- */ || isMemTypeValidMTRR(memtype);
 }
 
 #if 0  // Himanshu
+
+/**
+ * @brief 校验 64 位 PAT MSR 的 8 个内存类型字段是否都合法
+ *
+ * @details 把 pat_val 视为 8 个字节，逐字节调用 isMemTypeValidPAT() 校验，
+ *          任一非法立即返回假。
+ *
+ * @param[in] pat_val 待校验的 IA32_PAT MSR 值
+ *
+ * @return 8 个类型全部有效返回真，否则返回假
+ *
+ * @note 该函数被 `#if 0` 屏蔽，当前没有任何调用点，属代码现状，本批仅登记不改。
+ */
 bx_bool isValidMSR_PAT(Bit64u pat_val)
 {
     // use packed register as 64-bit value with convinient accessors
@@ -423,6 +570,17 @@ bx_bool isValidMSR_PAT(Bit64u pat_val)
 }
 #endif
 
+/**
+ * @brief 加载并校验 VMCS 的 VM 执行/退出/进入控制字段
+ *
+ * @details 将引脚级、处理器级、二级执行控制及 I/O、MSR 位图、虚拟 APIC、
+ *          EPT/VPID、VMFUNC、PML、TSC 缩放等字段读入 VMCS 缓存，并逐项与
+ *          默认 0/1 支持位及物理地址格式要求做字段校验；同时校验 VM-Entry
+ *          事件注入信息（向量、事件类型、错误码与指令长度）。
+ *
+ * @param vm VMCS 缓存指针，控制字段写入其中
+ * @return 全部校验通过返回 VMXERR_NO_ERROR，否则返回 VMXERR_VMENTRY_INVALID_VM_CONTROL_FIELD
+ */
 VMX_error_code VMenterLoadCheckVmControls(VMCS_CACHE *vm)
 {
     int error;
@@ -993,6 +1151,16 @@ VMX_error_code VMenterLoadCheckVmControls(VMCS_CACHE *vm)
     return VMXERR_NO_ERROR;
 }
 
+/**
+ * @brief 校验 VMCS 宿主状态区域的字段合法性
+ *
+ * @details 校验 CR0/CR3/CR4 固定位、宿主段选择子的 TI/RPL、CS/SS 选择子非零、
+ *          TR 选择子，以及 64 位模式下 FS/GS/GDTR/IDTR/SYSENTER/TR 基址与 RIP
+ *          的正则（canonical）性与 EFER 一致性。
+ *
+ * @param vm VMCS 缓存指针，宿主状态存储于 vm->host_state
+ * @return 全部校验通过返回 VMXERR_NO_ERROR，否则返回 VMXERR_VMENTRY_INVALID_VM_HOST_STATE_FIELD
+ */
 VMX_error_code VMenterLoadCheckHostState(VMCS_CACHE *vm)
 {
     int              error;
@@ -1214,6 +1382,20 @@ VMX_error_code VMenterLoadCheckHostState(VMCS_CACHE *vm)
     return VMXERR_NO_ERROR;
 }
 
+/**
+ * @brief 加载并校验 VMCS 客户机状态区域的字段合法性
+ *
+ * @details 依次校验 RFLAGS 保留位与 v8086 标志、CR0/CR3/CR4 固定位与 PAE/PCIDE
+ *          约束、DR7、六个通用段寄存器的选择子/基址/限长/访问权限及类型与
+ *          RPL/DPL 一致性、GDTR/IDTR、LDTR、TR、调试与 MSR 相关字段、RIP/RSP、
+ *          VMCS 链接指针与修订标识、活动状态、可中断性以及 PDPTR 加载。
+ *
+ * @param vm VMCS 缓存指针，提供 VM-entry/执行控制字段用于交叉校验
+ * @param qualification 输出参数，失败时写入具体出错原因（如链接指针或 PDPTR 加载错误）
+ * @param VMXON_Pointer VMXON 区域物理地址（当前实现未参与校验）
+ * @param RevisionID VMCS 修订标识符，用于校验链接指针的 shadow VMCS 位
+ * @return 校验通过返回 VMXERR_NO_ERROR，失败返回 VMX_VMEXIT_VMENTRY_FAILURE_GUEST_STATE（CR4 固定位失败时返回 VMXERR_VMENTRY_INVALID_VM_HOST_STATE_FIELD）
+ */
 Bit32u VMenterLoadCheckGuestState(VMCS_CACHE *vm, Bit64u *qualification, UINT64 VMXON_Pointer, INT32 RevisionID)
 {
     int                error;
@@ -1986,6 +2168,31 @@ Bit32u VMenterLoadCheckGuestState(VMCS_CACHE *vm, Bit64u *qualification, UINT64 
     return VMXERR_NO_ERROR;
 }
 
+/**
+ * @brief 对当前处理器 VMCS 执行完整的 VM-entry 前状态校验
+ *
+ * @details 先用能力 MSR 值初始化全局支持位掩码与 CR0/CR4 固定位掩码，按
+ *          VMLAUNCH/VMRESUME 语义校验 VMCS 启动状态字段，再依次调用控制字段、
+ *          宿主状态与客户机状态检查；各项失败仅通过 VMfail/VMexit 打印诊断，
+ *          不影响本函数返回。
+ *
+ * @param pVm VMCS 缓存指针
+ * @param IsVMResume 进入方式标志，非零时按 VMLAUNCH 分支校验启动状态，为零时按 VMRESUME 分支校验（注意：实现中的命名与分支语义相反）
+ * @param VMXON_Pointer VMXON 区域物理地址，传递给客户机状态检查
+ * @param RevisionID VMCS 修订标识符
+ * @param _vmx_pin_vmexec_ctrl_supported_bits IA32_VMX_PINBASED_CTLS 的引脚级执行控制支持位
+ * @param _vmx_proc_vmexec_ctrl_supported_bits IA32_VMX_PROCBASED_CTLS 的处理器级执行控制支持位
+ * @param _vmx_vmexec_ctrl2_supported_bits IA32_VMX_PROCBASED_CTLS2 的二级执行控制支持位
+ * @param _vmx_vmexit_ctrl_supported_bits IA32_VMX_EXIT_CTLS 的 VM-exit 控制支持位
+ * @param _vmx_vmentry_ctrl_supported_bits IA32_VMX_ENTRY_CTLS 的 VM-entry 控制支持位
+ * @param _vmx_ept_vpid_cap_supported_bits IA32_VMX_EPT_VPID_CAP 的 EPT/VPID 能力位
+ * @param _vmx_vmfunc_supported_bits IA32_VMX_VMFUNC 的 VMFUNC 支持位（当前实现未被使用）
+ * @param _cr0_suppmask_0 IA32_VMX_CR0_FIXED0 中必须置 1 的 CR0 位掩码
+ * @param _cr0_suppmask_1 IA32_VMX_CR0_FIXED1 中允许置 1 的 CR0 位掩码
+ * @param _cr4_suppmask_0 IA32_VMX_CR4_FIXED0 中必须置 1 的 CR4 位掩码
+ * @param _cr4_suppmask_1 IA32_VMX_CR4_FIXED1 中允许置 1 的 CR4 位掩码
+ * @return 校验流程执行完毕恒返回 TRUE（失败信息仅打印，不改变返回值）
+ */
 BOOLEAN CheckVMXState(
     VMCS_CACHE *pVm, BOOLEAN IsVMResume, UINT64 VMXON_Pointer, INT32 RevisionID, UINT32 _vmx_pin_vmexec_ctrl_supported_bits,
     UINT32 _vmx_proc_vmexec_ctrl_supported_bits, UINT32 _vmx_vmexec_ctrl2_supported_bits, UINT32 _vmx_vmexit_ctrl_supported_bits,

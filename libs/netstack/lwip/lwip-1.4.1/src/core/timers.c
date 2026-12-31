@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file timers.c
+ * @brief lwIP 协议栈内部定时器的实现。
+ *
  * Stack-internal timers implementation.
  * This file includes timer callbacks for stack-internal timers as well as
  * functions to set up or stop timers and check for expired timers.
@@ -70,9 +72,13 @@ static u32_t timeouts_last_time;
 static int tcpip_tcp_timer_active;
 
 /**
- * Timer callback function that calls tcp_tmr() and reschedules itself.
+ * @brief TCP 定时器回调：驱动 TCP 状态机并在需要时重新挂载自身。
  *
- * @param arg unused argument
+ * @details 调用 tcp_tmr() 处理一次 TCP 定时事件；若仍存在 active 或
+ *          time-wait 状态的 PCB，则以 TCP_TMR_INTERVAL 重新挂载本回调，否则
+ *          把 tcpip_tcp_timer_active 清零以停止定时器。
+ *
+ * @param[in] arg 未使用
  */
 static void tcpip_tcp_timer(void *arg)
 {
@@ -92,9 +98,11 @@ static void tcpip_tcp_timer(void *arg)
 }
 
 /**
- * Called from TCP_REG when registering a new PCB:
- * the reason is to have the TCP timer only running when
- * there are active (or time-wait) PCBs.
+ * @brief 在注册新 PCB 时按需启动 TCP 定时器。
+ *
+ * @details 只有在定时器当前未激活且存在 active/time-wait PCB 时，才把
+ *          tcpip_tcp_timer_active 置 1 并以 TCP_TMR_INTERVAL 挂载
+ *          tcpip_tcp_timer()，从而避免无 TCP 连接时定时器空转。
  */
 void tcp_timer_needed(void)
 {
@@ -109,9 +117,12 @@ void tcp_timer_needed(void)
 
 #if IP_REASSEMBLY
 /**
- * Timer callback function that calls ip_reass_tmr() and reschedules itself.
+ * @brief IP 分片重组定时器回调。
  *
- * @param arg unused argument
+ * @details 调用 ip_reass_tmr() 清理超时的重组分片，然后以 IP_TMR_INTERVAL
+ *          重新挂载自身。
+ *
+ * @param[in] arg 未使用
  */
 static void ip_reass_timer(void *arg)
 {
@@ -124,9 +135,12 @@ static void ip_reass_timer(void *arg)
 
 #if LWIP_ARP
 /**
- * Timer callback function that calls etharp_tmr() and reschedules itself.
+ * @brief ARP 定时器回调。
  *
- * @param arg unused argument
+ * @details 调用 etharp_tmr() 推进 ARP 表项老化，然后以 ARP_TMR_INTERVAL
+ *          重新挂载自身。
+ *
+ * @param[in] arg 未使用
  */
 static void arp_timer(void *arg)
 {
@@ -139,9 +153,12 @@ static void arp_timer(void *arg)
 
 #if LWIP_DHCP
 /**
- * Timer callback function that calls dhcp_coarse_tmr() and reschedules itself.
+ * @brief DHCP 粗粒度定时器回调。
  *
- * @param arg unused argument
+ * @details 调用 dhcp_coarse_tmr() 处理租约续约、过期等以秒计的事件，然后以
+ *          DHCP_COARSE_TIMER_MSECS 重新挂载自身。
+ *
+ * @param[in] arg 未使用
  */
 static void dhcp_timer_coarse(void *arg)
 {
@@ -152,9 +169,12 @@ static void dhcp_timer_coarse(void *arg)
 }
 
 /**
- * Timer callback function that calls dhcp_fine_tmr() and reschedules itself.
+ * @brief DHCP 细粒度定时器回调。
  *
- * @param arg unused argument
+ * @details 调用 dhcp_fine_tmr() 处理重传等以 500ms 计的事件，然后以
+ *          DHCP_FINE_TIMER_MSECS 重新挂载自身。
+ *
+ * @param[in] arg 未使用
  */
 static void dhcp_timer_fine(void *arg)
 {
@@ -167,9 +187,12 @@ static void dhcp_timer_fine(void *arg)
 
 #if LWIP_AUTOIP
 /**
- * Timer callback function that calls autoip_tmr() and reschedules itself.
+ * @brief AutoIP 定时器回调。
  *
- * @param arg unused argument
+ * @details 调用 autoip_tmr() 推进地址探测/防御状态机，然后以
+ *          AUTOIP_TMR_INTERVAL 重新挂载自身。
+ *
+ * @param[in] arg 未使用
  */
 static void autoip_timer(void *arg)
 {
@@ -182,9 +205,12 @@ static void autoip_timer(void *arg)
 
 #if LWIP_IGMP
 /**
- * Timer callback function that calls igmp_tmr() and reschedules itself.
+ * @brief IGMP 定时器回调。
  *
- * @param arg unused argument
+ * @details 调用 igmp_tmr() 处理组成员关系的老化与查询响应，然后以
+ *          IGMP_TMR_INTERVAL 重新挂载自身。
+ *
+ * @param[in] arg 未使用
  */
 static void igmp_timer(void *arg)
 {
@@ -197,9 +223,12 @@ static void igmp_timer(void *arg)
 
 #if LWIP_DNS
 /**
- * Timer callback function that calls dns_tmr() and reschedules itself.
+ * @brief DNS 定时器回调。
  *
- * @param arg unused argument
+ * @details 调用 dns_tmr() 处理 DNS 请求超时与重传，然后以 DNS_TMR_INTERVAL
+ *          重新挂载自身。
+ *
+ * @param[in] arg 未使用
  */
 static void dns_timer(void *arg)
 {
@@ -210,7 +239,13 @@ static void dns_timer(void *arg)
 }
 #endif /* LWIP_DNS */
 
-/** Initialize this module */
+/**
+ * @brief 初始化协议栈内部定时器。
+ *
+ * @details 按编译开关依次为 IP 重组、ARP、DHCP（粗/细两个）、AutoIP、IGMP、DNS
+ *          挂载各自的周期定时器；NO_SYS 模式下还把 timeouts_last_time 初始化为
+ *          当前时间，作为 sys_check_timeouts() 的计时基准。
+ */
 void sys_timeouts_init(void)
 {
 #if IP_REASSEMBLY
@@ -250,8 +285,38 @@ void sys_timeouts_init(void)
  * @param arg argument to pass to the callback function
  */
 #if LWIP_DEBUG_TIMERNAMES
+
+/**
+ * @brief 创建一个一次性超时（定时器）并插入按到期时间排序的链表。
+ *
+ * @details 从 MEMP_SYS_TIMEOUT 池分配 sys_timeo 节点，记录回调、参数与超时
+ *          毫秒数。链表按“距下次到期的相对时间”组织：若新定时器比表头更早
+ *          到期，则表头时间减去新定时器的时长后把新节点插到表头；否则沿链表
+ *          逐项扣减相对时间，找到插入位置后修正后继节点的相对时间。分配失败时
+ *          断言并直接返回。超时可在 sys_timeouts_mbox_fetch() 等待消息期间或
+ *          （NO_SYS 模式）sys_check_timeouts() 中被处理。
+ *
+ * @param[in] msecs        超时时间（毫秒）
+ * @param[in] handler      到期时调用的回调函数
+ * @param[in] arg          传给回调的参数
+ * @param[in] handler_name 回调名称，仅 LWIP_DEBUG_TIMERNAMES 时用于调试输出
+ */
 void sys_timeout_debug(u32_t msecs, sys_timeout_handler handler, void *arg, const char *handler_name)
 #else  /* LWIP_DEBUG_TIMERNAMES */
+
+/**
+ * @brief 创建一个一次性超时（定时器）并插入按到期时间排序的链表。
+ *
+ * @details 从 MEMP_SYS_TIMEOUT 池分配 sys_timeo 节点，记录回调、参数与超时
+ *          毫秒数。链表按“距下次到期的相对时间”组织：若新定时器比表头更早
+ *          到期，则表头时间减去新定时器的时长后把新节点插到表头；否则沿链表
+ *          逐项扣减相对时间，找到插入位置后修正后继节点的相对时间。分配失败时
+ *          断言并直接返回。
+ *
+ * @param[in] msecs   超时时间（毫秒）
+ * @param[in] handler 到期时调用的回调函数
+ * @param[in] arg     传给回调的参数
+ */
 void sys_timeout(u32_t msecs, sys_timeout_handler handler, void *arg)
 #endif /* LWIP_DEBUG_TIMERNAMES */
 {
@@ -300,14 +365,16 @@ void sys_timeout(u32_t msecs, sys_timeout_handler handler, void *arg)
 }
 
 /**
- * Go through timeout list (for this task only) and remove the first matching
- * entry, even though the timeout has not triggered yet.
+ * @brief 从超时链表中删除第一个匹配的回调，即使尚未到期。
  *
- * @note This function only works as expected if there is only one timeout
- * calling 'handler' in the list of timeouts.
+ * @details 遍历链表比较回调函数指针与参数，找到后从链表摘除，并把该节点的
+ *          相对时间加回到后继节点上以保持后续定时器到期时刻不变，最后把节点
+ *          归还 MEMP_SYS_TIMEOUT 池。未找到时直接返回。
  *
- * @param handler callback function that would be called by the timeout
- * @param arg callback argument that would be passed to handler
+ * @param[in] handler 要取消的回调函数
+ * @param[in] arg     该回调对应的参数
+ *
+ * @note 只有当链表中仅有一个使用该 handler 的超时时结果才符合预期。
  */
 void sys_untimeout(sys_timeout_handler handler, void *arg)
 {
@@ -342,11 +409,14 @@ void sys_untimeout(sys_timeout_handler handler, void *arg)
 
 #if NO_SYS
 
-/** Handle timeouts for NO_SYS==1 (i.e. without using
- * tcpip_thread/sys_timeouts_mbox_fetch(). Uses sys_now() to call timeout
- * handler functions when timeouts expire.
+/**
+ * @brief NO_SYS 模式下检查并执行所有已到期的超时。
  *
- * Must be called periodically from your main loop.
+ * @details 用 sys_now() 取当前时间，与 timeouts_last_time 相减得到经过的毫秒
+ *          数（利用无符号回绕天然处理计时器溢出）。循环取出表头节点，若其相对
+ *          时间不大于已过时间则视为到期：更新基准时间、扣减已用时间、摘除节点、
+ *          释放节点并调用回调（回调可能重新挂载定时器），如此重复直到没有新的
+ *          到期节点。需由用户主循环周期性调用。
  */
 void sys_check_timeouts(void)
 {
@@ -396,10 +466,12 @@ void sys_check_timeouts(void)
     }
 }
 
-/** Set back the timestamp of the last call to sys_check_timeouts()
- * This is necessary if sys_check_timeouts() hasn't been called for a long
- * time (e.g. while saving energy) to prevent all timer functions of that
- * period being called.
+/**
+ * @brief 重置超时计时基准为当前时间。
+ *
+ * @details 把 timeouts_last_time 设为 sys_now()。若 sys_check_timeouts() 长时间
+ *          未被调用（例如系统休眠节能），调用本函数可避免恢复后一次性触发该
+ *          期间累积的所有定时器。
  */
 void sys_restart_timeouts(void)
 {
@@ -409,11 +481,15 @@ void sys_restart_timeouts(void)
 #else  /* NO_SYS */
 
 /**
- * Wait (forever) for a message to arrive in an mbox.
- * While waiting, timeouts are processed.
+ * @brief 阻塞等待邮箱消息，等待期间处理超时。
  *
- * @param mbox the mbox to fetch the message from
- * @param msg the place to store the message
+ * @details 无定时器时无限期等待消息；否则以表头的相对时间作为超时等待邮箱。
+ *          若等待因超时返回（SYS_ARCH_TIMEOUT），则摘除并释放表头定时器，在
+ *          LOCK_TCPIP_CORE() 保护下调用其回调，然后跳回开头重新等待消息；若在
+ *          超时前收到消息，则从表头相对时间中扣除实际等待的毫秒数（不足时置 0）。
+ *
+ * @param[in]  mbox 要取消息的邮箱
+ * @param[out] msg  存放取出消息指针的位置
  */
 void sys_timeouts_mbox_fetch(sys_mbox_t *mbox, void **msg)
 {
@@ -478,6 +554,11 @@ again:
 #endif /* NO_SYS */
 
 #else  /* LWIP_TIMERS */
-/* Satisfy the TCP code which calls this function */
+/**
+ * @brief LWIP_TIMERS 关闭时提供的空实现。
+ *
+ * @details 未启用定时器模块时，TCP 代码仍会调用本函数；此处定义为空函数以
+ *          满足链接需求，不做任何处理。
+ */
 void tcp_timer_needed(void) {}
 #endif /* LWIP_TIMERS */

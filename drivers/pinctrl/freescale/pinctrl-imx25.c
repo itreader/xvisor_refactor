@@ -36,6 +36,32 @@
  * by the Free Software Foundation.
  */
 
+/**
+ * @file pinctrl-imx25.c
+ * @brief Freescale i.MX25 焊盘控制驱动，向 i.MX 引脚控制核心提供本型号的焊盘名表
+ *
+ * 本文件从 Linux 的同类驱动移植而来，除把平台驱动结构换成虚拟机的设备驱动结构外，
+ * 保留了一批恒假预处理分支以记录原始的平台注册写法。焊盘表之外只有探入与模块出入口
+ * 三个函数，寄存器读写、设备树解析、功能与组的构建全在 pinctrl-imx.c 的核心里。
+ *
+ * IOMUXC 与 GPR 寄存器布局：i.MX25 沿用与 i.MX6Quad 相同的分离式布局，每个焊盘有一对
+ * 32 位寄存器，分别是选择复用模式的 SW_MUX_CTL 与设置驱动强度、上拉、滞回等电气参数的
+ * SW_PAD_CTL，两者各自成段并按 4 字节步长连续排列，核心把设备树 fsl,pins 里的偏移除以
+ * 4 反推焊盘号；数据输入选择集中在 IOMUXC 的 SELECT_INPUT 寄存器组，个别外设的输入选择
+ * 落在 GPR 通用寄存器区，由设备树用高字节取特殊值的编码给出位段宽度与偏移。本驱动的
+ * 描述结构不设置任何行为标志，意味着复用与配置寄存器不共享，且偏移为零不代表有效寄存器。
+ *
+ * 焊盘功能表：枚举 imx25_pads 列出 138 个焊盘，编号从 1 开始连续排到 138，其中 1 号为
+ * 保留占位；其余按外设归组，覆盖地址线 A10 与 A13 至 A25、外部接口总线的控制与数据线、
+ * LCD 显示数据线与时钟、SPI 片选、UART、CAN、DSPI、I2C、CSPI、SD 卡、键盘矩阵 KPP、
+ * 百兆以太网 FEC、通用 GPIO 组以及时钟与启动模式引脚。焊盘名表用 IMX_PINCTRL_PIN 宏把
+ * 枚举项名转成同名字符串，顺序与枚举一致。
+ * @note 焊盘编号从 1 起，而名表下标从 0 起，二者相差一位：核心按 pins 数组下标取焊盘名
+ *       时会得到相邻焊盘的名字；同时核心为每个焊盘建立的寄存器映射表长度取自名表长度
+ *       138，合法下标只到 137，而设备树偏移除以 4 得到的最大焊盘号可达 138，该情况下
+ *       寄存器映射表会被越界访问。属代码现状，本批仅登记不改。
+ */
+
 #include <linux/err.h>
 #include <linux/init.h>
 #include <linux/io.h>
@@ -56,6 +82,12 @@
 #define MODULE_INIT      imx25_pinctrl_init
 #define MODULE_EXIT      imx25_pinctrl_exit
 
+/**
+ * @brief i.MX25 焊盘编号枚举
+ *
+ * 显式赋值的序号就是设备树与驱动之间约定的焊盘号，注意首个有效项从 1 开始，
+ * 因此本枚举的值比名数组的下标大 1。
+ */
 enum imx25_pads {
     MX25_PAD_RESERVE0    = 1,
     MX25_PAD_A10         = 2,
@@ -197,7 +229,13 @@ enum imx25_pads {
     MX25_PAD_BOOT_MODE1  = 138,
 };
 
-/* Pad names for the pinmux subsystem */
+/**
+ * @brief 供 pinmux 子系统登记的 i.MX25 焊盘名表
+ *
+ * 每一项由 IMX_PINCTRL_PIN 宏展开成编号与同名字符串，登记时以编号而非下标建立索引，
+ * 所以本表的第 0 项对应编号 1，表中不存在编号 0 的焊盘。
+ * @note 核心用焊盘号作为本表下标取名字，与本表的实际编号约定差一位，属代码现状，本批仅登记不改。
+ */
 static const struct pinctrl_pin_desc imx25_pinctrl_pads[] = {
     IMX_PINCTRL_PIN(MX25_PAD_RESERVE0),  IMX_PINCTRL_PIN(MX25_PAD_A10),        IMX_PINCTRL_PIN(MX25_PAD_A13),
     IMX_PINCTRL_PIN(MX25_PAD_A14),       IMX_PINCTRL_PIN(MX25_PAD_A15),        IMX_PINCTRL_PIN(MX25_PAD_A16),
@@ -247,11 +285,22 @@ static const struct pinctrl_pin_desc imx25_pinctrl_pads[] = {
     IMX_PINCTRL_PIN(MX25_PAD_CLKO),      IMX_PINCTRL_PIN(MX25_PAD_BOOT_MODE0), IMX_PINCTRL_PIN(MX25_PAD_BOOT_MODE1),
 };
 
+/**
+ * @brief i.MX25 交给公共核心的型号描述结构
+ *
+ * 只提供焊盘名表与其长度两项，设备指针、每焊盘寄存器偏移表、功能表与组表都由核心在
+ * 探入时填写，行为标志保持默认零值，表示复用与配置寄存器互相独立。
+ */
 static struct imx_pinctrl_soc_info imx25_pinctrl_info = {
     .pins  = imx25_pinctrl_pads,
     .npins = ARRAY_SIZE(imx25_pinctrl_pads),
 };
 
+/**
+ * @brief 设备树兼容性匹配表
+ *
+ * 只匹配 i.MX25 的 IOMUXC 控制器节点，末尾空项作为遍历结束哨兵。
+ */
 static const struct of_device_id imx25_pinctrl_of_match[] = {
     {
      .compatible = "fsl,imx25-iomuxc",
@@ -259,6 +308,16 @@ static const struct of_device_id imx25_pinctrl_of_match[] = {
     {/* sentinel */}
 };
 
+/**
+ * @brief i.MX25 的探入入口，把本型号描述表交给公共核心
+ * @param[in] pdev 已按 fsl,imx25-iomuxc 匹配到的设备，其设备树节点提供寄存器区间与
+ *                 功能、引脚组定义；恒假分支里保留的是原平台设备形态的同名参数
+ * @return 透传核心探入结果：成功为 0；描述表非法、内存不足、寄存器映射失败、设备树
+ *         解析失败或 pinctrl 注册失败时返回相应错误码
+ *
+ * 本函数不触碰任何寄存器，全部工作交给 imx_pinctrl_probe；型号差异只体现在传入的
+ * 静态描述表上。
+ */
 #if 0
 static int imx25_pinctrl_probe(struct platform_device *pdev)
 #else
@@ -268,6 +327,15 @@ static int imx25_pinctrl_probe(vmm_device_t *pdev)
     return imx_pinctrl_probe(pdev, &imx25_pinctrl_info);
 }
 
+/**
+ * @brief 注册到设备模型的 i.MX25 引脚控制驱动对象
+ *
+ * 驱动名用于设备与驱动配对，匹配表决定可绑定哪些 IOMUXC 节点，探入回调是本型号的
+ * 薄封装，移除回调直接复用公共核心的实现。恒假分支保留的是原始的平台驱动写法，其
+ * 名字与匹配表放在内层的设备结构里。
+ * @note 驱动名字符串与文件头的 DRV_NAME 宏内容重复但并未使用该宏；该对象非只读且
+ *       没有拥有者字段，属代码现状，本批仅登记不改。
+ */
 #if 0
 static struct platform_driver imx25_pinctrl_driver = {
 #else
@@ -286,6 +354,16 @@ static vmm_driver_t imx25_pinctrl_driver = {
     .remove = imx_pinctrl_remove,
 };
 
+/**
+ * @brief 模块初始化入口：把 i.MX25 引脚控制驱动注册到虚拟机的设备模型
+ * @return 返回驱动注册结果，成功为 0，失败为相应错误码
+ *
+ * 注册仅登记匹配表与探入、移除回调，真正的焊盘表安装与寄存器映射在设备匹配后的探入
+ * 流程中完成。本函数由文件末尾的模块声明宏以初始化优先级 2 登记为模块入口。
+ * @note 恒假分支保留的是原始的平台驱动注册调用，其后原本的内建级注册语句也被放在
+ *       恒假分支中，若模块表扫描未执行到本入口驱动不会自动生效；注册失败无额外清理。
+ *       属代码现状，本批仅登记不改。
+ */
 static int __init imx25_pinctrl_init(void)
 {
 #if 0
@@ -298,6 +376,15 @@ static int __init imx25_pinctrl_init(void)
 arch_initcall(imx25_pinctrl_init);
 #endif
 
+/**
+ * @brief 模块退出入口：注销 i.MX25 引脚控制驱动
+ *
+ * 注销驱动会对其名下已探入的设备逐个执行公共核心的移除回调，先注销 pinctrl 设备再
+ * 解除寄存器映射；驱动对象与型号描述表都是静态数据，无需释放。本函数由文件末尾的
+ * 模块声明宏登记为模块退出入口。
+ * @note 无返回值，注销过程中的问题无法向模块框架报告；恒假分支保留原始的注销与模块
+ *       元信息声明。属代码现状，本批仅登记不改。
+ */
 static void __exit imx25_pinctrl_exit(void)
 {
 #if 0

@@ -18,7 +18,7 @@
  *
  * @file mathlib.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief library for common math operations
+ * @brief 常用数学运算库
  */
 
 #ifndef __MATHLIB_H__
@@ -33,11 +33,35 @@
 
 extern uint64_t do_udiv64(uint64_t dividend, uint64_t divisor, uint64_t *remainder);
 
+/**
+ * @brief 无符号 64 位除法
+ *
+ * @param[in] value   被除数
+ * @param[in] divisor 除数
+ *
+ * @return value / divisor 的商，余数被丢弃
+ *
+ * @details 仅在未定义 ARCH_HAS_DIVISON_OPERATION 时以软件实现提供，
+ *          内部转调 do_udiv64。divisor 为 0 时行为未定义。
+ */
+
 static inline uint64_t udiv64(uint64_t value, uint64_t divisor)
 {
     uint64_t r;
     return do_udiv64(value, divisor, &r);
 }
+
+/**
+ * @brief 无符号 64 位取模
+ *
+ * @param[in] value   被除数
+ * @param[in] divisor 除数
+ *
+ * @return value % divisor 的余数
+ *
+ * @details 内部用 do_udiv64 求商并丢弃，只返回余数。divisor 为 0 时
+ *          行为未定义。
+ */
 
 static inline uint64_t umod64(uint64_t value, uint64_t divisor)
 {
@@ -45,6 +69,21 @@ static inline uint64_t umod64(uint64_t value, uint64_t divisor)
     do_udiv64(value, divisor, &r);
     return r;
 }
+
+/**
+ * @brief 有符号 64 位除法
+ *
+ * @param[in] value   被除数
+ * @param[in] divisor 除数
+ *
+ * @return 向零截断的商
+ *
+ * @details 先按 do_abs 取绝对值做无符号除法，再由 value 与 divisor 的
+ *          符号决定结果是否为负。
+ *
+ * @note value * divisor 用于判断符号，两个大数相乘会溢出（未定义行为），
+ *       且 INT64_MIN 取绝对值同样溢出。属代码现状，本批仅登记不改。
+ */
 
 static inline int64_t sdiv64(int64_t value, int64_t divisor)
 {
@@ -56,6 +95,17 @@ static inline int64_t sdiv64(int64_t value, int64_t divisor)
         return do_udiv64(do_abs(value), do_abs(divisor), &r);
     }
 }
+
+/**
+ * @brief 有符号 64 位取模
+ *
+ * @param[in] value   被除数
+ * @param[in] divisor 除数
+ *
+ * @return 余数，符号与被除数 value 相同（向零截断除法的余数）
+ *
+ * @note 对 INT64_MIN 取绝对值会溢出（未定义行为）。属代码现状，本批仅登记不改。
+ */
 
 static inline int64_t smod64(int64_t value, int64_t divisor)
 {
@@ -71,11 +121,33 @@ static inline int64_t smod64(int64_t value, int64_t divisor)
 
 extern uint32_t do_udiv32(uint32_t dividend, uint32_t divisor, uint32_t *remainder);
 
+/**
+ * @brief 无符号 32 位除法
+ *
+ * @param[in] value   被除数
+ * @param[in] divisor 除数
+ *
+ * @return value / divisor 的商
+ *
+ * @details 内部转调 do_udiv32，余数被丢弃。divisor 为 0 时行为未定义。
+ */
+
 static inline uint32_t udiv32(uint32_t value, uint32_t divisor)
 {
     uint32_t r;
     return do_udiv32(value, divisor, &r);
 }
+
+/**
+ * @brief 无符号 32 位取模
+ *
+ * @param[in] value   被除数
+ * @param[in] divisor 除数
+ *
+ * @return value % divisor 的余数
+ *
+ * @details 内部用 do_udiv32 求商并丢弃，只返回余数。
+ */
 
 static inline uint32_t umod32(uint32_t value, uint32_t divisor)
 {
@@ -83,6 +155,20 @@ static inline uint32_t umod32(uint32_t value, uint32_t divisor)
     do_udiv32(value, divisor, &r);
     return r;
 }
+
+/**
+ * @brief 有符号 32 位除法
+ *
+ * @param[in] value   被除数
+ * @param[in] divisor 除数
+ *
+ * @return 向零截断的商
+ *
+ * @details 先取绝对值做无符号除法，再按符号决定是否取负。
+ *
+ * @note value * divisor 的符号判断可能溢出（未定义行为），INT32_MIN 取
+ *       绝对值也溢出。属代码现状，本批仅登记不改。
+ */
 
 static inline int32_t sdiv32(int32_t value, int32_t divisor)
 {
@@ -94,6 +180,17 @@ static inline int32_t sdiv32(int32_t value, int32_t divisor)
         return do_udiv32(do_abs(value), do_abs(divisor), &r);
     }
 }
+
+/**
+ * @brief 有符号 32 位取模
+ *
+ * @param[in] value   被除数
+ * @param[in] divisor 除数
+ *
+ * @return 余数，符号与被除数 value 相同
+ *
+ * @note 对 INT32_MIN 取绝对值会溢出（未定义行为）。属代码现状，本批仅登记不改。
+ */
 
 static inline int32_t smod32(int32_t value, int32_t divisor)
 {
@@ -170,15 +267,31 @@ static inline int32_t smod32(int32_t value, int32_t divisor)
     })
 
 /**
- * Rough approximation to sqrt
- * @x: integer of which to calculate the sqrt
+ * @brief 粗略计算整数平方根
  *
- * A very rough approximation to the sqrt() function.
+ * @param[in] x 待求平方根的整数
+ *
+ * @return x 的平方根的粗略近似值
+ *
+ * @details 只是一个非常粗糙的近似实现，不保证精确的 floor(sqrt(x))。
  */
 uint64_t int_sqrt(uint64_t x);
 
 /**
- * Compute with 96 bit intermediate result: (a*b)/c
+ * @brief 以 96 位中间结果计算 (a * b) / c
+ *
+ * @param[in] a 64 位被乘数
+ * @param[in] b 32 位乘数
+ * @param[in] c 32 位除数
+ *
+ * @return (a * b) / c 的 64 位结果
+ *
+ * @details 把 a 拆成高低两个 32 位半部，分别与 b 相乘得到 96 位乘积
+ *          （rl 为低 64 位，rh 为高 32 位并累加 rl 的进位），再用
+ *          udiv64/umod64 完成 96 位除以 32 位。
+ *
+ * @note c 为 0 时行为未定义；联合体按 __BYTE_ORDER 区分高低字布局，
+ *       仅适用于 32 位半部可独立寻址的目标。属代码现状，本批仅登记不改。
  */
 static inline uint64_t muldiv64(uint64_t a, uint32_t b, uint32_t c)
 {

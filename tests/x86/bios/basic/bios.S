@@ -21,6 +21,35 @@
 /*   Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.                  */
 /********************************************************************************/
 
+/**
+ * @file bios.S
+ * @author Pete Batard (pete@akeo.ie)，2011 年原版；Himanshu Chauhan
+ *         (hchauhan@xvisor-x86.org)，2018 年改造为 Xvisor 测试 guest
+ * @brief x86 测试虚拟机使用的最小 BIOS ROM 示例（16 位实模式）
+ *
+ * @details 本文件用 Intel 汇编语法与 code16 模式编译，经 bios.ld 链接、objcopy
+ *          转成二进制后作为 guest 的 ROM 镜像。文件分为五段：begin 段只放
+ *          "X-BIOS v0.01" 标识字符串并按 16 字节对齐，供 objcopy 把 ROM 填充到
+ *          正确大小；main 段是全局符号 init 的所在，依次完成关中断、清方向标志、
+ *          用 cs 初始化 ds 与 ss，再按 serial_conf 表逐项调用 serial_out 初始化
+ *          16650 串口，打印 hello_string 后进入 readchar 与 putchar 组成的串口
+ *          回显死循环；其后的子程序段提供 serial_out（按 al 给的寄存器偏移写
+ *          ah 的数据）、putchar（轮询 LSR 的 bit 5 等发送寄存器空）、readchar
+ *          （轮询 LSR 的 bit 0 等接收数据就绪）、print_string（lodsb 逐字符打印，
+ *          子程序间调用时用移位 esp 的方式保存栈指针）四个例程，它们统一以
+ *          "jmp sp" 返回，因为 ROM_CALL 宏把返回地址写进了 sp；数据段给出串口
+ *          初始化序列（MCR、FCR、置 DLAB 后写分频低高字节 0x0001 即 115200、
+ *          清 DLAB 后设 8N1）和问候字符串；reset 段必须位于 0xfffffff0 且长度恰
+ *          为 16 字节，用手工给出的机器码 e9 加相对偏移跳到 init，以绕开
+ *          binutils 的已知缺陷，其余空间用 0xFF 填满。
+ *          ROM_CALL 宏通过先把 sp 指向紧邻的局部标号、再 jmp 到目标地址来实现
+ *          无栈的伪子程序调用。本文件是测试 guest 的固件，不参与 hypervisor
+ *          自身的编译与运行。
+ *
+ * @note 串口初始化表写入 COM_FCR 时开启了 FIFO，但从未读取或复位 modem 状态；
+ *       子程序返回依赖 sp 被 ROM_CALL 改写这一约定，因此任何在子程序里真正使用
+ *       栈的代码都会失效。属代码现状，本批仅登记不改。
+ */
 
 /********************************************************************************/
 /* GNU Assembler Settings:                                                      */

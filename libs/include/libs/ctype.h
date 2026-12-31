@@ -18,7 +18,7 @@
  *
  * @file ctype.h
  * @author Pranavkumar Sawargaonkar (pranav.sawargaonkar@gmail.com)
- * @brief Interface for ascii charater routines.
+ * @brief ASCII 字符分类与大小写转换例程
  *
  * The header has been largely adapted from:
  * linux-xxx/include/linux/ctype.h
@@ -63,6 +63,14 @@ extern const unsigned char _ctype[];
 #define isascii(c)  (((unsigned char)(c)) <= 0x7f)
 #define toascii(c)  (((unsigned char)(c)) & 0x7f)
 
+/**
+ * @brief 把大写 ASCII 字母转换为小写
+ *
+ * @param[in] c 待转换的字符
+ *
+ * @return 小写字符；非大写字母原样返回
+ */
+
 static inline unsigned char __tolower(unsigned char c)
 {
     if (isupper(c)) {
@@ -71,6 +79,14 @@ static inline unsigned char __tolower(unsigned char c)
 
     return c;
 }
+
+/**
+ * @brief 把小写 ASCII 字母转换为大写
+ *
+ * @param[in] c 待转换的字符
+ *
+ * @return 大写字符；非小写字母原样返回
+ */
 
 static inline unsigned char __toupper(unsigned char c)
 {
@@ -84,16 +100,28 @@ static inline unsigned char __toupper(unsigned char c)
 #define tolower(c) __tolower(c)
 #define toupper(c) __toupper(c)
 
-/*
- * Fast implementation of tolower() for internal usage. Do not use in your
- * code.
+/**
+ * @brief 快速求小写形式（仅供内部使用）
+ *
+ * @param[in] c 待转换的字符
+ *
+ * @return 与 0x20 按位或后的字符
+ *
+ * @note 该实现只置位 0x20，不做字符分类判断，非字母输入会得到无意义
+ *       结果，因此不要在通用代码中使用。属代码现状，本批仅登记不改。
  */
 static inline char _tolower(const char c)
 {
     return c | 0x20;
 }
 
-/* Fast check for octal digit */
+/**
+ * @brief 判断字符是否为八进制数字
+ *
+ * @param[in] c 待判断的字符
+ *
+ * @return 非 0 表示是 '0'~'7'，0 表示不是
+ */
 static inline int isodigit(const char c)
 {
     return c >= '0' && c <= '7';

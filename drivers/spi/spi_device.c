@@ -55,6 +55,17 @@ static DEFINE_MUTEX(device_list_lock);
     (SPI_CPHA | SPI_CPOL | SPI_CS_HIGH | SPI_LSB_FIRST | SPI_3WIRE | SPI_LOOP | SPI_NO_CS | SPI_READY | SPI_TX_DUAL | SPI_TX_QUAD | SPI_RX_DUAL |    \
      SPI_RX_QUAD)
 
+/**
+ * @brief 统计已注册的通用 SPI 设备数量
+ *
+ * @details 遍历全局 device_list 计数。
+ *
+ * @return 已注册的 spi_device 个数
+ *
+ * @note 遍历 device_list 时未持有 device_list_lock，与 probe/remove 并发时
+ *       可能读到不一致的结果。
+ */
+
 int spi_device_count(void)
 {
     int                num = 0;
@@ -66,6 +77,19 @@ int spi_device_count(void)
 }
 
 VMM_ERR_XPORT_SYMBOL(spi_device_count);
+
+/**
+ * @brief 按序号获取已注册的通用 SPI 设备
+ *
+ * @details 按 device_list 的链表顺序计数，返回第 id 个（从 0 开始）元素。
+ *
+ * @param[in] id 设备序号，从 0 开始
+ *
+ * @return 找到返回设备指针；id 越界返回 NULL
+ *
+ * @note 遍历 device_list 时未持有 device_list_lock，与 probe/remove 并发时
+ *       存在竞态。
+ */
 
 struct spi_device *spi_device_get(int id)
 {
@@ -87,6 +111,16 @@ struct spi_device *spi_device_get(int id)
 
 VMM_ERR_XPORT_SYMBOL(spi_device_get);
 
+/**
+ * @brief 获取通用 SPI 设备对应的设备名
+ *
+ * @details 直接返回底层 spi 控制器设备的名字，不做字符串拷贝。
+ *
+ * @param[in] spi_device 设备指针
+ *
+ * @return 设备名指针（生命周期由设备模型保证）；spi_device 为空返回 NULL
+ */
+
 const char *spi_device_name(struct spi_device *spi_device)
 {
     if (!spi_device) {
@@ -98,10 +132,35 @@ const char *spi_device_name(struct spi_device *spi_device)
 
 VMM_ERR_XPORT_SYMBOL(spi_device_name);
 
+/**
+ * @brief spi_message 完成回调，用于唤醒同步等待者
+ *
+ * @details 把 arg 视为 vmm_completion_t 指针并完成之，供 spi_device_sync
+ *          在阻塞等待传输结束时使用。
+ *
+ * @param[in] arg 指向等待用的完成量
+ */
+
 static void spi_device_complete(void *arg)
 {
     vmm_completion_complete(arg);
 }
+
+/**
+ * @brief 同步提交一条 SPI 消息并等待其完成
+ *
+ * @details 实现要点：
+ *          1. 初始化局部完成量 done，并挂到 msg->complete / msg->context；
+ *          2. 在 spi_lock 保护下检查 spi 是否为空（VMM_ERR_NOTAVAIL）以及
+ *             设备是否正忙（VMM_ERR_BUSY），否则置 busy 后调用 spi_async；
+ *          3. 提交成功则阻塞等待完成量，之后清 busy，返回 msg->status；
+ *             若状态为 0 则改为返回实际传输长度 actual_length。
+ *
+ * @param[in,out] spi_device 要传输的设备，busy 标志在传输期间被置位
+ * @param[in,out] msg 待提交的消息，其 complete/context 会被覆盖
+ *
+ * @return 成功时返回实际传输字节数；失败返回负错误码或 msg->status
+ */
 
 static ssize_t spi_device_sync(struct spi_device *spi_device, struct spi_message *msg)
 {
@@ -141,6 +200,26 @@ static ssize_t spi_device_sync(struct spi_device *spi_device, struct spi_message
     return status;
 }
 
+/**
+ * @brief 以单条 spi_transfer 完成一次收发
+ *
+ * @details 根据 xdata->mode 配置底层 spi 设备的模式、位宽与时钟：
+ *          mode 为 -1 时使用默认配置（模式 0、8 位、500000 Hz），
+ *          否则按 0..3 选择 SPI_MODE_0..3，位宽与频率取自 xdata，
+ *          随后清除 SPI_MODE_MASK 之外的保留位。配置完成后调用 spi_setup，
+ *          再构造单 transfer 的 spi_message 交给 spi_device_sync 同步执行。
+ *
+ * @param[in,out] spi_device 目标设备
+ * @param[in] xdata 传输描述（发送/接收缓冲区、长度、模式、位宽、频率）
+ *
+ * @return 成功返回实际传输字节数；参数非法或 spi_setup 失败返回
+ *         VMM_ERR_INVALID；底层忙返回 VMM_ERR_BUSY；其他传输错误返回
+ *         VMM_ERR_IO
+ *
+ * @note mode 为 -1 的分支里先写入 mode 再用 SPI_MODE_MASK 取反相与，
+ *       实际效果是把模式位全部清零，前一次赋值被覆盖。
+ */
+
 int spi_device_xfer(struct spi_device *spi_device, struct spi_device_xfer_data *xdata)
 {
     int                 mask, ret = 0;
@@ -177,6 +256,8 @@ int spi_device_xfer(struct spi_device *spi_device, struct spi_device_xfer_data *
 
             case 3:
                 spi_device->spi->mode = SPI_MODE_3;
+                break;
+            default:
                 break;
         };
 
@@ -218,6 +299,18 @@ int spi_device_xfer(struct spi_device *spi_device, struct spi_device_xfer_data *
 
 EXPORT_SYMBOL(spi_device_xfer);
 
+/**
+ * @brief SPI 驱动 probe 回调：创建通用 SPI 设备节点
+ *
+ * @details 分配 struct spi_device，记录底层 spi、初始化自旋锁与链表节点，
+ *          在 device_list_lock 保护下挂入 device_list，并通过
+ *          spi_set_drvdata 与底层 spi 设备互相绑定。
+ *
+ * @param[in] spi 底层 SPI 设备
+ *
+ * @return 成功返回 0；内存不足返回 VMM_ERR_NOMEM
+ */
+
 static int spi_device_probe(struct spi_device *spi)
 {
     struct spi_device *spi_device;
@@ -241,6 +334,17 @@ static int spi_device_probe(struct spi_device *spi)
 
     return 0;
 }
+
+/**
+ * @brief SPI 驱动 remove 回调：销毁通用 SPI 设备节点
+ *
+ * @details 先把 spi 指针置空，再在 device_list_lock 保护下从 device_list
+ *          摘除并释放设备结构。
+ *
+ * @param[in] spi 底层 SPI 设备
+ *
+ * @return 恒为 0
+ */
 
 static int spi_device_remove(struct spi_device *spi)
 {
@@ -273,10 +377,24 @@ static struct spi_driver spi_device_spi_driver = {
     .remove = spi_device_remove,
 };
 
+/**
+ * @brief 模块初始化：注册通用 SPI 设备驱动
+ *
+ * @details 以 of_device_id 匹配表 "spi_device" 注册 spi_driver。
+ *
+ * @return 注册结果，0 表示成功，负值表示失败
+ */
+
 static int __init spi_device_init(void)
 {
     return spi_register_driver(&spi_device_spi_driver);
 }
+
+/**
+ * @brief 模块退出：注销通用 SPI 设备驱动
+ *
+ * @details 注销 spi_device_init 中注册的 spi_driver。
+ */
 
 static void __exit spi_device_exit(void)
 {

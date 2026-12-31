@@ -18,7 +18,7 @@
  *
  * @file kern3.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief kern3 test implementation
+ * @brief 内核线程优先级与抢占测试（kern3）
  *
  * This tests the scheduling of threads at different priorities, and
  * preemption of lower priority threads by higher priority threads.
@@ -79,13 +79,22 @@ static vmm_thread_t *workers[NUM_THREADS];
 static volatile bool running_flag[NUM_THREADS];
 static volatile bool sleep_request[NUM_THREADS];
 
+/**
+ * @brief kern3 工作线程入口
+ *
+ * @details 根据 sleep_request[thread_id] 决定行为：为真时清除本线程的 running_flag 并 msleep 一个时间片，为假时把 running_flag 置为 TRUE。循环执行直至线程被停止，供主线程观察哪个优先级的线程实际获得 CPU。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return 不可达，线程在无限循环中运行
+ */
 static int kern3_worker_thread_main(void *data)
 {
     /* Pull out thread ID */
     int thread_id = (int)(uint64_t)data;
 
     /* Run forever */
-    while (1) {
+    for (;;) {
         /* If this thread is requested to sleep, sleep until told to stop */
         if (sleep_request[thread_id]) {
             /* Clear running flag for this thread */
@@ -101,6 +110,15 @@ static int kern3_worker_thread_main(void *data)
     return 0;
 }
 
+/**
+ * @brief 执行 kern3 测试主体
+ *
+ * @details 启动两个优先级递减的工作线程，重复 10 轮：先请求高优先级线程（编号 0）睡眠，确认只有低优先级线程在运行；再取消睡眠请求，确认高优先级线程抢占低优先级线程且后者不再获得 CPU。检查失败时打印两个 running_flag 的取值并跳出循环。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 所有检查项通过返回 VMM_OK；存在失败项返回 VMM_ERR_FAIL
+ */
 static int kern3_do_test(vmm_char_device_t *cdev)
 {
     int i, failures = 0;
@@ -174,6 +192,17 @@ static int kern3_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 kern3 测试
+ *
+ * @details 先检查当前优先级是否足以创建 2 个逐级降低优先级的线程；随后创建线程并绑定到 test_hcpu，再把当前 VCPU 的亲和性也切换到该 CPU。测试结束后恢复原亲和性并销毁全部工作线程。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 优先级不足返回 VMM_ERR_INVALID；创建线程、设置亲和性或测试失败时返回相应错误码
+ */
 static int kern3_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                  i, ret = VMM_OK;
@@ -244,11 +273,23 @@ static struct white_box_test kern3 = {
     .run  = kern3_run,
 };
 
+/**
+ * @brief 注册 kern3 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init kern3_init(void)
 {
     return wboxtest_register("threads", &kern3);
 }
 
+/**
+ * @brief 注销 kern3 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit kern3_exit(void)
 {
     wboxtest_unregister(&kern3);

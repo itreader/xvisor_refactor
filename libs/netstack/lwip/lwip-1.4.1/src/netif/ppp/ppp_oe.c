@@ -1,4 +1,7 @@
-/*****************************************************************************
+/**
+ * @file ppp_oe.c
+ * @brief PPPoE 实现：发现阶段（PADI/PADO/PADR/PADS/PADT）与会话阶段收发。
+ *
  * ppp_oe.c - PPP Over Ethernet implementation for lwIP.
  *
  * Copyright (c) 2006 by Marc Boucher, Services Informatiques (MBSI) inc.
@@ -136,6 +139,21 @@ static struct pppoe_softc *pppoe_find_softc_by_hunique(u8_t *, size_t, struct ne
 /** linked list of created pppoe interfaces */
 static struct pppoe_softc *pppoe_softc_list;
 
+/**
+ * @brief 创建一个 PPPoE 会话控制块并挂入全局链表。
+ *
+ * @details 从 MEMP_PPPOE_IF 内存池申请 softc 并清零，目的 MAC 先填为广播
+ *          地址（收到 PADO 后再改为集中器地址），记录单元号、链路状态回调
+ *          与以太网接口，然后以头插法加入 pppoe_softc_list。失败时把
+ *          *scptr 置 NULL 并返回 ERR_MEM。
+ *
+ * @param[in]  ethif        承载 PPPoE 的以太网接口
+ * @param[in]  pd           PPP 单元号
+ * @param[in]  linkStatusCB 发现/会话状态回调（up=1 建立，up=0 断开）
+ * @param[out] scptr        输出新建的 softc 指针
+ *
+ * @return ERR_OK 成功；ERR_MEM 内存池耗尽
+ */
 err_t pppoe_create(struct netif *ethif, int pd, void (*linkStatusCB)(int pd, int up), struct pppoe_softc **scptr)
 {
     struct pppoe_softc *sc;
@@ -165,6 +183,17 @@ err_t pppoe_create(struct netif *ethif, int pd, void (*linkStatusCB)(int pd, int
     return ERR_OK;
 }
 
+/**
+ * @brief 销毁指定以太网接口上的 PPPoE softc。
+ *
+ * @details 在 pppoe_softc_list 中按 sc_ethif 匹配查找，未找到返回 ERR_IF；
+ *          找到后注销超时定时器、从链表摘除、按需释放服务名/集中器名，
+ *          最后把 softc 归还内存池。
+ *
+ * @param[in] ifp 以太网接口
+ *
+ * @return ERR_OK 成功；ERR_IF 未找到匹配的 softc
+ */
 err_t pppoe_destroy(struct netif *ifp)
 {
     struct pppoe_softc *sc, *prev = NULL;
@@ -205,11 +234,18 @@ err_t pppoe_destroy(struct netif *ifp)
     return ERR_OK;
 }
 
-/*
- * Find the interface handling the specified session.
- * Note: O(number of sessions open), this is a client-side only, mean
- * and lean implementation, so number of open sessions typically should
- * be 1.
+/**
+ * @brief 按会话号查找处于会话状态的 softc。
+ *
+ * @details 会话号为 0 时直接返回 NULL；否则线性遍历全局链表，找到状态为
+ *          PPPOE_STATE_SESSION 且 sc_session 匹配的项，并要求其以太网接口
+ *          与收包接口一致，否则返回 NULL。复杂度 O(会话数)，客户端场景
+ *          通常只有一个会话。
+ *
+ * @param[in] session 对端分配的会话号
+ * @param[in] rcvif   收到该报文的接口
+ *
+ * @return 匹配的 softc，未找到返回 NULL
  */
 static struct pppoe_softc *pppoe_find_softc_by_session(u_int session, struct netif *rcvif)
 {
@@ -232,8 +268,20 @@ static struct pppoe_softc *pppoe_find_softc_by_session(u_int session, struct net
     return NULL;
 }
 
-/* Check host unique token passed and return appropriate softc pointer,
- * or NULL if token is bogus. */
+/**
+ * @brief 按 Host-Unique 标签查找正在进行发现流程的 softc。
+ *
+ * @details 链表为空或标签长度不等于指针大小时返回 NULL；否则把标签按指针
+ *          解读并在链表中查找，同时校验该 softc 处于发现阶段
+ *          （PADI_SENT 至 SESSION 之前）且接口一致，任一不符即拒绝。该标签
+ *          用于把 PADO/PADS 关联回发起方。
+ *
+ * @param[in] token Host-Unique 标签内容
+ * @param[in] len   标签长度
+ * @param[in] rcvif 收到该报文的接口
+ *
+ * @return 匹配的 softc，未找到或校验失败返回 NULL
+ */
 static struct pppoe_softc *pppoe_find_softc_by_hunique(u8_t *token, size_t len, struct netif *rcvif)
 {
     struct pppoe_softc *sc, *t;
@@ -275,12 +323,39 @@ static struct pppoe_softc *pppoe_find_softc_by_hunique(u8_t *token, size_t len, 
     return sc;
 }
 
+/**
+ * @brief 向 PPP 层上报 PPPoE 链路已建立。
+ *
+ * @details 以 up=1 调用 softc 中保存的链路状态回调。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ */
 static void pppoe_linkstatus_up(struct pppoe_softc *sc)
 {
     sc->sc_linkStatusCB(sc->sc_pd, 1);
 }
 
-/* analyze and handle a single received packet while not in session state */
+/**
+ * @brief 解析并处理一个 PPPoE 发现阶段报文。
+ *
+ * @details 先把 pbuf 整理为连续缓冲，校验以太网头、PPPoE 头的版本/类型、
+ *          总长度以及各 Tag 的边界；遍历 Tag 获取 Host-Unique（用于定位
+ *          softc）、AC-Cookie、服务名与错误信息，遇到 EOL 或错误 Tag 结束
+ *          解析。随后按码字分派：
+ *          - PADO：要求状态为 PADI_SENT，保存 AC-Cookie 与集中器 MAC，
+ *            注销旧定时器、发送 PADR 并注册重传定时器；
+ *          - PADS：记录会话号，注销定时器，进入 SESSION 并上报链路 up；
+ *          - PADT：清理 softc 并上报 down；
+ *          - PADI/PADR 在客户端模式下忽略（服务端支持未启用）。
+ *          处理完毕统一释放 pbuf。
+ *
+ * @param[in] netif 收到报文的以太网接口
+ * @param[in] pb    报文（函数内会释放）
+ *
+ * @note PADO 分支保存 AC-Cookie 时按 Tag 中的长度直接 MEMCPY，未校验是否
+ *       超过 sc_ac_cookie（PPPOE_MAX_AC_COOKIE_LEN）容量，对端给出超长
+ *       Cookie 会越界写 softc；属代码现状，本批仅登记不改。
+ */
 static void pppoe_dispatch_disc_pkt(struct netif *netif, struct pbuf *pb)
 {
     u16_t               tag, len;
@@ -608,6 +683,15 @@ done:
     return;
 }
 
+/**
+ * @brief 发现阶段报文的输入入口。
+ *
+ * @details 若尚未创建任何 PPPoE 实例，直接释放报文以免打印无意义的错误
+ *          日志；否则交给 pppoe_dispatch_disc_pkt() 解析。
+ *
+ * @param[in] netif 收到报文的以太网接口
+ * @param[in] p     报文（函数内会释放）
+ */
 void pppoe_disc_input(struct netif *netif, struct pbuf *p)
 {
     /* avoid error messages if there is not a single pppoe instance */
@@ -618,6 +702,17 @@ void pppoe_disc_input(struct netif *netif, struct pbuf *p)
     }
 }
 
+/**
+ * @brief 会话阶段报文的输入入口。
+ *
+ * @details 先去掉以太网头并整理为连续缓冲，校验 PPPoE 头的版本/类型、
+ *          code 必须为 0 以及长度字段，再按会话号查找 softc；未找到时丢弃
+ *          报文（启用 PPPOE_TERM_UNKNOWN_SESSIONS 时先回 PADT）。校验通过后
+ *          剥掉 PPPoE 头，把载荷交给 pppInProcOverEthernet()。
+ *
+ * @param[in] netif 收到报文的以太网接口
+ * @param[in] pb    报文（函数内移交或释放）
+ */
 void pppoe_data_input(struct netif *netif, struct pbuf *pb)
 {
     u16_t               session, plen;
@@ -697,6 +792,18 @@ drop:
     pbuf_free(pb);
 }
 
+/**
+ * @brief 为 PPPoE 报文补齐以太网头并交给底层发送。
+ *
+ * @details 依据当前状态选择以太网类型（会话阶段为 ETHTYPE_PPPOE，否则为
+ *          ETHTYPE_PPPOEDISC），填入目的/源 MAC 后调用接口的 linkoutput
+ *          发送，并在返回前释放 pbuf。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ * @param[in] pb 待发送报文，payload 起始处已预留以太网头空间
+ *
+ * @return linkoutput 的返回值；sc_ethif 为空时返回 ERR_IF
+ */
 static err_t pppoe_output(struct pppoe_softc *sc, struct pbuf *pb)
 {
     struct eth_hdr *ethhdr;
@@ -727,6 +834,18 @@ static err_t pppoe_output(struct pppoe_softc *sc, struct pbuf *pb)
     return res;
 }
 
+/**
+ * @brief 构造并发送 PADI（PPPoE Active Discovery Initiation）。
+ *
+ * @details 帧内容为 Service-Name Tag（当前长度为空）与 Host-Unique Tag
+ *          （内容为本 softc 指针），长度按 Tag 累加；申请 pbuf 后从以太网头
+ *          之后开始填写 PPPoE 头与 Tag，最后交给 pppoe_output() 发送。
+ *          若当前状态已越过 PADI_SENT 只打印错误，不阻止发送。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ *
+ * @return ERR_OK 成功；ERR_MEM 申请失败；其余为底层发送错误
+ */
 static err_t pppoe_send_padi(struct pppoe_softc *sc)
 {
     struct pbuf *pb;
@@ -800,6 +919,20 @@ static err_t pppoe_send_padi(struct pppoe_softc *sc)
     return pppoe_output(sc, pb);
 }
 
+/**
+ * @brief PPPoE 发现/关闭流程的超时处理。
+ *
+ * @details 按状态分派：
+ *          - PADI_SENT：按 1+n 倍的 PPPOE_DISC_TIMEOUT 递增退避重发 PADI，
+ *            重试达到 PPPOE_DISC_MAXPADI 后放弃并上报失败；
+ *          - PADR_SENT：重发 PADR，达到 PPPOE_DISC_MAXPADR 后退回 PADI 阶段
+ *            重新发现；
+ *          - CLOSING：执行 pppoe_do_disconnect()；
+ *          - 其他状态不做处理。
+ *          发送失败时回退重试计数，避免过快耗尽重试次数。
+ *
+ * @param[in] arg PPPoE 会话控制块指针（注册定时器时传入）
+ */
 static void pppoe_timeout(void *arg)
 {
     int                 retry_wait, err;
@@ -885,7 +1018,18 @@ static void pppoe_timeout(void *arg)
     }
 }
 
-/* Start a connection (i.e. initiate discovery phase) */
+/**
+ * @brief 发起 PPPoE 发现流程。
+ *
+ * @details 仅允许从 PPPOE_STATE_INITIAL 进入，否则返回 EBUSY；随后置为
+ *          PADI_SENT、清零 PADR 重试计数，发送首个 PADI 并注册
+ *          PPPOE_DISC_TIMEOUT 超时。即使 PADI 发送失败也照常进入重试流程，
+ *          返回值仅反映本次发送结果。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ *
+ * @return 0 成功；EBUSY 状态不允许；其余为 PADI 发送错误
+ */
 int pppoe_connect(struct pppoe_softc *sc)
 {
     int err;
@@ -912,7 +1056,15 @@ int pppoe_connect(struct pppoe_softc *sc)
     return err;
 }
 
-/* disconnect */
+/**
+ * @brief 请求断开 PPPoE 会话。
+ *
+ * @details 尚未进入 SESSION 状态时直接返回；否则把状态置为 CLOSING 并在
+ *          20ms 后由超时回调真正发送 PADT，避免在上层状态机回调中递归
+ *          拆除造成状态混乱。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ */
 void pppoe_disconnect(struct pppoe_softc *sc)
 {
     if (sc->sc_state < PPPOE_STATE_SESSION) {
@@ -928,6 +1080,17 @@ void pppoe_disconnect(struct pppoe_softc *sc)
     sys_timeout(20, pppoe_timeout, sc);
 }
 
+/**
+ * @brief 发送 PADT 并清理会话状态。
+ *
+ * @details 处于 SESSION 及之后状态时发送 PADT，否则只返回 EBUSY。无论发送
+ *          结果如何都把状态复位为 INITIAL、目的 MAC 恢复为广播、清空
+ *          AC-Cookie 与会话号，最后以 up=0 回调上层。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ *
+ * @return PADT 的发送结果；状态不满足时为 EBUSY
+ */
 static int pppoe_do_disconnect(struct pppoe_softc *sc)
 {
     int err;
@@ -959,7 +1122,14 @@ static int pppoe_do_disconnect(struct pppoe_softc *sc)
     return err;
 }
 
-/* Connection attempt aborted */
+/**
+ * @brief 放弃连接尝试并通知上层。
+ *
+ * @details 打印失败信息，把状态置为 CLOSING 后以 up=0 回调上层，再把目的
+ *          MAC 恢复为广播并回到 INITIAL 状态。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ */
 static void pppoe_abort_connect(struct pppoe_softc *sc)
 {
     printf("%c%c%" U16_F ": could not establish connection\n", sc->sc_ethif->name[0], sc->sc_ethif->name[1], sc->sc_ethif->num);
@@ -972,7 +1142,18 @@ static void pppoe_abort_connect(struct pppoe_softc *sc)
     sc->sc_state = PPPOE_STATE_INITIAL;
 }
 
-/* Send a PADR packet */
+/**
+ * @brief 构造并发送 PADR（PPPoE Active Discovery Request）。
+ *
+ * @details 仅允许在 PADR_SENT 状态发送，否则返回 ERR_CONN；帧内容包含
+ *          Service-Name（空）、可选的 AC-Cookie（长度非 0 时）以及
+ *          Host-Unique（本 softc 指针），长度先累加后一次性申请 pbuf，最后
+ *          交给 pppoe_output() 发送。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ *
+ * @return ERR_OK 成功；ERR_CONN 状态不符；ERR_MEM 申请失败
+ */
 static err_t pppoe_send_padr(struct pppoe_softc *sc)
 {
     struct pbuf *pb;
@@ -1037,7 +1218,19 @@ static err_t pppoe_send_padr(struct pppoe_softc *sc)
     return pppoe_output(sc, pb);
 }
 
-/* send a PADT packet */
+/**
+ * @brief 构造并发送 PADT（PPPoE Active Discovery Terminate）。
+ *
+ * @details 申请仅含以太网头与 PPPoE 头的 pbuf，填入目的 MAC 与本接口源
+ *          MAC，PPPoE 头码字为 PADT、长度字段为 0，直接调用接口的
+ *          linkoutput 发送并释放 pbuf。
+ *
+ * @param[in] outgoing_if 发送使用的以太网接口
+ * @param[in] session     要终止的会话号
+ * @param[in] dest        目的 MAC 地址
+ *
+ * @return ERR_OK 成功；ERR_MEM 申请失败；其余为 linkoutput 错误
+ */
 static err_t pppoe_send_padt(struct netif *outgoing_if, u_int session, const u8_t *dest)
 {
     struct pbuf    *pb;
@@ -1069,6 +1262,19 @@ static err_t pppoe_send_padt(struct netif *outgoing_if, u_int session, const u8_
 }
 
 #ifdef PPPOE_SERVER
+
+/**
+ * @brief 构造并发送 PADO（服务端应答）。
+ *
+ * @details 仅允许在 PADO_SENT 状态发送；帧内容为 AC-Cookie（本 softc
+ *          指针）与 Host-Unique（对端标签副本），长度按两者累加，最后交给
+ *          pppoe_output() 发送。该路径仅在 PPPOE_SERVER 打开时编译，当前
+ *          版本未启用服务端。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ *
+ * @return ERR_OK 成功；ERR_CONN 状态不符；ERR_MEM 申请失败
+ */
 static err_t pppoe_send_pado(struct pppoe_softc *sc)
 {
     struct pbuf *pb;
@@ -1104,6 +1310,18 @@ static err_t pppoe_send_pado(struct pppoe_softc *sc)
     return pppoe_output(sc, pb);
 }
 
+/**
+ * @brief 构造并发送 PADS（服务端会话确认）。
+ *
+ * @details 仅允许在 PADO_SENT 状态发送；先以当前秒数对 0xFF 取模加 1 生成
+ *          会话号，再填写 Service-Name（空）与 Host-Unique 标签，交给
+ *          pppoe_output() 发送。该路径仅在 PPPOE_SERVER 打开时编译，当前
+ *          版本未启用服务端。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ *
+ * @return ERR_OK 成功；ERR_CONN 状态不符；ERR_MEM 申请失败
+ */
 static err_t pppoe_send_pads(struct pppoe_softc *sc)
 {
     struct pbuf *pb;
@@ -1151,6 +1369,21 @@ static err_t pppoe_send_pads(struct pppoe_softc *sc)
 }
 #endif
 
+/**
+ * @brief 为会话阶段的 PPP 报文加上 PPPoE 头并发送。
+ *
+ * @details 未进入 SESSION 状态时释放 pbuf 并返回 ERR_CONN；否则记录原始
+ *          长度，用 pbuf_header() 前移 payload 腾出以太网头与 PPPoE 头的
+ *          空间（失败则累计链路错误、释放 pbuf 并返回 ERR_BUF），填写码字
+ *          0、会话号与长度后交给 pppoe_output() 发送，pbuf 最终由
+ *          pppoe_output() 释放。
+ *
+ * @param[in] sc PPPoE 会话控制块
+ * @param[in] pb 待发送报文（失败时由本函数释放）
+ *
+ * @return ERR_OK 成功（实为底层 linkoutput 的返回值）；
+ *         ERR_CONN 会话未建立；ERR_BUF 头部空间不足
+ */
 err_t pppoe_xmit(struct pppoe_softc *sc, struct pbuf *pb)
 {
     u8_t  *p;
@@ -1212,6 +1445,15 @@ pppoe_ifattach_hook(void *arg, struct pbuf **mp, struct netif *ifp, int dir)
 }
 #endif
 
+/**
+ * @brief 收到 PADT 后清理会话状态。
+ *
+ * @details 注销超时定时器，把状态复位为 INITIAL，以 up=0 回调上层，并把
+ *          目的 MAC 恢复为广播、清空 AC-Cookie 与会话号。
+ *
+ * @param[in] sc      PPPoE 会话控制块
+ * @param[in] message 结束原因，仅用于调试日志
+ */
 static void pppoe_clear_softc(struct pppoe_softc *sc, const char *message)
 {
     LWIP_UNUSED_ARG(message);

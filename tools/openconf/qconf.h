@@ -3,6 +3,28 @@
  * Released under the terms of the GNU GPL v2.0.
  */
 
+/**
+ * @file qconf.h
+ * @author Roman Zippel (zippel@linux-m68k.org)
+ * @brief OpenConf Qt2/Qt3 图形前端（qconf）的类声明集合
+ *
+ * @details 本头文件被 tools/openconf/gconf.c 包含，声明配置编辑器用到的全部
+ *          Qt 界面类：`ConfigSettings` 负责把界面状态读写到 Qt 设置；
+ *          `ConfigList` 是承载符号树的列表控件，按 show mode 决定每行的显隐；
+ *          `ConfigItem` 是列表中的一行，把一个 `struct symbol` 或 `struct menu`
+ *          渲染成名称、值与提示三列；`ConfigLineEdit` 用于就地编辑字符串或
+ *          16 进制值；`ConfigView` 是列表加说明区的组合面板；`ConfigInfoView`
+ *          显示当前项的帮助文本；`ConfigSearchWindow` 提供按名称与路径搜索符号
+ *          的对话框；`ConfigMainWindow` 组装菜单、工具栏与三个视图并处理窗口
+ *          关闭与保存时机。文件前半段还依据 QT_VERSION 决定使用 Qt 自带的
+ *          QSettings，还是就地定义一个所有读取都返回默认值的同名兼容类。
+ *          本头文件仅在构建主机上参与 qconf 的编译，不参与 hypervisor 运行期。
+ *
+ * @note 本文件没有包含保护宏，重复包含会因类重定义而编译失败；`ConfigView`
+ *       与 `ConfigInfoView` 等类的成员函数定义全部在 gconf.c 中。属代码现状，
+ *       本批仅登记不改。
+ */
+
 #include <qlistview.h>
 #if QT_VERSION >= 300
 #include <qsettings.h>

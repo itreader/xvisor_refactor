@@ -19,7 +19,15 @@
  * @file cmd_memory.c
  * @author Anup Patel (anup@brainfault.org)
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
- * @brief Implementation of memory command
+ * @brief memory 命令的实现
+ *
+ * @details 提供 `memory` 命令行子命令：`dump8`/`dump16`/`dump32` 与
+ *          `iodump8`/`iodump16`/`iodump32` 按指定单元宽度逐页读取主机物理
+ *          内存并以十六进制打印；`crc32`/`md5`/`sha256` 对一段物理地址范围
+ *          计算校验值或摘要；`modify8`/`modify16`/`modify32` 向物理地址连续
+ *          写入若干数值；`copy` 在两段物理地址之间按页分块复制。dump 类操作
+ *          通过处理器间中断（IPI）投递到目标主机 CPU 上执行，以获得该 CPU
+ *          视角下的地址映射结果。
  */
 
 #include <libs/stringlib.h>
@@ -40,13 +48,17 @@
 #include <libs/sha256.h>
 #endif
 
-#define MODULE_DESC      "Command memory"
-#define MODULE_AUTHOR    "Anup Patel"
-#define MODULE_LICENSE   "GPL"
-#define MODULE_IPRIORITY 0
-#define MODULE_INIT      cmd_memory_init
-#define MODULE_EXIT      cmd_memory_exit
+/** @name 模块元数据
+ *  @{ */
+#define MODULE_DESC      "Command memory"    /**< 模块描述 */
+#define MODULE_AUTHOR    "Anup Patel"        /**< 模块作者 */
+#define MODULE_LICENSE   "GPL"               /**< 模块许可证 */
+#define MODULE_IPRIORITY 0                   /**< 模块初始化优先级 */
+#define MODULE_INIT      cmd_memory_init     /**< 模块初始化函数名 */
+#define MODULE_EXIT      cmd_memory_exit     /**< 模块退出函数名 */
+/**@}*/
 
+/** @brief 标准 CRC-32（反序多项式 `0xEDB88320`）按字节查表法的 256 项查找表 */
 static uint32_t crc32_tab[] = {
     0x00000000, 0x77073096, 0xee0e612c, 0x990951ba, 0x076dc419, 0x706af48f, 0xe963a535, 0x9e6495a3, 0x0edb8832, 0x79dcb8a4, 0xe0d5e91e, 0x97d2d988,
     0x09b64c2b, 0x7eb17cbd, 0xe7b82d07, 0x90bf1d91, 0x1db71064, 0x6ab020f2, 0xf3b97148, 0x84be41de, 0x1adad47d, 0x6ddde4eb, 0xf4d4b551, 0x83d385c7,
@@ -71,6 +83,14 @@ static uint32_t crc32_tab[] = {
     0xbdbdf21c, 0xcabac28a, 0x53b39330, 0x24b4a3a6, 0xbad03605, 0xcdd70693, 0x54de5729, 0x23d967bf, 0xb3667a2e, 0xc4614ab8, 0x5d681b02, 0x2a6f2b94,
     0xb40bbe37, 0xc30c8ea1, 0x5a05df1b, 0x2d02ef8d};
 
+/**
+ * @brief 输出 memory 命令的用法帮助文本
+ *
+ * 逐行打印各子命令语法；`md5`/`sha256` 两行仅在对应哈希配置
+ * （`CONFIG_CRYPTO_HASH_MD5`/`CONFIG_CRYPTO_HASH_SHA256`）开启时输出。
+ *
+ * @param[in] cdev 输出帮助文本的目标字符设备（终端）
+ */
 static void cmd_memory_usage(vmm_char_device_t *cdev)
 {
     vmm_cdev_printf(cdev, "Usage: ");
@@ -102,15 +122,36 @@ static void cmd_memory_usage(vmm_char_device_t *cdev)
               "<byte_count>\n");
 }
 
+/** @brief memory dump 异步请求描述结构 */
 struct memory_dump_request {
-    vmm_char_device_t *cdev;
-    physical_addr_t    addr;
-    uint32_t           wsz;
-    uint32_t           wcnt;
-    bool               io;
-    bool               done;
+    vmm_char_device_t *cdev;  /**< 输出 dump 结果的字符设备（终端） */
+    physical_addr_t    addr;  /**< 起始主机物理地址（执行时按 `wsz` 向下对齐） */
+    uint32_t           wsz;   /**< 单个数据单元的字节宽度（1、2 或 4） */
+    uint32_t           wcnt;  /**< 待 dump 的数据单元个数 */
+    bool               io;    /**< TRUE 表示按 IO 区域映射读取，FALSE 按普通内存映射 */
+    bool               done;  /**< 目标 CPU 执行完毕后置 TRUE，供发起方轮询判定 */
 };
 
+/**
+ * @brief 在目标主机 CPU 上执行一次分页内存 dump（IPI 回调）
+ *
+ * @details 先把 `addr` 按 `wsz` 向下对齐，打印区间头和当前 CPU 编号；随后
+ *          逐单元读取：每次跨越页边界时先解除旧页映射再映射新页（单页
+ *          `VMM_PAGE_SIZE`），按 `wsz` 取 1/2/4 字节分别以 `%02x`/`%04x`/
+ *          `%08x` 格式打印；每 16 字节换行并打印当前地址前缀。结束（或出错
+ *          跳转到 `done`）后解除最后的映射并将 `dreq->done` 置 TRUE。
+ *
+ * @param[in,out] arg0 指向 `struct memory_dump_request` 的指针（读取请求参数，
+ *                     回写 `done` 标志）
+ * @param[in] arg1 预留参数，当前未使用
+ * @param[in] arg2 预留参数，当前未使用
+ *
+ * @note 缺陷：循环内跨页重新映射时，非 `io` 分支（else）也调用了
+ *       `vmm_host_iomap()`，与首次映射对非 `io` 使用
+ *       `vmm_host_memory_map(..., VMM_MEMORY_FLAGS_NORMAL)` 不一致，导致
+ *       普通内存 dump 从第二页起改用 IO 属性映射。属代码现状，本批为纯注释
+ *       批次，未修改该代码。
+ */
 static void memory_dump_func(void *arg0, void *arg1, void *arg2)
 {
     struct memory_dump_request *dreq = arg0;
@@ -227,6 +268,29 @@ done:
     dreq->done = TRUE;
 }
 
+/**
+ * @brief 发起一次主机物理内存 dump 并等待其完成
+ *
+ * @details 若 `host_cpu` 非负且在线，则把 dump 投递到该 CPU；否则投递到
+ *          当前 CPU。通过 `vmm_smp_ipi_async_call()` 异步调用
+ *          `memory_dump_func()`（未开启 SMP 时该接口退化为同步调用），随后
+ *          以 1000000000 纳秒（约 1 秒）为期限轮询 `dreq->done`，期间反复
+ *          让出调度。完成后释放请求内存。
+ *
+ * @param[in] cdev     输出 dump 结果的字符设备（终端）
+ * @param[in] addr     起始主机物理地址
+ * @param[in] wsz      单个数据单元的字节宽度（1、2 或 4）
+ * @param[in] wcnt     待 dump 的数据单元个数
+ * @param[in] io       TRUE 表示按 IO 区域读取，FALSE 按普通内存读取
+ * @param[in] host_cpu 目标主机 CPU 编号；负数或离线的编号被忽略并回退到当前 CPU
+ *
+ * @return 成功返回 VMM_OK；请求内存分配失败返回 VMM_ERR_NOMEM；
+ *         超过 1 秒期限仍未完成返回 VMM_ERR_TIMEDOUT
+ *
+ * @note 缺陷：VMM_ERR_TIMEDOUT 路径直接返回而不释放 `dreq`（因目标 CPU 上的
+ *       回调可能仍在使用该内存），此时请求内存永久泄漏。属代码现状，本批为
+ *       纯注释批次，未修改该代码。
+ */
 static int cmd_memory_dump(vmm_char_device_t *cdev, physical_addr_t addr, uint32_t wsz, uint32_t wcnt, bool io, int host_cpu)
 {
     struct memory_dump_request *dreq;
@@ -272,6 +336,21 @@ static int cmd_memory_dump(vmm_char_device_t *cdev, physical_addr_t addr, uint32
     return VMM_OK;
 }
 
+/**
+ * @brief 计算一段主机物理内存的 CRC32 校验值并打印
+ *
+ * @details 从 `addr` 起逐字节读取 `wcnt` 个字节，用 `crc32_tab` 查表法
+ *          （初值与结果均按位取反）累加 CRC；按页映射内存，跨页时先解除旧页
+ *          映射再映射新页；打印区间头及最终 `%08x` 格式的校验值。整个函数
+ *          始终以 `vmm_host_iomap()`（IO 属性）映射内存，不区分普通内存与
+ *          IO 区域。
+ *
+ * @param[in] cdev 输出结果的字符设备（终端）
+ * @param[in] addr 起始主机物理地址
+ * @param[in] wcnt 参与计算的字节数
+ *
+ * @return 成功返回 VMM_OK；解除页映射失败时透传底层错误码
+ */
 static int cmd_memory_crc32(vmm_char_device_t *cdev, physical_addr_t addr, uint32_t wcnt)
 {
     int             rc;
@@ -330,6 +409,27 @@ static int cmd_memory_crc32(vmm_char_device_t *cdev, physical_addr_t addr, uint3
 }
 
 #if CONFIG_CRYPTO_HASH_MD5
+/**
+ * @brief 计算一段主机物理内存的 MD5 摘要并打印（需 `CONFIG_CRYPTO_HASH_MD5`）
+ *
+ * @details 将 `addr` 向下对齐到页首后一次性映射 `wcnt` 字节（IO 属性），
+ *          用 `md5_init`/`md5_update`/`md5_final` 计算 16 字节摘要并逐字节
+ *          打印，最后解除映射。
+ *
+ * @param[in] cdev 输出结果的字符设备（终端）
+ * @param[in] addr 起始主机物理地址
+ * @param[in] wcnt 参与计算的字节数
+ *
+ * @return 成功返回 VMM_OK；解除映射失败时透传底层错误码；映射返回 0 时
+ *         打印错误并返回 VMM_ERR_NOMEM
+ *
+ * @note 缺陷一：`md5_update()` 直接从映射起点（页对齐地址
+ *       `addr & ~VMM_PAGE_MASK`）开始计算，未加页内偏移；当 `addr` 非页对齐
+ *       时，实际被摘要的区间与打印的区间 `addr` 至 `addr + wcnt` 不一致。
+ * @note 缺陷二：打印摘要使用 `%x` 而非 `%02x`，字节值小于 0x10 时高位零被
+ *       省略，输出的摘要字符串长度不确定。
+ *       均属代码现状，本批为纯注释批次，未修改该代码。
+ */
 static int cmd_memory_md5(vmm_char_device_t *cdev, physical_addr_t addr, uint32_t wcnt)
 {
     int                rc, i;
@@ -370,6 +470,26 @@ static int cmd_memory_md5(vmm_char_device_t *cdev, physical_addr_t addr, uint32_
 #endif
 
 #if CONFIG_CRYPTO_HASH_SHA256
+/**
+ * @brief 计算一段主机物理内存的 SHA-256 摘要并打印（需 `CONFIG_CRYPTO_HASH_SHA256`）
+ *
+ * @details 流程与 `cmd_memory_md5()` 相同：页对齐后一次性映射 `wcnt` 字节
+ *          （IO 属性），经 `sha256_init`/`sha256_update`/`sha256_final` 得到
+ *          `SHA256_DIGEST_LEN`（32）字节摘要并逐字节打印，最后解除映射。
+ *
+ * @param[in] cdev 输出结果的字符设备（终端）
+ * @param[in] addr 起始主机物理地址
+ * @param[in] wcnt 参与计算的字节数
+ *
+ * @return 成功返回 VMM_OK；解除映射失败时透传底层错误码；映射返回 0 时
+ *         打印错误并返回 VMM_ERR_NOMEM
+ *
+ * @note 缺陷一：`sha256_update()` 直接从映射起点（页对齐地址）开始计算，
+ *       未加页内偏移；当 `addr` 非页对齐时，实际被摘要的区间与打印的区间
+ *       `addr` 至 `addr + wcnt` 不一致。
+ * @note 缺陷二：打印摘要使用 `%x` 而非 `%02x`，输出的摘要字符串长度不确定。
+ *       均属代码现状，本批为纯注释批次，未修改该代码。
+ */
 static int cmd_memory_sha256(vmm_char_device_t *cdev, physical_addr_t addr, uint32_t wcnt)
 {
     int                   rc, i;
@@ -409,6 +529,23 @@ static int cmd_memory_sha256(vmm_char_device_t *cdev, physical_addr_t addr, uint
 }
 #endif
 
+/**
+ * @brief 向主机物理内存连续写入若干数值（modify8/16/32 的实现）
+ *
+ * @details `addr` 先按 `wsz` 向下对齐；以 `vmm_host_iomap()`（IO 属性）按页
+ *          映射内存，跨页时先解除旧页映射再映射新页。每个 `valv[w]` 字符串
+ *          用 `strtoul(..., NULL, 0)` 解析（自动识别十进制/`0x` 前缀十六进制/
+ *          八进制），再截断为 `wsz` 宽度写入对应地址；`wsz` 为 1/2/4 之外的
+ *          值时静默跳过写入但仍推进地址。副作用：直接修改主机物理内存内容。
+ *
+ * @param[in] cdev  输出错误信息的字符设备（终端）
+ * @param[in] addr  起始主机物理地址
+ * @param[in] wsz   单个数据单元的字节宽度（1、2 或 4）
+ * @param[in] valc  待写入的数值个数
+ * @param[in] valv  数值字符串数组，共 `valc` 项
+ *
+ * @return 成功返回 VMM_OK；解除页映射失败时打印错误并透传底层错误码
+ */
 static int cmd_memory_modify(vmm_char_device_t *cdev, physical_addr_t addr, uint32_t wsz, int valc, char **valv)
 {
     int             rc, w = 0;
@@ -476,6 +613,22 @@ static int cmd_memory_modify(vmm_char_device_t *cdev, physical_addr_t addr, uint
     return VMM_OK;
 }
 
+/**
+ * @brief 在两段主机物理地址之间按页分块复制字节（copy 子命令的实现）
+ *
+ * @details 源、目的分别以 `vmm_host_iomap()`（IO 属性）各维持一页映射，
+ *          地址跨页时先解除旧页映射再映射新页。每轮复制长度取页内剩余空间
+ *          较小一侧（按页内偏移较大者计算）与剩余未复制字数的较小值，用
+ *          `memcpy()` 拷贝；结束后打印实际复制的字节数（十进制与十六进制）。
+ *          副作用：目的物理内存区域内容被覆盖。
+ *
+ * @param[in] cdev  输出结果的字符设备（终端）
+ * @param[in] daddr 目的起始主机物理地址
+ * @param[in] saddr 源起始主机物理地址
+ * @param[in] bcnt  待复制的字节数
+ *
+ * @return 成功返回 VMM_OK；任一页解除映射失败时打印错误并透传底层错误码
+ */
 static int cmd_memory_copy(vmm_char_device_t *cdev, physical_addr_t daddr, physical_addr_t saddr, uint32_t bcnt)
 {
     int             rc;
@@ -569,6 +722,26 @@ static int cmd_memory_copy(vmm_char_device_t *cdev, physical_addr_t daddr, physi
     return VMM_OK;
 }
 
+/**
+ * @brief `memory` 命令的主入口：解析并分发各子命令
+ *
+ * @details 语法：`memory help`；`memory [io]dump8|16|32 <phys_addr> <count> [<host_cpu>]`；
+ *          `memory crc32 <phys_addr> <count>`；`memory md5|sha256 <phys_addr> <count>`
+ *          （按配置启用）；`memory modify8|16|32 <phys_addr> <val0> <val1> ...`；
+ *          `memory copy <phys_addr> <src_phys_addr> <byte_count>`。
+ *          除 `help` 要求 `argc` 恰为 2 外，其余子命令要求 `argc >= 4`
+ *          （`copy` 要求 `argc > 4`）。地址与计数一律用 `strtoull(..., NULL, 0)`
+ *          按自动进制解析，但计数存入 `uint32_t` 变量，超过 32 位会被截断；
+ *          `<host_cpu>` 用 `atoi()` 解析，缺省为 -1。副作用由被调函数完成
+ *          （读取/写入物理内存、打印结果）。
+ *
+ * @param[in] cdev 输出结果或用法文本的字符设备（终端）
+ * @param[in] argc 参数个数（含命令名）
+ * @param[in] argv 参数数组，`argv[1]` 为子命令，`argv[2]` 为物理地址
+ *
+ * @return 成功或透传子命令处理函数的返回值；参数不足、未知子命令或
+ *         `copy` 缺少参数时打印用法并返回 VMM_ERR_FAIL
+ */
 static int cmd_memory_exec(vmm_char_device_t *cdev, int argc, char **argv)
 {
     uint32_t        tmp;
@@ -648,18 +821,27 @@ static int cmd_memory_exec(vmm_char_device_t *cdev, int argc, char **argv)
     return VMM_ERR_FAIL;
 }
 
+/** @brief `memory` 命令的描述符，注册到命令管理器 */
 static vmm_command_t cmd_memory = {
-    .name  = "memory",
-    .desc  = "memory manipulation commands",
-    .usage = cmd_memory_usage,
-    .exec  = cmd_memory_exec,
+    .name  = "memory",               /**< 命令名 */
+    .desc  = "memory manipulation commands", /**< 命令简介 */
+    .usage = cmd_memory_usage,        /**< 用法输出回调 */
+    .exec  = cmd_memory_exec,         /**< 命令执行回调 */
 };
 
+/**
+ * @brief 模块初始化：注册 `memory` 命令
+ *
+ * @return 透传 `vmm_command_manager_register_cmd()` 的结果，成功返回 VMM_OK
+ */
 static int __init cmd_memory_init(void)
 {
     return vmm_command_manager_register_cmd(&cmd_memory);
 }
 
+/**
+ * @brief 模块退出：注销 `memory` 命令
+ */
 static void __exit cmd_memory_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_memory);

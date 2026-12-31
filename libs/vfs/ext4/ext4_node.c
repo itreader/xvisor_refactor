@@ -18,7 +18,7 @@
  *
  * @file ext4_node.c
  * @author Anup Patel. (anup@brainfault.org)
- * @brief header file for Ext4 node functions
+ * @brief Ext4 节点操作实现（inode、数据块映射与目录项管理）
  */
 
 #include <libs/mathlib.h>
@@ -30,6 +30,17 @@
 #include "ext4_control.h"
 #include "ext4_node.h"
 
+/**
+ * @brief 获取节点对应文件的字节长度
+ *
+ * @details ext2/ext4 inode 的 i_size 低 32 位存放在 size 字段；当超级块
+ *          revision_level 非 0 时，高 32 位复用 dir_acl 字段保存。两段拼合
+ *          后得到 64 位文件长度。
+ *
+ * @param[in] node 目标节点
+ *
+ * @return 文件长度，单位为字节
+ */
 uint64_t ext4fs_node_get_size(struct ext4fs_node *node)
 {
     uint64_t ret = __le32(node->inode.size);
@@ -41,6 +52,17 @@ uint64_t ext4fs_node_get_size(struct ext4fs_node *node)
     return ret;
 }
 
+/**
+ * @brief 设置节点对应文件的字节长度
+ *
+ * @details 把 64 位长度拆成低 32 位写入 inode.size；revision_level 非 0 时
+ *          把高 32 位写入 inode.dir_acl。同时按 512 字节扇区为单位更新
+ *          inode.blockcnt（size >> EXT2_SECTOR_BITS），并把 inode_dirty
+ *          置为 TRUE，等待 ext4fs_node_sync() 落盘。
+ *
+ * @param[in,out] node 目标节点
+ * @param[in] size 新的文件长度，单位为字节
+ */
 void ext4fs_node_set_size(struct ext4fs_node *node, uint64_t size)
 {
     node->inode.size = __le32((uint32_t)(size & 0xFFFFFFFFULL));
@@ -53,6 +75,26 @@ void ext4fs_node_set_size(struct ext4fs_node *node, uint64_t size)
     node->inode_dirty    = TRUE;
 }
 
+/**
+ * @brief 通过节点的单块缓存读取指定物理块的一部分
+ *
+ * @details 每个节点最多缓存一个文件数据块（cached_block，按需分配
+ *          block_size 字节）。命中判断为 node->cached_blockno == blkno：
+ *          未命中时先写回旧的脏缓存块，再按块号整块读入新块并更新
+ *          cached_blockno，最后从缓存块的 blkoff 处拷贝 blklen 字节。
+ *          块内偏移到设备偏移的换算为 blkno * block_size + blkoff，由
+ *          ext4fs_devread() 内部完成。物理块号为 0 表示稀疏空洞，此时
+ *          直接清零 buf 而不访问设备。
+ *
+ * @param[in,out] node 目标节点
+ * @param[in] blkno 物理块号
+ * @param[in] blkoff 块内字节偏移
+ * @param[in] blklen 读取字节数
+ * @param[out] buf 接收缓冲区
+ *
+ * @return 成功返回 VMM_OK；blklen 超过块大小返回 VMM_ERR_INVALID；缓存分配
+ *         失败返回 VMM_ERR_NOMEM；读写设备失败返回其错误码
+ */
 int ext4fs_node_read_block(struct ext4fs_node *node, uint32_t blkno, uint32_t blkoff, uint32_t blklen, char *buf)
 {
     int                    rc;
@@ -104,6 +146,28 @@ int ext4fs_node_read_block(struct ext4fs_node *node, uint32_t blkno, uint32_t bl
     return VMM_OK;
 }
 
+/**
+ * @brief 通过节点的单块缓存写入指定物理块的一部分
+ *
+ * @details 缓存命中判断与 ext4fs_node_read_block() 相同。blkno 为 0 时直接
+ *          返回（不写入空洞）。需要切换缓存块时，先写回旧的脏块；若本次
+ *          不是整块覆盖（blkoff 非 0 或 blklen 不等于块大小），还需先把
+ *          目标块读入缓存以避免丢失块内其他数据。随后把 buf 拷贝到缓存块
+ *          的 blkoff 处，并把 cached_dirty 置为 TRUE，等待 sync 落盘。
+ *
+ * @param[in,out] node 目标节点
+ * @param[in] blkno 物理块号
+ * @param[in] blkoff 块内字节偏移
+ * @param[in] blklen 写入字节数
+ * @param[in] buf 待写入数据
+ *
+ * @return 成功返回 VMM_OK；blklen 超过块大小返回 VMM_ERR_INVALID；缓存分配
+ *         失败返回 VMM_ERR_NOMEM；读写设备失败返回其错误码
+ *
+ * @note 整块覆盖且物理块号变化时，代码不会更新 node->cached_blockno，
+ *       缓存中已是新块数据却仍记录旧块号；后续 sync 会把新数据写到旧块，
+ *       新块内容丢失。属代码现状，本批仅登记不改。
+ */
 int ext4fs_node_write_block(struct ext4fs_node *node, uint32_t blkno, uint32_t blkoff, uint32_t blklen, char *buf)
 {
     int                    rc;
@@ -156,6 +220,18 @@ int ext4fs_node_write_block(struct ext4fs_node *node, uint32_t blkno, uint32_t b
     return VMM_OK;
 }
 
+/**
+ * @brief 把节点的 inode 与所有缓存块写回设备
+ *
+ * @details 依次检查：inode_dirty 时调用 ext4fs_control_write_inode() 写回
+ *          inode；cached_dirty 时写回数据块缓存；indir_dirty、dindir1_dirty、
+ *          dindir2_dirty 时分别写回一级间接块、二级间接的一级与二级索引块。
+ *          每成功写回一项就清除对应脏标志，遇到错误立即返回。
+ *
+ * @param[in,out] node 目标节点
+ *
+ * @return 全部写回成功返回 VMM_OK，否则返回首个失败的写操作错误码
+ */
 int ext4fs_node_sync(struct ext4fs_node *node)
 {
     int                    rc;
@@ -214,6 +290,30 @@ int ext4fs_node_sync(struct ext4fs_node *node)
     return VMM_OK;
 }
 
+/**
+ * @brief 把逻辑块位置映射为物理块号
+ *
+ * @details 按 blkpos 所处的地址空间分段处理：
+ *          - blkpos < dir_blocklast：直接块，取 inode.b.blocks.dir_blocks；
+ *          - blkpos < indir_blocklast：一级间接，按需分配并读入
+ *            indir_block，下标为 blkpos - dir_blocklast；
+ *          - blkpos < dindir_blocklast：二级间接，先在 dindir1_block 中取出
+ *            二级索引块号，再在块号变化时写回脏的 dindir2_block 并读入新块，
+ *            最后取 dindir2_block 中的表项；
+ *          - 其余为三级间接，本实现未支持。
+ *          block_size / 4 即每个索引块可容纳的 32 位块号个数。
+ *
+ * @param[in,out] node 目标节点
+ * @param[in] blkpos 逻辑块位置
+ * @param[out] blkno 返回物理块号，0 表示空洞
+ *
+ * @return 成功返回 VMM_OK；索引块分配失败返回 VMM_ERR_NOMEM；读写设备失败
+ *         返回其错误码；三级间接返回 VMM_ERR_FAIL
+ *
+ * @note 当二级索引块号为 0 时，dindir2_block 由 vmm_malloc() 分配后既不
+ *       读盘也不清零，随后仍从该缓冲区取表项，*blkno 为未初始化值。
+ *       属代码现状，本批仅登记不改。
+ */
 int ext4fs_node_read_blockno(struct ext4fs_node *node, uint32_t blkpos, uint32_t *blkno)
 {
     int                    rc;
@@ -304,6 +404,29 @@ int ext4fs_node_read_blockno(struct ext4fs_node *node, uint32_t blkpos, uint32_t
     return VMM_OK;
 }
 
+/**
+ * @brief 建立逻辑块位置到物理块号的映射
+ *
+ * @details 分段规则与 ext4fs_node_read_blockno() 相同：
+ *          - 直接块直接改写 dir_blocks 并置 inode_dirty；
+ *          - 一级间接按需读入 indir_block，改写表项并置 indir_dirty；
+ *          - 二级间接按需读入 dindir1_block，若二级索引块号变化则先写回脏
+ *            缓冲；二级索引块号为 0 时调用 ext4fs_control_alloc_block()
+ *            分配一个块并登记到 dindir1_block，最后改写 dindir2_block 表项。
+ *          blkno 为 0 时表示清除映射（用于截断释放块）。
+ *
+ * @param[in,out] node 目标节点
+ * @param[in] blkpos 逻辑块位置
+ * @param[in] blkno 物理块号，0 表示取消映射
+ *
+ * @return 成功返回 VMM_OK；索引块分配失败返回 VMM_ERR_NOMEM；读写设备失败
+ *         返回其错误码；三级间接返回 VMM_ERR_FAIL
+ *
+ * @note 一级间接索引块与二级间接的一级索引块都没有通过
+ *       ext4fs_control_alloc_block() 分配：inode 中索引块指针为 0 时仍从
+ *       物理块 0 读取，sync 时又会把脏索引块写回块 0，可能破坏引导块/
+ *       超级块所在区域。属代码现状，本批仅登记不改。
+ */
 int ext4fs_node_write_blockno(struct ext4fs_node *node, uint32_t blkpos, uint32_t blkno)
 {
     int                    rc;
@@ -409,7 +532,24 @@ int ext4fs_node_write_blockno(struct ext4fs_node *node, uint32_t blkpos, uint32_
     return VMM_OK;
 }
 
-/* Note: Node position has to be 64-bit */
+/**
+ * @brief 读取节点文件的一段数据
+ *
+ * @details 先把 len 截断到 filesize - pos。以
+ *          first_blockpos = pos / block_size、first_blockoff = pos % block_size
+ *          定位首块，以 (pos + len) / block_size 与余数定位末块；随后逐块
+ *          调用 ext4fs_node_read_blockno() 取物理块号，再用
+ *          ext4fs_node_read_block() 读取：首块从 first_blockoff 开始，中间块
+ *          整块读取，末块只读到 last_blocklen。块号 0 的空洞由读块函数清零。
+ *
+ * @param[in,out] node 目标节点
+ * @param[in] pos 文件内 64 位字节偏移
+ * @param[in] len 请求读取的字节数
+ * @param[out] buf 接收缓冲区
+ *
+ * @return 实际读取的字节数；中途出错时返回出错前已读取的字节数（错误码被
+ *         吞掉，调用者只能通过返回值偏小判断）
+ */
 uint32_t ext4fs_node_read(struct ext4fs_node *node, uint64_t pos, uint32_t len, char *buf)
 {
     int                    rc;
@@ -516,6 +656,27 @@ static char *ext4fs_node_read_symlink(struct ext4fs_node *node)
 }
 #endif
 
+/**
+ * @brief 向节点文件写入一段数据
+ *
+ * @details 以 wpos / block_size 与 wpos % block_size 逐块推进：先由
+ *          ext4fs_node_read_blockno() 取得物理块号，块号为 0（空洞或新块）
+ *          时调用 ext4fs_control_alloc_block() 分配数据块，并用
+ *          ext4fs_node_write_blockno() 建立映射，然后写块缓存。若写块失败且
+ *          本块是新分配的，会释放该块并清除映射。写入位置超过原文件末尾时
+ *          累计 filesize；结束后更新 inode 大小与 mtime。
+ *
+ * @param[in,out] node 目标节点
+ * @param[in] pos 文件内 64 位字节偏移
+ * @param[in] len 请求写入的字节数
+ * @param[in] buf 待写入数据
+ *
+ * @return 实际写入的字节数
+ *
+ * @note ext4fs_node_write_blockno() 失败的分支直接 `return rc`，把负的错误码
+ *       当作无符号字节数返回，调用者会看到巨大的“已写入”值。
+ *       属代码现状，本批仅登记不改。
+ */
 uint32_t ext4fs_node_write(struct ext4fs_node *node, uint64_t pos, uint32_t len, char *buf)
 {
     int                    rc;
@@ -599,6 +760,27 @@ done:
     return len - wlen;
 }
 
+/**
+ * @brief 把节点文件截断到指定长度
+ *
+ * @details 只处理缩短场景（filesize <= pos 时直接返回）。计算原文件占用的
+ *          块数 blkcnt（向上取整），并按 pos 定位首个待释放块的逻辑位置：
+ *          若 pos 位于块中间（first_blockoff 非 0），保留该块，从下一块开始
+ *          释放；否则从 first_blockpos 开始。逐块调用
+ *          ext4fs_control_free_block() 释放物理块，并用
+ *          ext4fs_node_write_blockno(..., 0) 清除映射。长度确实变化时更新
+ *          mtime 与 inode 大小。
+ *
+ * @param[in,out] node 目标节点
+ * @param[in] pos 目标长度，单位为字节
+ *
+ * @return 成功返回 VMM_OK；释放块或清除映射失败返回对应错误码
+ *
+ * @note 空洞块（物理块号为 0）也会被交给 ext4fs_control_free_block()，
+ *       1KiB 块大小时会因块号减 first_data_block 下溢而返回错误，4KiB 块
+ *       大小时可能误清块 0 的占用位；此外间接索引块本身没有释放（代码中
+ *       已有 FIXME）。属代码现状，本批仅登记不改。
+ */
 int ext4fs_node_truncate(struct ext4fs_node *node, uint64_t pos)
 {
     int                    rc;
@@ -667,6 +849,21 @@ int ext4fs_node_truncate(struct ext4fs_node *node, uint64_t pos)
     return VMM_OK;
 }
 
+/**
+ * @brief 从磁盘加载指定 inode 到节点
+ *
+ * @details 记录所属控制结构与 inode 号，调用 ext4fs_control_read_inode()
+ *          读入 inode；随后清除 inode_dirty，把数据块缓存、一级间接块、
+ *          二级间接的一级与二级索引块的指针置空、脏标志清零，并从 inode
+ *          的块指针字段恢复 indir_blockno、dindir1_blockno（dindir2_blockno
+ *          置 0，待按需加载）。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] inode_no inode 号
+ * @param[out] node 待加载的节点
+ *
+ * @return 成功返回 VMM_OK，否则返回读 inode 的错误码
+ */
 int ext4fs_node_load(struct ext4fs_control *ctrl, uint32_t inode_no, struct ext4fs_node *node)
 {
     int rc;
@@ -701,6 +898,17 @@ int ext4fs_node_load(struct ext4fs_control *ctrl, uint32_t inode_no, struct ext4
     return VMM_OK;
 }
 
+/**
+ * @brief 初始化节点的内存状态
+ *
+ * @details 把 inode 号、各级缓存指针与脏标志、索引块号全部清零，
+ *          lookup_victim 置 0，并清空 4 项目录项查找表的名字，避免节点
+ *          复用旧数据。真正的 inode 内容由 ext4fs_node_load() 填充。
+ *
+ * @param[out] node 待初始化的节点
+ *
+ * @return 始终返回 VMM_OK
+ */
 int ext4fs_node_init(struct ext4fs_node *node)
 {
     int idx;
@@ -733,6 +941,19 @@ int ext4fs_node_init(struct ext4fs_node *node)
     return VMM_OK;
 }
 
+/**
+ * @brief 释放节点占用的缓存内存
+ *
+ * @details 依次释放 cached_block、indir_block、dindir1_block 与
+ *          dindir2_block（非空才释放），不释放 node 本身。
+ *
+ * @param[in,out] node 目标节点
+ *
+ * @return 始终返回 VMM_OK
+ *
+ * @note 本函数不写回任何脏缓存，调用者必须先执行 ext4fs_node_sync()，
+ *       否则缓存中的 inode 与数据块修改会丢失。属代码现状，本批仅登记不改。
+ */
 int ext4fs_node_exit(struct ext4fs_node *node)
 {
     if (node->cached_block) {
@@ -754,6 +975,19 @@ int ext4fs_node_exit(struct ext4fs_node *node)
     return VMM_OK;
 }
 
+/**
+ * @brief 在节点的目录项查找表中查找名字
+ *
+ * @details 遍历 EXT4_NODE_LOOKUP_SIZE（4）个表项，与 lookup_name 做完整
+ *          字符串比较；命中后把缓存的目录项拷贝到 dent。空名字直接视为
+ *          未命中。
+ *
+ * @param[in] dnode 目录节点
+ * @param[in] name 待查找的名字
+ * @param[out] dent 命中时输出目录项
+ *
+ * @return 命中返回表项下标；未命中返回 -1
+ */
 static int ext4fs_node_find_lookup_dirent(struct ext4fs_node *dnode, const char *name, struct ext2_dirent *dent)
 {
     int idx;
@@ -772,6 +1006,17 @@ static int ext4fs_node_find_lookup_dirent(struct ext4fs_node *dnode, const char 
     return -1;
 }
 
+/**
+ * @brief 把目录项加入节点的查找表
+ *
+ * @details 先查找同名表项，已存在则不做任何修改；否则使用
+ *          lookup_victim 指向的槽位（自增到 EXT4_NODE_LOOKUP_SIZE 后回绕）
+ *          做轮转替换，把名字与目录项拷贝进去。空名字直接忽略。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] name 目录项名字
+ * @param[in] dent 待缓存的目录项
+ */
 static void ext4fs_node_add_lookup_dirent(struct ext4fs_node *dnode, const char *name, struct ext2_dirent *dent)
 {
     int  idx;
@@ -801,6 +1046,15 @@ static void ext4fs_node_add_lookup_dirent(struct ext4fs_node *dnode, const char 
     }
 }
 
+/**
+ * @brief 从节点的目录项查找表中删除名字
+ *
+ * @details 找到同名表项后只把 lookup_name 的首字节置 '\0' 使该槽失效，
+ *          不清除 lookup_dent 内容。空名字直接返回。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] name 待删除的名字
+ */
 static void ext4fs_node_del_lookup_dirent(struct ext4fs_node *dnode, const char *name)
 {
     int idx;
@@ -817,6 +1071,24 @@ static void ext4fs_node_del_lookup_dirent(struct ext4fs_node *dnode, const char 
     }
 }
 
+/**
+ * @brief 读取目录节点中的一个目录项
+ *
+ * @details 按 VFS 的 readdir 回调契约实现。off 为目录文件内的字节偏移，
+ *          先检查其未越过文件末尾且剩余空间至少容纳一个 ext2_dirent。随后
+ *          循环：读取 ext2_dirent 头部与随后的名字（名字长度截断到
+ *          VFS_MAX_NAME - 1），把 direntlen 累加到 d_reclen 并推进 fileoff；
+ *          遇到 "." 与 ".." 继续向后扫描，其他项即为结果。最后按
+ *          filetype 映射 d_type，填写 d_off 为本次起始偏移，并把结果加入
+ *          节点的目录项查找表。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] off 目录文件内字节偏移
+ * @param[out] d 输出目录项
+ *
+ * @return 成功返回 VMM_OK；偏移越过文件末尾返回 VMM_ERR_NOENT；头部或名字
+ *         读取不完整返回 VMM_ERR_IO
+ */
 int ext4fs_node_read_dirent(struct ext4fs_node *dnode, loff_t off, struct dirent *d)
 {
     uint32_t           readlen;
@@ -905,6 +1177,21 @@ int ext4fs_node_read_dirent(struct ext4fs_node *dnode, loff_t off, struct dirent
     return VMM_OK;
 }
 
+/**
+ * @brief 在目录中查找指定名字的目录项
+ *
+ * @details 先查 4 项目录项查找表，命中即返回。未命中时从偏移 0 开始顺序
+ *          扫描目录文件：每次读取 ext2_dirent 头部与名字，跳过 "." 与
+ *          ".."，用完整字符串比较匹配 name；命中后把该目录项加入查找表并
+ *          通过 dent 返回。目录项长度按 direntlen 推进。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] name 待查找的名字
+ * @param[out] dent 命中时输出目录项
+ *
+ * @return 找到返回 VMM_OK；未找到返回 VMM_ERR_NOENT；读取不完整返回
+ *         VMM_ERR_IO
+ */
 int ext4fs_node_find_dirent(struct ext4fs_node *dnode, const char *name, struct ext2_dirent *dent)
 {
     bool     found;
@@ -962,6 +1249,27 @@ int ext4fs_node_find_dirent(struct ext4fs_node *dnode, const char *name, struct 
     return VMM_OK;
 }
 
+/**
+ * @brief 向目录中新增一个目录项
+ *
+ * @details 拒绝 "." 与 ".."。先计算所需长度 sizeof(ext2_dirent) + 名字长度，
+ *          顺序扫描目录寻找剩余空间足够容纳新项的已有目录项：找到则把原
+ *          目录项缩短、在其尾部剩余空间写入新项；找不到则要求当前偏移等于
+ *          文件大小且目录大小按块对齐，然后以 VFS_MAX_NAME 为单位循环写入
+ *          0，把目录扩展一个块，并把新项长度设为整块。最后写入目录项头部
+ *          与名字，并把目录 inode 的 nlinks 加 1、置 inode_dirty。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] name 新目录项名字
+ * @param[in] inode_no 新目录项指向的 inode 号
+ * @param[in] type 文件类型（EXT2_FT_*）
+ *
+ * @return 成功返回 VMM_OK；名字为 "." 或 ".." 返回 VMM_ERR_INVALID；目录
+ *         布局不满足追加条件返回 VMM_ERR_UNKNOWN；读写不完整返回 VMM_ERR_IO
+ *
+ * @note 计算出的 direntlen 未按 ext2 要求的 4 字节对齐，写出的目录项长度
+ *       可能不是 4 的倍数。属代码现状，本批仅登记不改。
+ */
 int ext4fs_node_add_dirent(struct ext4fs_node *dnode, const char *name, uint32_t inode_no, uint8_t type)
 {
     bool                   found;
@@ -1070,6 +1378,24 @@ int ext4fs_node_add_dirent(struct ext4fs_node *dnode, const char *name, uint32_t
     return VMM_OK;
 }
 
+/**
+ * @brief 从目录中删除一个目录项
+ *
+ * @details 拒绝 "." 与 ".."，并先从目录项查找表中删除该名字。随后顺序扫描
+ *          目录，记录前一个目录项及其偏移；找到目标项后，把目标项的
+ *          direntlen 加到前一个目录项的 direntlen 上，从而把目标项并入前项
+ *          完成删除，最后把目录 inode 的 nlinks 减 1、置 inode_dirty。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] name 待删除的名字
+ *
+ * @return 成功返回 VMM_OK；名字为 "." 或 ".." 返回 VMM_ERR_INVALID；未找到、
+ *         或目标项就是目录第一项（没有前项，poff 为 0）返回 VMM_ERR_NOENT；
+ *         读写不完整返回 VMM_ERR_IO
+ *
+ * @note 目录第一项没有前驱目录项可合并，因而无法删除；代码中另有 TODO
+ *       指出 direntlen 相加可能溢出 16 位。属代码现状，本批仅登记不改。
+ */
 int ext4fs_node_del_dirent(struct ext4fs_node *dnode, const char *name)
 {
     bool               found;

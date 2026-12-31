@@ -50,10 +50,10 @@
  * @brief 虚拟磁盘控制结构（内部），维护磁盘设备的运行时状态
  */
 struct vmm_virtual_disk_ctrl {
-    vmm_mutex_t                   virtual_disk_list_lock; /**< virtual_disk_list_lock成员 */
-    double_list_t                 virtual_disk_list; /**< virtual_disk_list成员 */
+    vmm_mutex_t                   virtual_disk_list_lock;
+    double_list_t                 virtual_disk_list;
     vmm_blocking_notifier_chain_t notifier_chain; /**< 通知器链 */
-    vmm_notifier_block_t          block_client; /**< block_client成员 */
+    vmm_notifier_block_t          block_client;
 };
 
 static struct vmm_virtual_disk_ctrl vdctrl;
@@ -91,8 +91,8 @@ static void virtual_disk_req_completed(vmm_request_t *r)
     struct vmm_virtual_disk_request *vreq         = container_of(r, struct vmm_virtual_disk_request, r);
     struct vmm_virtual_disk         *virtual_disk = vreq->virtual_disk;
 
-    if (virtual_disk->completed) {
-        virtual_disk->completed(virtual_disk, vreq); /**< vreq)成员 */
+    if (virtual_disk->completed != NULL) {
+        virtual_disk->completed(virtual_disk, vreq);
     }
 
     DPRINTF("%s: virtual_disk=%s lba=0x%llx bcnt=%d\n", __func__, virtual_disk->name, (uint64_t)r->lba, r->bcnt);
@@ -107,8 +107,8 @@ static void virtual_disk_req_failed(vmm_request_t *r)
     struct vmm_virtual_disk_request *vreq         = container_of(r, struct vmm_virtual_disk_request, r);
     struct vmm_virtual_disk         *virtual_disk = vreq->virtual_disk;
 
-    if (virtual_disk->failed) {
-        virtual_disk->failed(virtual_disk, vreq); /**< vreq)成员 */
+    if (virtual_disk->failed != NULL) {
+        virtual_disk->failed(virtual_disk, vreq);
     }
 
     DPRINTF("%s: virtual_disk=%s lba=0x%llx bcnt=%d\n", __func__, virtual_disk->name, (uint64_t)r->lba, r->bcnt);
@@ -140,25 +140,31 @@ void vmm_virtual_disk_set_request_type(struct vmm_virtual_disk_request *vreq, en
     };
 }
 
+/**
+ * @brief 获取虚拟磁盘请求的类型
+ *
+ * @param vreq 虚拟磁盘请求
+ * @return 请求类型，vreq 为 NULL 时返回 UNKNOWN
+ */
 enum vmm_virtual_disk_request_type vmm_virtual_disk_get_request_type(struct vmm_virtual_disk_request *vreq)
 {
     enum vmm_virtual_disk_request_type type; /**< 类型 */
 
     if (!vreq) {
-        return VMM_VIRTUAL_DISK_REQUEST_UNKNOWN; /**< VMM_VIRTUAL_DISK_REQUEST_UNKNOWN成员 */
+        return VMM_VIRTUAL_DISK_REQUEST_UNKNOWN;
     }
 
     switch (vreq->r.type) {
         case VMM_REQUEST_READ:
-            type = VMM_VIRTUAL_DISK_REQUEST_READ; /**< VMM_VIRTUAL_DISK_REQUEST_READ成员 */
+            type = VMM_VIRTUAL_DISK_REQUEST_READ;
             break;
 
         case VMM_REQUEST_WRITE:
-            type = VMM_VIRTUAL_DISK_REQUEST_WRITE; /**< VMM_VIRTUAL_DISK_REQUEST_WRITE成员 */
+            type = VMM_VIRTUAL_DISK_REQUEST_WRITE;
             break;
 
         default:
-            type = VMM_VIRTUAL_DISK_REQUEST_UNKNOWN; /**< VMM_VIRTUAL_DISK_REQUEST_UNKNOWN成员 */
+            type = VMM_VIRTUAL_DISK_REQUEST_UNKNOWN;
             break;
     };
 
@@ -201,7 +207,7 @@ uint32_t vmm_virtual_disk_get_request_len(struct vmm_virtual_disk_request *vreq)
     struct vmm_virtual_disk *virtual_disk;
 
     if (!vreq || !vreq->virtual_disk) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     virtual_disk = vreq->virtual_disk;
@@ -216,49 +222,55 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtual_disk_get_request_len);
 
 /**
  * @brief 提交虚拟磁盘I/O请求
+ * @param virtual_disk 虚拟磁盘结构体指针
+ * @param vreq 虚拟磁盘请求结构体指针，用于承载本次请求
+ * @param type 请求类型（读或写）
+ * @param lba 以虚拟磁盘块大小计的逻辑块起始地址
+ * @param data 读写数据缓冲区指针
+ * @param data_len 数据缓冲区长度（字节）
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_virtual_disk_submit_request(
     struct vmm_virtual_disk *virtual_disk, struct vmm_virtual_disk_request *vreq, enum vmm_virtual_disk_request_type type, uint64_t lba, void *data,
     uint32_t data_len)
 {
-    int         rc; /**< rc */
+    int         rc;
     irq_flags_t flags; /**< 标志位 */
 
     if (!virtual_disk || !vreq || !data) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     if (data_len < virtual_disk->block_size) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     if ((type < VMM_VIRTUAL_DISK_REQUEST_READ) || (VMM_VIRTUAL_DISK_REQUEST_WRITE < type)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
-    vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags); /**< flags)成员 */
+    vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags);
 
-    if (virtual_disk->blk) {
-        vreq->virtual_disk = virtual_disk; /**< virtual_disk成员 */
-        vmm_virtual_disk_set_request_type(vreq, type); /**< type)成员 */
-        vreq->r.lba       = (lba + virtual_disk->blk->start_lba) * virtual_disk->block_factor; /**< virtual_disk->block_factor成员 */
-        vreq->r.bcnt      = udiv32(data_len, virtual_disk->block_size) * virtual_disk->block_factor; /**< virtual_disk->block_factor成员 */
+    if (virtual_disk->blk != NULL) {
+        vreq->virtual_disk = virtual_disk;
+        vmm_virtual_disk_set_request_type(vreq, type);
+        vreq->r.lba       = (lba + virtual_disk->blk->start_lba) * virtual_disk->block_factor;
+        vreq->r.bcnt      = udiv32(data_len, virtual_disk->block_size) * virtual_disk->block_factor;
         vreq->r.data      = data; /**< 数据 */
-        vreq->r.completed = virtual_disk_req_completed; /**< virtual_disk_req_completed成员 */
-        vreq->r.failed    = virtual_disk_req_failed; /**< virtual_disk_req_failed成员 */
-        vreq->r.private   = NULL; /**< NULL成员 */
-        rc                = vmm_block_device_submit_request(virtual_disk->blk, &vreq->r); /**< &vreq->r)成员 */
+        vreq->r.completed = virtual_disk_req_completed;
+        vreq->r.failed    = virtual_disk_req_failed;
+        vreq->r.private   = NULL;
+        rc                = vmm_block_device_submit_request(virtual_disk->blk, &vreq->r);
     } else {
-        virtual_disk->failed(virtual_disk, vreq); /**< vreq)成员 */
-        rc = VMM_ERR_NODEV; /**< VMM_ERR_NODEV成员 */
+        virtual_disk->failed(virtual_disk, vreq);
+        rc = VMM_ERR_NODEV;
     }
 
-    vmm_spin_unlock_irq_restore_lite(&virtual_disk->block_lock, flags); /**< flags)成员 */
+    vmm_spin_unlock_irq_restore_lite(&virtual_disk->block_lock, flags);
 
-    DPRINTF("%s: virtual_disk=%s lba=0x%llx bcnt=%d rc=%d\n", __func__, virtual_disk->name, (uint64_t)vreq->r.lba, vreq->r.bcnt, rc); /**< rc)成员 */
+    DPRINTF("%s: virtual_disk=%s lba=0x%llx bcnt=%d rc=%d\n", __func__, virtual_disk->name, (uint64_t)vreq->r.lba, vreq->r.bcnt, rc);
 
-    return rc; /**< rc */
+    return rc;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_disk_submit_request);
@@ -284,7 +296,7 @@ int vmm_virtual_disk_abort_request(struct vmm_virtual_disk *virtual_disk, struct
 
     vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags);
 
-    if (virtual_disk->blk) {
+    if (virtual_disk->blk != NULL) {
         rc = vmm_block_device_abort_request(&vreq->r);
     } else {
         rc = VMM_ERR_NODEV;
@@ -315,7 +327,7 @@ int vmm_virtual_disk_flush_cache(struct vmm_virtual_disk *virtual_disk)
 
     vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags);
 
-    if (virtual_disk->blk) {
+    if (virtual_disk->blk != NULL) {
         rc = vmm_block_device_flush_cache(virtual_disk->blk);
     } else {
         rc = VMM_ERR_NODEV;
@@ -346,7 +358,7 @@ uint64_t vmm_virtual_disk_capacity(struct vmm_virtual_disk *virtual_disk)
 
     vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags);
 
-    if (virtual_disk->blk) {
+    if (virtual_disk->blk != NULL) {
         ret = udiv64(virtual_disk->blk->num_blocks, virtual_disk->block_factor);
     } else {
         ret = 0;
@@ -378,7 +390,7 @@ int vmm_virtual_disk_current_block_device(struct vmm_virtual_disk *virtual_disk,
 
     vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags);
 
-    if (virtual_disk->blk) {
+    if (virtual_disk->blk != NULL) {
         strncpy(name, virtual_disk->blk->name, name_len);
         rc = VMM_OK;
     } else {
@@ -396,8 +408,8 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtual_disk_current_block_device);
  * @brief 虚拟磁盘附加私有上下文，传递附加操作所需的参数
  */
 struct virtual_disk_attach_priv {
-    struct vmm_virtual_disk *virtual_disk; /**< virtual_disk成员 */
-    const char              *bdev_name; /**< bdev_name成员 */
+    struct vmm_virtual_disk *virtual_disk;
+    const char              *bdev_name;
 };
 
 /**
@@ -415,16 +427,16 @@ static int virtual_disk_attach_iter(vmm_block_device_t *dev, void *data)
     struct vmm_virtual_disk         *virtual_disk = ap->virtual_disk;
 
     if (strncmp(dev->name, bdev_name, sizeof(dev->name)) == 0) {
-        attached = FALSE; /**< FALSE成员 */
-        vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags); /**< flags)成员 */
+        attached = FALSE;
+        vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags);
 
         if (!virtual_disk->blk && (dev->block_size <= virtual_disk->block_size) && !umod32(virtual_disk->block_size, dev->block_size)) {
             virtual_disk->blk          = dev; /**< 设备 */
-            virtual_disk->block_factor = udiv32(virtual_disk->block_size, virtual_disk->blk->block_size); /**< virtual_disk->blk->block_size)成员 */
-            attached                   = TRUE; /**< TRUE成员 */
+            virtual_disk->block_factor = udiv32(virtual_disk->block_size, virtual_disk->blk->block_size);
+            attached                   = TRUE;
         }
 
-        vmm_spin_unlock_irq_restore_lite(&virtual_disk->block_lock, flags); /**< flags)成员 */
+        vmm_spin_unlock_irq_restore_lite(&virtual_disk->block_lock, flags);
 
         if (attached && virtual_disk->attached) {
             virtual_disk->attached(virtual_disk);
@@ -470,7 +482,7 @@ void vmm_virtual_disk_detach_block_device(struct vmm_virtual_disk *virtual_disk)
     detached = FALSE;
     vmm_spin_lock_irq_save_lite(&virtual_disk->block_lock, flags);
 
-    if (virtual_disk->blk) {
+    if (virtual_disk->blk != NULL) {
         vmm_block_device_flush_cache(virtual_disk->blk);
         detached = TRUE;
     }
@@ -486,42 +498,60 @@ void vmm_virtual_disk_detach_block_device(struct vmm_virtual_disk *virtual_disk)
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_disk_detach_block_device);
 
+/**
+ * @brief 创建虚拟磁盘并注册到全局虚拟磁盘链表
+ *
+ * @details 在 vdctrl.virtual_disk_list_lock 保护下检查同名磁盘，分配并初始化
+ *          磁盘结构（名称为空或过长则失败），初始不绑定后端块设备、block_factor
+ *          设为 1；挂入全局链表后以 VMM_VIRTUAL_DISK_EVENT_CREATE 事件通知
+ *          订阅者。
+ *
+ * @param[in] name 虚拟磁盘名称，全局唯一
+ * @param[in] block_size 逻辑块大小（字节），不能为 0
+ * @param[in] attached 后端块设备挂接后的回调，可为 NULL
+ * @param[in] detached 后端块设备摘除后的回调，可为 NULL
+ * @param[in] completed 读写请求完成回调，不可为 NULL
+ * @param[in] failed 读写请求失败回调，不可为 NULL
+ * @param[in] private 调用者私有数据
+ *
+ * @return 成功返回虚拟磁盘指针，参数非法、重名或内存不足时返回 NULL
+ */
 struct vmm_virtual_disk *vmm_virtual_disk_create(
     const char *name, uint32_t block_size, void (*attached)(struct vmm_virtual_disk *), void (*detached)(struct vmm_virtual_disk *),
     void (*completed)(struct vmm_virtual_disk *, struct vmm_virtual_disk_request *),
     void (*failed)(struct vmm_virtual_disk *, struct vmm_virtual_disk_request *), void *private)
 {
-    bool                          found; /**< found成员 */
-    struct vmm_virtual_disk      *virtual_disk; /**< virtual_disk成员 */
+    bool                          found;
+    struct vmm_virtual_disk      *virtual_disk;
     struct vmm_virtual_disk_event event; /**< 事件 */
 
     if (!name || !block_size || !completed || !failed) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    virtual_disk = NULL; /**< NULL成员 */
-    found        = FALSE; /**< FALSE成员 */
+    virtual_disk = NULL;
+    found        = FALSE;
 
     vmm_mutex_lock(&vdctrl.virtual_disk_list_lock);
 
     list_for_each_entry(virtual_disk, &vdctrl.virtual_disk_list, head)
     {
         if (strcmp(name, virtual_disk->name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
 
     if (found) {
         vmm_mutex_unlock(&vdctrl.virtual_disk_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    virtual_disk = vmm_zalloc(sizeof(struct vmm_virtual_disk)); /**< vmm_virtual_disk))成员 */
+    virtual_disk = vmm_zalloc(sizeof(struct vmm_virtual_disk));
 
     if (!virtual_disk) {
         vmm_mutex_unlock(&vdctrl.virtual_disk_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_LIST_HEAD(&virtual_disk->head);
@@ -529,29 +559,29 @@ struct vmm_virtual_disk *vmm_virtual_disk_create(
     if (strlcpy(virtual_disk->name, name, sizeof(virtual_disk->name)) >= sizeof(virtual_disk->name)) {
         vmm_free(virtual_disk);
         vmm_mutex_unlock(&vdctrl.virtual_disk_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    virtual_disk->block_size = block_size; /**< block_size成员 */
-    virtual_disk->attached   = attached; /**< attached成员 */
-    virtual_disk->detached   = detached; /**< detached成员 */
-    virtual_disk->completed  = completed; /**< completed成员 */
-    virtual_disk->failed     = failed; /**< failed成员 */
+    virtual_disk->block_size = block_size;
+    virtual_disk->attached   = attached;
+    virtual_disk->detached   = detached;
+    virtual_disk->completed  = completed;
+    virtual_disk->failed     = failed;
     INIT_SPIN_LOCK(&virtual_disk->block_lock);
-    virtual_disk->blk          = NULL; /**< NULL成员 */
-    virtual_disk->block_factor = 1; /**< 1 */
+    virtual_disk->blk          = NULL;
+    virtual_disk->block_factor = 1;
     virtual_disk->private      = private; /**< 私有数据 */
 
-    list_add_tail(&virtual_disk->head, &vdctrl.virtual_disk_list); /**< &vdctrl.virtual_disk_list)成员 */
+    list_add_tail(&virtual_disk->head, &vdctrl.virtual_disk_list);
 
     vmm_mutex_unlock(&vdctrl.virtual_disk_list_lock);
 
     /* Broadcast create event */
-    event.virtual_disk = virtual_disk; /**< virtual_disk成员 */
-    event.data         = NULL; /**< NULL成员 */
-    vmm_blocking_notifier_call(&vdctrl.notifier_chain, VMM_VIRTUAL_DISK_EVENT_CREATE, &event); /**< &event)成员 */
+    event.virtual_disk = virtual_disk;
+    event.data         = NULL;
+    vmm_blocking_notifier_call(&vdctrl.notifier_chain, VMM_VIRTUAL_DISK_EVENT_CREATE, &event);
 
-    return virtual_disk; /**< virtual_disk成员 */
+    return virtual_disk;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_disk_create);
@@ -568,7 +598,7 @@ int vmm_virtual_disk_destroy(struct vmm_virtual_disk *virtual_disk)
     struct vmm_virtual_disk_event event;
 
     if (!virtual_disk) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     /* Detach current block device */
@@ -581,7 +611,7 @@ int vmm_virtual_disk_destroy(struct vmm_virtual_disk *virtual_disk)
 
     vmm_mutex_lock(&vdctrl.virtual_disk_list_lock);
 
-    if (list_empty(&vdctrl.virtual_disk_list)) {
+    if (list_empty(&vdctrl.virtual_disk_list) != 0) {
         vmm_mutex_unlock(&vdctrl.virtual_disk_list_lock);
         return VMM_ERR_FAIL;
     }
@@ -613,24 +643,30 @@ int vmm_virtual_disk_destroy(struct vmm_virtual_disk *virtual_disk)
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_disk_destroy);
 
+/**
+ * @brief 按名称查找虚拟磁盘
+ *
+ * @param name 虚拟磁盘名称
+ * @return 虚拟磁盘指针，未找到返回 NULL
+ */
 struct vmm_virtual_disk *vmm_virtual_disk_find(const char *name)
 {
-    bool                     found; /**< found成员 */
-    struct vmm_virtual_disk *virtual_disk; /**< virtual_disk成员 */
+    bool                     found;
+    struct vmm_virtual_disk *virtual_disk;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    found        = FALSE; /**< FALSE成员 */
-    virtual_disk = NULL; /**< NULL成员 */
+    found        = FALSE;
+    virtual_disk = NULL;
 
     vmm_mutex_lock(&vdctrl.virtual_disk_list_lock);
 
     list_for_each_entry(virtual_disk, &vdctrl.virtual_disk_list, head)
     {
         if (strcmp(virtual_disk->name, name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
@@ -638,10 +674,10 @@ struct vmm_virtual_disk *vmm_virtual_disk_find(const char *name)
     vmm_mutex_unlock(&vdctrl.virtual_disk_list_lock);
 
     if (!found) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return virtual_disk; /**< virtual_disk成员 */
+    return virtual_disk;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_disk_find);
@@ -650,7 +686,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtual_disk_find);
  * @brief 虚拟 磁盘 遍历
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_virtual_disk_iterate(struct vmm_virtual_disk *start, void *data, int (*fn)(struct vmm_virtual_disk *virtual_disk, void *data))
@@ -660,7 +696,7 @@ int vmm_virtual_disk_iterate(struct vmm_virtual_disk *start, void *data, int (*f
     struct vmm_virtual_disk *vd          = NULL;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&vdctrl.virtual_disk_list_lock);
@@ -677,7 +713,7 @@ int vmm_virtual_disk_iterate(struct vmm_virtual_disk *start, void *data, int (*f
 
         rc = fn(vd, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -729,7 +765,7 @@ static int virtual_disk_block_notification(vmm_notifier_block_t *nb, uint64_t ev
         /* We are only interested in unregister events so,
          * don't care about this event.
          */
-        return NOTIFY_DONE; /**< NOTIFY_DONE成员 */
+        return NOTIFY_DONE;
     }
 
     /* Lock virtual disk list */

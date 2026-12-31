@@ -31,7 +31,7 @@
  *
  * @file genalloc.h
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief Special purpose memory managing
+ * @brief 专用内存池管理
  */
 
 #ifndef __GENALLOC_H__
@@ -48,12 +48,15 @@ typedef struct vmm_device_tree_node vmm_device_tree_node_t;
 #include <vmm_types.h>
 
 /**
- * Allocation callback function type definition
- * @map: Pointer to bitmap
- * @size: The bitmap size in bits
- * @start: The bitnumber to start searching at
- * @nr: The number of zeroed bits we're looking for
- * @data: optional additional data used by @genpool_algo_t
+ * @brief 内存池空闲位查找回调的类型定义
+ *
+ * @param[in] map   位图指针，1 表示已占用
+ * @param[in] size  位图大小（以位为单位）
+ * @param[in] start 搜索起始位号
+ * @param[in] nr    需要连续找到的空闲位数量
+ * @param[in] data  由 gen_pool_set_algo 传入的可选附加数据
+ *
+ * @return 找到的空闲区起始位号，找不到时返回 size
  */
 typedef uint64_t (*genpool_algo_t)(uint64_t *map, uint64_t size, uint64_t start, uint32_t nr, void *data);
 
@@ -86,14 +89,16 @@ extern physical_addr_t  gen_pool_virt_to_phys(struct gen_pool *pool, uint64_t);
 extern int              gen_pool_add_virt(struct gen_pool *, uint64_t, physical_addr_t, size_t);
 
 /**
- * gen_pool_add - add a new chunk of special memory to the pool
- * @pool: pool to add new memory chunk to
- * @addr: starting address of memory chunk to add to pool
- * @size: size in bytes of the memory chunk to add to pool
+ * @brief 向内存池追加一块线性地址内存
  *
- * Add a new chunk of special memory to the specified pool.
+ * @param[in] pool 目标内存池
+ * @param[in] addr 内存块起始地址
+ * @param[in] size 内存块字节数
  *
- * Returns 0 on success or a -ve errno on failure.
+ * @return 0 表示成功，负值（VMM_ERR_xxx）表示失败
+ *
+ * @details 以物理地址 -1 调用 gen_pool_add_virt，表示该内存块没有可用的
+ *          物理地址映射，之后 gen_pool_virt_to_phys 对其返回 -1。
  */
 static inline int gen_pool_add(struct gen_pool *pool, uint64_t addr, size_t size)
 {

@@ -19,6 +19,8 @@
  * @file probe.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
  *
+ * @brief PCI 设备与总线探测、配置空间初始化
+ *
  * All the work under drivers/pci/ is a derived work from Linux's
  * PCI Framework. The following is the commit ID from which it has
  * been derived.
@@ -67,6 +69,16 @@ struct pci_domain_busn_res {
     int             domain_nr;
 };
 
+/**
+ * @brief 获取指定 PCI 域的根总线号资源
+ *
+ * @details 在 pci_domain_busn_res_list 中按域号查找缓存的根资源；未命中时
+ *          分配一个描述 0x00 到 0xff 总线号、带 IORESOURCE_BUS 与
+ *          IORESOURCE_PCI_FIXED 标志的资源并追加到链表。
+ *
+ * @param[in] domain_nr PCI 域号
+ * @return 命中的根总线号资源；内存分配失败时返回 NULL
+ */
 static struct resource *get_pci_domain_busn_res(int domain_nr)
 {
     struct pci_domain_busn_res *r;
@@ -89,15 +101,29 @@ static struct resource *get_pci_domain_busn_res(int domain_nr)
     return &r->res;
 }
 
+/**
+ * @brief 设备匹配回调，总是命中
+ *
+ * @details 作为 bus_find_device() 的匹配函数使用，只关心总线上是否存在
+ *          任意设备，因此无条件返回 1。
+ *
+ * @param[in] dev  候选设备（未使用）
+ * @param[in] data 私有数据（未使用）
+ * @return 恒为 1
+ */
 static int find_anything(struct device *dev, void *data)
 {
     return 1;
 }
 
-/*
- * Some device drivers need know if pci is initiated.
- * Basically, we think pci is not initiated when there
- * is no device to be found on the pci_bus_type.
+/**
+ * @brief 判断 PCI 总线上是否还没有任何设备
+ *
+ * @details 用恒真匹配回调在 pci_bus_type 上查找第一个设备，取得结果后
+ *          立即 put_device() 归还引用，只保留“是否找到”的布尔结论。
+ *          用于判断 PCI 子系统是否已经完成初始化。
+ *
+ * @return 总线上没有设备时返回 1，否则返回 0
  */
 int no_pci_devices(void)
 {
@@ -112,6 +138,18 @@ int no_pci_devices(void)
 
 EXPORT_SYMBOL(no_pci_devices);
 
+/**
+ * @brief 由 BAR 的回读掩码推算资源跨度
+ *
+ * @details mask 与 maxbase 相与得到 BAR 中可写为 1 的有效位，取其中最低
+ *          的有效位减 1 得到跨度（size - 1 形式）。若 base 与 maxbase
+ *          相等但掩码未被全部覆盖，则判定该 BAR 无效。
+ *
+ * @param[in] base    BAR 原始值
+ * @param[in] maxbase BAR 全 1 回读值
+ * @param[in] mask    该 BAR 类型的地址掩码
+ * @return 资源跨度减 1；BAR 未实现或无效时返回 0
+ */
 static uint64_t pci_size(uint64_t base, uint64_t maxbase, uint64_t mask)
 {
     uint64_t size = mask & maxbase; /* Find the significant bits */
@@ -133,6 +171,17 @@ static uint64_t pci_size(uint64_t base, uint64_t maxbase, uint64_t mask)
     return size;
 }
 
+/**
+ * @brief 由 BAR 原始值解析资源类型标志
+ *
+ * @details 低两位为 1 时按 I/O BAR 处理，其余按内存 BAR 处理；内存 BAR
+ *          根据预取位补充 IORESOURCE_PREFETCH，并根据类型位区分 32 位、
+ *          1M 与 64 位 BAR，64 位时补充 IORESOURCE_MEM_64。
+ *
+ * @param[in] dev 所属 PCI 设备（未使用）
+ * @param[in] bar BAR 原始寄存器值
+ * @return 由 BAR 位域与 IORESOURCE 类型组成的标志字
+ */
 static inline uint64_t decode_bar(struct pci_dev *dev, uint32_t bar)
 {
     uint32_t mem_type;
@@ -176,13 +225,19 @@ static inline uint64_t decode_bar(struct pci_dev *dev, uint32_t bar)
 #define PCI_COMMAND_DECODE_ENABLE (PCI_COMMAND_MEMORY | PCI_COMMAND_IO)
 
 /**
- * pci_read_base - read a PCI BAR
- * @dev: the PCI device
- * @type: type of the BAR
- * @res: resource buffer to be filled in
- * @pos: BAR position in the config space
+ * @brief 探测单个 BAR 或 ROM 的地址与大小
  *
- * Returns 1 if the BAR is 64-bit, or 0 if 32-bit.
+ * @details 先关闭设备的 I/O 与内存译码，向 BAR 写入全 1 再回读以得到可写
+ *          位掩码，随后恢复原值并重新打开译码；据此结合 pci_size() 算出
+ *          资源跨度。64 位 BAR 会额外探测高位寄存器。最后把总线地址区间
+ *          转换为 CPU 资源地址，并用“反向转换应还原原值”的校验判断初始
+ *          BAR 地址是否有效，无效时置 IORESOURCE_UNSET。
+ *
+ * @param[in]  dev  目标 PCI 设备
+ * @param[in]  type BAR 类型，pci_bar_unknown 表示普通 BAR，其余表示 ROM
+ * @param[out] res  待填充的资源结构
+ * @param[in]  pos  BAR 在配置空间中的偏移
+ * @return 该 BAR 为 64 位时返回 1，32 位或无效时返回 0
  */
 int __pci_read_base(struct pci_dev *dev, enum pci_bar_type type, struct resource *res, uint32_t pos)
 {
@@ -329,6 +384,17 @@ out:
     return (res->flags & IORESOURCE_MEM_64) ? 1 : 0;
 }
 
+/**
+ * @brief 读取设备的全部 BAR 与可选的 ROM 资源
+ *
+ * @details 从 BAR0 开始逐个调用 __pci_read_base()，并根据返回值跳过 64 位
+ *          BAR 的高半部分。rom 非 0 时还按 ROM 类型探测 PCI_ROM_RESOURCE
+ *          槽，并预先置上内存、预取、只读、可缓存与尺寸对齐标志。
+ *
+ * @param[in] dev     目标 PCI 设备
+ * @param[in] howmany BAR 个数
+ * @param[in] rom     ROM BAR 的配置空间偏移，0 表示没有 ROM
+ */
 static void pci_read_bases(struct pci_dev *dev, uint32_t howmany, int rom)
 {
     uint32_t pos, reg;
@@ -347,6 +413,16 @@ static void pci_read_bases(struct pci_dev *dev, uint32_t howmany, int rom)
     }
 }
 
+/**
+ * @brief 读取 PCI 桥的 I/O 窗口范围
+ *
+ * @details 从 IO_BASE/IO_LIMIT 寄存器解出基址与上限，32 位范围类型时再
+ *          拼接高 16 位寄存器。粒度默认 4K，桥支持 1K 窗口时改用 1K 掩码
+ *          与 0x400 粒度。区间有效（base 不大于 limit）时转换总线地址并
+ *          写入 child->resource[0]。
+ *
+ * @param[in] child 桥下方的子总线
+ */
 static void pci_read_bridge_io(struct pci_bus *child)
 {
     struct pci_dev       *dev = child->self;
@@ -388,6 +464,15 @@ static void pci_read_bridge_io(struct pci_bus *child)
     }
 }
 
+/**
+ * @brief 读取 PCI 桥的普通内存窗口范围
+ *
+ * @details 从 MEMORY_BASE/MEMORY_LIMIT 取基址与上限，按 1MB 粒度把
+ *          limit 扩展成闭区间，转换到 CPU 资源地址后写入
+ *          child->resource[1]。
+ *
+ * @param[in] child 桥下方的子总线
+ */
 static void pci_read_bridge_mmio(struct pci_bus *child)
 {
     struct pci_dev       *dev = child->self;
@@ -411,6 +496,17 @@ static void pci_read_bridge_mmio(struct pci_bus *child)
     }
 }
 
+/**
+ * @brief 读取 PCI 桥的预取内存窗口范围
+ *
+ * @details 解析 PREF_MEMORY_BASE/LIMIT 与可选的 64 位高位寄存器；若高位
+ *          基址大于上限（部分桥或固件的默认值）则忽略高位。基址超出
+ *          dma_addr_t 可表示范围时放弃该窗口。有效时写入包含
+ *          IORESOURCE_PREFETCH（可能还有 IORESOURCE_MEM_64）的
+ *          child->resource[2]。
+ *
+ * @param[in] child 桥下方的子总线
+ */
 static void pci_read_bridge_mmio_pref(struct pci_bus *child)
 {
     struct pci_dev       *dev = child->self;
@@ -465,6 +561,16 @@ static void pci_read_bridge_mmio_pref(struct pci_bus *child)
     }
 }
 
+/**
+ * @brief 读取桥窗口并把子总线资源绑定到桥设备
+ *
+ * @details 根总线没有桥窗口，直接返回。否则先清空子总线资源表，把
+ *          child->resource[0..2] 指向桥设备的 PCI_BRIDGE_RESOURCES 槽位，
+ *          再分别读取 I/O、内存与预取内存窗口。桥为透明（subtractive
+ *          decode）时把父总线上的资源也加入子总线资源表。
+ *
+ * @param[in] child 子总线
+ */
 void pci_read_bridge_bases(struct pci_bus *child)
 {
     struct pci_dev  *dev = child->self;
@@ -498,6 +604,16 @@ void pci_read_bridge_bases(struct pci_bus *child)
     }
 }
 
+/**
+ * @brief 分配并初始化一条 PCI 总线结构
+ *
+ * @details 零初始化 pci_bus，初始化 node/children/devices/slots/resources
+ *          五个链表，把总线速率置为未知；父总线存在时继承其域号。
+ *          本函数只分配内存，不注册设备。
+ *
+ * @param[in] parent 父总线，可为 NULL
+ * @return 新总线；内存分配失败时返回 NULL
+ */
 static struct pci_bus *pci_alloc_bus(struct pci_bus *parent)
 {
     struct pci_bus *b;
@@ -525,6 +641,14 @@ static struct pci_bus *pci_alloc_bus(struct pci_bus *parent)
     return b;
 }
 
+/**
+ * @brief 宿主桥设备的析构回调
+ *
+ * @details 由设备模型在引用计数归零时调用：先执行平台注册的 release_fn，
+ *          再释放宿主桥窗口链表与桥结构本身。
+ *
+ * @param[in] dev 宿主桥内嵌的通用设备
+ */
 static void pci_release_host_bridge_dev(struct device *dev)
 {
     struct pci_host_bridge *bridge = to_pci_host_bridge(dev);
@@ -538,6 +662,15 @@ static void pci_release_host_bridge_dev(struct device *dev)
     kfree(bridge);
 }
 
+/**
+ * @brief 分配宿主桥结构并绑定根总线
+ *
+ * @details 零初始化 pci_host_bridge，初始化其窗口链表并记录所属根总线。
+ *          设备的初始化与注册由 pci_create_root_bus() 完成。
+ *
+ * @param[in] b 根总线
+ * @return 新的宿主桥；内存分配失败时返回 NULL
+ */
 static struct pci_host_bridge *pci_alloc_host_bridge(struct pci_bus *b)
 {
     struct pci_host_bridge *bridge;
@@ -591,6 +724,15 @@ const unsigned char pcie_link_speed[] = {
     PCI_SPEED_UNKNOWN  /* F */
 };
 
+/**
+ * @brief 由链路状态寄存器更新总线的当前速率
+ *
+ * @details 用 LNKSTA 中的速率编码查 pcie_link_speed 表，结果写入
+ *          bus->cur_bus_speed。
+ *
+ * @param[out] bus     目标总线
+ * @param[in]  linksta 链路状态寄存器值
+ */
 void pcie_update_link_speed(struct pci_bus *bus, uint16_t linksta)
 {
     bus->cur_bus_speed = pcie_link_speed[linksta & PCI_EXP_LNKSTA_CLS];
@@ -600,6 +742,16 @@ EXPORT_SYMBOL_GPL(pcie_update_link_speed);
 
 static unsigned char agp_speeds[] = {AGP_UNKNOWN, AGP_1X, AGP_2X, AGP_4X, AGP_8X};
 
+/**
+ * @brief 把 AGP 状态位翻译成总线速率枚举
+ *
+ * @details 取状态低 3 位的速率档位查 agp_speeds 表；agp3 非 0 时档位整体
+ *          后移两档，越界后回落到未知。无任何速率位时同样返回未知。
+ *
+ * @param[in] agp3    非 0 表示 AGP 3.0 模式
+ * @param[in] agpstat AGP 状态或命令寄存器的速率位
+ * @return 对应的 pci_bus_speed 枚举值
+ */
 static enum pci_bus_speed agp_speed(int agp3, int agpstat)
 {
     int index = 0;
@@ -626,6 +778,15 @@ out:
     return agp_speeds[index];
 }
 
+/**
+ * @brief 探测桥的总线最大速率与当前速率
+ *
+ * @details 依次尝试 AGP、PCI-X 与 PCIe：AGP 读取状态与命令寄存器分别得到
+ *          最大与当前速率；PCI-X 由桥状态寄存器判定最高档位与当前频率；
+ *          PCIe 读取 LNKCAP 与 LNKSTA。命中 PCI-X 后直接返回。
+ *
+ * @param[in,out] bus 子总线，速率字段在此填写
+ */
 static void pci_set_bus_speed(struct pci_bus *bus)
 {
     struct pci_dev *bridge = bus->self;
@@ -687,6 +848,21 @@ static void pci_set_bus_speed(struct pci_bus *bus)
     }
 }
 
+/**
+ * @brief 分配子总线并完成设备注册
+ *
+ * @details 继承父总线的操作表、sysdata 与总线标志，设置设备类与
+ *          “域号:总线号”名称后初始化设备，并设置总线号、primary 与
+ *          busn_res。存在桥设备时记录 child->self/bridge、增加桥的引用、
+ *          同步设备树节点并探测总线速率，同时把桥的三个窗口资源绑定到
+ *          child->resource；最后注册总线设备并调用平台钩子与 legacy 文件
+ *          创建。
+ *
+ * @param[in] parent 父总线
+ * @param[in] bridge 桥设备，根总线为 NULL
+ * @param[in] busnr  子总线号
+ * @return 注册完成的子总线；失败时返回 NULL
+ */
 static struct pci_bus *pci_alloc_child_bus(struct pci_bus *parent, struct pci_dev *bridge, int busnr)
 {
     struct pci_bus *child;
@@ -757,6 +933,17 @@ add_dev:
     return child;
 }
 
+/**
+ * @brief 新建子总线并挂到父总线链表尾部
+ *
+ * @details 调用 pci_alloc_child_bus() 完成分配与注册，成功后持有
+ *          pci_bus_sem 写锁把子总线加入 parent->children。
+ *
+ * @param[in] parent 父总线
+ * @param[in] dev    桥设备，可为 NULL
+ * @param[in] busnr  子总线号
+ * @return 新子总线；失败时返回 NULL
+ */
 struct pci_bus *pci_add_new_bus(struct pci_bus *parent, struct pci_dev *dev, int busnr)
 {
     struct pci_bus *child;
@@ -774,6 +961,15 @@ struct pci_bus *pci_add_new_bus(struct pci_bus *parent, struct pci_dev *dev, int
 
 EXPORT_SYMBOL(pci_add_new_bus);
 
+/**
+ * @brief 为根端口打开配置请求重试状态可见性
+ *
+ * @details 仅在编译 CONFIG_PCIEASPM 时生效：读取根端口能力寄存器，支持
+ *          CRS Software Visibility 时在根控制寄存器中置位，使上游能感知
+ *          下游设备尚未就绪的重试状态。
+ *
+ * @param[in,out] pdev 待配置的 PCI 设备
+ */
 static void pci_enable_crs(struct pci_dev *pdev)
 {
 #ifdef CONFIG_PCIEASPM
@@ -789,15 +985,21 @@ static void pci_enable_crs(struct pci_dev *pdev)
 #endif
 }
 
-/*
- * If it's a bridge, configure it and scan the bus behind it.
- * For CardBus bridges, we don't scan behind as the devices will
- * be handled by the bridge driver itself.
+/**
+ * @brief 扫描桥后方总线并在必要时重新编号
  *
- * We need to process bridges in two passes -- first we scan those
- * already configured by the BIOS and after we are done with all of
- * them, we proceed to assigning numbers to the remaining buses in
- * order to avoid overlaps between old and new bus numbers.
+ * @details 读取 primary/secondary/subordinate 三个总线号并校验配置是否
+ *          合理；探测期间临时关闭 Master Abort 模式以免误报总线错误。
+ *          固件已配置且无需重新分配时，第一遍直接复用现有总线号并扫描
+ *          子总线；否则在第二遍分配新的总线区间、一次性写回三个总线号，
+ *          CardBus 桥额外预留若干总线号。最后更新 busn 资源、修正子总线
+ *          名称并回写桥控制寄存器。
+ *
+ * @param[in] bus  桥所在的总线
+ * @param[in] dev  桥设备
+ * @param[in] max  当前已用的最大总线号
+ * @param[in] pass 扫描轮次，0 为第一遍，1 为第二遍
+ * @return 扫描结束后已用的最大总线号
  */
 int pci_scan_bridge(struct pci_bus *bus, struct pci_dev *dev, int max, int pass)
 {
@@ -997,9 +1199,13 @@ out:
 
 EXPORT_SYMBOL(pci_scan_bridge);
 
-/*
- * Read interrupt line and base address registers.
- * The architecture-dependent code can tweak these, of course.
+/**
+ * @brief 读取设备的中断引脚与中断线
+ *
+ * @details 先读 PCI_INTERRUPT_PIN 存入 dev->pin；引脚非 0 时再读
+ *          PCI_INTERRUPT_LINE 作为 dev->irq，否则 dev->irq 直接置 0。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void pci_read_irq(struct pci_dev *dev)
 {
@@ -1015,6 +1221,15 @@ static void pci_read_irq(struct pci_dev *dev)
     dev->irq = irq;
 }
 
+/**
+ * @brief 记录设备的 PCIe 能力位置、标志与最大负载
+ *
+ * @details 查找 PCI_CAP_ID_EXP 能力，不存在时直接返回；命中后保存能力
+ *          偏移与 PCI_EXP_FLAGS 原值，并从 DEVCAP 的低 3 位取出设备支持
+ *          的最大负载尺寸。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
+ */
 void set_pcie_port_type(struct pci_dev *pdev)
 {
     int      pos;
@@ -1033,6 +1248,13 @@ void set_pcie_port_type(struct pci_dev *pdev)
     pdev->pcie_mpss = reg16 & PCI_EXP_DEVCAP_PAYLOAD;
 }
 
+/**
+ * @brief 标记支持热插拔的 PCIe 桥
+ *
+ * @details 读取槽位能力寄存器，HPC 位非 0 时把设备标记为热插拔桥。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
+ */
 void set_pcie_hotplug_bridge(struct pci_dev *pdev)
 {
     uint32_t reg32;
@@ -1045,20 +1267,18 @@ void set_pcie_hotplug_bridge(struct pci_dev *pdev)
 }
 
 /**
- * pci_ext_cfg_is_aliased - is ext config space just an alias of std config?
- * @dev: PCI device
+ * @brief 判断扩展配置空间是否只是标准配置空间的别名
  *
- * PCI Express to PCI/PCI-X Bridge Specification, rev 1.0, 4.1.4 says that
- * when forwarding a type1 configuration request the bridge must check that
- * the extended register address field is zero.  The bridge is not permitted
- * to forward the transactions and must handle it as an Unsupported Request.
- * Some bridges do not follow this rule and simply drop the extended register
- * bits, resulting in the standard config space being aliased, every 256
- * bytes across the entire configuration space.  Test for this condition by
- * comparing the first dword of each potential alias to the vendor/device ID.
- * Known offenders:
- *   ASM1083/1085 PCIe-to-PCI Reversible Bridge (1b21:1080, rev 01 & 03)
- *   AMD/ATI SBx00 PCI to PCI Bridge (1002:4384, rev 40)
+ * @details 部分 PCIe 转 PCI 桥在转发配置请求时直接丢弃扩展寄存器地址，
+ *          使 256 字节之后的空间重复映射标准配置头部。函数以
+ *          PCI_VENDOR_ID 的值为参照，逐 256 字节比较扩展空间中各别名槽
+ *          的第一个双字，全部相同即判定为别名，从而避免误用虚假的 4K
+ *          配置空间。
+ *
+ * @param[in] dev 目标 PCI 设备
+ * @return 扩展配置空间是别名时返回 true，否则返回 false
+ *
+ * @note 仅在 CONFIG_PCI_QUIRKS 下真正执行检测，否则恒返回 false。
  */
 static bool pci_ext_cfg_is_aliased(struct pci_dev *dev)
 {
@@ -1081,15 +1301,14 @@ static bool pci_ext_cfg_is_aliased(struct pci_dev *dev)
 }
 
 /**
- * pci_cfg_space_size - get the configuration space size of the PCI device.
- * @dev: PCI device
+ * @brief 探测设备是否可访问扩展配置空间
  *
- * Regular PCI devices have 256 bytes, but PCI-X 2 and PCI Express devices
- * have 4096 bytes.  Even if the device is capable, that doesn't mean we can
- * access it.  Maybe we don't have a way to generate extended config space
- * accesses, or the device is behind a reverse Express bridge.  So we try
- * reading the dword at 0x100 which must either be 0 or a valid extended
- * capability header.
+ * @details 尝试读取偏移 0x100 处的双字：读取失败、读回全 1 或检测到扩展
+ *          空间只是标准空间的别名时，判定只能使用 256 字节配置空间；
+ *          否则返回 4096 字节。
+ *
+ * @param[in] dev 目标 PCI 设备
+ * @return 可用的配置空间字节数
  */
 static int pci_cfg_space_size_ext(struct pci_dev *dev)
 {
@@ -1110,6 +1329,16 @@ fail:
     return PCI_CFG_SPACE_SIZE;
 }
 
+/**
+ * @brief 计算 PCI 设备的配置空间大小
+ *
+ * @details 宿主桥类设备直接探测扩展配置空间；非 PCIe 设备需具备 PCI-X
+ *          能力且状态寄存器支持 266MHz 或 533MHz 模式才继续探测，否则按
+ *          256 字节处理；其余设备交由 pci_cfg_space_size_ext() 判定。
+ *
+ * @param[in] dev 目标 PCI 设备（需已填好 class）
+ * @return 256 或 4096
+ */
 int pci_cfg_space_size(struct pci_dev *dev)
 {
     int      pos;
@@ -1145,14 +1374,17 @@ fail:
 #define LEGACY_IO_RESOURCE (IORESOURCE_IO | IORESOURCE_PCI_FIXED)
 
 /**
- * pci_setup_device - fill in class and map information of a device
- * @dev: the device structure to fill
+ * @brief 读取设备头部信息并完成基础初始化
  *
- * Initialize the device structure with information about the device's
- * vendor,class,memory and IO-space addresses,IRQ lines etc.
- * Called at initialisation of the PCI subsystem and by CardBus services.
- * Returns 0 on success and negative if unknown type of device (not normal,
- * bridge or CardBus).
+ * @details 读取头部类型并填充 sysdata、父设备、总线、多功能标记与初始
+ *          通道状态，随后读取 class/revision、配置空间大小并执行 early
+ *          fixup。按普通、PCI 桥、CardBus 三种头部类型分别读取中断、BAR
+ *          与子系统 ID 等信息；普通设备遇到 IDE 类且编程接口为 legacy
+ *          模式时，按规范补齐固定 I/O 资源。头部类型与 class 不匹配时把
+ *          class 改写为未定义并继续，未知头部类型则报错退出。
+ *
+ * @param[in,out] dev 已分配但尚未填充的 PCI 设备
+ * @return 成功返回 0；读取头部失败或头部类型未知时返回 -EIO
  */
 int pci_setup_device(struct pci_dev *dev)
 {
@@ -1310,6 +1542,16 @@ static struct hpp_type0 pci_default_type0 = {
     .enable_perr = 0,
 };
 
+/**
+ * @brief 按 _HPX type0 参数配置传统 PCI 设置
+ *
+ * @details 参数为空或版本高于 1 时改用内置默认值。写入 cache line size 与
+ *          latency timer，并按需在命令寄存器中打开 SERR 与奇偶校验；设备
+ *          为 PCI 桥时同步配置 secondary latency timer 与桥控制寄存器。
+ *
+ * @param[in,out] dev 目标 PCI 设备
+ * @param[in]     hpp type0 参数，NULL 表示使用默认值
+ */
 static void program_hpp_type0(struct pci_dev *dev, struct hpp_type0 *hpp)
 {
     uint16_t pci_cmd, pci_bctl;
@@ -1352,12 +1594,32 @@ static void program_hpp_type0(struct pci_dev *dev, struct hpp_type0 *hpp)
     }
 }
 
+/**
+ * @brief 处理 _HPX type1 参数
+ *
+ * @details 当前实现不支持 PCI-X 设置，仅在提供参数时打印一条告警。
+ *
+ * @param[in] dev 目标 PCI 设备（未使用）
+ * @param[in] hpp type1 参数
+ */
 static void program_hpp_type1(struct pci_dev *dev, struct hpp_type1 *hpp)
 {
     if (hpp)
         dev_warn(&dev->dev, "PCI-X settings not supported\n");
 }
 
+/**
+ * @brief 按 _HPX type2 参数配置 PCIe 寄存器
+ *
+ * @details 强制保留 MPS 与 MRRS 位不受参数影响，以免与平台整体配置冲突；
+ *          随后以“清除掩码 + 置位掩码”的方式改写设备控制寄存器，设备
+ *          具备链路控制寄存器时一并改写。若设备带 AER 扩展能力，再按参数
+ *          改写不可纠正错误掩码与严重级别、可纠正错误掩码以及高级错误
+ *          能力寄存器。
+ *
+ * @param[in,out] dev 目标 PCI 设备
+ * @param[in]     hpp type2 参数，NULL 时立即返回
+ */
 static void program_hpp_type2(struct pci_dev *dev, struct hpp_type2 *hpp)
 {
     int pos;
@@ -1426,6 +1688,14 @@ static void program_hpp_type2(struct pci_dev *dev, struct hpp_type2 *hpp)
 }
 #endif
 
+/**
+ * @brief 按平台提供的 _HPX 参数配置设备
+ *
+ * @details 仅在 CONFIG_PCI_HOTPLUG 下有效：取回平台的 hotplug 参数后依次
+ *          应用 type2、type1、type0 三类设置；取参失败时不做任何配置。
+ *
+ * @param[in,out] dev 目标 PCI 设备
+ */
 static void pci_configure_device(struct pci_dev *dev)
 {
 #ifdef CONFIG_PCI_HOTPLUG
@@ -1445,6 +1715,14 @@ static void pci_configure_device(struct pci_dev *dev)
 #endif
 }
 
+/**
+ * @brief 释放设备能力相关的附属资源
+ *
+ * @details 依次释放 VPD、SR-IOV 与能力保存缓冲区，在 pci_release_dev()
+ *          中于设备结构释放前调用。
+ *
+ * @param[in] dev 目标 PCI 设备
+ */
 static void pci_release_capabilities(struct pci_dev *dev)
 {
     pci_vpd_release(dev);
@@ -1453,11 +1731,13 @@ static void pci_release_capabilities(struct pci_dev *dev)
 }
 
 /**
- * pci_release_dev - free a pci device structure when all users of it are finished.
- * @dev: device that's been disconnected
+ * @brief PCI 设备的析构回调
  *
- * Will be called only by the device core when all users of this pci device are
- * done.
+ * @details 设备引用计数归零时由设备模型调用：释放能力相关资源、设备树
+ *          节点与平台侧资源，归还所属总线的引用，最后释放 driver_override
+ *          字符串与 pci_dev 本身。
+ *
+ * @param[in] dev 内嵌的通用设备
  */
 static void pci_release_dev(struct device *dev)
 {
@@ -1472,6 +1752,15 @@ static void pci_release_dev(struct device *dev)
     kfree(pci_dev);
 }
 
+/**
+ * @brief 分配 PCI 设备结构并绑定总线
+ *
+ * @details 零初始化 pci_dev，初始化 bus_list 与内嵌设备模型对象，并增加
+ *          所属总线的引用。设备尚未加入总线链表。
+ *
+ * @param[in] bus 设备所在总线
+ * @return 新设备；内存分配失败时返回 NULL
+ */
 struct pci_dev *pci_alloc_dev(struct pci_bus *bus)
 {
     struct pci_dev *dev;
@@ -1496,6 +1785,20 @@ struct pci_dev *pci_alloc_dev(struct pci_bus *bus)
 
 EXPORT_SYMBOL(pci_alloc_dev);
 
+/**
+ * @brief 读取指定槽位的厂商/设备 ID 并处理重试状态
+ *
+ * @details 先用配置读取出首双字，全 0、全 1 以及常见空槽返回值的组合都
+ *          视为无设备。若厂商 ID 为 0x0001（配置请求重试状态），在
+ *          crs_timeout 允许范围内按指数退避轮询，超时或不再允许重试时
+ *          返回失败。
+ *
+ * @param[in]  bus         目标总线
+ * @param[in]  devfn       设备/功能号
+ * @param[out] l           读出的首双字（厂商 ID 在低 16 位）
+ * @param[in]  crs_timeout 重试等待上限（毫秒），0 表示不重试
+ * @return 读到有效设备返回 true，否则返回 false
+ */
 bool pci_bus_read_dev_vendor_id(struct pci_bus *bus, int devfn, uint32_t *l, int crs_timeout)
 {
     int delay = 1;
@@ -1539,9 +1842,16 @@ bool pci_bus_read_dev_vendor_id(struct pci_bus *bus, int devfn, uint32_t *l, int
 
 EXPORT_SYMBOL(pci_bus_read_dev_vendor_id);
 
-/*
- * Read the config data for a PCI device, sanity-check it
- * and fill in the dev structure...
+/**
+ * @brief 探测单个功能并完成设备基础配置
+ *
+ * @details 读取厂商/设备 ID 失败时返回 NULL；成功则分配 pci_dev，填入
+ *          devfn、vendor、devid 与设备树节点，再调用 pci_setup_device()
+ *          读取头部与 BAR。初始化失败时归还总线引用并释放设备。
+ *
+ * @param[in] bus   目标总线
+ * @param[in] devfn 设备/功能号
+ * @return 初始化完成的设备；槽位为空或初始化失败时返回 NULL
  */
 static struct pci_dev *pci_scan_device(struct pci_bus *bus, int devfn)
 {
@@ -1573,6 +1883,14 @@ static struct pci_dev *pci_scan_device(struct pci_bus *bus, int devfn)
     return dev;
 }
 
+/**
+ * @brief 初始化设备检测到的各类 PCI 能力
+ *
+ * @details 依次初始化 MSI/MSI-X 链表、PCIe/PCI-X 能力保存缓冲区、电源
+ *          管理、ARI、SR-IOV 与 ACS。VPD 初始化在当前代码中未启用。
+ *
+ * @param[in,out] dev 目标 PCI 设备
+ */
 static void pci_init_capabilities(struct pci_dev *dev)
 {
     /* MSI/MSI-X list */
@@ -1599,6 +1917,17 @@ static void pci_init_capabilities(struct pci_dev *dev)
     pci_enable_acs(dev);
 }
 
+/**
+ * @brief 把新探测到的设备接入设备模型与总线链表
+ *
+ * @details 先应用平台 _HPX 配置、设置析构回调与 DMA 段限制，执行 header
+ *          fixup 与资源对齐修正；随后初始化能力，在 pci_bus_sem 写锁内把
+ *          设备加入 bus->devices，调用平台添加钩子，并在暂时禁止驱动匹配
+ *          的前提下注册设备。
+ *
+ * @param[in,out] dev 已完成 pci_setup_device() 的设备
+ * @param[in]     bus 设备所在总线
+ */
 void pci_device_add(struct pci_dev *dev, struct pci_bus *bus)
 {
     int ret;
@@ -1643,6 +1972,17 @@ void pci_device_add(struct pci_dev *dev, struct pci_bus *bus)
     WARN_ON(ret < 0);
 }
 
+/**
+ * @brief 扫描单个设备/功能号，已存在时直接复用
+ *
+ * @details 先在总线上按 devfn 查找已有设备，命中则归还临时引用并返回该
+ *          设备；否则执行 pci_scan_device() 并把新设备通过
+ *          pci_device_add() 接入设备模型。
+ *
+ * @param[in] bus   目标总线
+ * @param[in] devfn 设备/功能号
+ * @return 找到或新建的设备；槽位为空时返回 NULL
+ */
 struct pci_dev *pci_scan_single_device(struct pci_bus *bus, int devfn)
 {
     struct pci_dev *dev;
@@ -1667,6 +2007,18 @@ struct pci_dev *pci_scan_single_device(struct pci_bus *bus, int devfn)
 
 EXPORT_SYMBOL(pci_scan_single_device);
 
+/**
+ * @brief 计算同一槽位中下一个待扫描的功能号
+ *
+ * @details 启用 ARI 时从 ARI 能力寄存器读取下一个功能号，若不大于当前值
+ *          则视为链损坏并停止；未启用 ARI 时，多功能设备按 0 到 7 循环，
+ *          单功能设备或设备缺失时返回 0 结束扫描。
+ *
+ * @param[in] bus 目标总线
+ * @param[in] dev 当前功能对应的设备，可为 NULL
+ * @param[in] fn  当前功能号
+ * @return 下一个功能号；0 表示扫描结束
+ */
 static unsigned next_fn(struct pci_bus *bus, struct pci_dev *dev, unsigned fn)
 {
     int      pos;
@@ -1702,6 +2054,15 @@ static unsigned next_fn(struct pci_bus *bus, struct pci_dev *dev, unsigned fn)
     return 0;
 }
 
+/**
+ * @brief 判断桥后方是否只允许存在一个设备
+ *
+ * @details 根端口，以及未设置 PCI_SCAN_ALL_PCIE_DEVS 时的下行端口，按规范
+ *          只连接一个设备，返回 1 以便跳过同槽位其余功能的扫描。
+ *
+ * @param[in] bus 待判断的总线
+ * @return 只允许一个设备时返回 1，否则返回 0
+ */
 static int only_one_child(struct pci_bus *bus)
 {
     struct pci_dev *parent = bus->self;
@@ -1722,15 +2083,16 @@ static int only_one_child(struct pci_bus *bus)
 }
 
 /**
- * pci_scan_slot - scan a PCI slot on a bus for devices.
- * @bus: PCI bus to scan
- * @devfn: slot number to scan (must have zero function.)
+ * @brief 扫描一个槽位上的全部功能
  *
- * Scan a PCI slot on the specified PCI bus for devices, adding
- * discovered devices to the @bus->devices list.  New devices
- * will not have is_added set.
+ * @details 桥后只允许单设备且 devfn 非 0 时直接返回。先扫描功能 0，再按
+ *          next_fn() 给出的顺序扫描其余功能，并补记多功能标记；返回新增
+ *          设备数量。存在上游桥且确有新增时，在 CONFIG_PCIEASPM 下初始化
+ *          该链路的 ASPM 状态。
  *
- * Returns the number of new devices found.
+ * @param[in] bus   目标总线
+ * @param[in] devfn 槽位号（功能号必须为 0）
+ * @return 本次新发现的设备数量
  */
 int pci_scan_slot(struct pci_bus *bus, int devfn)
 {
@@ -1778,6 +2140,17 @@ int pci_scan_slot(struct pci_bus *bus, int devfn)
 EXPORT_SYMBOL(pci_scan_slot);
 
 #ifdef CONFIG_PCIEASPM
+/**
+ * @brief 遍历设备并收敛总线的 MPS 最大值
+ *
+ * @details 作为 pci_walk_bus() 的回调：非 PCIe 设备跳过。含热插拔能力的
+ *          非根端口桥会把结果压到最小档位 0（128 字节），以免热插入只支持
+ *          最小 MPS 的设备后不匹配；随后取当前结果与设备 MPSS 的较小值。
+ *
+ * @param[in]     dev  当前设备
+ * @param[in,out] data 指向共享的 MPS 编码（2 的幂次）
+ * @return 恒为 0，遍历继续
+ */
 static int pcie_find_smpss(struct pci_dev *dev, void *data)
 {
     uint8_t *smpss = data;
@@ -1812,6 +2185,16 @@ static int pcie_find_smpss(struct pci_dev *dev, void *data)
     return 0;
 }
 
+/**
+ * @brief 按总线配置策略写入设备的 MPS
+ *
+ * @details 性能模式下按设备 MPSS 计算目标值，非根端口且存在上游桥时进一步
+ *          取与上游 MPS 的较小值，保证自顶向下收敛。最终调用
+ *          pcie_set_mps() 写入，失败时打印错误。
+ *
+ * @param[in,out] dev 目标 PCIe 设备
+ * @param[in]     mps 建议的 MPS 字节数，性能模式下载荷会重新计算
+ */
 static void pcie_write_mps(struct pci_dev *dev, int mps)
 {
     int rc;
@@ -1843,6 +2226,16 @@ static void pcie_write_mps(struct pci_dev *dev, int mps)
     }
 }
 
+/**
+ * @brief 按性能模式设置设备的最大读请求尺寸
+ *
+ * @details 非性能模式直接返回，避免在部分设备上把 MRRS 置 0 引发问题。
+ *          性能模式下以设备当前 MPS 为目标值，反复尝试写入并回读，直至
+ *          硬件接受或该值降到 128 以下；无法收敛时打印错误并建议改用
+ *          pci=pcie_bus_safe。
+ *
+ * @param[in,out] dev 目标 PCIe 设备
+ */
 static void pcie_write_mrrs(struct pci_dev *dev)
 {
     int rc, mrrs;
@@ -1882,6 +2275,14 @@ static void pcie_write_mrrs(struct pci_dev *dev)
     }
 }
 
+/**
+ * @brief 检查设备 MPS 与上游桥是否一致
+ *
+ * @details 无上游桥时直接返回；否则比较设备与桥的 MPS，不一致时打印
+ *          告警并提示可用 pci=pcie_bus_safe 规避。
+ *
+ * @param[in] dev 目标 PCIe 设备
+ */
 static void pcie_bus_detect_mps(struct pci_dev *dev)
 {
     struct pci_dev *bridge = dev->bus->self;
@@ -1901,6 +2302,17 @@ static void pcie_bus_detect_mps(struct pci_dev *dev)
     }
 }
 
+/**
+ * @brief 配置单个 PCIe 设备的 MPS 与 MRRS
+ *
+ * @details 作为 pci_walk_bus() 的回调：非 PCIe 设备跳过。TUNE_OFF 策略下
+ *          只做一致性检测后返回；其余策略按 data 给出的 MPS 编码写入
+ *          MPS、设置 MRRS，并打印调整前后的取值。
+ *
+ * @param[in,out] dev  当前设备
+ * @param[in]     data 指向 MPS 编码（2 的幂次）
+ * @return 恒为 0，遍历继续
+ */
 static int pcie_bus_configure_set(struct pci_dev *dev, void *data)
 {
     int mps, orig_mps;
@@ -1927,9 +2339,16 @@ static int pcie_bus_configure_set(struct pci_dev *dev, void *data)
     return 0;
 }
 
-/* pcie_bus_configure_settings requires that pci_walk_bus work in a top-down,
- * parents then children fashion.  If this changes, then this code will not
- * work as designed.
+/**
+ * @brief 配置整条 PCIe 总线的 MPS 与 MRRS
+ *
+ * @details 根总线或非 PCIe 上游桥直接返回。PEER2PEER 策略把 MPS 强制为
+ *          最小值；SAFE 策略先以桥的 MPSS 为初值，再用 pcie_find_smpss()
+ *          自顶向下收敛。最后对桥自身与总线上所有设备应用配置。
+ *
+ * @param[in,out] bus 待配置的总线
+ *
+ * @note 该函数依赖 pci_walk_bus() 保持先父后子的遍历顺序。
  */
 void pcie_bus_configure_settings(struct pci_bus *bus)
 {
@@ -1965,6 +2384,17 @@ void pcie_bus_configure_settings(struct pci_bus *bus)
 EXPORT_SYMBOL_GPL(pcie_bus_configure_settings);
 #endif /* CONFIG_PCIEASPM */
 
+/**
+ * @brief 扫描总线上所有槽位与桥后子总线
+ *
+ * @details 以步长 8 遍历 256 个功能号，并为 SR-IOV 预留总线号；总线首次
+ *          扫描时执行平台 fixup 并置 is_added。随后两遍遍历总线上的桥：
+ *          第一遍复用固件配置，第二遍为未配置的桥分配总线号，从而深度
+ *          优先地枚举整棵子树。
+ *
+ * @param[in] bus 待扫描的总线
+ * @return 扫描结束后已用的最大总线号
+ */
 uint32_t pci_scan_child_bus(struct pci_bus *bus)
 {
     uint32_t        devfn, pass, max = bus->busn_res.start;
@@ -2013,21 +2443,53 @@ uint32_t pci_scan_child_bus(struct pci_bus *bus)
 EXPORT_SYMBOL_GPL(pci_scan_child_bus);
 
 /**
- * pcibios_root_bridge_prepare - Platform-specific host bridge setup.
- * @bridge: Host bridge to set up.
+ * @brief 平台相关的宿主桥准备工作
  *
- * Default empty implementation.  Replace with an architecture-specific setup
- * routine, if necessary.
+ * @details 默认实现为空并返回 0；需要额外初始化的体系结构可提供同名强
+ *          符号覆盖该弱符号。
+ *
+ * @param[in,out] bridge 待准备的宿主桥
+ * @return 恒为 0
  */
 int __weak pcibios_root_bridge_prepare(struct pci_host_bridge *bridge)
 {
     return 0;
 }
 
+/**
+ * @brief 平台相关的新总线添加钩子
+ *
+ * @details 默认实现为空，体系结构可覆盖。
+ *
+ * @param[in] bus 新添加的总线
+ */
 void __weak pcibios_add_bus(struct pci_bus *bus) {}
 
+/**
+ * @brief 平台相关的总线移除钩子
+ *
+ * @details 默认实现为空，体系结构可覆盖。
+ *
+ * @param[in] bus 待移除的总线
+ */
 void __weak pcibios_remove_bus(struct pci_bus *bus) {}
 
+/**
+ * @brief 创建根总线与宿主桥
+ *
+ * @details 分配总线并填入 sysdata、操作表与总线号，确定 PCI 域号后检查
+ *          该总线是否已由其他桥注册。随后分配宿主桥、初始化并注册其设备，
+ *          再注册总线设备与 legacy 文件。调用方传入的资源链表被转移到
+ *          宿主桥窗口链表：总线号资源插入 busn_res，其余作为总线资源
+ *          加入；最后把根总线挂到全局 pci_root_buses。
+ *
+ * @param[in] parent    父设备，可为 NULL
+ * @param[in] bus       根总线号
+ * @param[in] ops       配置空间访问操作表
+ * @param[in] sysdata   平台私有数据
+ * @param[in] resources 初始资源链表，成功后其节点被移走
+ * @return 注册完成的根总线；失败时返回 NULL
+ */
 struct pci_bus *pci_create_root_bus(struct device *parent, int bus, struct pci_ops *ops, void *sysdata, list_head_t *resources)
 {
     int                            error;
@@ -2159,6 +2621,18 @@ err_out:
     return NULL;
 }
 
+/**
+ * @brief 把总线号区间登记到资源树
+ *
+ * @details 用 bus 与 bus_max 填充 busn_res 后，非根总线挂到父总线的
+ *          busn_res 之下，根总线挂到所属域的根总线号资源之下并标记
+ *          IORESOURCE_PCI_FIXED。插入冲突时打印调试信息。
+ *
+ * @param[in,out] b       目标总线
+ * @param[in]     bus     区间起始总线号
+ * @param[in]     bus_max 区间结束总线号
+ * @return 插入成功返回 1，存在冲突返回 0
+ */
 int pci_bus_insert_busn_res(struct pci_bus *b, int bus, int bus_max)
 {
     struct resource *res = &b->busn_res;
@@ -2186,6 +2660,18 @@ int pci_bus_insert_busn_res(struct pci_bus *b, int bus, int bus_max)
     return conflict == NULL;
 }
 
+/**
+ * @brief 调整总线号区间的结束值
+ *
+ * @details 起始值大于新上限时返回 -EINVAL；否则用 adjust_resource() 把区间
+ *          收缩或扩展到新长度。调整成功后若区间尚未挂入资源树（parent
+ *          为空），重新调用 pci_bus_insert_busn_res() 完成登记。
+ *
+ * @param[in,out] b       目标总线
+ * @param[in]     bus_max 新的结束总线号
+ * @return 0 表示成功；-EINVAL 表示上限小于起始值；其余负值为
+ *         adjust_resource() 的失败码
+ */
 int pci_bus_update_busn_res_end(struct pci_bus *b, int bus_max)
 {
     struct resource *res     = &b->busn_res;
@@ -2208,6 +2694,14 @@ int pci_bus_update_busn_res_end(struct pci_bus *b, int bus_max)
     return ret;
 }
 
+/**
+ * @brief 把总线号区间从资源树中释放
+ *
+ * @details 区间无标志或未挂入资源树时直接返回；否则调用
+ *          release_resource() 摘除并打印调试信息。
+ *
+ * @param[in,out] b 目标总线
+ */
 void pci_bus_release_busn_res(struct pci_bus *b)
 {
     struct resource *res = &b->busn_res;
@@ -2221,6 +2715,20 @@ void pci_bus_release_busn_res(struct pci_bus *b)
     dev_printk(KERN_DEBUG, &b->dev, "busn_res: %pR %s released\n", res, ret ? "can not be" : "is");
 }
 
+/**
+ * @brief 创建根总线并扫描其下全部设备
+ *
+ * @details 先检查调用方资源链表中是否已提供总线号资源；创建根总线后若
+ *          未提供，则按 0x00 到 0xff 插入临时 busn 资源。扫描子总线后，
+ *          在未提供总线号资源的情况下用实际扫描到的最大总线号收缩区间。
+ *
+ * @param[in] parent    父设备
+ * @param[in] bus       根总线号
+ * @param[in] ops       配置空间访问操作表
+ * @param[in] sysdata   平台私有数据
+ * @param[in] resources 初始资源链表
+ * @return 创建并扫描完成的根总线；失败时返回 NULL
+ */
 struct pci_bus *pci_scan_root_bus(struct device *parent, int bus, struct pci_ops *ops, void *sysdata, list_head_t *resources)
 {
     struct pci_host_bridge_window *window;
@@ -2256,7 +2764,22 @@ struct pci_bus *pci_scan_root_bus(struct device *parent, int bus, struct pci_ops
 
 EXPORT_SYMBOL(pci_scan_root_bus);
 
-/* Deprecated; use pci_scan_root_bus() instead */
+/**
+ * @brief 以全局根资源创建并扫描根总线
+ *
+ * @details 把 ioport_resource、iomem_resource 与 busn_resource 加入临时
+ *          链表后调用 pci_create_root_bus()，成功则扫描子总线。与
+ *          pci_scan_bus() 不同，这里不调用 pci_bus_add_devices()，设备由
+ *          调用者自行添加。
+ *
+ * @param[in] parent  父设备
+ * @param[in] bus     根总线号
+ * @param[in] ops     配置空间访问操作表
+ * @param[in] sysdata 平台私有数据
+ * @return 创建成功的根总线；失败时返回 NULL
+ *
+ * @note 接口已被 pci_scan_root_bus() 取代，新代码不应再使用。
+ */
 struct pci_bus *pci_scan_bus_parented(struct device *parent, int bus, struct pci_ops *ops, void *sysdata)
 {
     LIST_HEAD(resources);
@@ -2278,6 +2801,18 @@ struct pci_bus *pci_scan_bus_parented(struct device *parent, int bus, struct pci
 
 EXPORT_SYMBOL(pci_scan_bus_parented);
 
+/**
+ * @brief 创建根总线、扫描设备并把设备接入驱动模型
+ *
+ * @details 以 ioport_resource、iomem_resource 与 busn_resource 创建根
+ *          总线，成功后扫描子总线并调用 pci_bus_add_devices() 触发驱动
+ *          匹配；创建失败时释放临时资源链表。
+ *
+ * @param[in] bus     根总线号
+ * @param[in] ops     配置空间访问操作表
+ * @param[in] sysdata 平台私有数据
+ * @return 创建完成的根总线；失败时返回 NULL
+ */
 struct pci_bus *pci_scan_bus(int bus, struct pci_ops *ops, void *sysdata)
 {
     LIST_HEAD(resources);
@@ -2301,15 +2836,15 @@ struct pci_bus *pci_scan_bus(int bus, struct pci_ops *ops, void *sysdata)
 EXPORT_SYMBOL(pci_scan_bus);
 
 /**
- * pci_rescan_bus_bridge_resize - scan a PCI bus for devices.
- * @bridge: PCI bridge for the bus to scan
+ * @brief 重新扫描桥后方总线并调整桥窗口后接入设备
  *
- * Scan a PCI bus and child buses for new devices, add them,
- * and enable them, resizing bridge mmio/io resource if necessary
- * and possible.  The caller must ensure the child devices are already
- * removed for resizing to occur.
+ * @details 对桥的 subordinate 总线执行 pci_scan_child_bus()，再按扫描结果
+ *          重新分配桥的 I/O 与内存窗口，最后调用 pci_bus_add_devices()
+ *          让新设备参与驱动匹配。调用者需预先移除子设备，窗口调整才有
+ *          空间可用。
  *
- * Returns the max number of subordinate bus discovered.
+ * @param[in] bridge 待重新扫描的桥设备
+ * @return 扫描到的最大下级总线号
  */
 uint32_t pci_rescan_bus_bridge_resize(struct pci_dev *bridge)
 {
@@ -2326,13 +2861,13 @@ uint32_t pci_rescan_bus_bridge_resize(struct pci_dev *bridge)
 }
 
 /**
- * pci_rescan_bus - scan a PCI bus for devices.
- * @bus: PCI bus to scan
+ * @brief 重新扫描总线及其子总线并接入设备
  *
- * Scan a PCI bus and child buses for new devices, adds them,
- * and enables them.
+ * @details 扫描整棵子树后为其分配尚未分配的资源，最后调用
+ *          pci_bus_add_devices() 让新设备参与驱动匹配。
  *
- * Returns the max number of subordinate bus discovered.
+ * @param[in] bus 待重新扫描的总线
+ * @return 扫描到的最大下级总线号
  */
 uint32_t pci_rescan_bus(struct pci_bus *bus)
 {
@@ -2347,23 +2882,40 @@ uint32_t pci_rescan_bus(struct pci_bus *bus)
 
 EXPORT_SYMBOL(pci_rescan_bus);
 
-/*
- * pci_rescan_bus(), pci_rescan_bus_bridge_resize() and PCI device removal
- * routines should always be executed under this mutex.
- */
 DEFINE_MUTEX(pci_rescan_remove_lock);
 
+/**
+ * @brief 获取重新扫描/移除互斥锁
+ *
+ * @details 重新扫描、桥窗口调整与设备移除流程共用
+ *          pci_rescan_remove_lock，防止热插拔路径并发操作同一总线树。
+ */
 void pci_lock_rescan_remove(void)
 {
     vmm_mutex_lock(&pci_rescan_remove_lock);
 }
 
+/**
+ * @brief 释放重新扫描/移除互斥锁
+ *
+ * @details 与 pci_lock_rescan_remove() 配对使用。
+ */
 void pci_unlock_rescan_remove(void)
 {
     vmm_mutex_unlock(&pci_rescan_remove_lock);
 }
 
 #if 0
+/**
+ * @brief 按域号、总线号、设备号比较两个 PCI 设备
+ *
+ * @details 依次比较域号、总线号与 devfn，返回 -1、0 或 1，用作广度优先
+ *          排序的比较函数。
+ *
+ * @param[in] d_a 设备 A
+ * @param[in] d_b 设备 B
+ * @return A 小于 B 返回 -1，相等返回 0，大于返回 1
+ */
 static int __init pci_sort_bf_cmp(const struct device *d_a,
                                   const struct device *d_b)
 {
@@ -2382,10 +2934,21 @@ static int __init pci_sort_bf_cmp(const struct device *d_a,
     return 0;
 }
 
+/**
+ * @brief 对 PCI 总线上的设备做广度优先排序
+ *
+ * @details 以 pci_sort_bf_cmp 为比较函数调用 bus_sort_breadthfirst()，
+ *          重排设备注册顺序，使父总线上的设备先于子总线设备出现。
+ */
 void __init pci_sort_breadthfirst(void)
 {
     bus_sort_breadthfirst(&pci_bus_type, &pci_sort_bf_cmp);
 }
 #else
+/**
+ * @brief 广度优先排序的空实现
+ *
+ * @details 当前构建未启用排序实现，函数体为空。
+ */
 void __init pci_sort_breadthfirst(void) {}
 #endif

@@ -20,7 +20,7 @@
  *
  * @file printf.c
  * @author Jean Guyomarc'h (jean.guyomarch@openwide.fr)
- * @brief printf display tests
+ * @brief printf 格式化能力白盒测试
  */
 
 #include <libs/stringlib.h>
@@ -36,6 +36,17 @@
 #define MODULE_INIT      wb_printf_init
 #define MODULE_EXIT      wb_printf_exit
 
+/**
+ * @brief 执行 printf 格式化能力测试
+ *
+ * @details 借助内部 _TEST 宏用 vmm_snprintf() 将格式化结果写入 1024 字节缓冲区，再与预期字符串逐字比较，覆盖十进制/十六进制、8/16/32/64 位整型长度修饰、PRIADDR/PRIPADDR 地址、PRISIZE、字符与百分号转义。随后调用 vmm_printf() 及 linfo/lnotice/lwarning/lerror/lcritical/lalert/lemergency 各级日志接口，检查日志输出与 ANSI 颜色配置。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（未直接使用）
+ * @param[in] cdev 用于输出每项比对结果的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号（未直接使用）
+ *
+ * @return 全部格式化结果与预期一致返回 VMM_OK；任一 _TEST 比较失败返回 VMM_ERR_FAIL
+ */
 static int wb_printf_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     char                  buf[1024];
@@ -58,7 +69,7 @@ static int wb_printf_run(struct white_box_test *test, vmm_char_device_t *cdev, u
         vmm_snprintf(buf, sizeof(buf), fmt_, ##__VA_ARGS__);                                                                                         \
         vmm_cdev_printf(cdev, "Expecting [%s], wrote [%s]... ", expect_, buf);                                                                       \
         if (strcmp(buf, expect_) != 0) {                                                                                                             \
-            rc = VMM_ERR_FAIL;                                                                                                                          \
+            rc = VMM_ERR_FAIL;                                                                                                                       \
             vmm_cdev_printf(cdev, "FAIL!\n");                                                                                                        \
         } else {                                                                                                                                     \
             vmm_cdev_printf(cdev, "ok\n");                                                                                                           \
@@ -111,11 +122,23 @@ static struct white_box_test wb_printf = {
     .run  = wb_printf_run,
 };
 
+/**
+ * @brief 注册 printf 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "stdio" 测试组。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init wb_printf_init(void)
 {
     return wboxtest_register("stdio", &wb_printf);
 }
 
+/**
+ * @brief 注销 printf 测试
+ *
+ * @details 模块退出时从 "stdio" 测试组移除测试描述符。
+ */
 static void __exit wb_printf_exit(void)
 {
     wboxtest_unregister(&wb_printf);

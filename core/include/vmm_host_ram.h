@@ -18,7 +18,10 @@
  *
  * @file vmm_host_ram.h
  * @author Anup patel (anup@brainfault.org)
- * @brief RAM管理头文件
+ * @brief 主机物理内存（RAM）管理接口
+ *
+ * @details 管理主机物理内存 bank、页帧位图、保留区域以及可选的
+ *          缓存着色（color）分配策略。
  */
 
 #ifndef __VMM_HOST_RAM_H_
@@ -27,157 +30,185 @@
 #include <vmm_limits.h>
 #include <vmm_types.h>
 
-/** Host RAM cache color operations */
 /**
- * @brief 主机内存着色操作接口，定义缓存着色的回调函数
+ * @brief 主机内存 bank 的缓存着色（color）操作集
+ *
+ * 用于按缓存着色约束物理内存分配，驱动可实现该接口并通过
+ * vmm_host_ram_set_color_ops() 注册。
  */
 struct vmm_host_ram_color_ops {
-    char name[VMM_FIELD_NAME_SIZE]; /**< 名称 */
-    uint32_t (*num_colors)(void *private); /**< 颜色数量 */
-    uint32_t (*color_order)(void *private); /**< color_order成员 */
-    bool (*color_match)(physical_addr_t pa, physical_size_t size, uint32_t color, void *private); /**< color_match成员 */
+    char name[VMM_FIELD_NAME_SIZE];                                                               /**< 操作集名称，用于状态输出 */
+    uint32_t (*num_colors)(void *private);                                                        /**< 返回支持的缓存颜色数量 */
+    uint32_t (*color_order)(void *private);                                                       /**< 返回颜色块的阶数（log2 字节数） */
+    bool (*color_match)(physical_addr_t pa, physical_size_t size, uint32_t color, void *private); /**< 判断物理区间是否匹配指定颜色 */
 };
 
 /**
- * @brief 设置主机物理内存的着色操作接口
- * @param ops 操作集结构体指针
- * @param private 私有数据指针
+ * @brief 设置主机物理内存的着色操作集
+ *
+ * @param ops 操作集指针；为 NULL 时恢复默认操作集
+ * @param private 传给着色回调的私有数据
+ *
+ * @note ops 非 NULL 但回调不完整，或颜色数量/阶数不合法时，
+ *       本次设置被忽略且不改变当前操作集
  */
 void vmm_host_ram_set_color_ops(struct vmm_host_ram_color_ops *ops, void *private);
 
 /**
- * @brief 获取主机内存着色操作的名称
- * @return 目标对象指针，不存在返回NULL
+ * @brief 获取当前着色操作集的名称
+ *
+ * @return 操作集名称字符串
  */
 const char *vmm_host_ram_color_ops_name(void);
 
 /**
- * @brief 获取主机内存着色的数量
- * @return 数量值
+ * @brief 获取当前支持的缓存颜色数量
+ *
+ * @return 颜色数量
  */
 uint32_t vmm_host_ram_color_count(void);
 
 /**
- * @brief 获取主机内存着色的阶数
- * @return 数量值
+ * @brief 获取当前颜色块的阶数
+ *
+ * @return 颜色块的阶数（log2 字节数）
  */
 uint32_t vmm_host_ram_color_order(void);
 
 /**
- * @brief 分配主机内存着色
- * @param pa 待操作的物理地址
- * @param color 缓存着色值
- * @return 成功返回分配结果，失败返回错误码
+ * @brief 分配一个指定颜色的颜色块
+ *
+ * @param pa 输出参数，返回分配到的物理地址
+ * @param color 目标缓存颜色
+ * @return 成功返回分配到的字节数（1 << color_order），失败返回 0
  */
 physical_size_t vmm_host_ram_color_alloc(physical_addr_t *pa, uint32_t color);
 
 /**
- * @brief 分配主机物理内存
- * @param pa 待操作的物理地址
- * @param size 数据大小（字节数）
- * @param align_order 阶数
- * @return 成功返回分配结果，失败返回错误码
+ * @brief 从主机物理内存中分配连续内存
+ *
+ * @param pa 输出参数，返回分配到的物理地址
+ * @param size 请求的字节数，内部按 align_order 向上取整
+ * @param align_order 对齐阶数（log2 字节数）
+ * @return 成功返回实际分配的字节数，失败返回 0
  */
 physical_size_t vmm_host_ram_alloc(physical_addr_t *pa, physical_size_t size, uint32_t align_order);
 
 /**
- * @brief 预留主机物理内存区域
- * @param pa 待操作的物理地址
- * @param size 数据大小（字节数）
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 将物理内存区间标记为已占用（预留）
+ *
+ * @param pa 区间起始物理地址
+ * @param size 区间大小（字节）
+ * @return 成功返回 VMM_OK；区间不在任何 bank 内返回 VMM_ERR_INVALID；
+ *         空间不足或已被占用返回 VMM_ERR_NOSPC
  */
 int vmm_host_ram_reserve(physical_addr_t pa, physical_size_t size);
 
 /**
- * @brief 释放主机物理内存
- * @param pa 待操作的物理地址
- * @param size 数据大小（字节数）
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 将物理内存区间标记为空闲
+ *
+ * @param pa 区间起始物理地址
+ * @param size 区间大小（字节）
+ * @return 成功返回 VMM_OK；区间不在任何 bank 内返回 VMM_ERR_INVALID
  */
 int vmm_host_ram_free(physical_addr_t pa, physical_size_t size);
 
 /**
- * @brief 检查指定主机物理内存帧是否空闲
- * @param pa 待操作的物理地址
- * @return 空闲返回TRUE，否则返回FALSE
+ * @brief 检查指定物理地址所在页帧是否空闲
+ *
+ * @param pa 待检查的物理地址
+ * @return 页帧空闲返回 TRUE，否则返回 FALSE
  */
 bool vmm_host_ram_frame_isfree(physical_addr_t pa);
 
 /**
- * @brief 获取主机物理内存总空闲帧数
- * @return 系统空闲内存页帧总数
+ * @brief 获取所有内存 bank 的空闲页帧总数
+ *
+ * @return 空闲页帧总数
  */
 uint32_t vmm_host_ram_total_free_frames(void);
 
 /**
- * @brief 获取主机物理内存总页帧的数量
- * @return 数量值
+ * @brief 获取所有内存 bank 的页帧总数
+ *
+ * @return 页帧总数
  */
 uint32_t vmm_host_ram_total_frame_count(void);
 
 /**
- * @brief 启动主机物理内存
- * @return 数量值
+ * @brief 获取主机物理内存中最低的 bank 起始地址
+ *
+ * @return 最小的 bank 起始物理地址；没有 bank 时返回 (physical_addr_t)-1
  */
 physical_addr_t vmm_host_ram_start(void);
 
 /**
- * @brief 主机 内存 结束
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 获取主机物理内存中最高的 bank 结束地址
+ *
+ * @return 最大的 bank 结束物理地址（含）；没有 bank 时返回 0
  */
 physical_addr_t vmm_host_ram_end(void);
 
 /**
- * @brief 获取主机物理内存总大小
- * @return 大小值（字节）
+ * @brief 获取所有内存 bank 的总大小
+ *
+ * @return 总大小（字节）
  */
 physical_size_t vmm_host_ram_total_size(void);
 
 /**
- * @brief 获取主机内存段的数量
- * @return 数量值
+ * @brief 获取内存 bank 的数量
+ *
+ * @return bank 数量
  */
 uint32_t vmm_host_ram_bank_count(void);
 
 /**
- * @brief 启动主机内存段
- * @param bank Bank编号
- * @return 数量值
+ * @brief 获取指定内存 bank 的起始地址
+ *
+ * @param bank bank 编号
+ * @return 起始物理地址；编号无效返回 0
  */
 physical_addr_t vmm_host_ram_bank_start(uint32_t bank);
 
 /**
- * @brief 获取主机RAM Bank的大小
- * @param bank Bank编号
- * @return 大小值（字节）
+ * @brief 获取指定内存 bank 的大小
+ *
+ * @param bank bank 编号
+ * @return 大小（字节）；编号无效返回 0
  */
 physical_size_t vmm_host_ram_bank_size(uint32_t bank);
 
 /**
- * @brief 获取主机物理内存内存段页帧的数量
- * @param bank Bank编号
- * @return 数量值
+ * @brief 获取指定内存 bank 的页帧数量
+ *
+ * @param bank bank 编号
+ * @return 页帧数量；编号无效返回 0
  */
 uint32_t vmm_host_ram_bank_frame_count(uint32_t bank);
 
 /**
- * @brief 获取主机RAM Bank的空闲帧数
- * @param bank Bank编号
- * @return 数量值
+ * @brief 获取指定内存 bank 的空闲页帧数量
+ *
+ * @param bank bank 编号
+ * @return 空闲页帧数量；编号无效返回 0
  */
 uint32_t vmm_host_ram_bank_free_frames(uint32_t bank);
 
 /**
- * @brief 估算主机内存管理开销大小
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 估算页帧位图所需的管理（House-Keeping）内存大小
+ *
+ * @return 所需管理内存的字节数；bank 数量获取失败或非法时返回 0
+ *
+ * @note 某个 bank 的大小获取失败时，返回此前已累计的大小
  */
 virtual_size_t vmm_host_ram_estimate_hksize(void);
 
-/* Initialize RAM management */
 /**
- * @brief 初始化主机物理内存
- * @param hkbase 管理元数据存储区的基地址
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 初始化主机物理内存管理
+ *
+ * @param hkbase 页帧位图管理内存的起始虚拟地址，按 bank 顺序依次分配
+ * @return 成功返回 VMM_OK，失败返回错误码
  */
 int vmm_host_ram_init(virtual_addr_t hkbase);
 

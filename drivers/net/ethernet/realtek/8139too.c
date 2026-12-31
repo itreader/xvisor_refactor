@@ -712,6 +712,19 @@ static const uint32_t rtl8139_rx_config = RxCfgRcv64K | (RX_FIFO_THRESH << RxCfg
 
 static const uint32_t rtl8139_tx_config = TxIFG96 | (TX_DMA_BURST << TxDMAShift) | (TX_RETRY << TxRetryShift);
 
+
+/**
+ * @brief 释放网卡占用的映射、PCI 区域与网络设备
+ *
+ * @details 从私有区取出 pci_dev；若已建立寄存器映射，PIO 模式下用
+ *          ioport_unmap()、MMIO 模式下用 pci_iounmap() 解除；随后调用
+ *          pci_release_regions() 释放 PCI 区域，free_netdev() 释放网络设备，
+ *          并把驱动的私有数据指针清空。该函数可在尚未申请区域时安全调用。
+ *
+ * @param[in] dev 网络设备
+ */
+
+
 static void __rtl8139_cleanup_dev(struct net_device *dev)
 {
     struct rtl8139_private *tp = netdev_private(dev);
@@ -742,6 +755,18 @@ static void __rtl8139_cleanup_dev(struct net_device *dev)
     pci_set_drvdata(pdev, NULL);
 }
 
+
+/**
+ * @brief 触发芯片软复位并等待完成
+ *
+ * @details 向 ChipCmd 写入 CmdReset 启动软复位，然后最多轮询 1000 次、
+ *          每次插入 10 微秒延时并配合编译屏障，直到 CmdReset 位自清；
+ *          超时后不再等待，函数不返回错误。
+ *
+ * @param[in] ioaddr 寄存器基址
+ */
+
+
 static void rtl8139_chip_reset(void __iomem *ioaddr)
 {
     int i;
@@ -760,6 +785,27 @@ static void rtl8139_chip_reset(void __iomem *ioaddr)
         udelay(10);
     }
 }
+
+
+/**
+ * @brief 初始化 PCI 板卡并识别芯片型号
+ *
+ * @details 分配以太网设备并把 pci_dev 记入私有区，使能 PCI 设备。按访问
+ *          方式检查 0 号 I/O 区域或 1 号 MMIO 区域：类型必须匹配且长度不小于
+ *          RTL_MIN_IO_SIZE，否则返回 -ENODEV。申请区域并打开总线主控后映射
+ *          寄存器空间，写入 HltClk 唤醒旧芯片；若 TxConfig 读出全 1 则判定
+ *          硬件无响应并返回 -EIO。用 TxConfig 中的版本位在 rtl_chip_info 中
+ *          匹配芯片型号，未知型号按 RTL-8139 处理。对 8139B 及更新的芯片
+ *          配置 PCI 电源管理唤醒相关位，旧芯片则清除 SLEEP 与 PWRDN。最后
+ *          软复位芯片并通过 dev_out 返回设备。任一失败路径调用
+ *          __rtl8139_cleanup_dev()，已申请区域时再关闭 PCI 设备。
+ *
+ * @param[in] pdev PCI 设备
+ * @param[out] dev_out 成功时返回新分配的网络设备
+ *
+ * @return 成功返回 0，失败返回负错误码
+ */
+
 
 static int __devinit rtl8139_init_board(struct pci_dev *pdev, struct net_device **dev_out)
 {
@@ -993,6 +1039,28 @@ static const struct net_device_ops rtl8139_netdev_ops = {
 #endif
 };
 
+
+/**
+ * @brief PCI 驱动探测入口
+ *
+ * @details 递增全局板卡序号，对 8139C+ 增强型芯片打印建议改用 8139cp 的
+ *          提示。调用 rtl8139_init_board() 完成板卡初始化，随后根据 EEPROM
+ *          首字的 magic 值决定地址长度是 8 位还是 6 位，并连读 3 个 16 位
+ *          字填充 MAC 地址。安装 netdev_ops、ethtool_ops、看门狗与 MTU，
+ *          记录中断号、板卡能力标志、消息级别，初始化两把自旋锁与延时工作
+ *          项，填好 mii_if_info 的回调与地址掩码并关闭载波。注册网络设备
+ *          成功后保存驱动数据并打印板卡与 MAC 信息；在支持 8129 的配置下
+ *          扫描 32 个 MII 地址寻找外部收发器，否则固定使用地址 32 表示
+ *          芯片内置收发器。最后按模块参数设置强制速率/双工并可按需写入
+ *          BMCR。注册失败时清理设备并关闭 PCI 设备。
+ *
+ * @param[in] pdev PCI 设备
+ * @param[in] ent 匹配到的 PCI 设备 ID 表项，driver_data 为板卡类型
+ *
+ * @return 成功返回 0，失败返回负错误码
+ */
+
+
 static int __devinit rtl8139_init_one(struct pci_dev *pdev, const struct pci_device_id *ent)
 {
     struct net_device      *dev = NULL;
@@ -1184,6 +1252,17 @@ err_out:
     return i;
 }
 
+
+/**
+ * @brief PCI 驱动移除入口
+ *
+ * @details 取回网络设备，注销后调用 __rtl8139_cleanup_dev() 释放映射、
+ *          PCI 区域与网络设备，最后关闭 PCI 设备。
+ *
+ * @param[in] pdev PCI 设备
+ */
+
+
 static void rtl8139_remove_one(struct pci_dev *pdev)
 {
     struct net_device *dev = pci_get_drvdata(pdev);
@@ -1217,6 +1296,23 @@ static void rtl8139_remove_one(struct pci_dev *pdev)
 #define EE_WRITE_CMD   (5)
 #define EE_READ_CMD    (6)
 #define EE_ERASE_CMD   (7)
+
+
+/**
+ * @brief 通过位操作读取 93C46 串行 EEPROM 的一个 16 位字
+ *
+ * @details 先拉低片选再拉高以产生起始条件，然后从最高位开始逐位输出
+ *          读命令（读命令码与地址拼接），每位都在时钟上升沿前后各插入
+ *          一次 EEPROM 延时；命令发完后释放数据线，再移位读入 16 位数据，
+ *          最后拉低片选结束访问。
+ *
+ * @param[in] ioaddr 寄存器基址
+ * @param[in] location EEPROM 字地址
+ * @param[in] addr_len 地址位数
+ *
+ * @return 读到的 16 位数据
+ */
+
 
 static int __devinit read_eeprom(void __iomem *ioaddr, int location, int addr_len)
 {
@@ -1273,7 +1369,17 @@ static int __devinit read_eeprom(void __iomem *ioaddr, int location, int addr_le
 static char mii_2_8139_map[8] = {BasicModeCtrl, BasicModeStatus, 0, 0, NWayAdvert, NWayLPAR, NWayExpansion, 0};
 
 #ifdef CONFIG_8139TOO_8129
-/* Syncronize the MII management interface by shifting 32 one bits out. */
+
+/**
+ * @brief 同步 MII 管理接口
+ *
+ * @details 仅在 CONFIG_8139TOO_8129 下编译。循环 33 次向 Config4 输出
+ *          写 1 电平并在每次输出后配合时钟翻转与延时，用连续的 1 位把
+ *          MDIO 从任意状态拉回空闲。
+ *
+ * @param[in] ioaddr 寄存器基址
+ */
+
 static void mdio_sync(void __iomem *ioaddr)
 {
     int i;
@@ -1286,6 +1392,23 @@ static void mdio_sync(void __iomem *ioaddr)
     }
 }
 #endif
+
+
+/**
+ * @brief 读取 MII 寄存器
+ *
+ * @details phy_id 大于 31 表示使用 8139 芯片内置寄存器：location 小于 8
+ *          且映射表项非 0 时读对应寄存器，否则返回 0。否则在
+ *          CONFIG_8139TOO_8129 下先同步接口，逐位输出读命令，再移位读入
+ *          20 位并右移 1 位取出 16 位数据；未启用该配置时返回初值 0。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] phy_id PHY 地址，大于 31 表示芯片内置寄存器
+ * @param[in] location 寄存器号
+ *
+ * @return 读到的 16 位值
+ */
+
 
 static int mdio_read(struct net_device *dev, int phy_id, int location)
 {
@@ -1328,6 +1451,23 @@ static int mdio_read(struct net_device *dev, int phy_id, int location)
 
     return (retval >> 1) & 0xffff;
 }
+
+
+/**
+ * @brief 写入 MII 寄存器
+ *
+ * @details phy_id 大于 31 时操作芯片内置寄存器：location 为 0 时先解锁
+ *          Cfg9346 再写 BasicModeCtrl 并重新上锁；其他寄存器在映射表项
+ *          非 0 时直接写入，随后返回。否则在 CONFIG_8139TOO_8129 下同步
+ *          接口，逐位输出 32 位写命令，再补两个时钟清除多余位；未启用该
+ *          配置时函数不产生任何硬件访问。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] phy_id PHY 地址，大于 31 表示芯片内置寄存器
+ * @param[in] location 寄存器号
+ * @param[in] value 待写入的 16 位值
+ */
+
 
 static void mdio_write(struct net_device *dev, int phy_id, int location, int value)
 {
@@ -1374,6 +1514,22 @@ static void mdio_write(struct net_device *dev, int phy_id, int location, int val
 
 #endif
 }
+
+
+/**
+ * @brief 打开网络设备
+ *
+ * @details 先申请中断，失败直接返回。随后用 pci_alloc_consistent() 分配
+ *          TX 与 RX 一致性缓冲区；任一失败时释放中断并释放已分配的缓冲区，
+ *          返回 -ENOMEM。成功后根据 force_media 设定初始双工、计算 TX
+ *          标志、初始化收发环与硬件，允许发送队列出包，最后启动媒体轮询
+ *          线程。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 成功返回 0，中断或内存申请失败返回负错误码
+ */
+
 
 static int rtl8139_open(struct net_device *dev)
 {
@@ -1429,6 +1585,18 @@ static int rtl8139_open(struct net_device *dev)
     return 0;
 }
 
+
+/**
+ * @brief 检查链路状态
+ *
+ * @details 仅当 tp->phys[0] 大于等于 0 时调用 mii_check_media()，init_media
+ *          用于区分初始化与运行期；没有可用 PHY 时什么也不做。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] init_media 非 0 表示初始化阶段的检查
+ */
+
+
 static void rtl_check_media(struct net_device *dev, uint32_t init_media)
 {
     struct rtl8139_private *tp = netdev_private(dev);
@@ -1438,7 +1606,21 @@ static void rtl_check_media(struct net_device *dev, uint32_t init_media)
     }
 }
 
-/* Start the hardware at open or resume. */
+
+/**
+ * @brief 初始化并使能控制器
+ *
+ * @details 对带 HltClk 的旧芯片写 'R' 退出低功耗，软复位芯片；解锁配置
+ *          寄存器后把 MAC 地址高低两个字写回 MAC0。先使能收发再设置传输
+ *          阈值，写入 RX 配置（含广播与自身物理地址过滤）与 TX 配置，清零
+ *          接收指针，检查一次媒体状态；8139B 及更新芯片关闭 Magic 包扫描。
+ *          重新上锁后写入 RX 环 DMA 地址与 4 个 TX 缓冲区 DMA 地址，清零
+ *          丢失计数，设置接收模式，清除 MultiIntr 中的提前接收中断位，
+ *          确认收发已使能，最后打开全部中断掩码。
+ *
+ * @param[in] dev 网络设备
+ */
+
 static void rtl8139_hw_start(struct net_device *dev)
 {
     struct rtl8139_private *tp     = netdev_private(dev);
@@ -1508,7 +1690,16 @@ static void rtl8139_hw_start(struct net_device *dev)
     RTL_W16(IntrMask, rtl8139_intr_mask);
 }
 
-/* Initialize the Rx and Tx rings, along with various 'dev' bits. */
+
+/**
+ * @brief 复位收发环索引并划分发送缓冲区
+ *
+ * @details 把 cur_rx、cur_tx、dirty_tx 全部清零，并把整块发送缓冲区按
+ *          TX_BUF_SIZE 切分，依次让 tx_buf[i] 指向第 i 个槽位。
+ *
+ * @param[in] dev 网络设备
+ */
+
 static void rtl8139_init_ring(struct net_device *dev)
 {
     struct rtl8139_private *tp = netdev_private(dev);
@@ -1527,6 +1718,18 @@ static void rtl8139_init_ring(struct net_device *dev)
 static int next_tick = 3 * HZ;
 
 #ifndef CONFIG_8139TOO_TUNE_TWISTER
+
+/**
+ * @brief Twister 调谐的空实现（默认配置）
+ *
+ * @details 未定义 CONFIG_8139TOO_TUNE_TWISTER 时提供，参数不被使用，函数
+ *          体为空；定义该配置后由下方同名函数实现完整的五状态调谐机。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] tp 网卡私有数据
+ */
+
+
 static inline void rtl8139_tune_twister(struct net_device *dev, struct rtl8139_private *tp) {}
 #else
 enum TwisterParamVals {
@@ -1541,6 +1744,23 @@ static const uint64_t param[4][4] = {
     {0xcb39de43, 0xcb39ce43, 0xcb39ce83, 0xcb39ce83},
     {0xbb39de43, 0xbb39ce43, 0xbb39ce83, 0xbb39ce83}
 };
+
+
+/**
+ * @brief 按电缆长度调谐 twister 参数
+ *
+ * @details 仅在 CONFIG_8139TOO_TUNE_TWISTER 下编译，是一个状态机：
+ *          状态 1 检查链路是否建立，有链路则写链路断开关闭命令并转入
+ *          状态 2，否则写入默认参数并退出；状态 2 根据 CSCR 的链路状态位
+ *          选择参数表行号，转入状态 3；状态 3 每 100 毫秒输出一个参数，
+ *          输出满 4 个后，长电缆进入状态 4、否则结束；状态 4 复查链路
+ *          状态，正常则结束，否则改用备用参数进入状态 5；状态 5 恢复
+ *          默认参数并按短电缆行重新调谐。每次状态迁移都会更新 next_tick。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] tp 网卡私有数据
+ */
+
 
 static void rtl8139_tune_twister(struct net_device *dev, struct rtl8139_private *tp)
 {
@@ -1639,6 +1859,22 @@ static void rtl8139_tune_twister(struct net_device *dev, struct rtl8139_private 
 }
 #endif /* CONFIG_8139TOO_TUNE_TWISTER */
 
+
+/**
+ * @brief 执行一次媒体状态轮询
+ *
+ * @details 读取链路伙伴的能力寄存器；未强制媒体且读值不是 0xffff 时，
+ *          根据 100M 全双工位或 10/100 能力位判断对端双工，与当前记录
+ *          不同时更新并打印提示（链路伙伴能力为 0 时提示链路断开）。随后
+ *          把 next_tick 设为 60 秒并调用 twister 调谐，最后输出若干寄存器
+ *          调试信息。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] tp 网卡私有数据
+ * @param[in] ioaddr 寄存器基址（本函数未直接使用）
+ */
+
+
 static inline void rtl8139_thread_iter(struct net_device *dev, struct rtl8139_private *tp, void __iomem *ioaddr)
 {
     int mii_lpa;
@@ -1677,6 +1913,19 @@ static inline void rtl8139_thread_iter(struct net_device *dev, struct rtl8139_pr
     DPRINTK("%s:  Chip config %2.2x %2.2x.\n", dev->name, RTL_R8(Config0), RTL_R8(Config1));
 }
 
+
+/**
+ * @brief 延时工作项，处理看门狗或周期性媒体轮询
+ *
+ * @details 由 work 反查私有数据。若 watchdog_fired 置起，则清除标志并
+ *          调用 rtl8139_tx_timeout_task()；否则因为获取 RTNL 锁的媒体轮询
+ *          分支被条件编译屏蔽，走快速重试分支把延时缩短为半个节拍。最后
+ *          重新调度本工作项，因此该工作项会一直自我续期。
+ *
+ * @param[in] work 内嵌于 rtl8139_private 的延时工作项
+ */
+
+
 static void rtl8139_thread(struct work_struct *work)
 {
     struct delayed_work    *dwork = to_delayed_work(work);
@@ -1703,6 +1952,18 @@ static void rtl8139_thread(struct work_struct *work)
     schedule_delayed_work(&tp->thread, thr_delay);
 }
 
+
+/**
+ * @brief 启动媒体轮询工作项
+ *
+ * @details 清除 twistie 状态；对 8139 rev K 置为 1 以启用 twister 调谐，
+ *          而对带 HAS_LNK_CHNG 能力、能自行上报链路变化的芯片直接返回、
+ *          不启动轮询。其余情况置 have_thread 并按 next_tick 调度延时工作。
+ *
+ * @param[in] tp 网卡私有数据
+ */
+
+
 static void rtl8139_start_thread(struct rtl8139_private *tp)
 {
     tp->twistie = 0;
@@ -1718,6 +1979,17 @@ static void rtl8139_start_thread(struct rtl8139_private *tp)
     schedule_delayed_work(&tp->thread, next_tick);
 }
 
+
+/**
+ * @brief 停止媒体轮询工作项
+ *
+ * @details have_thread 置起时取消可自动续期的延时工作并清除标志；否则
+ *          调用 flush_scheduled_work() 等待已排队的全局工作执行完毕。
+ *
+ * @param[in] tp 网卡私有数据
+ */
+
+
 static void rtl8139_stop_thread(struct rtl8139_private *tp)
 {
     if (tp->have_thread) {
@@ -1728,6 +2000,17 @@ static void rtl8139_stop_thread(struct rtl8139_private *tp)
     }
 }
 
+
+/**
+ * @brief 清空发送队列索引
+ *
+ * @details 把 cur_tx 与 dirty_tx 置 0，使发送环回到初始位置；未发送的
+ *          数据包不做统计，代码中保留了相应注释。
+ *
+ * @param[in] tp 网卡私有数据
+ */
+
+
 static inline void rtl8139_tx_clear(struct rtl8139_private *tp)
 {
     tp->cur_tx   = 0;
@@ -1735,6 +2018,19 @@ static inline void rtl8139_tx_clear(struct rtl8139_private *tp)
 
     /* XXX account for unsent Tx packets in tp->stats.tx_dropped */
 }
+
+
+/**
+ * @brief 发送超时后的恢复处理
+ *
+ * @details 打印中断状态、队列索引与 4 个发送描述符状态，累加超时计数；
+ *          若发送已使能则只保留接收使能位，停止发送。随后在 rx_lock 下
+ *          关闭中断掩码，再在 tp->lock 下清空发送索引；若设备仍在运行，
+ *          重新启动硬件并唤醒发送队列，最后释放 rx_lock。
+ *
+ * @param[in] work 内嵌于 rtl8139_private 的延时工作项
+ */
+
 
 static void rtl8139_tx_timeout_task(struct work_struct *work)
 {
@@ -1786,6 +2082,18 @@ static void rtl8139_tx_timeout_task(struct work_struct *work)
     spin_unlock(&tp->rx_lock);
 }
 
+
+/**
+ * @brief 发送看门狗超时入口
+ *
+ * @details 未启动媒体线程时，把延时工作项重新初始化为
+ *          rtl8139_tx_timeout_task 并按 next_tick 调度；已有线程时只置起
+ *          watchdog_fired，由正在运行的 rtl8139_thread() 转去执行超时处理。
+ *
+ * @param[in] dev 网络设备
+ */
+
+
 static void rtl8139_tx_timeout(struct net_device *dev)
 {
     struct rtl8139_private *tp = netdev_private(dev);
@@ -1797,6 +2105,25 @@ static void rtl8139_tx_timeout(struct net_device *dev)
         tp->watchdog_fired = 1;
     }
 }
+
+
+/**
+ * @brief 把数据包拷贝到发送缓冲区并启动发送
+ *
+ * @details 计算当前发送槽位。包长小于 TX_BUF_SIZE 时，若不足以太网最小
+ *          长度先清零整个最小帧缓冲区，再把 skb 内容与校验和拷入槽位并
+ *          释放 skb；包长超限时直接释放 skb、累加 tx_dropped 并返回 0。
+ *          随后在关中断的自旋锁内把长度（不小于 ETH_ZLEN）与 tx_flag 写入
+ *          对应 TxStatus 寄存器，刷新 trans_start、递增 cur_tx，并用写屏障
+ *          保证描述符先于索引更新；当已用槽位达到 NUM_TX_DESC 时停止发送
+ *          队列。
+ *
+ * @param[in] skb 待发送的数据包
+ * @param[in] dev 网络设备
+ *
+ * @return 恒返回 0（NETDEV_TX_OK），超长包同样视为已消费
+ */
+
 
 static int rtl8139_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
@@ -1842,6 +2169,24 @@ static int rtl8139_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
     return 0;
 }
+
+
+/**
+ * @brief 回收已完成的发送描述符并更新统计
+ *
+ * @details 从 dirty_tx 开始逐个检查发送状态：若既未成功也未下溢或中止，
+ *          说明尚未发送完成，立即停止回收。出现越窗或中止时累加发送错误，
+ *          中止时清除中止位并回写中断状态；载波丢失与越窗分别累加对应
+ *          统计。正常完成时，下溢会适当提高 TX FIFO 阈值，并按状态字中的
+ *          碰撞计数、长度与包数累加统计。回收结束后若 dirty_tx 有推进，
+ *          在内存屏障后写回并唤醒发送队列。调试构建下若索引相差超过描述
+ *          符数量，会打印失步告警并强制修正。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] tp 网卡私有数据
+ * @param[in] ioaddr 寄存器基址
+ */
+
 
 static void rtl8139_tx_interrupt(struct net_device *dev, struct rtl8139_private *tp, void __iomem *ioaddr)
 {
@@ -1922,7 +2267,23 @@ static void rtl8139_tx_interrupt(struct net_device *dev, struct rtl8139_private 
     }
 }
 
-/* TODO: clean this up!  Rx reset need not be this intensive */
+
+/**
+ * @brief 处理接收错误并复位接收路径
+ *
+ * @details 累加 rx_errors；状态不含 OK 位时，按超长、坏符号/对齐、runt/
+ *          超长、CRC 错误分别累加帧、长度与 CRC 错误；含 OK 位却走到这里
+ *          则计入 rx_lost_in_ring。未定义 CONFIG_8139_OLD_RX_RESET 时，
+ *          临时关闭再恢复接收使能，重写 RX 配置并把接收指针清零；定义该
+ *          配置时按 RealTek 建议执行完整的停止/重启轮询、重新解锁配置、
+ *          写回 RX 环地址并重建组播过滤。
+ *
+ * @param[in] rx_status 接收状态字
+ * @param[in] dev 网络设备
+ * @param[in] tp 网卡私有数据
+ * @param[in] ioaddr 寄存器基址
+ */
+
 static void rtl8139_rx_err(uint32_t rx_status, struct net_device *dev, struct rtl8139_private *tp, void __iomem *ioaddr)
 {
     uint8_t tmp8;
@@ -2023,6 +2384,21 @@ static void rtl8139_rx_err(uint32_t rx_status, struct net_device *dev, struct rt
 }
 
 #if 1 /*RX_BUF_IDX == 3*/
+
+/**
+ * @brief 从环形缓冲区拷贝数据到 skb，处理尾部回绕
+ *
+ * @details 计算从 offset 到缓冲区末尾的剩余长度；若待拷贝长度超过该剩余
+ *          长度，则先拷贝到末尾，再把剩余部分从缓冲区起始处拷入 skb 的
+ *          后续位置，否则一次拷贝完成。
+ *
+ * @param[out] skb 目标数据包
+ * @param[in] ring 环形缓冲区起始地址
+ * @param[in] offset 拷贝起点在环中的偏移
+ * @param[in] size 待拷贝字节数
+ */
+
+
 static __inline__ void wrap_copy(struct sk_buff *skb, const unsigned char *ring, uint32_t offset, uint32_t size)
 {
     uint32_t left = RX_BUF_LEN - offset;
@@ -2035,6 +2411,18 @@ static __inline__ void wrap_copy(struct sk_buff *skb, const unsigned char *ring,
     }
 }
 #endif
+
+
+/**
+ * @brief 确认接收相关中断并统计溢出
+ *
+ * @details 读取中断状态并与接收确认位掩码相与；若有置位，先对 FIFO 溢出
+ *          与接收溢出累加 rx_errors，FIFO 溢出再单独累加 rx_fifo_errors，
+ *          最后把接收确认位整体回写以清除。
+ *
+ * @param[in] tp 网卡私有数据
+ */
+
 
 static void rtl8139_isr_ack(struct rtl8139_private *tp)
 {
@@ -2056,6 +2444,30 @@ static void rtl8139_isr_ack(struct rtl8139_private *tp)
         RTL_W16_F(IntrStatus, RxAckBits);
     }
 }
+
+
+/**
+ * @brief 从接收环中取出数据包并上交协议栈
+ *
+ * @details 在设备运行、已处理数小于 budget 且接收缓冲区非空时循环：按
+ *          cur_rx 取环内偏移，先读内存屏障，再从环中读出状态字与长度，
+ *          包长为长度减 4。长度为 0xfff0 表示 DMA 拷贝尚未完成，首次记录
+ *          两拍后的超时时间并退出，超时后按坏包复位接收路径。长度越界、
+ *          小于 8 或状态异常时调用 rtl8139_rx_err() 并返回 -1。正常帧
+ *          分配 pkt_size + 2 的 skb，失败时累加 rx_dropped；成功时预留
+ *          2 字节、用 wrap_copy() 拷入负载、skb_put() 设置长度、累计字节与
+ *          包数并调用 netif_rx() 上交。每处理一帧都按 4 字节对齐推进
+ *          cur_rx、写回 RxBufPtr 并确认接收中断。循环结束后若无任何进展
+ *          或仍处于提前接收状态则再确认一次中断，更新 cur_rx；若存在拷贝
+ *          超时则把返回值置为 budget 以请求重新轮询。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] tp 网卡私有数据
+ * @param[in] budget 本次最多处理的帧数
+ *
+ * @return 实际处理的帧数，出错返回 -1，需要重试时返回 budget
+ */
+
 
 static int rtl8139_rx(struct net_device *dev, struct rtl8139_private *tp, int budget)
 {
@@ -2214,6 +2626,24 @@ out:
     return received;
 }
 
+
+/**
+ * @brief 处理不常见的错误与链路变化中断
+ *
+ * @details 读取并清零 RxMissed 累计到 rx_missed_errors。若状态含接收下溢、
+ *          链路确实变化且芯片支持链路变化上报，则重新检查媒体并从状态中
+ *          清除下溢位。之后按状态分别累加接收错误、PCSTimeout 导致的长度
+ *          错误与下溢导致的 FIFO 错误。PCIErr 置起时读取并回写 PCI 状态
+ *          寄存器以清除错误，同时打印总线错误信息。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] tp 网卡私有数据
+ * @param[in] ioaddr 寄存器基址
+ * @param[in] status 中断状态字
+ * @param[in] link_changed CSCR 中的链路变化标志
+ */
+
+
 static void rtl8139_weird_interrupt(struct net_device *dev, struct rtl8139_private *tp, void __iomem *ioaddr, int status, int link_changed)
 {
     DPRINTK("%s: Abnormal interrupt, status %8.8x.\n", dev->name, status);
@@ -2252,6 +2682,21 @@ static void rtl8139_weird_interrupt(struct net_device *dev, struct rtl8139_priva
     }
 }
 
+
+/**
+ * @brief 轮询式接收
+ *
+ * @details 在 rx_lock 保护下，若中断状态中存在接收确认位，则按当前预算
+ *          调用 rtl8139_rx()；处理数大于 0 时从预算中扣除，并在未用尽
+ *          预算时认为本轮工作完成。返回 1 表示仍需继续轮询。
+ *
+ * @param[in] dev 网络设备
+ * @param[in,out] budget 剩余预算，处理后被扣减
+ *
+ * @return 需要继续轮询返回 1，否则返回 0
+ */
+
+
 static int rtl8139_poll(struct net_device *dev, int *budget)
 {
     struct rtl8139_private *tp          = netdev_private(dev);
@@ -2279,6 +2724,25 @@ static int rtl8139_poll(struct net_device *dev, int *budget)
 
 /* The interrupt handler does all of the Rx thread work and cleans up
    after the Tx thread. */
+
+/**
+ * @brief 主中断处理程序
+ *
+ * @details 在 tp->lock 保护下读取中断状态：与中断掩码相与为 0 视为共享
+ *          中断，直接退出；状态全 1 视为硬件消失；设备未运行则关闭中断
+ *          掩码后退出。若出现接收下溢，额外读取 CSCR 的链路变化位。先把
+ *          除接收确认位与发送错误位以外的状态回写清除；状态含接收位时
+ *          直接以 256 为预算调用 rtl8139_poll() 完成收包。随后处理 PCI
+ *          错误、PCSTimeout、下溢与接收错误等异常事件，最后在发送完成或
+ *          发送错误时回收描述符，并单独清除发送错误位。
+ *
+ * @param[in] irq 中断号
+ * @param[in] dev_instance 注册中断时传入的网络设备
+ *
+ * @return 处理过中断返回 IRQ_HANDLED，未处理返回 IRQ_NONE
+ */
+
+
 static irqreturn_t rtl8139_interrupt(int irq, void *dev_instance)
 {
     struct net_device      *dev    = (struct net_device *)dev_instance;
@@ -2358,10 +2822,19 @@ out:
 }
 
 #ifdef CONFIG_NET_POLL_CONTROLLER
-/*
- * Polling receive - used by netconsole and other diagnostic tools
- * to allow network i/o with interrupts disabled.
+
+/**
+ * @brief 供 netconsole 使用的轮询式收包入口
+ *
+ * @details 仅在 CONFIG_NET_POLL_CONTROLLER 打开时编译。关闭中断后调用
+ *          rtl8139_interrupt()，再重新使能中断。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @note 调用 rtl8139_interrupt() 时多传了一个 NULL 参数，而该函数只接受
+ *       两个参数；一旦打开该配置将无法编译。属代码现状，本批仅登记不改。
  */
+
 static void rtl8139_poll_controller(struct net_device *dev)
 {
     disable_irq(dev->irq);
@@ -2369,6 +2842,21 @@ static void rtl8139_poll_controller(struct net_device *dev)
     enable_irq(dev->irq);
 }
 #endif
+
+
+/**
+ * @brief 关闭网络设备
+ *
+ * @details 停止发送队列与媒体线程，在关中断的自旋锁内停止收发 DMA、关闭
+ *          中断掩码并累计清零 RxMissed。解锁后同步中断并释放中断，清空
+ *          发送索引，释放 RX 与 TX 一致性缓冲区并置空指针。最后解锁配置
+ *          寄存器，对带 HltClk 的芯片写 'H' 进入低功耗。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 恒返回 0
+ */
+
 
 static int rtl8139_close(struct net_device *dev)
 {
@@ -2422,6 +2910,20 @@ static int rtl8139_close(struct net_device *dev)
 /* Get the ethtool Wake-on-LAN settings.  Assumes that wol points to
    kernel memory, *wol has been initialized as {ETHTOOL_GWOL}, and
    other threads or interrupts aren't messing with the 8139.  */
+
+/**
+ * @brief 读取 Wake-on-LAN 配置
+ *
+ * @details 在关中断的自旋锁内，若芯片支持 LAN 唤醒则把 supported 置为
+ *          链路、Magic 包、单播、组播与广播唤醒，并根据 Config3 的链路
+ *          唤醒/Magic 位与 Config5 的单播/组播/广播唤醒帧位填充 wolopts；
+ *          不支持时两个字段保持调用者传入值不变。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] wol 返回唤醒能力与当前选项
+ */
+
+
 static void rtl8139_get_wol(struct net_device *dev, struct ethtool_wolinfo *wol)
 {
     struct rtl8139_private *np     = netdev_private(dev);
@@ -2466,6 +2968,22 @@ static void rtl8139_get_wol(struct net_device *dev, struct ethtool_wolinfo *wol)
 /* Set the ethtool Wake-on-LAN settings.  Return 0 or -errno.  Assumes
    that wol points to kernel memory and other threads or interrupts
    aren't messing with the 8139.  */
+
+/**
+ * @brief 设置 Wake-on-LAN 选项
+ *
+ * @details 先按芯片是否支持 LAN 唤醒计算允许的选项掩码，请求中包含不支持
+ *          的位则返回 -EINVAL。在关中断的自旋锁内改写 Config3 的链路唤醒
+ *          与 Magic 位（先解锁 Cfg9346 再上锁），再改写 Config5 的单播、
+ *          组播与广播唤醒帧位（该寄存器无需解锁）。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] wol 期望的唤醒选项
+ *
+ * @return 成功返回 0，包含不支持的选项返回 -EINVAL
+ */
+
+
 static int rtl8139_set_wol(struct net_device *dev, struct ethtool_wolinfo *wol)
 {
     struct rtl8139_private *np     = netdev_private(dev);
@@ -2517,6 +3035,18 @@ static int rtl8139_set_wol(struct net_device *dev, struct ethtool_wolinfo *wol)
     return 0;
 }
 
+
+/**
+ * @brief 填充 ethtool 驱动信息
+ *
+ * @details driver 与 version 分别拷贝 DRV_NAME、DRV_VERSION，bus_info
+ *          拷贝 PCI 设备名，regdump_len 设为寄存器空间长度。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] info 待填充的 ethtool_drvinfo
+ */
+
+
 static void rtl8139_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo *info)
 {
     struct rtl8139_private *np = netdev_private(dev);
@@ -2526,6 +3056,19 @@ static void rtl8139_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo *
     info->regdump_len = np->regs_len;
 }
 
+
+/**
+ * @brief 获取 MII 链路设置
+ *
+ * @details 在关中断的自旋锁内调用 mii_ethtool_gset() 填充 cmd。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] cmd 返回设置的 ethtool_cmd
+ *
+ * @return 恒返回 0
+ */
+
+
 static int rtl8139_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
 {
     struct rtl8139_private *np = netdev_private(dev);
@@ -2534,6 +3077,20 @@ static int rtl8139_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
     spin_unlock_irq(&np->lock);
     return 0;
 }
+
+
+/**
+ * @brief 设置 MII 链路参数
+ *
+ * @details 在关中断的自旋锁内调用 mii_ethtool_sset() 应用 cmd 中的速率、
+ *          双工与自协商配置。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] cmd 待应用的 ethtool_cmd
+ *
+ * @return mii_ethtool_sset() 的结果，0 表示成功
+ */
+
 
 static int rtl8139_set_settings(struct net_device *dev, struct ethtool_cmd *cmd)
 {
@@ -2545,11 +3102,35 @@ static int rtl8139_set_settings(struct net_device *dev, struct ethtool_cmd *cmd)
     return rc;
 }
 
+
+/**
+ * @brief 重启自协商
+ *
+ * @details 直接调用 mii_nway_restart()，未加锁。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 0 表示成功，负值表示失败
+ */
+
+
 static int rtl8139_nway_reset(struct net_device *dev)
 {
     struct rtl8139_private *np = netdev_private(dev);
     return mii_nway_restart(&np->mii);
 }
+
+
+/**
+ * @brief 查询链路是否连通
+ *
+ * @details 调用 mii_link_ok() 检测 MII 链路状态。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 链路正常返回非 0，否则返回 0
+ */
+
 
 static uint32_t rtl8139_get_link(struct net_device *dev)
 {
@@ -2557,11 +3138,34 @@ static uint32_t rtl8139_get_link(struct net_device *dev)
     return mii_link_ok(&np->mii);
 }
 
+
+/**
+ * @brief 读取消息级别
+ *
+ * @details 返回私有区保存的 msg_enable。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 当前消息级别
+ */
+
+
 static uint32_t rtl8139_get_msglevel(struct net_device *dev)
 {
     struct rtl8139_private *np = netdev_private(dev);
     return np->msg_enable;
 }
+
+
+/**
+ * @brief 设置消息级别
+ *
+ * @details 把 datum 保存到私有区的 msg_enable。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] datum 新的消息级别
+ */
+
 
 static void rtl8139_set_msglevel(struct net_device *dev, uint32_t datum)
 {
@@ -2574,11 +3178,37 @@ static void rtl8139_set_msglevel(struct net_device *dev, uint32_t datum)
 #define rtl8139_get_regs_len NULL
 #define rtl8139_get_regs     NULL
 #else
+
+/**
+ * @brief 返回寄存器转储长度
+ *
+ * @details MMIO 模式下返回初始化时记录的寄存器空间长度；PIO 模式下该
+ *          函数被宏替换为 NULL，不参与编译。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 寄存器空间字节数
+ */
+
+
 static int rtl8139_get_regs_len(struct net_device *dev)
 {
     struct rtl8139_private *np = netdev_private(dev);
     return np->regs_len;
 }
+
+
+/**
+ * @brief 转储寄存器内容
+ *
+ * @details 把 regs->version 置为 RTL_REGS_VER，然后在关中断的自旋锁内用
+ *          memcpy_fromio() 按 regs->len 把寄存器空间整体复制到 regbuf。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] regs 寄存器描述，version 被写入
+ * @param[out] regbuf 接收寄存器内容的缓冲区
+ */
+
 
 static void rtl8139_get_regs(struct net_device *dev, struct ethtool_regs *regs, void *regbuf)
 {
@@ -2592,10 +3222,35 @@ static void rtl8139_get_regs(struct net_device *dev, struct ethtool_regs *regs, 
 }
 #endif /* CONFIG_8139TOO_MMIO */
 
+
+/**
+ * @brief 返回扩展统计项数量
+ *
+ * @details 固定返回 RTL_NUM_STATS（4 项）。
+ *
+ * @param[in] dev 网络设备（未使用）
+ *
+ * @return 统计项数量
+ */
+
+
 static int rtl8139_get_stats_count(struct net_device *dev)
 {
     return RTL_NUM_STATS;
 }
+
+
+/**
+ * @brief 返回扩展统计值
+ *
+ * @details 依次把 early_rx、tx_buf_mapped、tx_timeouts、rx_lost_in_ring
+ *          四个计数器写入 data 的前 4 项，顺序与字符串表一致。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] stats ethtool 统计描述（未使用）
+ * @param[out] data 接收统计值的数组
+ */
+
 
 static void rtl8139_get_ethtool_stats(struct net_device *dev, struct ethtool_stats *stats, uint64_t *data)
 {
@@ -2606,6 +3261,18 @@ static void rtl8139_get_ethtool_stats(struct net_device *dev, struct ethtool_sta
     data[2]                    = np->xstats.tx_timeouts;
     data[3]                    = np->xstats.rx_lost_in_ring;
 }
+
+
+/**
+ * @brief 返回统计项名称字符串
+ *
+ * @details 不检查 stringset，直接把 ethtool_stats_keys 整表复制到 data。
+ *
+ * @param[in] dev 网络设备（未使用）
+ * @param[in] stringset 字符串集合类型（未使用）
+ * @param[out] data 接收字符串表
+ */
+
 
 static void rtl8139_get_strings(struct net_device *dev, uint32_t stringset, uint8_t *data)
 {
@@ -2630,6 +3297,22 @@ static struct ethtool_ops rtl8139_ethtool_ops = {
     .get_perm_addr     = ethtool_op_get_perm_addr,
 };
 
+
+/**
+ * @brief 网络设备 ioctl 入口
+ *
+ * @details 仅在 CONFIG_8139TOO_ETHTOOL 下编译。设备未运行时返回 -EINVAL；
+ *          否则在关中断的自旋锁内调用 generic_mii_ioctl() 处理 MII 命令。
+ *          注意 ndo_do_ioctl 的注册被条件编译屏蔽，当前无法从网络栈到达。
+ *
+ * @param[in] dev 网络设备
+ * @param[in,out] rq ifreq 结构，携带 MII 参数
+ * @param[in] cmd ioctl 命令号
+ *
+ * @return 成功返回 0，设备未运行返回 -EINVAL，其余为底层错误码
+ */
+
+
 static int netdev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
     struct rtl8139_private *np = netdev_private(dev);
@@ -2648,6 +3331,19 @@ static int netdev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 #endif /* CONFIG_8139TOO_ETHTOOL */
 
 #if 0
+
+/**
+ * @brief 获取网络设备统计（未编译）
+ *
+ * @details 位于条件编译屏蔽块中，不参与编译。逻辑为：设备运行时在锁内
+ *          累计 RxMissed 并清零，然后返回私有区中的 stats 结构指针。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 指向私有区统计结构的指针
+ */
+
+
 static struct net_device_stats *rtl8139_get_stats (struct net_device *dev)
 {
     struct rtl8139_private *tp = netdev_private(dev);
@@ -2667,6 +3363,25 @@ static struct net_device_stats *rtl8139_get_stats (struct net_device *dev)
 
 /* Set or clear the multicast filter for this adaptor.
    This routine is not state sensitive and need not be SMP locked. */
+
+
+/**
+ * @brief 按设备标志设置接收过滤模式
+ *
+ * @details 混杂模式时打印提示，置广播、组播、自身物理地址与全部物理地址
+ *          接收，并把哈希表全部置 1。IFF_ALLMULTI 时只置广播、组播与自身
+ *          地址接收，哈希表同样全 1。其余情况本应只接收广播与自身地址，
+ *          但代码实际还置了组播与全部物理地址接收，并清空哈希表。最后把
+ *          模式与基础 RX 配置合并，变化时写回 RxConfig，并把 64 位组播
+ *          哈希写入 MAR0。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @note 非混杂且非全组播分支仍打开 AcceptAllPhys 与 AcceptMulticast，
+ *       实际会接收所有单播和组播帧，组播过滤表不起作用。属代码现状，
+ *       本批仅登记不改。
+ */
+
 
 static void __set_rx_mode(struct net_device *dev)
 {
@@ -2730,6 +3445,16 @@ static void __set_rx_mode(struct net_device *dev)
     RTL_W32_F(MAR0 + 4, mc_filter[1]);
 }
 
+
+/**
+ * @brief 加锁后设置接收过滤模式
+ *
+ * @details 在关中断的自旋锁内调用 __set_rx_mode()。
+ *
+ * @param[in] dev 网络设备
+ */
+
+
 static void rtl8139_set_rx_mode(struct net_device *dev)
 {
     uint64_t                flags;
@@ -2741,6 +3466,21 @@ static void rtl8139_set_rx_mode(struct net_device *dev)
 }
 
 #ifdef CONFIG_PM
+
+
+/**
+ * @brief 挂起设备
+ *
+ * @details 仅在 CONFIG_PM 下编译。先保存 PCI 配置；设备未运行时直接返回。
+ *          否则把设备从设备模型摘除，在关中断的自旋锁内关闭中断、停止
+ *          收发并累计清零 RxMissed，最后把 PCI 电源状态切到 D3hot。
+ *
+ * @param[in] pdev PCI 设备
+ * @param[in] state 电源管理消息（未使用）
+ *
+ * @return 恒返回 0
+ */
+
 
 static int rtl8139_suspend(struct pci_dev *pdev, pm_message_t state)
 {
@@ -2774,6 +3514,20 @@ static int rtl8139_suspend(struct pci_dev *pdev, pm_message_t state)
     return 0;
 }
 
+
+/**
+ * @brief 恢复设备
+ *
+ * @details 仅在 CONFIG_PM 下编译。先恢复 PCI 配置；设备未运行时直接返回。
+ *          否则切回 D0，重新划分发送环、启动硬件，并把设备重新挂回设备
+ *          模型。
+ *
+ * @param[in] pdev PCI 设备
+ *
+ * @return 恒返回 0
+ */
+
+
 static int rtl8139_resume(struct pci_dev *pdev)
 {
     struct net_device *dev = pci_get_drvdata(pdev);
@@ -2804,6 +3558,17 @@ static struct pci_driver rtl8139_pci_driver = {
 #endif /* CONFIG_PM */
 };
 
+
+/**
+ * @brief 驱动模块初始化入口
+ *
+ * @details 以模块方式构建时先打印驱动版本，然后向 PCI 子系统注册
+ *          rtl8139_pci_driver。
+ *
+ * @return PCI 驱动注册结果，0 表示成功
+ */
+
+
 static int __init rtl8139_driver_init(void)
 {
     /* when we're a module, we always print a version message,
@@ -2815,6 +3580,14 @@ static int __init rtl8139_driver_init(void)
 
     return pci_register_driver(&rtl8139_pci_driver);
 }
+
+
+/**
+ * @brief 驱动模块退出入口
+ *
+ * @details 从 PCI 子系统注销 rtl8139_pci_driver。
+ */
+
 
 static void __exit rtl8139_driver_exit(void)
 {

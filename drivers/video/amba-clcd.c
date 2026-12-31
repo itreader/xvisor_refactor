@@ -58,9 +58,15 @@
 /* This is limited to 16 characters when displayed by X startup */
 static const char *clcd_name = "CLCD FB";
 
-/*
- * Unfortunately, the enable/disable functions may be called either from
- * process or IRQ context, and we _need_ to delay.  This is _not_ good.
+/**
+ * @brief 在原子上下文与进程上下文中分别使用忙等或睡眠延时
+ *
+ * @details 控制器使能/关闭序列要求插入固定延时，而这两个流程既可能由
+ *          进程上下文调用，也可能在中断上下文调用。函数通过 @c in_atomic
+ *          判断当前上下文：原子上下文不能用 @c msleep（会睡眠），改用
+ *          @c mdelay 忙等；否则使用 @c msleep 让出 CPU。
+ *
+ * @param[in] ms 延时毫秒数
  */
 static inline void clcdfb_sleep(uint32_t ms)
 {
@@ -70,6 +76,18 @@ static inline void clcdfb_sleep(uint32_t ms)
         msleep(ms);
     }
 }
+
+/**
+ * @brief 依据当前帧缓冲起始地址与 yoffset 设置上/下基址寄存器
+ *
+ * @details 上基址 = @c smem_start + @c yoffset * @c line_length，即按当前
+ *          纵向偏移平移显示起点，实现 Y 方向平移（pan）。下基址在上基址
+ *          基础上再推进 @c yres * @c line_length / 2，用于 PL110/PL111 的
+ *          双缓冲（半屏）显示机制；两者分别写入 @c CLCD_UBAS 与
+ *          @c CLCD_LBAS 寄存器。
+ *
+ * @param[in] fb CLCD 帧缓冲设备
+ */
 
 static inline void clcdfb_set_start(struct clcd_fb *fb)
 {
@@ -82,6 +100,17 @@ static inline void clcdfb_set_start(struct clcd_fb *fb)
     writel(ustart, fb->regs + CLCD_UBAS);
     writel(lstart, fb->regs + CLCD_LBAS);
 }
+
+/**
+ * @brief 关闭 CLCD 控制器输出、电源与时钟
+ *
+ * @details 依次：回调板级 @c disable 钩子；读取控制寄存器，若 @c CNTL_LCDPWR
+ *          置位则清除并回写后延时 20ms 等待面板掉电；若 @c CNTL_LCDEN 置位
+ *          则清除并回写停止控制器；最后在 @c clock_enabled 为真时清零该标志
+ *          并关闭时钟源。重复调用是安全的（各步骤均先判断状态）。
+ *
+ * @param[in] fb CLCD 帧缓冲设备
+ */
 
 static void clcdfb_disable(struct clcd_fb *fb)
 {
@@ -114,6 +143,17 @@ static void clcdfb_disable(struct clcd_fb *fb)
     }
 }
 
+/**
+ * @brief 按“时钟-使能-供电-板级”顺序启动 CLCD 输出
+ *
+ * @details 若时钟尚未开启则开启并置 @c clock_enabled；随后在传入的控制值
+ *          上置 @c CNTL_LCDEN 写回并延时 20ms，再置 @c CNTL_LCDPWR 写回完成
+ *          上电；最后调用板级 @c enable 钩子做面板侧配置。
+ *
+ * @param[in] fb CLCD 帧缓冲设备
+ * @param[in] cntl 控制器控制寄存器值（调用者通常传入已缓存的 @c clcd_cntl）
+ */
+
 static void clcdfb_enable(struct clcd_fb *fb, uint32_t cntl)
 {
     /*
@@ -145,6 +185,24 @@ static void clcdfb_enable(struct clcd_fb *fb, uint32_t cntl)
         fb->board->enable(fb);
     }
 }
+
+/**
+ * @brief 依据面板与板级能力推导像素格式位域并写回 var
+ *
+ * @details 能力集取 @c panel->caps 与 @c board->caps 的交集；若二者未提供
+ *          能力集，则退化为按 @c panel->cntl 的 @c CNTL_BGR 位选择 RGB/BGR，
+ *          并屏蔽当年不支持的 444 模式。非 TFT 面板再屏蔽 888 模式。
+ *          随后按 @c bits_per_pixel 分支：1/2/4/8 位仅接受 5551 能力；
+ *          16 位在 444/5551/565 中按绿色位宽选择（无法匹配时优先 565，
+ *          其次 5551，最后 444）；32 位要求 888 能力；其余位宽报错。
+ *          对 16 位及以上，按能力与调用者给定的通道偏移决定 BGR 或 RGB
+ *          排布（BGR 时蓝在低位，RGB 时红在低位）。
+ *
+ * @param[in] fb CLCD 帧缓冲设备，提供面板与板级能力
+ * @param[in,out] var 帧缓冲变量，输入像素位宽与期望偏移，输出各通道位域
+ *
+ * @return 0 表示成功；@c -EINVAL 表示位宽或所需像素格式不被硬件支持
+ */
 
 static int clcdfb_set_bitfields(struct clcd_fb *fb, struct frame_buffer_var_screeninfo *var)
 {
@@ -292,6 +350,20 @@ static int clcdfb_set_bitfields(struct clcd_fb *fb, struct frame_buffer_var_scre
     return ret;
 }
 
+/**
+ * @brief 校验调用者请求的显示模式是否可被本控制器接受
+ *
+ * @details 先调用板级 @c check 钩子（板级可修正 var），再检查
+ *          @c xres_virtual * bpp / 8 * yres_virtual 是否超过当前分配的
+ *          @c smem_len，最后调用 @c clcdfb_set_bitfields 推导像素位域。
+ *          任一步失败即返回，不再继续。
+ *
+ * @param[in,out] var 待校验/修正的帧缓冲变量
+ * @param[in] info 帧缓冲设备
+ *
+ * @return 0 表示通过；@c -EINVAL 表示显存不足或像素格式不支持
+ */
+
 static int clcdfb_check_var(struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info)
 {
     struct clcd_fb *fb  = to_clcd(info);
@@ -311,6 +383,20 @@ static int clcdfb_check_var(struct frame_buffer_var_screeninfo *var, struct fram
 
     return ret;
 }
+
+/**
+ * @brief 把当前 var 应用到 CLCD 硬件寄存器
+ *
+ * @details 先按 @c xres_virtual * bpp / 8 重算行跨度，并按 bpp 是否大于 8
+ *          选择伪彩色或真彩色视觉类型；再调用板级 @c decode 把 var 转换为
+ *          时序寄存器组，关闭控制器后写入 TIM0..TIM3，设置显存基址，按
+ *          pixclock 反算像素时钟频率（1e12/pixclock Hz，整数除法）并设置
+ *          时钟，缓存控制值后重新使能控制器。
+ *
+ * @param[in] info 帧缓冲设备
+ *
+ * @return 恒为 0
+ */
 
 static int clcdfb_set_par(struct frame_buffer_info *info)
 {
@@ -354,6 +440,20 @@ static int clcdfb_set_par(struct frame_buffer_info *info)
     return 0;
 }
 
+/**
+ * @brief 切换帧缓冲使用的物理显存区域
+ *
+ * @details 先检查当前虚拟分辨率所需字节数是否不超过新的 @p len，超出则
+ *          拒绝；随后关闭控制器，更新 @c smem_start 与 @c smem_len，按新基址
+ *          重设上/下基址寄存器，并用缓存的控制值重新使能。
+ *
+ * @param[in] info 帧缓冲设备
+ * @param[in] start 新显存的物理起始地址
+ * @param[in] len 新显存长度（字节）
+ *
+ * @return 0 表示成功；@c -EINVAL 表示新显存容纳不下当前分辨率
+ */
+
 static int clcdfb_set_smem(struct frame_buffer_info *info, uint64_t start, uint32_t len)
 {
     struct clcd_fb *fb = to_clcd(info);
@@ -374,6 +474,20 @@ static int clcdfb_set_smem(struct frame_buffer_info *info, uint64_t start, uint3
     return 0;
 }
 
+/**
+ * @brief 把 16 位颜色分量压缩并移位到像素字中的目标位域
+ *
+ * @details 输入按 16 位精度给出（0..65535），先取高 @c length 位
+ *          （右移 16-length 后与 (1<<length)-1 相与），再左移到
+ *          @c bf->offset 指定的位置。若位宽为 0，移位量 16 属于未定义行为，
+ *          调用者需保证位域已初始化。
+ *
+ * @param[in] val 16 位精度的颜色分量值
+ * @param[in] bf 目标位域描述（长度与偏移）
+ *
+ * @return 可直接按位或进像素值的已移位分量
+ */
+
 static inline uint32_t convert_bitfield(int val, struct frame_buffer_bitfield *bf)
 {
     uint32_t mask = (1 << bf->length) - 1;
@@ -381,9 +495,24 @@ static inline uint32_t convert_bitfield(int val, struct frame_buffer_bitfield *b
     return (val >> (16 - bf->length) & mask) << bf->offset;
 }
 
-/*
- *  Set a single color register. The values supplied have a 16 bit
- *  magnitude.  Return != 0 for invalid regno.
+/**
+ * @brief 设置调色板项：软件伪调色板与硬件 CLUT 双写
+ *
+ * @details 输入各分量均为 16 位精度。@p regno 小于 16 时，按当前像素位域
+ *          把透明/蓝/绿/红打包写入驱动的 @c cmap 软件调色板。当视觉类型为
+ *          @c FB_VISUAL_PSEUDOCOLOR 且 @p regno 小于 256 时，另把 RGB 各取
+ *          高 5 位组成 15 位值写入硬件 CLUT：CLUT 寄存器按 32 位成对存放，
+ *          偶/奇索引分别位于低/高 16 位，故先读-改-写保留另一半；若控制
+ *          寄存器 @c CNTL_BEBO 置位（大端字节序），索引需异或 1 交换位置。
+ *
+ * @param[in] regno 调色板索引
+ * @param[in] red 红色分量（16 位精度）
+ * @param[in] green 绿色分量（16 位精度）
+ * @param[in] blue 蓝色分量（16 位精度）
+ * @param[in] transp 透明分量（16 位精度）
+ * @param[in] info 帧缓冲设备
+ *
+ * @return 0 表示索引有效；非 0（即 @p regno 大于 255）表示索引越界
  */
 static int clcdfb_setcolreg(uint32_t regno, uint32_t red, uint32_t green, uint32_t blue, uint32_t transp, struct frame_buffer_info *info)
 {
@@ -424,15 +553,17 @@ static int clcdfb_setcolreg(uint32_t regno, uint32_t red, uint32_t green, uint32
     return regno > 255;
 }
 
-/*
- *  Blank the screen if blank_mode != 0, else unblank. If blank == NULL
- *  then the caller blanks by setting the CLUT (Color Look Up Table) to all
- *  black. Return 0 if blanking succeeded, != 0 if un-/blanking failed due
- *  to e.g. a video mode which doesn't support it. Implements VESA suspend
- *  and powerdown modes on hardware that supports disabling hsync/vsync:
- *    blank_mode == 2: suspend vsync
- *    blank_mode == 3: suspend hsync
- *    blank_mode == 4: powerdown
+/**
+ * @brief 依据 blank_mode 直接关闭或重新使能显示输出
+ *
+ * @details 实现是二值的：@p blank_mode 为 0（FB_BLANK_UNBLANK）时用缓存的
+ *          控制值重新使能控制器，其它值一律关闭控制器。并未实现 VESA 的
+ *          分级消隐（仅挂起 vsync/hsync 或省电模式），任何非 0 值效果相同。
+ *
+ * @param[in] blank_mode 消隐模式，0 表示取消消隐
+ * @param[in] info 帧缓冲设备
+ *
+ * @return 恒为 0
  */
 static int clcdfb_blank(int blank_mode, struct frame_buffer_info *info)
 {
@@ -457,6 +588,24 @@ static struct fb_ops clcdfb_ops = {
     .frame_buffer_copyarea  = cframe_buffer_copyarea,
     .frame_buffer_imageblit = cframe_buffer_imageblit,
 };
+
+/**
+ * @brief 完成 CLCD 设备注册：映射寄存器、初始化变量并注册帧缓冲
+ *
+ * @details 若为 PL111（厂商 0x41、部件号 0x111）则固定 IENB/CNTL 偏移，
+ *          否则按 @p is_versatile 在 PL111 与 PL110 的偏移布局间选择。
+ *          之后获取并使能时钟、从设备树读取寄存器物理地址与长度、映射
+ *          寄存器，填充 @c fb_ops、标志、伪调色板与 fix 字段，由面板模式
+ *          初始化 var，设置显示器频率范围，推导像素位域，分配 256 项
+ *          调色板，屏蔽中断，调用 @c fb_set_var 应用模式并注册帧缓冲。
+ *          失败时按获取顺序反向释放：调色板、寄存器映射、时钟。
+ *
+ * @param[in] fb 已由板级 setup 初始化的 CLCD 设备
+ * @param[in] is_versatile 是否为 Versatile 平台（影响寄存器偏移选择）
+ *
+ * @return 0 表示注册成功；否则为负的错误码（时钟、设备树、映射、内存
+ *         或注册失败）
+ */
 
 static int clcdfb_register(struct clcd_fb *fb, bool is_versatile)
 {
@@ -606,6 +755,20 @@ out:
     return ret;
 }
 
+/**
+ * @brief CLCD 驱动探测：分配设备结构并交给注册流程
+ *
+ * @details 板级信息取自设备树节点的 @c system_data，缺失即返回
+ *          @c -EINVAL；随后按兼容字符串 “arm,pl110,versatile” 判定平台
+ *          变体，分配并清零 @c clcd_fb，保存设备与板级指针，调用板级
+ *          @c setup 完成引脚/面板配置，再调用 @c clcdfb_register。成功时
+ *          把设备私有数据指向该结构；失败时回调板级 @c remove 并释放内存。
+ *
+ * @param[in] dev 匹配到的虚拟化设备
+ *
+ * @return 0 表示成功；否则为负的错误码
+ */
+
 static int clcdfb_probe(vmm_device_t *dev)
 {
     struct clcd_board *board = dev->of_node->system_data;
@@ -656,6 +819,18 @@ out:
     return ret;
 }
 
+/**
+ * @brief CLCD 驱动卸载：注销帧缓冲并释放全部资源
+ *
+ * @details 先清空设备私有指针，关闭控制器，注销帧缓冲，若调色板非空则
+ *          释放，然后解除寄存器映射、取消时钟准备并释放时钟，最后回调
+ *          板级 @c remove 并释放设备结构。
+ *
+ * @param[in] dev 要移除的虚拟化设备
+ *
+ * @return 恒为 0
+ */
+
 static int clcdfb_remove(vmm_device_t *dev)
 {
     struct clcd_fb *fb = dev->private;
@@ -694,10 +869,20 @@ static vmm_driver_t clcdfb_driver = {
     .remove      = clcdfb_remove,
 };
 
+/**
+ * @brief 模块初始化入口：向 VMM 注册 CLCD 平台驱动
+ *
+ * @return 0 表示注册成功；否则为驱动注册失败的错误码
+ */
+
 static int __init amba_clcdfb_init(void)
 {
     return vmm_device_driver_register_driver(&clcdfb_driver);
 }
+
+/**
+ * @brief 模块退出入口：从 VMM 注销 CLCD 平台驱动
+ */
 
 static void __exit amba_clcdfb_exit(void)
 {

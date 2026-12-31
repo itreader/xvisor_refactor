@@ -18,7 +18,10 @@
  *
  * @file vminfo.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Guest/VM Info Emulator.
+ * @brief 客户机/虚拟机信息（Guest/VM Info）模拟器
+ * @details 向客户机暴露一块只读信息区：魔术字、厂商标识、版本、VCPU 数、
+ *          时钟频率以及最多四段客户机 RAM 的基址/大小；RAM 信息通过监听
+ *          客户机地址空间初始化事件填充。写操作一律拒绝。
  */
 
 #include <vmm_device_emulate.h>
@@ -28,47 +31,64 @@
 #include <vmm_modules.h>
 #include <vmm_timer.h>
 
-#define MODULE_DESC        "Guest/VM Info Emulator"
-#define MODULE_AUTHOR      "Anup Patel"
-#define MODULE_LICENSE     "GPL"
-#define MODULE_IPRIORITY   0
-#define MODULE_INIT        vminfo_emulator_init
-#define MODULE_EXIT        vminfo_emulator_exit
+#define MODULE_DESC        "Guest/VM Info Emulator"    /**< 模块描述 */
+#define MODULE_AUTHOR      "Anup Patel"                /**< 模块作者 */
+#define MODULE_LICENSE     "GPL"                       /**< 模块许可证 */
+#define MODULE_IPRIORITY   0                           /**< 模块初始化优先级 */
+#define MODULE_INIT        vminfo_emulator_init        /**< 模块入口函数 */
+#define MODULE_EXIT        vminfo_emulator_exit        /**< 模块出口函数 */
 
+/** @name VMINFO 信息区标识常量
+ * @{ */
 #define VMINFO_MAGIC       0xa4a297a6 /* virt */
 #define VMINFO_VENDOR      0x52535658 /* XVSR */
 #define VMINFO_VERSION_0_1 0x00000001
+/** @} */
 
+/**
+ * @brief vminfo 设备状态，保存对外暴露的信息区字段
+ */
 struct vminfo_state {
-    vmm_emulate_device_t *edev;
-    struct vmm_guest     *guest;
-    vmm_notifier_block_t  nb;
-    vmm_spinlock_t        lock;
-    uint32_t              magic;
-    uint32_t              vendor;
-    uint32_t              version;
-    uint32_t              vcpu_count;
-    uint32_t              boot_delay;
-    uint32_t              reserved1;
-    uint32_t              reserved2[6];
-    uint32_t              ram0_base_ms;
-    uint32_t              ram0_base_ls;
-    uint32_t              ram0_size_ms;
-    uint32_t              ram0_size_ls;
-    uint32_t              ram1_base_ms;
-    uint32_t              ram1_base_ls;
-    uint32_t              ram1_size_ms;
-    uint32_t              ram1_size_ls;
-    uint32_t              ram2_base_ms;
-    uint32_t              ram2_base_ls;
-    uint32_t              ram2_size_ms;
-    uint32_t              ram2_size_ls;
-    uint32_t              ram3_base_ms;
-    uint32_t              ram3_base_ls;
-    uint32_t              ram3_size_ms;
-    uint32_t              ram3_size_ls;
+    vmm_emulate_device_t *edev;       /**< 关联的模拟设备实例 */
+    struct vmm_guest     *guest;      /**< 关联的客户机实例 */
+    vmm_notifier_block_t  nb;         /**< 客户机地址空间事件通知块 */
+    vmm_spinlock_t        lock;       /**< 信息区访问自旋锁 */
+    uint32_t              magic;      /**< 魔术字（VMINFO_MAGIC） */
+    uint32_t              vendor;     /**< 厂商标识（VMINFO_VENDOR） */
+    uint32_t              version;    /**< 信息区版本（来自设备树节点 data） */
+    uint32_t              vcpu_count; /**< 客户机 VCPU 数量 */
+    uint32_t              boot_delay; /**< 启动延时（设备树 boot_delay，缺省 0xffffffff） */
+    uint32_t              reserved1;  /**< 保留字段 1 */
+    uint32_t              reserved2[6]; /**< 保留字段数组（0x28-0x3c） */
+    uint32_t              ram0_base_ms; /**< RAM0 基址高 32 位 */
+    uint32_t              ram0_base_ls; /**< RAM0 基址低 32 位 */
+    uint32_t              ram0_size_ms; /**< RAM0 大小高 32 位 */
+    uint32_t              ram0_size_ls; /**< RAM0 大小低 32 位 */
+    uint32_t              ram1_base_ms; /**< RAM1 基址高 32 位 */
+    uint32_t              ram1_base_ls; /**< RAM1 基址低 32 位 */
+    uint32_t              ram1_size_ms; /**< RAM1 大小高 32 位 */
+    uint32_t              ram1_size_ls; /**< RAM1 大小低 32 位 */
+    uint32_t              ram2_base_ms; /**< RAM2 基址高 32 位 */
+    uint32_t              ram2_base_ls; /**< RAM2 基址低 32 位 */
+    uint32_t              ram2_size_ms; /**< RAM2 大小高 32 位 */
+    uint32_t              ram2_size_ls; /**< RAM2 大小低 32 位 */
+    uint32_t              ram3_base_ms; /**< RAM3 基址高 32 位 */
+    uint32_t              ram3_base_ls; /**< RAM3 基址低 32 位 */
+    uint32_t              ram3_size_ms; /**< RAM3 大小高 32 位 */
+    uint32_t              ram3_size_ls; /**< RAM3 大小低 32 位 */
 };
 
+/**
+ * @brief vminfo 信息区读回调
+ * @details 持锁按字节偏移返回对应字段：0x00-0x14 为魔术字/厂商/版本/VCPU 数/
+ *          启动延时，0x18-0x24 为时钟源与时钟芯片频率（高 32 位恒 0），
+ *          0x40-0x7c 为四段 RAM 的基址与大小；未知偏移返回失败。
+ * @param edev 模拟设备实例指针 [in]，从其 private 取信息区状态
+ * @param offset 信息区字节偏移 [in]，须为已知字段且 4 字节对齐
+ * @param dst 读取结果输出指针 [out]
+ * @param size 访问宽度 [in]，本实现未使用
+ * @return 成功返回 VMM_OK；偏移未知返回 VMM_ERR_FAIL
+ */
 static int vminfo_emulator_read(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst, uint32_t size)
 {
     int                  rc = VMM_OK;
@@ -200,18 +220,44 @@ static int vminfo_emulator_read(vmm_emulate_device_t *edev, physical_addr_t offs
     return rc;
 }
 
+/**
+ * @brief vminfo 信息区写回调
+ * @details 信息区为只读，任何写请求一律拒绝，各参数均未使用。
+ * @param edev 模拟设备实例指针 [in]，未使用
+ * @param offset 写入的字节偏移 [in]，未使用
+ * @param regmask 写数据位掩码 [in]，未使用
+ * @param regval 待写入的值 [in]，未使用
+ * @param size 访问宽度 [in]，未使用
+ * @return 固定返回 VMM_ERR_NOTSUPP
+ */
 static int vminfo_emulator_write(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t regmask, uint32_t regval, uint32_t size)
 {
-    /* We don't allow writes */
+    /* 信息区只读，不允许写入 */
     return VMM_ERR_NOTSUPP;
 }
 
+/**
+ * @brief vminfo 设备复位回调
+ * @details 信息区内容无需复位动作，直接返回成功。
+ * @param edev 模拟设备实例指针 [in]，未使用
+ * @return 固定返回 VMM_OK
+ */
 static int vminfo_emulator_reset(vmm_emulate_device_t *edev)
 {
-    /* Nothing to do here. */
+    /* 无需任何复位动作 */
     return VMM_OK;
 }
 
+/**
+ * @brief 客户机地址空间事件通知回调
+ * @details 仅响应地址空间初始化（INIT）事件：按设备树 ram0_base~ram3_base
+ *          属性查找对应内存区域，将各段基址与大小（高/低 32 位）写入信息区；
+ *          设备树无该属性或找不到区域时保持原值不变。
+ * @param nb 通知块指针 [in]，经 container_of 反推出 vminfo 状态
+ * @param evt 事件类型 [in]，仅 VMM_GUEST_ADDRESS_SPACE_EVENT_INIT 被处理
+ * @param data 事件携带数据 [in]，为 vmm_guest_address_space_event 指针
+ * @return 非 INIT 事件或非本客户机事件返回 NOTIFY_DONE；处理完成返回 NOTIFY_OK
+ */
 static int vminfo_guest_address_space_notification(vmm_notifier_block_t *nb, uint64_t evt, void *data)
 {
     physical_addr_t                       paddr;
@@ -221,14 +267,14 @@ static int vminfo_guest_address_space_notification(vmm_notifier_block_t *nb, uin
     struct vminfo_state                  *s     = container_of(nb, struct vminfo_state, nb);
 
     if (evt != VMM_GUEST_ADDRESS_SPACE_EVENT_INIT) {
-        /* We are only interested in unregister events so,
-         * don't care about this event.
+        /* 仅关心地址空间初始化事件，其余事件直接忽略
+         *（原英文注释写作 unregister，与代码判断不符，已按实现更正）
          */
         return NOTIFY_DONE;
     }
 
     if (s->guest != edata->guest) {
-        /* We are only interested in events for our guest */
+        /* 仅处理本客户机的事件 */
         return NOTIFY_DONE;
     }
 
@@ -283,6 +329,16 @@ static int vminfo_guest_address_space_notification(vmm_notifier_block_t *nb, uin
     return NOTIFY_OK;
 }
 
+/**
+ * @brief vminfo 设备探测（probe）回调
+ * @details 分配并初始化设备状态：填充魔术字、厂商标识、版本（取自匹配表项
+ *          data）、VCPU 数，读取设备树 boot_delay（缺省 0xffffffff），随后
+ *          注册地址空间事件监听并把状态挂到 edev->private。
+ * @param guest 所属客户机实例指针 [in]
+ * @param edev 模拟设备实例指针 [in,out]，探测成功后绑定 private
+ * @param eid 匹配到的设备树节点标识项 [in]，其 data 携带信息区版本号
+ * @return 成功返回 VMM_OK；内存不足返回 VMM_ERR_NOMEM；事件注册失败透传错误码
+ */
 static int vminfo_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     int                  rc;
@@ -321,6 +377,13 @@ static int vminfo_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *
     return VMM_OK;
 }
 
+/**
+ * @brief vminfo 设备移除（remove）回调
+ * @details 反注册地址空间事件监听并释放设备状态，清空 edev->private；
+ *          状态不存在时不做任何操作。
+ * @param edev 模拟设备实例指针 [in,out]，其 private 被释放并清空
+ * @return 固定返回 VMM_OK
+ */
 static int vminfo_emulator_remove(vmm_emulate_device_t *edev)
 {
     struct vminfo_state *s = edev->private;
@@ -334,6 +397,7 @@ static int vminfo_emulator_remove(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
+/** @brief 设备树匹配表：compatible 为 "vminfo-0.1" 的 sys 节点，data 携带信息区版本号 */
 static struct vmm_device_tree_nodeid vminfo_emuid_table[] = {
     {
      .type       = "sys",
@@ -343,15 +407,23 @@ static struct vmm_device_tree_nodeid vminfo_emuid_table[] = {
     {/* end of list */},
 };
 
+/** @brief 声明 vminfo 模拟器：小端访问，绑定 probe/remove/reset/read/write 回调 */
 VMM_DECLARE_EMULATOR_SIMPLE(
     vminfo_emulator, "vminfo", vminfo_emuid_table, VMM_DEVICE_EMULATE_LITTLE_ENDIAN, vminfo_emulator_probe, vminfo_emulator_remove,
     vminfo_emulator_reset, NULL, vminfo_emulator_read, vminfo_emulator_write);
 
+/**
+ * @brief 模块初始化：注册 vminfo 模拟器
+ * @return 返回 vmm_device_emulate_register_emulator() 的结果
+ */
 static int __init vminfo_emulator_init(void)
 {
     return vmm_device_emulate_register_emulator(&vminfo_emulator);
 }
 
+/**
+ * @brief 模块退出：注销 vminfo 模拟器
+ */
 static void __exit vminfo_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&vminfo_emulator);

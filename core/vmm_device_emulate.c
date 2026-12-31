@@ -36,8 +36,8 @@
  * @brief 设备模拟客户中断结构，管理虚拟设备触发的中断
  */
 struct vmm_device_emulate_guest_irq {
-    double_list_t                        head; /**< 链表头 */
-    struct vmm_device_emulation_irqchip *chip; /**< 芯片 */
+    double_list_t                        head;   /**< 链表头 */
+    struct vmm_device_emulation_irqchip *chip;   /**< 芯片 */
     void                                *opaque; /**< 不透明数据 */
 };
 
@@ -46,7 +46,7 @@ struct vmm_device_emulate_guest_irq {
  */
 struct vmm_device_emulate_guest_context {
     uint32_t       g_irq_count; /**< 全局中断计数 */
-    double_list_t *g_irq; /**< 全局中断数组 */
+    double_list_t *g_irq;       /**< 全局中断数组 */
 };
 
 /**
@@ -54,8 +54,8 @@ struct vmm_device_emulate_guest_context {
  */
 struct vmm_device_emulate_ctrl {
     enum vmm_device_emulate_endianness host_endian; /**< 主机字节序 */
-    vmm_mutex_t                        emu_lock; /**< 仿真锁 */
-    double_list_t                      emu_list; /**< 仿真设备链表 */
+    vmm_mutex_t                        emu_lock;    /**< 仿真锁 */
+    double_list_t                      emu_list;    /**< 仿真设备链表 */
 };
 
 static struct vmm_device_emulate_ctrl dectrl;
@@ -80,7 +80,7 @@ static inline const char *get_guest_name(const vmm_emulate_device_t *edev)
  */
 static inline void debug_probe(const vmm_emulate_device_t *edev)
 {
-    if (vmm_device_emulate_debug_probe(edev)) {
+    if (vmm_device_emulate_debug_probe(edev) != 0U) {
         vmm_linfo(NULL, "[%s/%s] Probing device emulator\n", get_guest_name(edev), edev->node->name);
     }
 }
@@ -91,7 +91,7 @@ static inline void debug_probe(const vmm_emulate_device_t *edev)
  */
 static inline void debug_reset(const vmm_emulate_device_t *edev)
 {
-    if (vmm_device_emulate_debug_reset(edev)) {
+    if (vmm_device_emulate_debug_reset(edev) != 0U) {
         vmm_linfo(NULL, "[%s/%s] Resetting device emulator\n", get_guest_name(edev), edev->node->name);
     }
 }
@@ -102,7 +102,7 @@ static inline void debug_reset(const vmm_emulate_device_t *edev)
  */
 static inline void debug_sync(const vmm_emulate_device_t *edev)
 {
-    if (vmm_device_emulate_debug_sync(edev)) {
+    if (vmm_device_emulate_debug_sync(edev) != 0U) {
         vmm_linfo(NULL, "[%s/%s] Syncing device emulator\n", get_guest_name(edev), edev->node->name);
     }
 }
@@ -113,7 +113,7 @@ static inline void debug_sync(const vmm_emulate_device_t *edev)
  */
 static inline void debug_remove(const vmm_emulate_device_t *edev)
 {
-    if (vmm_device_emulate_debug_remove(edev)) {
+    if (vmm_device_emulate_debug_remove(edev) != 0U) {
         vmm_linfo(NULL, "[%s/%s] Removing device emulator\n", get_guest_name(edev), edev->node->name);
     }
 }
@@ -127,7 +127,7 @@ static inline void debug_remove(const vmm_emulate_device_t *edev)
  */
 static inline void debug_read(const vmm_emulate_device_t *edev, physical_addr_t offset, int bytes, uint64_t val)
 {
-    if (vmm_device_emulate_debug_read(edev)) {
+    if (vmm_device_emulate_debug_read(edev) != 0U) {
         vmm_linfo(
             NULL,
             "[%s/%s] Reading %i bytes at "
@@ -145,7 +145,7 @@ static inline void debug_read(const vmm_emulate_device_t *edev, physical_addr_t 
  */
 static inline void debug_write(const vmm_emulate_device_t *edev, physical_addr_t offset, int bytes, uint64_t val)
 {
-    if (vmm_device_emulate_debug_write(edev)) {
+    if (vmm_device_emulate_debug_write(edev) != 0U) {
         vmm_linfo(
             NULL,
             "[%s/%s] Wrote %i bytes at "
@@ -156,7 +156,12 @@ static inline void debug_write(const vmm_emulate_device_t *edev, physical_addr_t
 
 /**
  * @brief 执行设备模拟读操作
- * @return 成功写入的字节数，失败返回错误码
+ * @param edev 被访问的模拟设备实例指针
+ * @param offset 设备内部寄存器偏移（相对于所属区域起始地址）
+ * @param dst 存放读出数据的缓冲区指针
+ * @param dst_len 读取长度（字节数，仅支持 1/2/4/8）
+ * @param dst_endian 期望 dst 采用的字节序，与设备字节序不一致时进行转换
+ * @return 成功返回VMM_OK（数据已写入dst），失败返回错误码
  */
 static int devemu_doread(
     vmm_emulate_device_t *edev, physical_addr_t offset, void *dst, uint32_t dst_len, enum vmm_device_emulate_endianness dst_endian)
@@ -168,12 +173,12 @@ static int devemu_doread(
     enum vmm_device_emulate_endianness data_endian;
 
     if (!edev || (dst_endian <= VMM_DEVICE_EMULATE_UNKNOWN_ENDIAN) || (VMM_DEVICE_EMULATE_MAX_ENDIAN <= dst_endian)) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     switch (dst_len) {
         case 1:
-            if (edev->emu->read8) {
+            if (edev->emu->read8 != NULL) {
                 rc = edev->emu->read8(edev, offset, dst);
                 debug_read(edev, offset, sizeof(uint8_t), *((uint8_t *)dst));
             } else {
@@ -184,7 +189,7 @@ static int devemu_doread(
             break;
 
         case 2:
-            if (edev->emu->read16) {
+            if (edev->emu->read16 != NULL) {
                 rc = edev->emu->read16(edev, offset, &data16);
                 debug_read(edev, offset, sizeof(uint16_t), data16);
             } else {
@@ -230,7 +235,7 @@ static int devemu_doread(
             break;
 
         case 4:
-            if (edev->emu->read32) {
+            if (edev->emu->read32 != NULL) {
                 rc = edev->emu->read32(edev, offset, &data32);
                 debug_read(edev, offset, sizeof(uint32_t), data32);
             } else {
@@ -276,7 +281,7 @@ static int devemu_doread(
             break;
 
         case 8:
-            if (edev->emu->read64) {
+            if (edev->emu->read64 != NULL) {
                 rc = edev->emu->read64(edev, offset, &data64);
                 debug_read(edev, offset, sizeof(uint64_t), data64);
             } else {
@@ -327,7 +332,7 @@ static int devemu_doread(
             break;
     };
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "%s: edev=%s offset=0x%" PRIPADDR " dst_len=%d "
             "failed (error %d)\n",
@@ -339,7 +344,12 @@ static int devemu_doread(
 
 /**
  * @brief 执行设备模拟写操作
- * @return 成功读取的字节数，失败返回错误码
+ * @param edev 被访问的模拟设备实例指针
+ * @param offset 设备内部寄存器偏移（相对于所属区域起始地址）
+ * @param src 待写入数据的来源缓冲区指针
+ * @param src_len 写入长度（字节数，仅支持 1/2/4/8）
+ * @param src_endian src 所采用的字节序，与设备字节序不一致时进行转换
+ * @return 成功返回VMM_OK，失败返回错误码
  */
 static int devemu_dowrite(
     vmm_emulate_device_t *edev, physical_addr_t offset, void *src, uint32_t src_len, enum vmm_device_emulate_endianness src_endian)
@@ -355,7 +365,7 @@ static int devemu_dowrite(
 
     switch (src_len) {
         case 1:
-            if (edev->emu->write8) {
+            if (edev->emu->write8 != NULL) {
                 rc = edev->emu->write8(edev, offset, *((uint8_t *)src));
                 debug_write(edev, offset, sizeof(uint8_t), *((uint8_t *)src));
             } else {
@@ -394,7 +404,7 @@ static int devemu_dowrite(
                     break;
             };
 
-            if (edev->emu->write16) {
+            if (edev->emu->write16 != NULL) {
                 rc = edev->emu->write16(edev, offset, data16);
                 debug_write(edev, offset, sizeof(uint16_t), data16);
             } else {
@@ -433,7 +443,7 @@ static int devemu_dowrite(
                     break;
             };
 
-            if (edev->emu->write32) {
+            if (edev->emu->write32 != NULL) {
                 rc = edev->emu->write32(edev, offset, data32);
                 debug_write(edev, offset, sizeof(uint32_t), data32);
             } else {
@@ -472,7 +482,7 @@ static int devemu_dowrite(
                     break;
             };
 
-            if (edev->emu->write64) {
+            if (edev->emu->write64 != NULL) {
                 rc = edev->emu->write64(edev, offset, data64);
                 debug_write(edev, offset, sizeof(uint64_t), data64);
             } else {
@@ -488,7 +498,7 @@ static int devemu_dowrite(
             break;
     };
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "%s: edev=%s offset=0x%" PRIPADDR " src_len=%d "
             "failed (error %d)\n",
@@ -500,7 +510,12 @@ static int devemu_dowrite(
 
 /**
  * @brief 设备模拟读操作
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param vcpu 触发本次访问的虚拟 CPU 指针
+ * @param guest_physical_addr 客户机物理地址，用于定位所属的虚拟内存区域
+ * @param dst 存放读出数据的缓冲区指针
+ * @param dst_len 读取长度（字节数，仅支持 1/2/4/8）
+ * @param dst_endian 期望 dst 采用的字节序
+ * @return 成功返回VMM_OK，失败返回错误码（此时虚拟 CPU 会被挂起）
  */
 int vmm_device_emulate_emulate_read(
     vmm_vcpu_t *vcpu, physical_addr_t guest_physical_addr, void *dst, uint32_t dst_len, enum vmm_device_emulate_endianness dst_endian)
@@ -509,7 +524,7 @@ int vmm_device_emulate_emulate_read(
     struct vmm_region *reg;
 
     if (!vcpu || !vcpu->guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     reg = vmm_guest_find_region(vcpu->guest, guest_physical_addr, VMM_REGION_VIRTUAL | VMM_REGION_MEMORY, FALSE);
@@ -522,7 +537,7 @@ int vmm_device_emulate_emulate_read(
     rc = devemu_doread(reg->device_emulate_private, guest_physical_addr - reg->guest_physical_addr, dst, dst_len, dst_endian);
 skip:
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "%s: vcpu=%s gphys=0x%" PRIPADDR " dst_len=%d "
             "failed (error %d)\n",
@@ -535,7 +550,12 @@ skip:
 
 /**
  * @brief 设备模拟写操作
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param vcpu 触发本次访问的虚拟 CPU 指针
+ * @param guest_physical_addr 客户机物理地址，用于定位所属的虚拟内存区域
+ * @param src 待写入数据的来源缓冲区指针
+ * @param src_len 写入长度（字节数，仅支持 1/2/4/8）
+ * @param src_endian src 所采用的字节序
+ * @return 成功返回VMM_OK，失败返回错误码（此时虚拟 CPU 会被挂起）
  */
 int vmm_device_emulate_emulate_write(
     vmm_vcpu_t *vcpu, physical_addr_t guest_physical_addr, void *src, uint32_t src_len, enum vmm_device_emulate_endianness src_endian)
@@ -544,7 +564,7 @@ int vmm_device_emulate_emulate_write(
     struct vmm_region *reg;
 
     if (!vcpu || !vcpu->guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     reg = vmm_guest_find_region(vcpu->guest, guest_physical_addr, VMM_REGION_VIRTUAL | VMM_REGION_MEMORY, FALSE);
@@ -557,7 +577,7 @@ int vmm_device_emulate_emulate_write(
     rc = devemu_dowrite(reg->device_emulate_private, guest_physical_addr - reg->guest_physical_addr, src, src_len, src_endian);
 skip:
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "%s: vcpu=%s gphys=0x%" PRIPADDR " src_len=%d "
             "failed (error %d)\n",
@@ -570,7 +590,12 @@ skip:
 
 /**
  * @brief 设备模拟IO读操作
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param vcpu 触发本次访问的虚拟 CPU 指针
+ * @param guest_physical_addr 客户机物理地址，用于定位所属的虚拟 IO 区域
+ * @param dst 存放读出数据的缓冲区指针
+ * @param dst_len 读取长度（字节数，仅支持 1/2/4/8）
+ * @param dst_endian 期望 dst 采用的字节序
+ * @return 成功返回VMM_OK，失败返回错误码（此时虚拟 CPU 会被挂起）
  */
 int vmm_device_emulate_emulate_ioread(
     vmm_vcpu_t *vcpu, physical_addr_t guest_physical_addr, void *dst, uint32_t dst_len, enum vmm_device_emulate_endianness dst_endian)
@@ -579,7 +604,7 @@ int vmm_device_emulate_emulate_ioread(
     struct vmm_region *reg;
 
     if (!vcpu || !vcpu->guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     reg = vmm_guest_find_region(vcpu->guest, guest_physical_addr, VMM_REGION_VIRTUAL | VMM_REGION_IO, FALSE);
@@ -592,7 +617,7 @@ int vmm_device_emulate_emulate_ioread(
     rc = devemu_doread(reg->device_emulate_private, guest_physical_addr - reg->guest_physical_addr, dst, dst_len, dst_endian);
 skip:
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "%s: vcpu=%s gphys=0x%" PRIPADDR " dst_len=%d "
             "failed (error %d)\n",
@@ -605,7 +630,12 @@ skip:
 
 /**
  * @brief 设备模拟IO写操作
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param vcpu 触发本次访问的虚拟 CPU 指针
+ * @param guest_physical_addr 客户机物理地址，用于定位所属的虚拟 IO 区域
+ * @param src 待写入数据的来源缓冲区指针
+ * @param src_len 写入长度（字节数，仅支持 1/2/4/8）
+ * @param src_endian src 所采用的字节序
+ * @return 成功返回VMM_OK，失败返回错误码（此时虚拟 CPU 会被挂起）
  */
 int vmm_device_emulate_emulate_iowrite(
     vmm_vcpu_t *vcpu, physical_addr_t guest_physical_addr, void *src, uint32_t src_len, enum vmm_device_emulate_endianness src_endian)
@@ -614,7 +644,7 @@ int vmm_device_emulate_emulate_iowrite(
     struct vmm_region *reg;
 
     if (!vcpu || !vcpu->guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     reg = vmm_guest_find_region(vcpu->guest, guest_physical_addr, VMM_REGION_VIRTUAL | VMM_REGION_IO, FALSE);
@@ -627,7 +657,7 @@ int vmm_device_emulate_emulate_iowrite(
     rc = devemu_dowrite(reg->device_emulate_private, guest_physical_addr - reg->guest_physical_addr, src, src_len, src_endian);
 skip:
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "%s: vcpu=%s gphys=0x%" PRIPADDR " src_len=%d "
             "failed (error %d)\n",
@@ -652,7 +682,7 @@ int __vmm_device_emulate_emulate_irq(struct vmm_guest *guest, uint32_t irq, int 
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -688,7 +718,7 @@ int __vmm_device_emulate_emulate_irq2(struct vmm_guest *guest, uint32_t irq, int
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -699,11 +729,12 @@ int __vmm_device_emulate_emulate_irq2(struct vmm_guest *guest, uint32_t irq, int
 
     list_for_each_entry(gi, &eg->g_irq[irq], head)
     {
-        if (gi->chip->handle2) {
+        if (gi->chip->handle2 != NULL) {
             gi->chip->handle2(irq, cpu, level0, level1, gi->opaque);
-        } else if (gi->chip->handle) {
+        } else if (gi->chip->handle != NULL) {
             gi->chip->handle(irq, cpu, level0, gi->opaque);
             gi->chip->handle(irq, cpu, level1, gi->opaque);
+        } else {
         }
     }
 
@@ -723,7 +754,7 @@ int vmm_device_emulate_map_host2guest_irq(struct vmm_guest *guest, uint32_t irq,
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -756,7 +787,7 @@ int vmm_device_emulate_unmap_host2guest_irq(struct vmm_guest *guest, uint32_t ir
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -790,7 +821,7 @@ int vmm_device_emulate_notify_irq_enabled(struct vmm_guest *guest, uint32_t irq,
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -824,7 +855,7 @@ int vmm_device_emulate_notify_irq_disabled(struct vmm_guest *guest, uint32_t irq
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -861,7 +892,7 @@ int vmm_device_emulate_register_irqchip(struct vmm_guest *guest, uint32_t irq, s
 
     /* Sanity checks */
     if (!guest || !chip) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -920,7 +951,7 @@ int vmm_device_emulate_unregister_irqchip(struct vmm_guest *guest, uint32_t irq,
 
     /* Sanity checks */
     if (!guest || !chip) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -962,7 +993,7 @@ uint32_t vmm_device_emulate_count_irqs(struct vmm_guest *guest)
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     eg = (struct vmm_device_emulate_guest_context *)guest->addr_space.device_emulate_private;
@@ -1249,7 +1280,7 @@ static int devemu_sync(struct vmm_guest *guest, vmm_emulate_device_t *edev, uint
 {
     debug_sync(edev);
 
-    if (edev->emu->sync) {
+    if (edev->emu->sync != NULL) {
         return edev->emu->sync(edev, val, v);
     }
 
@@ -1268,7 +1299,7 @@ int vmm_device_emulate_sync_children(struct vmm_guest *guest, vmm_emulate_device
 {
     int                   rc;
     irq_flags_t           f;
-    vmm_emulate_device_t *e = NULL;
+    vmm_emulate_device_t *e  = NULL;
     vmm_emulate_device_t *en = NULL;
 
     if (!guest || !edev) {
@@ -1282,7 +1313,7 @@ int vmm_device_emulate_sync_children(struct vmm_guest *guest, vmm_emulate_device
         vmm_read_unlock_irq_restore_lite(&edev->child_list_lock, f);
         rc = devemu_sync(guest, e, val, v);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
 
@@ -1341,13 +1372,13 @@ static int devemu_reset_edev(struct vmm_guest *guest, vmm_emulate_device_t *edev
 {
     irq_flags_t           f;
     int                   rc = VMM_OK;
-    vmm_emulate_device_t *e = NULL;
+    vmm_emulate_device_t *e  = NULL;
     vmm_emulate_device_t *en = NULL;
 
     debug_reset(edev);
 
     if ((rc = edev->emu->reset(edev))) {
-        if (edev->parent) {
+        if (edev->parent != NULL) {
             vmm_printf("%s: %s/%s/%s reset error %d\n", __func__, guest->name, edev->parent->node->name, edev->node->name, rc);
         } else {
             vmm_printf("%s: %s/%s reset error %d\n", __func__, guest->name, edev->node->name, rc);
@@ -1363,7 +1394,7 @@ static int devemu_reset_edev(struct vmm_guest *guest, vmm_emulate_device_t *edev
         vmm_read_unlock_irq_restore_lite(&edev->child_list_lock, f);
         rc = devemu_reset_edev(guest, e);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
 
@@ -1421,7 +1452,7 @@ static int devemu_remove_edev(struct vmm_guest *guest, vmm_emulate_device_t *ede
 
         rc = devemu_remove_edev(guest, e);
 
-        if (rc) {
+        if (rc != 0) {
             vmm_write_lock_irq_save_lite(&edev->child_list_lock, f);
             list_add(&e->head, &edev->child_list);
             vmm_write_unlock_irq_restore_lite(&edev->child_list_lock, f);
@@ -1436,7 +1467,7 @@ static int devemu_remove_edev(struct vmm_guest *guest, vmm_emulate_device_t *ede
     debug_remove(edev);
 
     if ((rc = edev->emu->remove(edev))) {
-        if (edev->parent) {
+        if (edev->parent != NULL) {
             vmm_printf("%s: %s/%s/%s remove error %d\n", __func__, guest->name, edev->parent->node->name, edev->node->name, rc);
         } else {
             vmm_printf("%s: %s/%s remove error %d\n", __func__, guest->name, edev->node->name, rc);
@@ -1448,7 +1479,7 @@ static int devemu_remove_edev(struct vmm_guest *guest, vmm_emulate_device_t *ede
     vmm_device_tree_dref_node(edev->node);
     edev->node = NULL;
 
-    if (edev->reg) {
+    if (edev->reg != NULL) {
         edev->reg->device_emulate_private = NULL;
         edev->reg                         = NULL;
     }
@@ -1477,12 +1508,12 @@ int vmm_device_emulate_remove_region(struct vmm_guest *guest, struct vmm_region 
         return VMM_ERR_INVALID;
     }
 
-    if (reg->device_emulate_private) {
+    if (reg->device_emulate_private != NULL) {
         edev = reg->device_emulate_private;
 
         rc   = devemu_remove_edev(guest, edev);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     }
@@ -1520,121 +1551,126 @@ static int set_debug_info(vmm_emulate_device_t *edev)
 
 /**
  * @brief 探测并初始化指定的模拟设备实例
- * @return 成功返回目标指针，失败返回NULL
+ * @param guest 探测所属客户机的指针，传递给模拟器的 probe 回调
+ * @param node 设备树节点指针，用于匹配模拟器并作为设备的节点信息
+ * @param reg 与该设备绑定的区域指针，非空时其 device_emulate_private 被指向新建设备
+ * @param parent 父模拟设备指针，用于建立子设备关系及错误日志输出
+ * @return 成功返回模拟设备实例指针，失败返回封装为错误指针的错误码
  */
 static vmm_emulate_device_t *devemu_probe_edev(
     struct vmm_guest *guest, vmm_device_tree_node_t *node, struct vmm_region *reg, vmm_emulate_device_t *parent)
 {
-    int                                  rc; /**< rc */
-    bool                                 found; /**< found成员 */
-    irq_flags_t                          f; /**< f */
-    vmm_emulator_t                      *emu; /**< emu成员 */
+    int                                  rc;
+    bool                                 found;
+    irq_flags_t                          f;
+    vmm_emulator_t                      *emu;
     vmm_device_tree_node_t              *child; /**< 子节点 */
-    vmm_emulate_device_t                *edev = NULL, *edevc; /**< edevc成员 */
-    const struct vmm_device_tree_nodeid *match; /**< match成员 */
+    vmm_emulate_device_t                *edev = NULL;
+    vmm_emulate_device_t                *edevc;
+    const struct vmm_device_tree_nodeid *match;
 
     vmm_mutex_lock(&dectrl.emu_lock);
 
-    found = FALSE; /**< FALSE成员 */
+    found = FALSE;
     list_for_each_entry(emu, &dectrl.emu_list, head)
     {
-        match = vmm_device_tree_match_node(emu->match_table, node); /**< node)成员 */
+        match = vmm_device_tree_match_node(emu->match_table, node);
 
         if (!match) {
             continue;
         }
 
-        found = TRUE; /**< TRUE成员 */
+        found = TRUE;
 
-        edev  = vmm_zalloc(sizeof(vmm_emulate_device_t)); /**< vmm_zalloc(sizeof(vmm_emulate_device_t))成员 */
+        edev  = vmm_zalloc(sizeof(vmm_emulate_device_t));
 
         if (!edev) {
             vmm_mutex_unlock(&dectrl.emu_lock);
-            return VMM_ERR_RR_PTR(VMM_ERR_NOMEM); /**< VMM_ERR_RR_PTR(VMM_ERR_NOMEM)成员 */
+            return VMM_ERR_RR_PTR(VMM_ERR_NOMEM);
         }
 
         INIT_SPIN_LOCK(&edev->lock);
         vmm_device_tree_ref_node(node);
-        edev->node   = node; /**< 节点 */
-        edev->reg    = reg; /**< 寄存器 */
-        edev->emu    = emu; /**< emu成员 */
+        edev->node   = node;   /**< 节点 */
+        edev->reg    = reg;    /**< 寄存器 */
+        edev->emu    = emu;
         edev->parent = parent; /**< 父节点 */
         INIT_LIST_HEAD(&edev->head);
         INIT_RW_LOCK(&edev->child_list_lock);
         INIT_LIST_HEAD(&edev->child_list);
-        edev->private = NULL; /**< NULL成员 */
+        edev->private = NULL;
         set_debug_info(edev);
 
         debug_probe(edev);
 
         if ((rc = emu->probe(guest, edev, match))) {
-            if (parent) {
-                vmm_printf("%s: %s/%s/%s probe error %d\n", __func__, guest->name, parent->node->name, edev->node->name, rc); /**< rc)成员 */
+            if (parent != NULL) {
+                vmm_printf("%s: %s/%s/%s probe error %d\n", __func__, guest->name, parent->node->name, edev->node->name, rc);
             } else {
-                vmm_printf("%s: %s/%s probe error %d\n", __func__, guest->name, edev->node->name, rc); /**< rc)成员 */
+                vmm_printf("%s: %s/%s probe error %d\n", __func__, guest->name, edev->node->name, rc);
             }
 
             vmm_mutex_unlock(&dectrl.emu_lock);
             vmm_device_tree_dref_node(edev->node);
-            edev->node = NULL; /**< NULL成员 */
+            edev->node = NULL;
             vmm_free(edev);
-            return VMM_ERR_RR_PTR(rc); /**< VMM_ERR_RR_PTR(rc)成员 */
+            return VMM_ERR_RR_PTR(rc);
         }
 
         debug_reset(edev);
 
         if ((rc = emu->reset(edev))) {
-            if (parent) {
-                vmm_printf("%s: %s/%s/%s reset error %d\n", __func__, guest->name, parent->node->name, edev->node->name, rc); /**< rc)成员 */
+            if (parent != NULL) {
+                vmm_printf("%s: %s/%s/%s reset error %d\n", __func__, guest->name, parent->node->name, edev->node->name, rc);
             } else {
-                vmm_printf("%s: %s/%s reset error %d\n", __func__, guest->name, edev->node->name, rc); /**< rc)成员 */
+                vmm_printf("%s: %s/%s reset error %d\n", __func__, guest->name, edev->node->name, rc);
             }
 
             vmm_mutex_unlock(&dectrl.emu_lock);
             vmm_device_tree_dref_node(edev->node);
-            edev->node = NULL; /**< NULL成员 */
+            edev->node = NULL;
             vmm_free(edev);
-            return VMM_ERR_RR_PTR(rc); /**< VMM_ERR_RR_PTR(rc)成员 */
+            return VMM_ERR_RR_PTR(rc);
         }
 
-        if (reg) {
-            reg->device_emulate_private = edev; /**< edev成员 */
+        if (reg != NULL) {
+            reg->device_emulate_private = edev;
         }
     }
 
     vmm_mutex_unlock(&dectrl.emu_lock);
 
     if (!found) {
-        if (parent) {
-            vmm_printf("%s: No emulator found for %s/%s/%s\n", __func__, guest->name, parent->node->name, node->name); /**< node->name)成员 */
+        if (parent != NULL) {
+            vmm_printf("%s: No emulator found for %s/%s/%s\n", __func__, guest->name, parent->node->name, node->name);
         } else {
-            vmm_printf("%s: No emulator found for %s/%s\n", __func__, guest->name, node->name); /**< node->name)成员 */
+            vmm_printf("%s: No emulator found for %s/%s\n", __func__, guest->name, node->name);
         }
 
-        return VMM_ERR_RR_PTR(VMM_ERR_NOTAVAIL); /**< VMM_ERR_RR_PTR(VMM_ERR_NOTAVAIL)成员 */
+        return VMM_ERR_RR_PTR(VMM_ERR_NOTAVAIL);
     }
 
-    if (vmm_device_tree_getattr(edev->node, VMM_DEVICE_TREE_NO_CHILD_PROBE_ATTR_NAME)) {
-        goto skip_child_probe; /**< skip_child_probe成员 */
+    if (vmm_device_tree_getattr(edev->node, VMM_DEVICE_TREE_NO_CHILD_PROBE_ATTR_NAME) != NULL) {
+        goto skip_child_probe;
     }
 
     vmm_device_tree_for_each_child(child, edev->node)
     {
-        edevc = devemu_probe_edev(guest, child, NULL, edev); /**< edev)成员 */
+        edevc = devemu_probe_edev(guest, child, NULL, edev);
 
-        if (VMM_IS_ERR(edevc)) {
+        if (VMM_IS_ERR(edevc) != 0) {
             vmm_device_tree_dref_node(child);
-            devemu_remove_edev(guest, edev); /**< edev)成员 */
-            return edevc; /**< edevc成员 */
+            devemu_remove_edev(guest, edev);
+            return edevc;
         }
 
-        vmm_write_lock_irq_save_lite(&edev->child_list_lock, f); /**< f) */
-        list_add_tail(&edevc->head, &edev->child_list); /**< &edev->child_list)成员 */
-        vmm_write_unlock_irq_restore_lite(&edev->child_list_lock, f); /**< f) */
+        vmm_write_lock_irq_save_lite(&edev->child_list_lock, f);
+        list_add_tail(&edevc->head, &edev->child_list);
+        vmm_write_unlock_irq_restore_lite(&edev->child_list_lock, f);
     }
 
 skip_child_probe:
-    return edev; /**< edev成员 */
+    return edev;
 }
 
 /**
@@ -1657,7 +1693,7 @@ int vmm_device_emulate_probe_region(struct vmm_guest *guest, struct vmm_region *
 
     edev = devemu_probe_edev(guest, reg->node, reg, NULL);
 
-    if (VMM_IS_ERR(edev)) {
+    if (VMM_IS_ERR(edev) != 0) {
         return VMM_PTR_ERR(edev);
     }
 
@@ -1676,11 +1712,11 @@ int vmm_device_emulate_init_context(struct vmm_guest *guest)
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        rc = VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
-        goto devemu_init_context_done; /**< devemu_init_context_done成员 */
+        rc = VMM_ERR_FAIL;
+        goto devemu_init_context_done;
     }
 
-    if (guest->addr_space.device_emulate_private) {
+    if (guest->addr_space.device_emulate_private != NULL) {
         rc = VMM_ERR_FAIL;
         goto devemu_init_context_done;
     }
@@ -1696,7 +1732,7 @@ int vmm_device_emulate_init_context(struct vmm_guest *guest)
     eg->g_irq_count = 0;
     rc              = vmm_device_tree_read_u32(guest->addr_space.node, VMM_DEVICE_TREE_GUESTIRQCNT_ATTR_NAME, &eg->g_irq_count);
 
-    if (rc) {
+    if (rc != 0) {
         goto devemu_init_context_free;
     }
 
@@ -1732,14 +1768,14 @@ int vmm_device_emulate_deinit_context(struct vmm_guest *guest)
     struct vmm_device_emulate_guest_context *eg;
 
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
-    eg                                   = guest->addr_space.device_emulate_private;
+    eg                                       = guest->addr_space.device_emulate_private;
     guest->addr_space.device_emulate_private = NULL;
 
-    if (eg) {
-        if (eg->g_irq) {
+    if (eg != NULL) {
+        if (eg->g_irq != NULL) {
             vmm_free(eg->g_irq);
             eg->g_irq       = NULL;
             eg->g_irq_count = 0;

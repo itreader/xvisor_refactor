@@ -1,6 +1,6 @@
 /**
- * @file
- * Error Management module
+ * @file err.c
+ * @brief lwIP 错误码到可读字符串的转换实现
  *
  */
 
@@ -60,10 +60,17 @@ static const char *err_strerr[] = {
 };
 
 /**
- * Convert an lwip internal error to a string representation.
+ * @brief 将 lwIP 内部错误码转换为可读字符串
  *
- * @param err an lwip internal err_t
- * @return a string representation for err
+ * @details 直接以 -err 作为下标查静态表 err_strerr，表中依次覆盖
+ *          ERR_OK(0) 到 ERR_IF(-15) 共 16 个错误码。
+ *
+ * @param[in] err lwIP 内部错误码，应位于 ERR_IF..ERR_OK 范围内
+ *
+ * @return 指向静态只读字符串的指针，描述该错误码的含义
+ *
+ * @note 未做范围检查：err 为正数或小于 ERR_IF 时 -err 会越界访问 err_strerr，
+ *       属代码现状，本批仅登记不改。
  */
 const char *lwip_strerr(err_t err)
 {

@@ -55,16 +55,13 @@
 
 int pcibios_enabled;
 
-/* According to the BIOS specification at:
- * http://members.datafast.net.au/dft0802/specs/bios21.pdf, we could
- * restrict the x zone to some pages and make it ro. But this may be
- * broken on some bios, complex to handle with static_protections.
- * We could make the 0xe0000-0x100000 range rox, but this can break
- * some ISA mapping.
+/**
+ * @brief 把 PCI BIOS 服务区标记为可执行并记录已启用 PCI BIOS
  *
- * So we let's an rw and x hole when pcibios is used. This shouldn't
- * happen for modern system with mmconfig, and if you don't want it
- * you could disable pcibios...
+ * @details 置 pcibios_enabled 后，把 BIOS_BEGIN 到 BIOS_END（0xE0000-0xFFFFF）
+ *          对应的页改为可执行，因为经 BIOS32 服务目录进入的实模式/16 位
+ *          BIOS 代码需要在该区间取指；若 CPU 支持 NX 位则额外打印提示，
+ *          说明该区域同时可写可执行。
  */
 static inline void set_bios_x(void)
 {
@@ -111,10 +108,16 @@ static struct {
     unsigned short segment;
 } bios32_indirect __initdata = {0, __KERNEL_CS};
 
-/*
- * Returns the entry point for the given service, NULL on error
+/**
+ * @brief 通过 BIOS32 服务目录查询指定服务的入口点
+ *
+ * @param[in] service 32 位服务标识（如 PCI_SERVICE "$PCI"）
+ *
+ * @return 成功返回服务入口点地址（%ebx 段基址与 %edx 偏移之和）；
+ *         服务不存在（返回码 0x80）或返回异常（BIOS bug）时返回 0
+ *
+ * @note 以 lcall 调用 bios32_indirect 记录的服务目录，全程关闭本地中断
  */
-
 static uint64_t __init bios32_service(uint64_t service)
 {
     unsigned char return_code; /* %al */
@@ -148,6 +151,16 @@ static struct {
 
 static int pci_bios_present;
 
+/**
+ * @brief 探测并校验 PCI BIOS（PCIBIOS_PCI_BIOS_PRESENT 接口）
+ *
+ * @return PCI BIOS 存在且签名校验通过返回 1；服务入口缺失或 BIOS
+ *         返回状态异常时返回 0
+ *
+ * @note 以 lcall 获取修订版本、最后总线号与硬件机制标志；pcibios_last_bus
+ *       尚未确定时以 BIOS 返回值填充；CONFIG_PCI_DIRECT 开启时依据
+ *       Type 1/Type 2 机制支持情况调整 pci_probe 探测位
+ */
 static int __init check_pcibios(void)
 {
     uint32_t signature, eax, ebx, ecx;
@@ -201,6 +214,22 @@ static int __init check_pcibios(void)
     return 0;
 }
 
+/**
+ * @brief 通过 PCI BIOS 读取设备配置空间
+ *
+ * @param[in] seg PCI 段号（仅支持 0，非零时触发 WARN_ON）
+ * @param[in] bus 总线号（上限 255）
+ * @param[in] devfn 设备与功能号合成值（上限 255）
+ * @param[in] reg 配置空间寄存器偏移（上限 255，传统配置空间）
+ * @param[in] len 访问宽度（字节），支持 1、2、4
+ * @param[out] value 读取结果缓冲区指针，不可为空
+ *
+ * @return BIOS 调用成功返回 0；参数非法返回 -EINVAL；否则返回 BIOS
+ *         错误码（%eax 高字节右移 8 位的结果）
+ *
+ * @note 1/2 字节读取结果会自行零扩展到 32 位，不信任 BIOS 已完成扩展；
+ *       访问在 pci_config_lock 自旋锁保护下进行
+ */
 static int pci_bios_read(uint32_t seg, uint32_t bus, uint32_t devfn, int reg, int len, uint32_t *value)
 {
     uint64_t result = 0;
@@ -252,6 +281,8 @@ static int pci_bios_read(uint32_t seg, uint32_t bus, uint32_t devfn, int reg, in
                     : "=c"(*value), "=a"(result)
                     : "1"(PCIBIOS_READ_CONFIG_DWORD), "b"(bx), "D"((long)reg), "S"(&pci_indirect));
             break;
+        default:
+            break;
     }
 
     raw_spin_unlock_irq_restore(&pci_config_lock, flags);
@@ -259,6 +290,21 @@ static int pci_bios_read(uint32_t seg, uint32_t bus, uint32_t devfn, int reg, in
     return (int)((result & 0xff00) >> 8);
 }
 
+/**
+ * @brief 通过 PCI BIOS 写入设备配置空间
+ *
+ * @param[in] seg PCI 段号（仅支持 0，非零时触发 WARN_ON）
+ * @param[in] bus 总线号（上限 255）
+ * @param[in] devfn 设备与功能号合成值（上限 255）
+ * @param[in] reg 配置空间寄存器偏移（上限 255，传统配置空间）
+ * @param[in] len 访问宽度（字节），支持 1、2、4
+ * @param[in] value 待写入的配置值
+ *
+ * @return BIOS 调用成功返回 0；参数非法返回 -EINVAL；否则返回 BIOS
+ *         错误码（%eax 高字节右移 8 位的结果）
+ *
+ * @note 访问在 pci_config_lock 自旋锁保护下进行；len 为其它值时不执行写入
+ */
 static int pci_bios_write(uint32_t seg, uint32_t bus, uint32_t devfn, int reg, int len, uint32_t value)
 {
     uint64_t result = 0;
@@ -300,6 +346,8 @@ static int pci_bios_write(uint32_t seg, uint32_t bus, uint32_t devfn, int reg, i
                     : "=a"(result)
                     : "0"(PCIBIOS_WRITE_CONFIG_DWORD), "c"(value), "b"(bx), "D"((long)reg), "S"(&pci_indirect));
             break;
+        default:
+            break;
     }
 
     raw_spin_unlock_irq_restore(&pci_config_lock, flags);
@@ -313,10 +361,16 @@ static int pci_bios_write(uint32_t seg, uint32_t bus, uint32_t devfn, int reg, i
 
 static const struct pci_raw_ops pci_bios_access = {.read = pci_bios_read, .write = pci_bios_write};
 
-/*
- * Try to find PCI BIOS.
+/**
+ * @brief 扫描定位 PCI BIOS 并返回其配置访问接口
+ *
+ * @return 找到可用的 BIOS32 目录且 PCI BIOS 探测通过时返回
+ *         pci_bios_access 操作表指针；未发现或入口位于高地址不可用时返回 NULL
+ *
+ * @note 在 0xe0000-0xfffff 范围内扫描 BIOS32 签名结构，逐项校验长度、
+ *       校验和与修订版本；命中后记录服务目录入口、开放 BIOS 区执行权限
+ *       （set_bios_x）并调用 check_pcibios 验证 PCI 服务
  */
-
 static const struct pci_raw_ops *__init pci_find_bios(void)
 {
     union bios32 *check;
@@ -396,6 +450,16 @@ struct irq_routing_options {
     uint16_t         segment;
 } __attribute__((packed));
 
+/**
+ * @brief 通过 PCI BIOS 获取 IRQ 路由表
+ *
+ * @return 成功返回新分配的 irq_routing_table 指针（内含 BIOS 报告的
+ *         插槽路由信息与独占中断数）；PCI BIOS 不存在、内存分配失败
+ *         或 BIOS 返回错误时返回 NULL
+ *
+ * @note 先用一页临时缓冲接收路由表项，再复制进 kmalloc 分配的完整
+ *       结构；无论成败均释放临时页
+ */
 struct irq_routing_table *pcibios_get_irq_routing_table(void)
 {
     struct irq_routing_options opt;
@@ -451,6 +515,15 @@ struct irq_routing_table *pcibios_get_irq_routing_table(void)
 
 EXPORT_SYMBOL(pcibios_get_irq_routing_table);
 
+/**
+ * @brief 通过 PCI BIOS 设置设备中断引脚的路由（PCIBIOS_SET_PCI_HW_INT）
+ *
+ * @param[in] dev 目标 PCI 设备，总线号与功能号合成后经 %bx 传给 BIOS
+ * @param[in] pin 中断引脚索引（0-3），按 BIOS 接口约定加 10 编码进 %cl
+ * @param[in] irq 目标 IRQ 号，编码进 %ch
+ *
+ * @return 路由设置成功返回 1；BIOS 返回错误码时返回 0
+ */
 int pcibios_set_irq_routing(struct pci_dev *dev, int pin, int irq)
 {
     int ret;
@@ -466,6 +539,13 @@ int pcibios_set_irq_routing(struct pci_dev *dev, int pin, int irq)
 
 EXPORT_SYMBOL(pcibios_set_irq_routing);
 
+/**
+ * @brief 尝试使用 PCI BIOS 作为 PCI 配置空间访问方式
+ *
+ * @details 仅在探测标志包含 PCI_PROBE_BIOS 且 pci_find_bios() 成功找到
+ *          BIOS32/PCI BIOS 服务目录时，安装 BIOS 版 raw_pci_ops 并置
+ *          pci_bios_present；否则保持原有直接访问方式不变。
+ */
 void __init pci_pcbios_init(void)
 {
     if ((pci_probe & PCI_PROBE_BIOS) && ((raw_pci_ops = pci_find_bios()))) {

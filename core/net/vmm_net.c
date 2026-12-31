@@ -45,35 +45,35 @@ static int __init vmm_net_init(void)
 
     rc     = vmm_mbufpool_init();
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: Failed to init mbuf pool\n", __func__);
         goto mbufpool_init_failed;
     }
 
     rc = vmm_netswitch_init();
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: Failed to init netswitch\n", __func__);
         goto netswitch_init_failed;
     }
 
     rc = vmm_netport_init();
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: Failed to init netport\n", __func__);
         goto netport_init_failed;
     }
 
     rc = vmm_hub_init();
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: Failed to init hub\n", __func__);
         goto hub_init_failed;
     }
 
     rc = vmm_bridge_init();
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: Failed to init bridge\n", __func__);
         goto bridge_init_failed;
     }
@@ -81,7 +81,7 @@ static int __init vmm_net_init(void)
 #ifdef CONFIG_NET_AUTOCREATE_BRIDGE
     rc = vmm_netswitch_policy_create_switch("bridge", CONFIG_NET_AUTOCREATE_BRIDGE_NAME, 0, NULL);
 
-    if (rc) {
+    if (rc != 0) {
         goto net_autocreate_failed;
     }
 

@@ -1,6 +1,6 @@
 /**
- * @file
- * Incluse internet checksum functions.
+ * @file inet_chksum.c
+ * @brief Internet 校验和的各种参考实现及伪首部、pbuf 链校验和计算。
  *
  */
 
@@ -46,15 +46,10 @@
 #endif
 #include <libs/stringlib.h>
 
-/* These are some reference implementations of the checksum algorithm, with the
- * aim of being simple, correct and fully portable. Checksumming is the
- * first thing you would want to optimize for your platform. If you create
- * your own version, link it in and in your cc.h put:
- *
- * #define LWIP_CHKSUM <your_checksum_routine>
- *
- * Or you can select from the implementations below by defining
- * LWIP_CHKSUM_ALGORITHM to 1, 2 or 3.
+/* 以下给出若干简单、正确且可移植的校验和参考实现。校验和通常是应当最先
+ * 针对平台优化的环节：如有自己的实现，可将其链接进来并在 cc.h 中把
+ * LWIP_CHKSUM 宏指向该例程；也可以把 LWIP_CHKSUM_ALGORITHM 定义为 1、2 或 3，
+ * 选择下面提供的实现之一。
  */
 
 #ifndef LWIP_CHKSUM
@@ -70,14 +65,17 @@
 
 #if (LWIP_CHKSUM_ALGORITHM == 1) /* Version #1 */
 /**
- * lwip checksum
+ * @brief 计算 16 位部分和的参考实现（版本 1，逐字节处理）
  *
- * @param dataptr points to start of data to be summed at any boundary
- * @param len length of data to be summed
- * @return host order (!) lwip checksum (non-inverted Internet sum)
+ * @details 按网络字节序把相邻两字节拼成一个 16 位字累加，长度剩余 1 字节时
+ *          以该字节作为高字节补入；随后折叠进位并用 htons() 调整字节序。
  *
- * @note accumulator size limits summable length to 64k
- * @note host endianess is irrelevant (p3 RFC1071)
+ * @param[in] dataptr 待累加数据的起始地址，可位于任意对齐位置
+ * @param[in] len 数据字节数
+ *
+ * @return 主机字节序的 16 位部分和（未取反）
+ *
+ * @note len 为 u16_t，单次可累加的数据长度受限于 64KB。
  */
 static u16_t lwip_standard_chksum(void *dataptr, u16_t len)
 {
@@ -122,19 +120,17 @@ static u16_t lwip_standard_chksum(void *dataptr, u16_t len)
 #endif
 
 #if (LWIP_CHKSUM_ALGORITHM == 2) /* Alternative version #2 */
-/*
- * Curt McDowell
- * Broadcom Corp.
- * csm@broadcom.com
+/**
+ * @brief 计算 16 位部分和的参考实现（版本 2，按 16 位读取）
  *
- * IP checksum two bytes at a time with support for
- * unaligned buffer.
- * Works for len up to and including 0x20000.
- * by Curt McDowell, Broadcom Corp. 12/08/2005
+ * @details 先单独处理奇地址处的首字节，再按 16 位字批量累加，最后处理剩余的
+ *          尾字节；两次折叠为 16 位，起始地址为奇数时交换结果字节。
+ *          支持非对齐缓冲区，长度上限 0x20000。
  *
- * @param dataptr points to start of data to be summed at any boundary
- * @param len length of data to be summed
- * @return host order (!) lwip checksum (non-inverted Internet sum)
+ * @param[in] dataptr 待累加数据的起始地址
+ * @param[in] len 数据字节数
+ *
+ * @return 主机字节序的 16 位部分和（未取反）
  */
 
 static u16_t lwip_standard_chksum(void *dataptr, int len)
@@ -182,15 +178,15 @@ static u16_t lwip_standard_chksum(void *dataptr, int len)
 
 #if (LWIP_CHKSUM_ALGORITHM == 3) /* Alternative version #3 */
 /**
- * An optimized checksum routine. Basically, it uses loop-unrolling on
- * the checksum loop, treating the head and tail bytes specially, whereas
- * the inner loop acts on 8 bytes at a time.
+ * @brief 计算 16 位部分和的参考实现（版本 3，循环展开优化）
  *
- * @arg start of buffer to be checksummed. May be an odd byte address.
- * @len number of bytes in the buffer to be checksummed.
- * @return host order (!) lwip checksum (non-inverted Internet sum)
+ * @details 单独处理头部奇数字节与尾部零头，主体循环每次读取 8 字节并即时
+ *          回加进位；最后折叠为 16 位，起始地址为奇数时交换结果字节。
  *
- * by Curt McDowell, Broadcom Corp. December 8th, 2005
+ * @param[in] dataptr 待累加数据的起始地址，可为奇地址
+ * @param[in] len 数据字节数
+ *
+ * @return 主机字节序的 16 位部分和（未取反）
  */
 
 static u16_t lwip_standard_chksum(void *dataptr, int len)
@@ -263,17 +259,20 @@ static u16_t lwip_standard_chksum(void *dataptr, int len)
 }
 #endif
 
-/* inet_chksum_pseudo:
+/**
+ * @brief 计算 IPv4 下 TCP/UDP 使用的伪首部校验和
  *
- * Calculates the pseudo Internet checksum used by TCP and UDP for a pbuf chain.
- * IP addresses are expected to be in network byte order.
+ * @details 逐段累加 pbuf 数据并折叠进位，遇到奇数长度分片时交换字节序；
+ *          随后加上源/目的地址、协议号与上层长度，折叠两次后取反。
+ *          地址须为网络字节序。
  *
- * @param p chain of pbufs over that a checksum should be calculated (ip data part)
- * @param src source ip address (used for checksum of pseudo header)
- * @param dst destination ip address (used for checksum of pseudo header)
- * @param proto ip protocol (used for checksum of pseudo header)
- * @param proto_len length of the ip data part (used for checksum of pseudo header)
- * @return checksum (as u16_t) to be saved directly in the protocol header
+ * @param[in] p 参与计算的 pbuf 链（IP 负载部分）
+ * @param[in] src 源 IP 地址
+ * @param[in] dest 目的 IP 地址
+ * @param[in] proto 上层协议号
+ * @param[in] proto_len IP 负载长度
+ *
+ * @return 可直接写入协议首部的 16 位校验和
  */
 u16_t inet_chksum_pseudo(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t proto, u16_t proto_len)
 {
@@ -323,17 +322,23 @@ u16_t inet_chksum_pseudo(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t p
     return (u16_t) ~(acc & 0xffffUL);
 }
 
-/* inet_chksum_pseudo:
+/**
+ * @brief 计算仅覆盖部分数据的伪首部校验和
  *
- * Calculates the pseudo Internet checksum used by TCP and UDP for a pbuf chain.
- * IP addresses are expected to be in network byte order.
+ * @details 与 inet_chksum_pseudo() 相同，但数据部分只累加 pbuf 链的前
+ *          chksum_len 个字节，伪首部中的长度仍使用 proto_len；
+ *          用于首部与数据分处不同 pbuf、只需校验前段的场景。
  *
- * @param p chain of pbufs over that a checksum should be calculated (ip data part)
- * @param src source ip address (used for checksum of pseudo header)
- * @param dst destination ip address (used for checksum of pseudo header)
- * @param proto ip protocol (used for checksum of pseudo header)
- * @param proto_len length of the ip data part (used for checksum of pseudo header)
- * @return checksum (as u16_t) to be saved directly in the protocol header
+ * @param[in] p 参与计算的 pbuf 链
+ * @param[in] src 源 IP 地址
+ * @param[in] dest 目的 IP 地址
+ * @param[in] proto 上层协议号
+ * @param[in] proto_len IP 负载总长度（写入伪首部）
+ * @param[in] chksum_len 实际参与累加的数据字节数
+ *
+ * @return 16 位校验和
+ *
+ * @note 奇偶补偿依据 q->len 而非本次实际累加的 chklen，当 chksum_len 截断在分片中间时字节交换补偿可能不正确。属代码现状，本批仅登记不改。
  */
 u16_t inet_chksum_pseudo_partial(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t proto, u16_t proto_len, u16_t chksum_len)
 {
@@ -391,14 +396,15 @@ u16_t inet_chksum_pseudo_partial(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest
     return (u16_t) ~(acc & 0xffffUL);
 }
 
-/* inet_chksum:
+/**
+ * @brief 计算一段内存区域的 Internet 校验和
  *
- * Calculates the Internet checksum over a portion of memory. Used primarily for IP
- * and ICMP.
+ * @details 直接对 LWIP_CHKSUM() 得到的部分和取反，主要供 IP 与 ICMP 使用。
  *
- * @param dataptr start of the buffer to calculate the checksum (no alignment needed)
- * @param len length of the buffer to calculate the checksum
- * @return checksum (as u16_t) to be saved directly in the protocol header
+ * @param[in] dataptr 缓冲区起始地址（无对齐要求）
+ * @param[in] len 缓冲区字节数
+ *
+ * @return 可直接写入协议首部的 16 位校验和
  */
 
 u16_t inet_chksum(void *dataptr, u16_t len)
@@ -407,11 +413,13 @@ u16_t inet_chksum(void *dataptr, u16_t len)
 }
 
 /**
- * Calculate a checksum over a chain of pbufs (without pseudo-header, much like
- * inet_chksum only pbufs are used).
+ * @brief 计算 pbuf 链的 Internet 校验和（不含伪首部）
  *
- * @param p pbuf chain over that the checksum should be calculated
- * @return checksum (as u16_t) to be saved directly in the protocol header
+ * @details 逐段累加并折叠进位，遇到奇数长度分片时交换字节序，最终取反。
+ *
+ * @param[in] p 参与计算的 pbuf 链
+ *
+ * @return 可直接写入协议首部的 16 位校验和
  */
 u16_t inet_chksum_pbuf(struct pbuf *p)
 {
@@ -447,9 +455,17 @@ u16_t inet_chksum_pbuf(struct pbuf *p)
  */
 
 #if (LWIP_CHKSUM_COPY_ALGORITHM == 1) /* Version #1 */
-/** Safe but slow: first call MEMCPY, then call LWIP_CHKSUM.
- * For architectures with big caches, data might still be in cache when
- * generating the checksum after copying.
+/**
+ * @brief 拷贝数据并同时计算其校验和（简单实现）
+ *
+ * @details 先调用 MEMCPY() 完成拷贝，再对目标缓冲区调用 LWIP_CHKSUM()；
+ *          仅在 LWIP_CHKSUM_COPY_ALGORITHM == 1 时编译。
+ *
+ * @param[out] dst 目标缓冲区
+ * @param[in] src 源缓冲区
+ * @param[in] len 字节数
+ *
+ * @return 目标数据的 16 位部分和（未取反）
  */
 u16_t lwip_chksum_copy(void *dst, const void *src, u16_t len)
 {

@@ -75,7 +75,17 @@ static DEFINE_IDR(i2c_adapter_idr);
 static struct device_type i2c_client_type;
 static int                i2c_detect(struct i2c_adapter *adapter, struct i2c_driver *driver);
 
-/* ------------------------------------------------------------------------- */
+/**
+ * @brief 在设备 ID 表中查找与客户端名称匹配的条目
+ *
+ * @details 从 id 开始逐项比较 id->name 与 client->name，遇到空名称
+ *          （name[0]==0）的哨兵项即停止。
+ *
+ * @param[in] id     以空名项结尾的设备 ID 表
+ * @param[in] client I2C 客户端
+ *
+ * @return 匹配到的表项指针，未找到时返回 NULL
+ */
 
 static const struct i2c_device_id *i2c_match_id(const struct i2c_device_id *id, const struct i2c_client *client)
 {
@@ -89,6 +99,20 @@ static const struct i2c_device_id *i2c_match_id(const struct i2c_device_id *id, 
 
     return NULL;
 }
+
+/**
+ * @brief 判断 I2C 设备与驱动是否匹配
+ *
+ * @details 实现要点：
+ *          - 先确认 dev 确实是 I2C 客户端，否则返回 0；
+ *          - 依次尝试设备树匹配与 ACPI 匹配；
+ *          - 最后若驱动提供 id_table，则按客户端名称查表匹配。
+ *
+ * @param[in] dev 待匹配设备
+ * @param[in] drv 待匹配驱动
+ *
+ * @return 1 表示匹配，0 表示不匹配
+ */
 
 static int i2c_device_match(struct device *dev, struct device_driver *drv)
 {
@@ -120,7 +144,18 @@ static int i2c_device_match(struct device *dev, struct device_driver *drv)
 }
 
 #if 0
-/* uevent helps with hotplug: modprobe -q $(MODALIAS) */
+/**
+ * @brief 生成 I2C 设备的 uevent 环境变量
+ *
+ * @details 该函数位于 \#if 0 中，未参与编译。其原始逻辑为：先让 ACPI
+ *          生成 modalias，若返回 -ENODEV 则退化为在环境中添加
+ *          MODALIAS=i2c:<client->name>，供热插拔时自动加载驱动。
+ *
+ * @param[in] dev 设备
+ * @param[in] env uevent 环境
+ *
+ * @return 0 表示成功，-ENOMEM 表示环境变量空间不足
+ */
 static int i2c_device_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
     struct i2c_client   *client = to_i2c_client(dev);
@@ -140,21 +175,55 @@ static int i2c_device_uevent(struct device *dev, struct kobj_uevent_env *env)
 }
 #endif /* 0 */
 
-/* i2c bus recovery routines */
+/**
+ * @brief 读取总线恢复用 SCL GPIO 的电平
+ *
+ * @param[in] adap I2C 适配器，需已设置 bus_recovery_info
+ *
+ * @return GPIO 当前电平
+ */
 static int get_scl_gpio_value(struct i2c_adapter *adap)
 {
     return gpio_get_value(adap->bus_recovery_info->scl_gpio);
 }
+
+/**
+ * @brief 设置总线恢复用 SCL GPIO 的电平
+ *
+ * @param[in] adap I2C 适配器，需已设置 bus_recovery_info
+ * @param[in] val  目标电平（0 或 1）
+ */
 
 static void set_scl_gpio_value(struct i2c_adapter *adap, int val)
 {
     gpio_set_value(adap->bus_recovery_info->scl_gpio, val);
 }
 
+/**
+ * @brief 读取总线恢复用 SDA GPIO 的电平
+ *
+ * @param[in] adap I2C 适配器，需已设置 bus_recovery_info
+ *
+ * @return GPIO 当前电平
+ */
+
 static int get_sda_gpio_value(struct i2c_adapter *adap)
 {
     return gpio_get_value(adap->bus_recovery_info->sda_gpio);
 }
+
+/**
+ * @brief 为 GPIO 总线恢复申请 SCL/SDA 引脚
+ *
+ * @details 实现要点：
+ *          - 以开漏输出且初始高电平申请 SCL，失败则直接返回错误；
+ *          - 若配置了 get_sda，则以输入方式申请 SDA；申请失败时仅告警，
+ *            并把 bri->get_sda 置为 NULL，改为不轮询 SDA 的恢复流程。
+ *
+ * @param[in] adap I2C 适配器
+ *
+ * @return 0 表示成功（SDA 失败也视为成功），否则为 SCL 申请错误码
+ */
 
 static int i2c_get_gpios_for_recovery(struct i2c_adapter *adap)
 {
@@ -180,6 +249,14 @@ static int i2c_get_gpios_for_recovery(struct i2c_adapter *adap)
     return ret;
 }
 
+/**
+ * @brief 释放总线恢复占用的 GPIO
+ *
+ * @details 若 bri->get_sda 非空则释放 SDA，随后释放 SCL。
+ *
+ * @param[in] adap I2C 适配器
+ */
+
 static void i2c_put_gpios_for_recovery(struct i2c_adapter *adap)
 {
     struct i2c_bus_recovery_info *bri = adap->bus_recovery_info;
@@ -198,6 +275,22 @@ static void i2c_put_gpios_for_recovery(struct i2c_adapter *adap)
  */
 #define RECOVERY_NDELAY  5000
 #define RECOVERY_CLK_CNT 9
+
+/**
+ * @brief 用时钟脉冲恢复被卡住的 I2C 总线
+ *
+ * @details 实现要点：
+ *          - 若提供 prepare_recovery 回调则先调用；
+ *          - 最多翻转 SCL 2*9 次：在 SCL 为高时先看 SDA 是否已为高，
+ *            是则说明从机已释放总线并提前退出；再检查 SCL 是否被拉低，
+ *            若是则报错并返回 -EBUSY；
+ *          - 每次翻转后延时 RECOVERY_NDELAY（5us），等效约 100kHz；
+ *          - 最后调用 unprepare_recovery。
+ *
+ * @param[in] adap I2C 适配器，需提供 get_scl/set_scl 回调
+ *
+ * @return 0 表示恢复成功，-EBUSY 表示 SCL 被卡在低电平
+ */
 
 static int i2c_generic_recovery(struct i2c_adapter *adap)
 {
@@ -238,11 +331,32 @@ static int i2c_generic_recovery(struct i2c_adapter *adap)
     return ret;
 }
 
+/**
+ * @brief 直接驱动 SCL 的通用总线恢复入口
+ *
+ * @details 先把 SCL 置高，再执行 i2c_generic_recovery() 产生时钟脉冲。
+ *
+ * @param[in] adap I2C 适配器
+ *
+ * @return 恢复结果，0 表示成功
+ */
+
 int i2c_generic_scl_recovery(struct i2c_adapter *adap)
 {
     adap->bus_recovery_info->set_scl(adap, 1);
     return i2c_generic_recovery(adap);
 }
+
+/**
+ * @brief 基于 GPIO 的通用总线恢复入口
+ *
+ * @details 先申请 SCL/SDA GPIO，失败直接返回；随后执行通用恢复流程，
+ *          无论成功与否都释放 GPIO。
+ *
+ * @param[in] adap I2C 适配器
+ *
+ * @return 0 表示恢复成功，否则为 GPIO 申请错误或恢复错误码
+ */
 
 int i2c_generic_gpio_recovery(struct i2c_adapter *adap)
 {
@@ -260,6 +374,17 @@ int i2c_generic_gpio_recovery(struct i2c_adapter *adap)
     return ret;
 }
 
+/**
+ * @brief 对指定适配器执行总线恢复
+ *
+ * @details 适配器未配置 bus_recovery_info 时返回 -EOPNOTSUPP，
+ *          否则调用其中的 recover_bus 回调。
+ *
+ * @param[in] adap I2C 适配器
+ *
+ * @return 恢复结果；不支持恢复时为 -EOPNOTSUPP
+ */
+
 int i2c_recover_bus(struct i2c_adapter *adap)
 {
     if (!adap->bus_recovery_info) {
@@ -269,6 +394,21 @@ int i2c_recover_bus(struct i2c_adapter *adap)
     dev_dbg(&adap->dev, "Trying i2c bus recovery\n");
     return adap->bus_recovery_info->recover_bus(adap);
 }
+
+/**
+ * @brief I2C 总线 probe 回调
+ *
+ * @details 实现要点：
+ *          - 非 I2C 客户端直接返回 0；
+ *          - 驱动必须同时提供 probe 与 id_table，否则返回 -ENODEV；
+ *          - 先调用 of_clock_set_defaults() 处理设备树时钟，失败即返回；
+ *          - 最后调用驱动 probe，并传入按名称匹配到的设备 ID。
+ *          （设备唤醒与 ACPI PM 挂接逻辑位于 \#if 0 中未启用。）
+ *
+ * @param[in] dev 待探测设备
+ *
+ * @return 驱动 probe 的返回值，或前置检查错误码
+ */
 
 static int i2c_device_probe(struct device *dev)
 {
@@ -315,6 +455,17 @@ static int i2c_device_probe(struct device *dev)
     return status;
 }
 
+/**
+ * @brief I2C 总线 remove 回调
+ *
+ * @details 非客户端或设备未绑定驱动时直接返回 0；否则调用驱动的
+ *          remove 回调（若提供）。ACPI PM 解绑逻辑位于 \#if 0 中。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 驱动 remove 的返回值，未执行时为 0
+ */
+
 static int i2c_device_remove(vmm_device_t *dev)
 {
     struct i2c_client *client = i2c_verify_client(dev);
@@ -338,6 +489,15 @@ static int i2c_device_remove(vmm_device_t *dev)
     return status;
 }
 
+/**
+ * @brief I2C 总线 shutdown 回调
+ *
+ * @details 非客户端或未绑定驱动时直接返回；否则在驱动提供 shutdown
+ *          时调用它。
+ *
+ * @param[in] dev 设备
+ */
+
 static void i2c_device_shutdown(struct device *dev)
 {
     struct i2c_client *client = i2c_verify_client(dev);
@@ -355,6 +515,18 @@ static void i2c_device_shutdown(struct device *dev)
 }
 
 #ifdef CONFIG_PM_SLEEP
+/**
+ * @brief 调用驱动旧式 suspend 回调
+ *
+ * @details 非客户端、未绑定驱动或驱动未实现 suspend 时返回 0，
+ *          否则把 mesg 原样传给驱动 suspend。
+ *
+ * @param[in] dev  设备
+ * @param[in] mesg 电源管理消息
+ *
+ * @return 驱动返回值，未执行时为 0
+ */
+
 static int i2c_legacy_suspend(struct device *dev, pm_message_t mesg)
 {
     struct i2c_client *client = i2c_verify_client(dev);
@@ -372,6 +544,17 @@ static int i2c_legacy_suspend(struct device *dev, pm_message_t mesg)
 
     return driver->suspend(client, mesg);
 }
+
+/**
+ * @brief 调用驱动旧式 resume 回调
+ *
+ * @details 非客户端、未绑定驱动或驱动未实现 resume 时返回 0，
+ *          否则调用驱动 resume。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 驱动返回值，未执行时为 0
+ */
 
 static int i2c_legacy_resume(struct device *dev)
 {
@@ -391,6 +574,17 @@ static int i2c_legacy_resume(struct device *dev)
     return driver->resume(client);
 }
 
+/**
+ * @brief 系统挂起时的电源管理回调
+ *
+ * @details 驱动实现了 dev_pm_ops 时走通用 pm_generic_suspend()，
+ *          否则回退到旧式 suspend（PMSG_SUSPEND）。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 或驱动错误码
+ */
+
 static int i2c_device_pm_suspend(struct device *dev)
 {
     const struct dev_pm_ops *pm = dev->driver ? dev->driver->pm : NULL;
@@ -401,6 +595,17 @@ static int i2c_device_pm_suspend(struct device *dev)
         return i2c_legacy_suspend(dev, PMSG_SUSPEND);
     }
 }
+
+/**
+ * @brief 系统恢复时的电源管理回调
+ *
+ * @details 驱动实现了 dev_pm_ops 时走通用 pm_generic_resume()，
+ *          否则回退到旧式 resume。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 或驱动错误码
+ */
 
 static int i2c_device_pm_resume(struct device *dev)
 {
@@ -413,6 +618,17 @@ static int i2c_device_pm_resume(struct device *dev)
     }
 }
 
+/**
+ * @brief 系统休眠（freeze）时的电源管理回调
+ *
+ * @details 驱动实现了 dev_pm_ops 时走 pm_generic_freeze()，
+ *          否则回退到旧式 suspend（PMSG_FREEZE）。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 或驱动错误码
+ */
+
 static int i2c_device_pm_freeze(struct device *dev)
 {
     const struct dev_pm_ops *pm = dev->driver ? dev->driver->pm : NULL;
@@ -423,6 +639,17 @@ static int i2c_device_pm_freeze(struct device *dev)
         return i2c_legacy_suspend(dev, PMSG_FREEZE);
     }
 }
+
+/**
+ * @brief 系统解冻（thaw）时的电源管理回调
+ *
+ * @details 驱动实现了 dev_pm_ops 时走 pm_generic_thaw()，
+ *          否则回退到旧式 resume。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 或驱动错误码
+ */
 
 static int i2c_device_pm_thaw(struct device *dev)
 {
@@ -435,6 +662,17 @@ static int i2c_device_pm_thaw(struct device *dev)
     }
 }
 
+/**
+ * @brief 系统关机（poweroff）阶段的电源管理回调
+ *
+ * @details 驱动实现了 dev_pm_ops 时走 pm_generic_poweroff()，
+ *          否则回退到旧式 suspend（PMSG_HIBERNATE）。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 或驱动错误码
+ */
+
 static int i2c_device_pm_poweroff(struct device *dev)
 {
     const struct dev_pm_ops *pm = dev->driver ? dev->driver->pm : NULL;
@@ -445,6 +683,17 @@ static int i2c_device_pm_poweroff(struct device *dev)
         return i2c_legacy_suspend(dev, PMSG_HIBERNATE);
     }
 }
+
+/**
+ * @brief 从休眠镜像恢复（restore）时的电源管理回调
+ *
+ * @details 驱动实现了 dev_pm_ops 时走 pm_generic_restore()，
+ *          否则回退到旧式 resume。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 或驱动错误码
+ */
 
 static int i2c_device_pm_restore(struct device *dev)
 {
@@ -465,6 +714,14 @@ static int i2c_device_pm_restore(struct device *dev)
 #define i2c_device_pm_restore  NULL
 #endif /* !CONFIG_PM_SLEEP */
 
+/**
+ * @brief 释放 I2C 客户端设备
+ *
+ * @details 设备引用计数归零时由驱动模型调用，释放 i2c_client 结构。
+ *
+ * @param[in] dev 设备，内嵌在 i2c_client 中
+ */
+
 static void i2c_client_dev_release(struct device *dev)
 {
     kfree(to_i2c_client(dev));
@@ -472,6 +729,18 @@ static void i2c_client_dev_release(struct device *dev)
 
 #if 0
 static ssize_t
+/**
+ * @brief 导出设备名称的 sysfs 属性读取函数
+ *
+ * @details 该函数位于 \#if 0 中，未参与编译。其原始逻辑为：按 dev->type
+ *          判断是客户端还是适配器，把对应名称加换行写入 buf。
+ *
+ * @param[in]  dev  设备
+ * @param[in]  attr 属性（未使用）
+ * @param[out] buf  输出缓冲区
+ *
+ * @return 写入的字符数
+ */
 show_name(struct device *dev, struct device_attribute *attr, char *buf)
 {
     return sprintf(buf, "%s\n", dev->type == &i2c_client_type ?
@@ -479,6 +748,18 @@ show_name(struct device *dev, struct device_attribute *attr, char *buf)
 }
 
 static ssize_t
+/**
+ * @brief 导出设备 modalias 的 sysfs 属性读取函数
+ *
+ * @details 该函数位于 \#if 0 中，未参与编译。其原始逻辑为：先由 ACPI
+ *          生成 modalias，若返回 -ENODEV 则输出 "i2c:<client->name>"。
+ *
+ * @param[in]  dev  设备
+ * @param[in]  attr 属性（未使用）
+ * @param[out] buf  输出缓冲区
+ *
+ * @return 写入的字符数
+ */
 show_modalias(struct device *dev, struct device_attribute *attr, char *buf)
 {
     struct i2c_client *client = to_i2c_client(dev);
@@ -547,13 +828,14 @@ static struct device_type i2c_client_type = {
 };
 
 /**
- * i2c_verify_client - return parameter as i2c_client, or NULL
- * @dev: device, probably from some driver model iterator
+ * @brief 把设备安全地转换为 I2C 客户端
  *
- * When traversing the driver model tree, perhaps using driver model
- * iterators like @device_for_each_child(), you can't assume very much
- * about the nodes you find.  Use this function to avoid oopses caused
- * by wrongly treating some non-I2C device as an i2c_client.
+ * @details 仅当 dev->type 为 i2c_client_type 时才转换，否则返回 NULL，
+ *          避免在遍历驱动模型树时误把其他设备当作客户端。
+ *
+ * @param[in] dev 设备
+ *
+ * @return i2c_client 指针，类型不符时为 NULL
  */
 struct i2c_client *i2c_verify_client(struct device *dev)
 {
@@ -562,8 +844,16 @@ struct i2c_client *i2c_verify_client(struct device *dev)
 
 EXPORT_SYMBOL(i2c_verify_client);
 
-/* This is a permissive address validity check, I2C address map constraints
- * are purposely not enforced, except for the general call address. */
+/**
+ * @brief 按客户端标志校验其 I2C 地址
+ *
+ * @details 10 位地址模式允许 0..0x3ff；7 位地址模式拒绝广播地址 0x00
+ *          及大于 0x7f 的值。
+ *
+ * @param[in] client 客户端
+ *
+ * @return 0 表示合法，-EINVAL 表示越界
+ */
 static int i2c_check_client_addr_validity(const struct i2c_client *client)
 {
     if (client->flags & I2C_CLIENT_TEN) {
@@ -581,10 +871,16 @@ static int i2c_check_client_addr_validity(const struct i2c_client *client)
     return 0;
 }
 
-/* And this is a strict address validity check, used when probing. If a
- * device uses a reserved address, then it shouldn't be probed. 7-bit
- * addressing is assumed, 10-bit address devices are rare and should be
- * explicitly enumerated. */
+/**
+ * @brief 严格校验探测用的 7 位地址
+ *
+ * @details 按 I2C 规范拒绝 0x00-0x07（广播、CBUS、保留、Hs-mode）
+ *          与 0x78-0x7f（10 位地址及保留）区间，只接受 0x08-0x77。
+ *
+ * @param[in] addr 7 位地址
+ *
+ * @return 0 表示可探测，-EINVAL 表示保留地址
+ */
 static int i2c_check_addr_validity(unsigned short addr)
 {
     /*
@@ -604,6 +900,18 @@ static int i2c_check_addr_validity(unsigned short addr)
     return 0;
 }
 
+/**
+ * @brief 检查单个设备是否占用了指定地址
+ *
+ * @details 若 dev 是 I2C 客户端且 client->addr 等于 *addrp，
+ *          返回 -EBUSY。
+ *
+ * @param[in] dev   待检查设备
+ * @param[in] addrp 指向目标地址的 int 指针
+ *
+ * @return 0 表示未占用，-EBUSY 表示已被占用
+ */
+
 static int __i2c_check_addr_busy(struct device *dev, void *addrp)
 {
     struct i2c_client *client = i2c_verify_client(dev);
@@ -616,7 +924,17 @@ static int __i2c_check_addr_busy(struct device *dev, void *addrp)
     return 0;
 }
 
-/* walk up mux tree */
+/**
+ * @brief 沿 mux 树向上检查地址占用
+ *
+ * @details 先检查本适配器所有子设备是否占用 addr，未发现冲突且存在
+ *          父适配器时递归检查父适配器。
+ *
+ * @param[in] adapter 起始适配器
+ * @param[in] addr    待检查地址
+ *
+ * @return 0 表示可用，-EBUSY 表示被占用
+ */
 static int i2c_check_mux_parents(struct i2c_adapter *adapter, int addr)
 {
     struct i2c_adapter *parent = i2c_parent_is_i2c_adapter(adapter);
@@ -631,7 +949,17 @@ static int i2c_check_mux_parents(struct i2c_adapter *adapter, int addr)
     return result;
 }
 
-/* recurse down mux tree */
+/**
+ * @brief 沿 mux 树向下递归检查地址占用
+ *
+ * @details 若 dev 本身是 I2C 适配器（mux 下游总线），则继续遍历其
+ *          子设备；否则按普通客户端检查地址。
+ *
+ * @param[in] dev   当前设备
+ * @param[in] addrp 指向目标地址的 int 指针
+ *
+ * @return 0 表示可用，-EBUSY 表示被占用
+ */
 static int i2c_check_mux_children(struct device *dev, void *addrp)
 {
     int result;
@@ -644,6 +972,18 @@ static int i2c_check_mux_children(struct device *dev, void *addrp)
 
     return result;
 }
+
+/**
+ * @brief 检查地址在整棵 mux 树中是否已被占用
+ *
+ * @details 先检查父适配器一侧，无冲突时再递归检查本适配器及其下游
+ *          mux 的所有子设备。
+ *
+ * @param[in] adapter 目标适配器
+ * @param[in] addr    待检查地址
+ *
+ * @return 0 表示可用，-EBUSY 表示被占用
+ */
 
 static int i2c_check_addr_busy(struct i2c_adapter *adapter, int addr)
 {
@@ -662,8 +1002,12 @@ static int i2c_check_addr_busy(struct i2c_adapter *adapter, int addr)
 }
 
 /**
- * i2c_lock_adapter - Get exclusive access to an I2C bus segment
- * @adapter: Target I2C bus segment
+ * @brief 获取 I2C 总线段的独占访问权
+ *
+ * @details 若适配器位于 mux 下游，则递归锁定其父适配器，最终对根
+ *          适配器的 bus_lock 加锁。
+ *
+ * @param[in] adapter I2C 适配器
  */
 void i2c_lock_adapter(struct i2c_adapter *adapter)
 {
@@ -679,8 +1023,14 @@ void i2c_lock_adapter(struct i2c_adapter *adapter)
 EXPORT_SYMBOL_GPL(i2c_lock_adapter);
 
 /**
- * i2c_trylock_adapter - Try to get exclusive access to an I2C bus segment
- * @adapter: Target I2C bus segment
+ * @brief 尝试获取 I2C 总线段的独占访问权
+ *
+ * @details 与 i2c_lock_adapter() 相同的递归路径，但使用 trylock，
+ *          不会阻塞。
+ *
+ * @param[in] adapter I2C 适配器
+ *
+ * @return 非 0 表示加锁成功，0 表示总线正被占用
  */
 static int i2c_trylock_adapter(struct i2c_adapter *adapter)
 {
@@ -694,8 +1044,11 @@ static int i2c_trylock_adapter(struct i2c_adapter *adapter)
 }
 
 /**
- * i2c_unlock_adapter - Release exclusive access to an I2C bus segment
- * @adapter: Target I2C bus segment
+ * @brief 释放 I2C 总线段的独占访问权
+ *
+ * @details 沿 mux 树递归到根适配器后解锁其 bus_lock。
+ *
+ * @param[in] adapter I2C 适配器
  */
 void i2c_unlock_adapter(struct i2c_adapter *adapter)
 {
@@ -709,6 +1062,18 @@ void i2c_unlock_adapter(struct i2c_adapter *adapter)
 }
 
 EXPORT_SYMBOL_GPL(i2c_unlock_adapter);
+
+/**
+ * @brief 为 I2C 客户端生成设备名
+ *
+ * @details 实现要点：
+ *          - 若客户端有 ACPI 伴随设备，命名为 "i2c-<ACPI 名称>"；
+ *          - 否则命名为 "<适配器编号>-<四位十六进制地址>"；
+ *          - 10 位地址模式给地址加上 0xa000 偏移，避免与 7 位地址冲突。
+ *
+ * @param[in] adap   客户端所属适配器
+ * @param[in] client 客户端
+ */
 
 static void i2c_dev_set_name(struct i2c_adapter *adap, struct i2c_client *client)
 {
@@ -724,20 +1089,22 @@ static void i2c_dev_set_name(struct i2c_adapter *adap, struct i2c_client *client
 }
 
 /**
- * i2c_new_device - instantiate an i2c device
- * @adap: the adapter managing the device
- * @info: describes one I2C device; bus_num is ignored
- * Context: can sleep
+ * @brief 实例化一个 I2C 设备
  *
- * Create an i2c device. Binding is handled through driver model
- * probe()/remove() methods.  A driver may be bound to this device when we
- * return from this function, or any later moment (e.g. maybe hotplugging will
- * load the driver module).  This call is not appropriate for use by mainboard
- * initialization logic, which usually runs during an arch_initcall() long
- * before any i2c_adapter could exist.
+ * @details 实现要点：
+ *          - 分配并清零 i2c_client，记录适配器、标志、地址、中断号，
+ *            并从 info->type 复制名称；
+ *          - 先做宽松的地址合法性检查，再在整棵 mux 树中检查地址是否
+ *            已被占用；
+ *          - 初始化内嵌设备，设置父设备、总线、类型、OF 节点与 ACPI
+ *            伴随设备，生成设备名后注册；
+ *          - 任一步失败都会打印错误（地址非法时静默）并释放客户端，
+ *            成功返回客户端指针。
  *
- * This returns the new i2c client, which may be saved for later use with
- * i2c_unregister_device(); or NULL to indicate an error.
+ * @param[in] adap 管理该设备的适配器
+ * @param[in] info 设备描述，其中 bus_num 被忽略
+ *
+ * @return 新客户端指针，失败时返回 NULL
  */
 struct i2c_client *i2c_new_device(struct i2c_adapter *adap, struct i2c_board_info const *info)
 {
@@ -813,9 +1180,11 @@ out_err_silent:
 EXPORT_SYMBOL_GPL(i2c_new_device);
 
 /**
- * i2c_unregister_device - reverse effect of i2c_new_device()
- * @client: value returned from i2c_new_device()
- * Context: can sleep
+ * @brief 注销 i2c_new_device() 创建的设备
+ *
+ * @details 直接调用 device_unregister() 释放设备。
+ *
+ * @param[in] client 由 i2c_new_device() 返回的客户端
  */
 void i2c_unregister_device(struct i2c_client *client)
 {
@@ -829,10 +1198,27 @@ static const struct i2c_device_id dummy_id[] = {
     {},
 };
 
+/**
+ * @brief dummy 驱动的空 probe
+ *
+ * @param[in] client 客户端（未使用）
+ * @param[in] id     匹配到的设备 ID（未使用）
+ *
+ * @return 恒为 0
+ */
+
 static int dummy_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
     return 0;
 }
+
+/**
+ * @brief dummy 驱动的空 remove
+ *
+ * @param[in] client 客户端（未使用）
+ *
+ * @return 恒为 0
+ */
 
 static int dummy_remove(struct i2c_client *client)
 {
@@ -847,22 +1233,16 @@ static struct i2c_driver dummy_driver = {
 };
 
 /**
- * i2c_new_dummy - return a new i2c device bound to a dummy driver
- * @adapter: the adapter managing the device
- * @address: seven bit address to be used
- * Context: can sleep
+ * @brief 在指定地址创建绑定到 dummy 驱动的客户端
  *
- * This returns an I2C client bound to the "dummy" driver, intended for use
- * with devices that consume multiple addresses.  Examples of such chips
- * include various EEPROMS (like 24c04 and 24c08 models).
+ * @details 构造类型为 "dummy"、地址为 address 的板级信息，再调用
+ *          i2c_new_device() 实例化。用于占用同一芯片的额外地址，
+ *          并防止该地址被其他驱动绑定。
  *
- * These dummy devices have two main uses.  First, most I2C and SMBus calls
- * except i2c_transfer() need a client handle; the dummy will be that handle.
- * And second, this prevents the specified address from being bound to a
- * different driver.
+ * @param[in] adapter 管理该设备的适配器
+ * @param[in] address 要占用的 7 位地址
  *
- * This returns the new i2c client, which should be saved for later use with
- * i2c_unregister_device(); or NULL to indicate an error.
+ * @return 新客户端指针，失败时返回 NULL
  */
 struct i2c_client *i2c_new_dummy(struct i2c_adapter *adapter, uint16_t address)
 {
@@ -877,7 +1257,14 @@ EXPORT_SYMBOL_GPL(i2c_new_dummy);
 
 /* ------------------------------------------------------------------------- */
 
-/* I2C bus adapters -- one roots each I2C or SMBUS segment */
+/**
+ * @brief 释放 I2C 适配器设备
+ *
+ * @details 设备引用计数归零时调用，完成 dev_released 完成量，
+ *          通知 i2c_del_adapter() 可以继续清理。
+ *
+ * @param[in] dev 设备，内嵌在 i2c_adapter 中
+ */
 
 static void i2c_adapter_dev_release(struct device *dev)
 {
@@ -885,11 +1272,14 @@ static void i2c_adapter_dev_release(struct device *dev)
     complete(&adap->dev_released);
 }
 
-/*
- * This function is only needed for mutex_lock_nested, so it is never
- * called unless locking correctness checking is enabled. Thus we
- * make it inline to avoid a compiler warning. That's what gcc ends up
- * doing anyway.
+/**
+ * @brief 计算适配器在 mux 树中的深度
+ *
+ * @details 沿父适配器链向上计数，直到根适配器。
+ *
+ * @param[in] adapter I2C 适配器
+ *
+ * @return 父适配器层数，根适配器为 0
  */
 static inline uint32_t i2c_adapter_depth(struct i2c_adapter *adapter)
 {
@@ -914,6 +1304,24 @@ static inline uint32_t i2c_adapter_depth(struct i2c_adapter *adapter)
  * the user to provide incorrect parameters.
  */
 static ssize_t
+/**
+ * @brief 通过 sysfs 实例化 I2C 设备
+ *
+ * @details 该函数位于 \#if 0 中，未参与编译。其原始逻辑为：
+ *          - 缓冲区格式为 "<名称> <地址>"，用空格分隔并检查名称长度；
+ *          - 解析地址并拒绝多余参数；
+ *          - 调用 i2c_new_device() 创建设备，成功后把客户端加入适配器的
+ *            userspace_clients 链表，便于后续通过 sysfs 删除；
+ *          - 成功返回 count。
+ *
+ * @param[in] dev   适配器设备
+ * @param[in] attr  属性（未使用）
+ * @param[in] buf   用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功时为 count，失败时为 -EINVAL
+ */
+
 i2c_sysfs_new_device(struct device *dev, struct device_attribute *attr,
                      const char *buf, size_t count)
 {
@@ -977,6 +1385,23 @@ i2c_sysfs_new_device(struct device *dev, struct device_attribute *attr,
  * the user to delete the wrong device.
  */
 static ssize_t
+/**
+ * @brief 通过 sysfs 删除此前由 sysfs 创建的 I2C 设备
+ *
+ * @details 该函数位于 \#if 0 中，未参与编译。其原始逻辑为：
+ *          - 解析地址并拒绝多余参数；
+ *          - 在 userspace_clients 链表中按地址查找设备；
+ *          - 找到后从链表摘除并调用 i2c_unregister_device() 注销；
+ *          - 未找到返回 -ENOENT。
+ *
+ * @param[in] dev   适配器设备
+ * @param[in] attr  属性（未使用）
+ * @param[in] buf   用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功时为 count，失败时为 -EINVAL 或 -ENOENT
+ */
+
 i2c_sysfs_delete_device(struct device *dev, struct device_attribute *attr,
                         const char *buf, size_t count)
 {
@@ -1054,13 +1479,13 @@ struct device_type i2c_adapter_type = {
 EXPORT_SYMBOL_GPL(i2c_adapter_type);
 
 /**
- * i2c_verify_adapter - return parameter as i2c_adapter or NULL
- * @dev: device, probably from some driver model iterator
+ * @brief 把设备安全地转换为 I2C 适配器
  *
- * When traversing the driver model tree, perhaps using driver model
- * iterators like @device_for_each_child(), you can't assume very much
- * about the nodes you find.  Use this function to avoid oopses caused
- * by wrongly treating some non-I2C device as an i2c_adapter.
+ * @details 仅当 dev->type 为 i2c_adapter_type 时才转换，否则返回 NULL。
+ *
+ * @param[in] dev 设备
+ *
+ * @return i2c_adapter 指针，类型不符时为 NULL
  */
 struct i2c_adapter *i2c_verify_adapter(struct device *dev)
 {
@@ -1072,6 +1497,16 @@ EXPORT_SYMBOL(i2c_verify_adapter);
 #ifdef CONFIG_I2C_COMPAT
 static struct class_compat *i2c_adapter_compat_class;
 #endif
+
+/**
+ * @brief 实例化静态声明的板级 I2C 设备
+ *
+ * @details 在 __i2c_board_lock 读锁保护下遍历 __i2c_board_list，
+ *          对 busnum 等于 adapter->nr 的条目调用 i2c_new_device()；
+ *          创建失败时打印错误但继续处理其余条目。
+ *
+ * @param[in] adapter 新注册的适配器
+ */
 
 static void i2c_scan_static_board_info(struct i2c_adapter *adapter)
 {
@@ -1087,7 +1522,19 @@ static void i2c_scan_static_board_info(struct i2c_adapter *adapter)
     up_read(&__i2c_board_lock);
 }
 
-/* OF support code */
+/**
+ * @brief 根据设备树子节点注册 I2C 设备
+ *
+ * @details 实现要点：
+ *          - 适配器没有 of_node 时直接返回；
+ *          - 遍历所有可用子节点，由 of_modalias_node() 得到设备类型；
+ *          - 读取 "reg" 属性作为地址，长度不足或地址超过 0x3ff 则跳过；
+ *          - 解析第 0 个中断，取得节点引用，若存在 "wakeup-source"
+ *            属性则置 I2C_CLIENT_WAKE；
+ *          - 调用 i2c_new_device()，失败时释放节点引用并销毁中断映射。
+ *
+ * @param[in] adap 适配器
+ */
 
 static void of_i2c_register_devices(struct i2c_adapter *adap)
 {
@@ -1156,12 +1603,32 @@ static void of_i2c_register_devices(struct i2c_adapter *adap)
     }
 }
 
+/**
+ * @brief 比较设备的设备树节点
+ *
+ * @details 供 bus_find_device() 使用的匹配回调。
+ *
+ * @param[in] dev  设备
+ * @param[in] data 目标 device_node
+ *
+ * @return 1 表示节点相同，0 表示不同
+ */
+
 static int of_dev_node_match(struct device *dev, void *data)
 {
     return dev->of_node == data;
 }
 
-/* must call put_device() when done with returned i2c_client device */
+/**
+ * @brief 按设备树节点查找 I2C 客户端
+ *
+ * @details 在 I2C 总线上查找 of_node 匹配的设备并校验其类型。
+ *          调用者用完返回值后必须调用 put_device()。
+ *
+ * @param[in] node 设备树节点
+ *
+ * @return 客户端指针，未找到或类型不符时为 NULL
+ */
 struct i2c_client *of_find_i2c_device_by_node(struct device_node *node)
 {
     struct device *dev;
@@ -1177,7 +1644,16 @@ struct i2c_client *of_find_i2c_device_by_node(struct device_node *node)
 
 EXPORT_SYMBOL(of_find_i2c_device_by_node);
 
-/* must call put_device() when done with returned i2c_adapter device */
+/**
+ * @brief 按设备树节点查找 I2C 适配器
+ *
+ * @details 在 I2C 总线上查找 of_node 匹配的设备并校验其类型。
+ *          调用者用完返回值后必须调用 put_device()。
+ *
+ * @param[in] node 设备树节点
+ *
+ * @return 适配器指针，未找到或类型不符时为 NULL
+ */
 struct i2c_adapter *of_find_i2c_adapter_by_node(struct device_node *node)
 {
     struct device *dev;
@@ -1192,6 +1668,19 @@ struct i2c_adapter *of_find_i2c_adapter_by_node(struct device_node *node)
 }
 
 EXPORT_SYMBOL(of_find_i2c_adapter_by_node);
+
+/**
+ * @brief 让一个驱动处理新出现的适配器
+ *
+ * @details 先调用 i2c_detect() 探测并实例化受支持的设备；若驱动仍实现
+ *          已废弃的 attach_adapter，则打印弃用告警后调用它，且忽略其
+ *          返回值。
+ *
+ * @param[in] driver 驱动
+ * @param[in] adap   新适配器
+ *
+ * @return 恒为 0
+ */
 
 static int i2c_do_add_adapter(struct i2c_driver *driver, struct i2c_adapter *adap)
 {
@@ -1211,10 +1700,40 @@ static int i2c_do_add_adapter(struct i2c_driver *driver, struct i2c_adapter *ada
     return 0;
 }
 
+/**
+ * @brief bus_for_each_drv() 的新适配器处理回调
+ *
+ * @details 把驱动与适配器转交 i2c_do_add_adapter()。
+ *
+ * @param[in] d    驱动
+ * @param[in] data 适配器
+ *
+ * @return i2c_do_add_adapter() 的返回值
+ */
+
 static int __process_new_adapter(struct device_driver *d, void *data)
 {
     return i2c_do_add_adapter(to_i2c_driver(d), data);
 }
+
+/**
+ * @brief 注册 I2C 适配器并通知现有驱动
+ *
+ * @details 实现要点：
+ *          - 校验适配器名称与 algo 均非空，否则返回 -EINVAL；
+ *          - 初始化 bus_lock、userspace_clients 锁与链表，未设置超时时
+ *            默认使用 HZ；
+ *          - 生成 "i2c-<nr>" 设备名，设置总线与类型后注册设备；
+ *          - 总线恢复配置：缺少 recover_bus 则关闭恢复；GPIO 恢复要求
+ *            合法 SCL 引脚并绑定默认 get/set 回调，SDA 合法才启用轮询；
+ *            SCL 恢复要求驱动已提供 get/set 回调；
+ *          - 注册设备树与 ACPI 子设备，静态总线号时扫描板级信息；
+ *          - 最后在 core_lock 下遍历所有驱动执行添加回调。
+ *
+ * @param[in] adap 已分配好编号的适配器
+ *
+ * @return 0 表示成功，否则为校验或设备注册错误码
+ */
 
 static int i2c_register_adapter(struct i2c_adapter *adap)
 {
@@ -1332,11 +1851,14 @@ out_list:
 }
 
 /**
- * __i2c_add_numbered_adapter - i2c_add_numbered_adapter where nr is never -1
- * @adap: the adapter to register (with adap->nr initialized)
- * Context: can sleep
+ * @brief 以固定编号注册适配器
  *
- * See i2c_add_numbered_adapter() for details.
+ * @details 在 core_lock 下用 idr_alloc() 申请精确的 adap->nr；
+ *          -ENOSPC 转换为 -EBUSY 返回，成功后进入通用注册流程。
+ *
+ * @param[in] adap 编号已初始化的适配器
+ *
+ * @return 0 表示成功，否则为编号冲突或注册错误码
  */
 static int __i2c_add_numbered_adapter(struct i2c_adapter *adap)
 {
@@ -1354,18 +1876,16 @@ static int __i2c_add_numbered_adapter(struct i2c_adapter *adap)
 }
 
 /**
- * i2c_add_adapter - declare i2c adapter, use dynamic bus number
- * @adapter: the adapter to add
- * Context: can sleep
+ * @brief 注册 I2C 适配器，优先使用设备树别名编号
  *
- * This routine is used to declare an I2C adapter when its bus number
- * doesn't matter or when its bus number is specified by an dt alias.
- * Examples of bases when the bus number doesn't matter: I2C adapters
- * dynamically added by USB links or PCI plugin cards.
+ * @details 实现要点：
+ *          - 若设备节点存在 "i2c" 别名且编号非负，则按该编号注册；
+ *          - 否则从 __i2c_first_dynamic_bus_num 起动态分配编号；
+ *          - 记录编号后进入通用注册流程。
  *
- * When this returns zero, a new bus number was allocated and stored
- * in adap->nr, and the specified adapter became available for clients.
- * Otherwise, a negative errno value is returned.
+ * @param[in] adapter 适配器
+ *
+ * @return 0 表示成功，否则为编号分配或注册错误码
  */
 int i2c_add_adapter(struct i2c_adapter *adapter)
 {
@@ -1397,27 +1917,14 @@ int i2c_add_adapter(struct i2c_adapter *adapter)
 EXPORT_SYMBOL(i2c_add_adapter);
 
 /**
- * i2c_add_numbered_adapter - declare i2c adapter, use static bus number
- * @adap: the adapter to register (with adap->nr initialized)
- * Context: can sleep
+ * @brief 以指定编号注册 I2C 适配器
  *
- * This routine is used to declare an I2C adapter when its bus number
- * matters.  For example, use it for I2C adapters from system-on-chip CPUs,
- * or otherwise built in to the system's mainboard, and where i2c_board_info
- * is used to properly configure I2C devices.
+ * @details adap->nr 为 -1 时退化为动态分配（i2c_add_adapter），
+ *          否则按固定编号注册。
  *
- * If the requested bus number is set to -1, then this function will behave
- * identically to i2c_add_adapter, and will dynamically assign a bus number.
+ * @param[in] adap 适配器
  *
- * If no devices have pre-been declared for this bus, then be sure to
- * register the adapter before any dynamically allocated ones.  Otherwise
- * the required bus ID may not be available.
- *
- * When this returns zero, the specified adapter became available for
- * clients using the bus number provided in adap->nr.  Also, the table
- * of I2C devices pre-declared using i2c_register_board_info() is scanned,
- * and the appropriate driver model device nodes are created.  Otherwise, a
- * negative errno value is returned.
+ * @return 0 表示成功，否则为编号或注册错误码
  */
 int i2c_add_numbered_adapter(struct i2c_adapter *adap)
 {
@@ -1429,6 +1936,16 @@ int i2c_add_numbered_adapter(struct i2c_adapter *adap)
 }
 
 EXPORT_SYMBOL_GPL(i2c_add_numbered_adapter);
+
+/**
+ * @brief 删除某驱动在此适配器上探测出的客户端
+ *
+ * @details 遍历 driver->clients，把 adapter 匹配的客户端从链表摘除并
+ *          调用 i2c_unregister_device() 注销。
+ *
+ * @param[in] driver  驱动
+ * @param[in] adapter 正在移除的适配器
+ */
 
 static void i2c_do_del_adapter(struct i2c_driver *driver, struct i2c_adapter *adapter)
 {
@@ -1446,6 +1963,18 @@ static void i2c_do_del_adapter(struct i2c_driver *driver, struct i2c_adapter *ad
     }
 }
 
+/**
+ * @brief 注销适配器下除 dummy 之外的客户端
+ *
+ * @details 第一遍清理时调用，跳过名为 "dummy" 的客户端，给真实驱动
+ *          机会先完成自身清理。
+ *
+ * @param[in] dev   子设备
+ * @param[in] dummy 未使用
+ *
+ * @return 恒为 0
+ */
+
 static int __unregister_client(struct device *dev, void *dummy)
 {
     struct i2c_client *client = i2c_verify_client(dev);
@@ -1456,6 +1985,17 @@ static int __unregister_client(struct device *dev, void *dummy)
 
     return 0;
 }
+
+/**
+ * @brief 注销适配器下所有剩余客户端
+ *
+ * @details 第二遍清理时调用，包含 dummy 客户端。
+ *
+ * @param[in] dev   子设备
+ * @param[in] dummy 未使用
+ *
+ * @return 恒为 0
+ */
 
 static int __unregister_dummy(struct device *dev, void *dummy)
 {
@@ -1468,6 +2008,17 @@ static int __unregister_dummy(struct device *dev, void *dummy)
     return 0;
 }
 
+/**
+ * @brief bus_for_each_drv() 的适配器移除回调
+ *
+ * @details 把驱动与适配器转交 i2c_do_del_adapter()。
+ *
+ * @param[in] d    驱动
+ * @param[in] data 适配器
+ *
+ * @return 恒为 0
+ */
+
 static int __process_removed_adapter(struct device_driver *d, void *data)
 {
     i2c_do_del_adapter(to_i2c_driver(d), data);
@@ -1475,12 +2026,18 @@ static int __process_removed_adapter(struct device_driver *d, void *data)
 }
 
 /**
- * i2c_del_adapter - unregister I2C adapter
- * @adap: the adapter being unregistered
- * Context: can sleep
+ * @brief 注销 I2C 适配器
  *
- * This unregisters an I2C adapter which was previously registered
- * by @i2c_add_adapter or @i2c_add_numbered_adapter.
+ * @details 实现要点：
+ *          - 先在 core_lock 下确认该编号确实属于此适配器，否则打印
+ *            调试信息后直接返回；
+ *          - 移除 ACPI 地址空间处理器，通知所有驱动清理其探测出的客户端；
+ *          - 清理 sysfs 创建的客户端；
+ *          - 分两遍注销子设备：先非 dummy，再 dummy；
+ *          - 移除兼容类链接，注销设备并等待 dev_released 完成；
+ *          - 释放总线编号，最后清零设备结构以便适配器可再次注册。
+ *
+ * @param[in] adap 要注销的适配器
  */
 void i2c_del_adapter(struct i2c_adapter *adap)
 {
@@ -1551,19 +2108,19 @@ void i2c_del_adapter(struct i2c_adapter *adap)
 EXPORT_SYMBOL(i2c_del_adapter);
 
 /**
- * i2c_parse_fw_timings - get I2C related timing parameters from firmware
- * @dev: The device to scan for I2C timing properties
- * @t: the i2c_timings struct to be filled with values
- * @use_defaults: bool to use sane defaults derived from the I2C specification
- *        when properties are not found, otherwise use 0
+ * @brief 从固件属性解析 I2C 时序参数
  *
- * Scan the device for the generic I2C properties describing timing parameters
- * for the signal and fill the given struct with the results. If a property was
- * not found and use_defaults was true, then maximum timings are assumed which
- * are derived from the I2C specification. If use_defaults is not used, the
- * results will be 0, so drivers can apply their own defaults later. The latter
- * is mainly intended for avoiding regressions of existing drivers which want
- * to switch to this function. New drivers almost always should use the defaults.
+ * @details 实现要点：
+ *          - 先清零整个结构；
+ *          - 读取 clock-frequency，缺失且 use_defaults 时用 100kHz；
+ *          - SCL 上升时间缺失时按速率取 1000/300/120ns；
+ *          - SCL 下降时间缺失时按速率取 300/120ns；
+ *          - SDA 下降时间缺失时默认与 SCL 下降时间相同；
+ *          - i2c-scl-internal-delay-ns 无默认值，缺失保持 0。
+ *
+ * @param[in]  dev          设备，使用其 of_node
+ * @param[out] t            待填充的时序结构
+ * @param[in]  use_defaults 属性缺失时是否套用规范默认值
  */
 
 void i2c_parse_fw_timings(struct device *dev, struct i2c_timings *t, bool use_defaults)
@@ -1611,7 +2168,14 @@ void i2c_parse_fw_timings(struct device *dev, struct i2c_timings *t, bool use_de
 
 EXPORT_SYMBOL_GPL(i2c_parse_fw_timings);
 
-/* ------------------------------------------------------------------------- */
+/**
+ * @brief 在 core_lock 保护下遍历所有 I2C 设备
+ *
+ * @param[in] data 传给回调的参数
+ * @param[in] fn   回调函数
+ *
+ * @return bus_for_each_dev() 的返回值
+ */
 
 int i2c_for_each_dev(void *data, int (*fn)(struct device *, void *))
 {
@@ -1626,6 +2190,17 @@ int i2c_for_each_dev(void *data, int (*fn)(struct device *, void *))
 
 EXPORT_SYMBOL_GPL(i2c_for_each_dev);
 
+/**
+ * @brief bus_for_each_dev() 的新驱动回调
+ *
+ * @details 只处理适配器类型的设备，其余设备跳过。
+ *
+ * @param[in] dev  设备
+ * @param[in] data 驱动
+ *
+ * @return 0 或 i2c_do_add_adapter() 的返回值
+ */
+
 static int __process_new_driver(struct device *dev, void *data)
 {
     if (dev->type != &i2c_adapter_type) {
@@ -1635,9 +2210,17 @@ static int __process_new_driver(struct device *dev, void *data)
     return i2c_do_add_adapter(data, to_i2c_adapter(dev));
 }
 
-/*
- * An i2c_driver is used with one or more i2c_client (device) nodes to access
- * i2c slave chips, on a bus instance associated with some i2c_adapter.
+/**
+ * @brief 注册 I2C 驱动
+ *
+ * @details 设置驱动的总线类型后调用 driver_register()，成功后初始化
+ *          driver->clients 链表并遍历所有已存在适配器执行添加回调，
+ *          使已插入的设备立即得到探测。
+ *
+ * @param[in] owner  模块所有者（当前移植版未使用）
+ * @param[in] driver 驱动
+ *
+ * @return 0 表示成功，否则为 driver_register() 错误码
  */
 
 int i2c_register_driver(struct module *owner, struct i2c_driver *driver)
@@ -1691,6 +2274,18 @@ int i2c_register_driver(struct module *owner, struct i2c_driver *driver)
 
 EXPORT_SYMBOL(i2c_register_driver);
 
+/**
+ * @brief bus_for_each_dev() 的驱动移除回调
+ *
+ * @details 对适配器类型设备调用 i2c_do_del_adapter() 清理该驱动探测出的
+ *          客户端，其他设备跳过。
+ *
+ * @param[in] dev  设备
+ * @param[in] data 驱动
+ *
+ * @return 恒为 0
+ */
+
 static int __process_removed_driver(struct device *dev, void *data)
 {
     if (dev->type == &i2c_adapter_type) {
@@ -1701,9 +2296,12 @@ static int __process_removed_driver(struct device *dev, void *data)
 }
 
 /**
- * i2c_del_driver - unregister I2C driver
- * @driver: the driver being unregistered
- * Context: can sleep
+ * @brief 注销 I2C 驱动
+ *
+ * @details 先遍历所有设备清理该驱动探测出的客户端，再调用
+ *          driver_unregister() 注销驱动本身。
+ *
+ * @param[in] driver 驱动
  */
 void i2c_del_driver(struct i2c_driver *driver)
 {
@@ -1718,15 +2316,11 @@ EXPORT_SYMBOL(i2c_del_driver);
 /* ------------------------------------------------------------------------- */
 
 /**
- * i2c_use_client - increments the reference count of the i2c client structure
- * @client: the client being referenced
+ * @brief 增加 I2C 客户端的引用计数
  *
- * Each live reference to a client should be refcounted. The driver model does
- * that automatically as part of driver binding, so that most drivers don't
- * need to do this explicitly: they hold a reference until they're unbound
- * from the device.
+ * @param[in] client 客户端
  *
- * A pointer to the client with the incremented reference counter is returned.
+ * @return 引用成功时返回 client，client 为空或取引用失败时返回 NULL
  */
 struct i2c_client *i2c_use_client(struct i2c_client *client)
 {
@@ -1740,10 +2334,11 @@ struct i2c_client *i2c_use_client(struct i2c_client *client)
 EXPORT_SYMBOL(i2c_use_client);
 
 /**
- * i2c_release_client - release a use of the i2c client structure
- * @client: the client being no longer referenced
+ * @brief 释放 I2C 客户端的一次引用
  *
- * Must be called when a user of a client is finished with it.
+ * @details client 非空时调用 put_device()。
+ *
+ * @param[in] client 客户端
  */
 void i2c_release_client(struct i2c_client *client)
 {
@@ -1758,6 +2353,18 @@ struct i2c_cmd_arg {
     unsigned cmd;
     void    *arg;
 };
+
+/**
+ * @brief 向单个客户端转发命令
+ *
+ * @details 非客户端或客户端未绑定驱动时跳过；驱动实现 command 回调时
+ *          以 arg->cmd 与 arg->arg 调用。
+ *
+ * @param[in] dev  子设备
+ * @param[in] _arg 指向 struct i2c_cmd_arg
+ *
+ * @return 恒为 0
+ */
 
 static int i2c_cmd(struct device *dev, void *_arg)
 {
@@ -1778,6 +2385,16 @@ static int i2c_cmd(struct device *dev, void *_arg)
     return 0;
 }
 
+/**
+ * @brief 向适配器下所有已绑定客户端广播命令
+ *
+ * @details 组装 i2c_cmd_arg 后遍历适配器的所有子设备。
+ *
+ * @param[in] adap 适配器
+ * @param[in] cmd  命令码
+ * @param[in] arg  命令参数
+ */
+
 void i2c_clients_command(struct i2c_adapter *adap, uint32_t cmd, void *arg)
 {
     struct i2c_cmd_arg cmd_arg;
@@ -1788,6 +2405,18 @@ void i2c_clients_command(struct i2c_adapter *adap, uint32_t cmd, void *arg)
 }
 
 EXPORT_SYMBOL(i2c_clients_command);
+
+/**
+ * @brief I2C 核心模块初始化
+ *
+ * @details 实现要点：
+ *          - 查询 "i2c" 别名的最大编号，必要时抬高动态总线号起点；
+ *          - 注册 I2C 总线类型；
+ *          - 启用兼容类时注册 "i2c-adapter" 兼容类；
+ *          - 最后注册 dummy 驱动；任一步失败按相反顺序回滚。
+ *
+ * @return 0 表示成功，否则为总线/类/驱动注册错误码
+ */
 
 static int __init i2c_init(void)
 {
@@ -1835,6 +2464,13 @@ bus_err:
     return retval;
 }
 
+/**
+ * @brief I2C 核心模块退出
+ *
+ * @details 依次注销 dummy 驱动、兼容类（若启用）、I2C 总线，并同步
+ *          等待 tracepoint 注销完成。
+ */
+
 static void __exit i2c_exit(void)
 {
     i2c_del_driver(&dummy_driver);
@@ -1859,16 +2495,19 @@ module_exit(i2c_exit);
  */
 
 /**
- * __i2c_transfer - unlocked flavor of i2c_transfer
- * @adap: Handle to I2C bus
- * @msgs: One or more messages to execute before STOP is issued to
- *  terminate the operation; each message begins with a START.
- * @num: Number of messages to be executed.
+ * @brief 不加锁的 I2C 消息传输
  *
- * Returns negative errno, else the number of messages executed.
+ * @details 实现要点（调用者必须已持有适配器锁）：
+ *          - tracepoint 启用时，逐条按读/写记录消息；
+ *          - 调用 algo->master_xfer，遇 -EAGAIN（仲裁丢失）时在
+ *            adap->retries 次数与 adap->timeout 时间内重试；
+ *          - tracepoint 启用时再记录成功读取的消息与最终结果。
  *
- * Adapter lock must be held when calling this function. No debug logging
- * takes place. adap->algo->master_xfer existence isn't checked.
+ * @param[in] adap 适配器
+ * @param[in] msgs 消息数组，每条消息以 START 开始，最后统一发 STOP
+ * @param[in] num  消息条数
+ *
+ * @return 负错误码，或实际执行的消息条数
  */
 int __i2c_transfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 {
@@ -1925,16 +2564,20 @@ int __i2c_transfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 EXPORT_SYMBOL(__i2c_transfer);
 
 /**
- * i2c_transfer - execute a single or combined I2C message
- * @adap: Handle to I2C bus
- * @msgs: One or more messages to execute before STOP is issued to
- *  terminate the operation; each message begins with a START.
- * @num: Number of messages to be executed.
+ * @brief 执行一条或多条 I2C 消息
  *
- * Returns negative errno, else the number of messages executed.
+ * @details 实现要点：
+ *          - 适配器未实现 master_xfer 时返回 -EOPNOTSUPP；
+ *          - 调试构建下先打印每条消息的方向、地址与长度；
+ *          - 原子上下文或中断关闭时使用 trylock，总线忙则立即返回
+ *            -EAGAIN；否则阻塞加锁；
+ *          - 调用 __i2c_transfer() 后释放适配器锁。
  *
- * Note that there is no requirement that each message be sent to
- * the same slave address, although that is the most common model.
+ * @param[in] adap 适配器
+ * @param[in] msgs 消息数组
+ * @param[in] num  消息条数
+ *
+ * @return 负错误码，或实际执行的消息条数
  */
 int i2c_transfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 {
@@ -1994,12 +2637,16 @@ int i2c_transfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 EXPORT_SYMBOL(i2c_transfer);
 
 /**
- * i2c_master_send - issue a single I2C message in master transmit mode
- * @client: Handle to slave device
- * @buf: Data that will be written to the slave
- * @count: How many bytes to write, must be less than 64k since msg.len is uint16_t
+ * @brief 以主发送模式发送一段数据
  *
- * Returns negative errno, or else the number of bytes written.
+ * @details 构造一条写消息（标志仅保留 I2C_M_TEN），调用 i2c_transfer()
+ *          执行单条消息。
+ *
+ * @param[in] client 从设备客户端
+ * @param[in] buf    待发送数据
+ * @param[in] count  字节数，必须小于 64K（msg.len 为 uint16_t）
+ *
+ * @return 成功时返回 count，否则返回负错误码
  */
 int i2c_master_send(const struct i2c_client *client, const char *buf, int count)
 {
@@ -2024,12 +2671,16 @@ int i2c_master_send(const struct i2c_client *client, const char *buf, int count)
 EXPORT_SYMBOL(i2c_master_send);
 
 /**
- * i2c_master_recv - issue a single I2C message in master receive mode
- * @client: Handle to slave device
- * @buf: Where to store data read from slave
- * @count: How many bytes to read, must be less than 64k since msg.len is uint16_t
+ * @brief 以主接收模式读取一段数据
  *
- * Returns negative errno, or else the number of bytes read.
+ * @details 构造一条读消息（I2C_M_TEN 加 I2C_M_RD），调用
+ *          i2c_transfer() 执行单条消息。
+ *
+ * @param[in]  client 从设备客户端
+ * @param[out] buf    接收缓冲区
+ * @param[in]  count  字节数，必须小于 64K（msg.len 为 uint16_t）
+ *
+ * @return 成功时返回 count，否则返回负错误码
  */
 int i2c_master_recv(const struct i2c_client *client, char *buf, int count)
 {
@@ -2060,17 +2711,20 @@ EXPORT_SYMBOL(i2c_master_recv);
  * ----------------------------------------------------
  */
 
-/*
- * Legacy default probe function, mostly relevant for SMBus. The default
- * probe method is a quick write, but it is known to corrupt the 24RF08
- * EEPROMs due to a state machine bug, and could also irreversibly
- * write-protect some EEPROMs, so for address ranges 0x30-0x37 and 0x50-0x5f,
- * we use a short byte read instead. Also, some bus drivers don't implement
- * quick write, so we fallback to a byte read in that case too.
- * On x86, there is another special case for FSC hardware monitoring chips,
- * which want regular byte reads (address 0x73.) Fortunately, these are the
- * only known chips using this I2C address on PC hardware.
- * Returns 1 if probe succeeded, 0 if not.
+/**
+ * @brief 默认的地址探测方法
+ *
+ * @details 实现要点：
+ *          - x86 且适配器属于 HWMON 类时，0x73 使用读字节数据；
+ *          - 对 0x30-0x37、0x50-0x5f 之外的地址，若支持 QUICK 则用
+ *            quick write 探测（这些 EEPROM 地址改用读字节，避免误写）；
+ *          - 不支持 QUICK 时退回读字节；
+ *          - 都不支持则告警并返回失败。
+ *
+ * @param[in] adap 适配器
+ * @param[in] addr 待探测地址
+ *
+ * @return 1 表示探测成功，0 表示失败
  */
 static int i2c_default_probe(struct i2c_adapter *adap, unsigned short addr)
 {
@@ -2094,6 +2748,23 @@ static int i2c_default_probe(struct i2c_adapter *adap, unsigned short addr)
 
     return err >= 0;
 }
+
+/**
+ * @brief 探测并实例化单个地址上的设备
+ *
+ * @details 实现要点：
+ *          - 严格校验地址，非法则告警返回；
+ *          - 地址已被占用时直接返回 0（不视为错误）；
+ *          - 默认探测无响应返回 0；
+ *          - 调用驱动 detect 回调填充板级信息，-ENODEV 视为未发现；
+ *          - detect 未提供设备名则报错，否则创建客户端并挂入
+ *            driver->clients；适配器标记为 DEPRECATED 时额外告警。
+ *
+ * @param[in] temp_client 承载目标地址的临时客户端
+ * @param[in] driver      正在探测的驱动
+ *
+ * @return 0 表示处理完成，否则为地址校验或 detect 回调的错误码
+ */
 
 static int i2c_detect_address(struct i2c_client *temp_client, struct i2c_driver *driver)
 {
@@ -2164,6 +2835,22 @@ static int i2c_detect_address(struct i2c_client *temp_client, struct i2c_driver 
     return 0;
 }
 
+/**
+ * @brief 在一个适配器上执行驱动的地址探测
+ *
+ * @details 实现要点：
+ *          - 驱动未提供 detect 或 address_list 时不做任何事；
+ *          - 适配器已放弃 class 机制或 class 与驱动不匹配时跳过；
+ *          - 分配临时客户端，遍历地址表逐个调用 i2c_detect_address()，
+ *            遇错误立即停止；
+ *          - 最后释放临时客户端。
+ *
+ * @param[in] adapter 适配器
+ * @param[in] driver  驱动
+ *
+ * @return 0 表示成功，否则为内存分配或探测错误码
+ */
+
 static int i2c_detect(struct i2c_adapter *adapter, struct i2c_driver *driver)
 {
     const unsigned short *address_list;
@@ -2222,12 +2909,39 @@ static int i2c_detect(struct i2c_adapter *adapter, struct i2c_driver *driver)
     return err;
 }
 
+/**
+ * @brief 用 SMBus quick read 探测地址
+ *
+ * @param[in] adap 适配器
+ * @param[in] addr 待探测地址
+ *
+ * @return 传输成功返回 1，失败返回 0
+ */
+
 int i2c_probe_func_quick_read(struct i2c_adapter *adap, unsigned short addr)
 {
     return i2c_smbus_xfer(adap, addr, 0, I2C_SMBUS_READ, 0, I2C_SMBUS_QUICK, NULL) >= 0;
 }
 
 EXPORT_SYMBOL_GPL(i2c_probe_func_quick_read);
+
+/**
+ * @brief 在候选地址表中探测并创建设备
+ *
+ * @details 实现要点：
+ *          - probe 为 NULL 时使用默认探测函数；
+ *          - 依次跳过非法地址与已被占用的地址；
+ *          - 第一个探测成功的地址即被采用，随后以其填充 info->addr
+ *            并调用 i2c_new_device()；
+ *          - 遍历到 I2C_CLIENT_END 仍未找到则返回 NULL。
+ *
+ * @param[in] adap      适配器
+ * @param[in,out] info  设备描述，成功时 addr 被改写为探测到的地址
+ * @param[in] addr_list 以 I2C_CLIENT_END 结尾的候选地址表
+ * @param[in] probe     自定义探测函数，NULL 表示使用默认实现
+ *
+ * @return 新客户端指针，未探测到设备时返回 NULL
+ */
 
 struct i2c_client *i2c_new_probed_device(
     struct i2c_adapter *adap, struct i2c_board_info *info, unsigned short const *addr_list, int (*probe)(struct i2c_adapter *, unsigned short addr))
@@ -2276,6 +2990,17 @@ struct i2c_client *i2c_new_probed_device(
 
 EXPORT_SYMBOL_GPL(i2c_new_probed_device);
 
+/**
+ * @brief 按编号获取 I2C 适配器并增加其模块引用
+ *
+ * @details 在 core_lock 下从 idr 查找适配器，并对 owner 调用
+ *          try_module_get()；取引用失败时返回 NULL。
+ *
+ * @param[in] nr 适配器编号
+ *
+ * @return 适配器指针，不存在或取引用失败时为 NULL
+ */
+
 struct i2c_adapter *i2c_get_adapter(int nr)
 {
     struct i2c_adapter *adapter;
@@ -2293,6 +3018,12 @@ struct i2c_adapter *i2c_get_adapter(int nr)
 
 EXPORT_SYMBOL(i2c_get_adapter);
 
+/**
+ * @brief 释放 i2c_get_adapter() 取得的模块引用
+ *
+ * @param[in] adap 适配器，可为 NULL
+ */
+
 void i2c_put_adapter(struct i2c_adapter *adap)
 {
     if (adap) {
@@ -2305,6 +3036,17 @@ EXPORT_SYMBOL(i2c_put_adapter);
 /* The SMBus parts */
 
 #define POLY (0x1070U << 3)
+
+/**
+ * @brief 计算 8 位 CRC
+ *
+ * @details 以 POLY（0x1070 << 3）为多项式，对 16 位输入迭代 8 次，
+ *          每次最高位为 1 时异或多项式，最后取高 8 位。
+ *
+ * @param[in] data 待计算数据
+ *
+ * @return CRC8 结果
+ */
 
 static uint8_t crc8(uint16_t data)
 {
@@ -2321,7 +3063,18 @@ static uint8_t crc8(uint16_t data)
     return (uint8_t)(data >> 8);
 }
 
-/* Incremental CRC8 over count bytes in the array pointed to by p */
+/**
+ * @brief 对字节数组增量计算 SMBus PEC
+ *
+ * @details 对每个字节执行 crc = crc8((crc ^ byte) << 8)，支持在已有
+ *          CRC 基础上继续累加。
+ *
+ * @param[in] crc   初始 CRC
+ * @param[in] p     数据缓冲区
+ * @param[in] count 字节数
+ *
+ * @return 更新后的 CRC
+ */
 static uint8_t i2c_smbus_pec(uint8_t crc, uint8_t *p, size_t count)
 {
     int i;
@@ -2333,7 +3086,17 @@ static uint8_t i2c_smbus_pec(uint8_t crc, uint8_t *p, size_t count)
     return crc;
 }
 
-/* Assume a 7-bit address, which is reasonable for SMBus */
+/**
+ * @brief 计算一条 I2C 消息的 PEC
+ *
+ * @details 先按 (addr << 1) | 读标志 计算地址字节的 CRC，再累加消息
+ *          数据缓冲区中的 msg->len 个字节。
+ *
+ * @param[in] pec 初始 PEC（写后读场景传入写阶段的中间值）
+ * @param[in] msg 消息
+ *
+ * @return 计算出的 PEC
+ */
 static uint8_t i2c_smbus_msg_pec(uint8_t pec, struct i2c_msg *msg)
 {
     /* The address will be sent first */
@@ -2344,7 +3107,13 @@ static uint8_t i2c_smbus_msg_pec(uint8_t pec, struct i2c_msg *msg)
     return i2c_smbus_pec(pec, msg->buf, msg->len);
 }
 
-/* Used for write only transactions */
+/**
+ * @brief 在消息末尾追加 PEC 字节
+ *
+ * @details 把计算出的 PEC 写入 buf[len]，并把消息长度加 1。
+ *
+ * @param[in,out] msg 只写消息，缓冲区需预留一个字节
+ */
 static inline void i2c_smbus_add_pec(struct i2c_msg *msg)
 {
     msg->buf[msg->len] = i2c_smbus_msg_pec(0, msg);
@@ -2356,6 +3125,18 @@ static inline void i2c_smbus_add_pec(struct i2c_msg *msg)
    partial CRC from the write part into account.
    Note that this function does modify the message (we need to decrease the
    message length to hide the CRC byte from the caller). */
+/**
+ * @brief 校验消息末尾的 PEC
+ *
+ * @details 先把消息长度减 1 以隐藏 PEC 字节，再按剩余内容重新计算
+ *          PEC 并与缓冲区最后一个字节比较。
+ *
+ * @param[in]     cpec 写阶段累积的中间 PEC
+ * @param[in,out] msg  读消息，长度会被就地减 1
+ *
+ * @return 0 表示校验通过，-EBADMSG 表示不匹配
+ */
+
 static int i2c_smbus_check_pec(uint8_t cpec, struct i2c_msg *msg)
 {
     uint8_t rpec = msg->buf[--msg->len];
@@ -2370,11 +3151,11 @@ static int i2c_smbus_check_pec(uint8_t cpec, struct i2c_msg *msg)
 }
 
 /**
- * i2c_smbus_read_byte - SMBus "receive byte" protocol
- * @client: Handle to slave device
+ * @brief 执行 SMBus "receive byte" 协议
  *
- * This executes the SMBus "receive byte" protocol, returning negative errno
- * else the byte received from the device.
+ * @param[in] client 客户端
+ *
+ * @return 读到的字节，失败时为负错误码
  */
 int32_t i2c_smbus_read_byte(const struct i2c_client *client)
 {
@@ -2388,12 +3169,12 @@ int32_t i2c_smbus_read_byte(const struct i2c_client *client)
 EXPORT_SYMBOL(i2c_smbus_read_byte);
 
 /**
- * i2c_smbus_write_byte - SMBus "send byte" protocol
- * @client: Handle to slave device
- * @value: Byte to be sent
+ * @brief 执行 SMBus "send byte" 协议
  *
- * This executes the SMBus "send byte" protocol, returning negative errno
- * else zero on success.
+ * @param[in] client 客户端
+ * @param[in] value  要发送的字节（作为 command 字段）
+ *
+ * @return 0 表示成功，否则为负错误码
  */
 int32_t i2c_smbus_write_byte(const struct i2c_client *client, uint8_t value)
 {
@@ -2403,12 +3184,12 @@ int32_t i2c_smbus_write_byte(const struct i2c_client *client, uint8_t value)
 EXPORT_SYMBOL(i2c_smbus_write_byte);
 
 /**
- * i2c_smbus_read_byte_data - SMBus "read byte" protocol
- * @client: Handle to slave device
- * @command: Byte interpreted by slave
+ * @brief 执行 SMBus "read byte" 协议
  *
- * This executes the SMBus "read byte" protocol, returning negative errno
- * else a data byte received from the device.
+ * @param[in] client  客户端
+ * @param[in] command 从设备解释的命令字节
+ *
+ * @return 读到的数据字节，失败时为负错误码
  */
 int32_t i2c_smbus_read_byte_data(const struct i2c_client *client, uint8_t command)
 {
@@ -2422,13 +3203,13 @@ int32_t i2c_smbus_read_byte_data(const struct i2c_client *client, uint8_t comman
 EXPORT_SYMBOL(i2c_smbus_read_byte_data);
 
 /**
- * i2c_smbus_write_byte_data - SMBus "write byte" protocol
- * @client: Handle to slave device
- * @command: Byte interpreted by slave
- * @value: Byte being written
+ * @brief 执行 SMBus "write byte" 协议
  *
- * This executes the SMBus "write byte" protocol, returning negative errno
- * else zero on success.
+ * @param[in] client  客户端
+ * @param[in] command 从设备解释的命令字节
+ * @param[in] value   要写入的数据字节
+ *
+ * @return 0 表示成功，否则为负错误码
  */
 int32_t i2c_smbus_write_byte_data(const struct i2c_client *client, uint8_t command, uint8_t value)
 {
@@ -2440,12 +3221,12 @@ int32_t i2c_smbus_write_byte_data(const struct i2c_client *client, uint8_t comma
 EXPORT_SYMBOL(i2c_smbus_write_byte_data);
 
 /**
- * i2c_smbus_read_word_data - SMBus "read word" protocol
- * @client: Handle to slave device
- * @command: Byte interpreted by slave
+ * @brief 执行 SMBus "read word" 协议
  *
- * This executes the SMBus "read word" protocol, returning negative errno
- * else a 16-bit unsigned "word" received from the device.
+ * @param[in] client  客户端
+ * @param[in] command 从设备解释的命令字节
+ *
+ * @return 读到的 16 位字，失败时为负错误码
  */
 int32_t i2c_smbus_read_word_data(const struct i2c_client *client, uint8_t command)
 {
@@ -2459,13 +3240,13 @@ int32_t i2c_smbus_read_word_data(const struct i2c_client *client, uint8_t comman
 EXPORT_SYMBOL(i2c_smbus_read_word_data);
 
 /**
- * i2c_smbus_write_word_data - SMBus "write word" protocol
- * @client: Handle to slave device
- * @command: Byte interpreted by slave
- * @value: 16-bit "word" being written
+ * @brief 执行 SMBus "write word" 协议
  *
- * This executes the SMBus "write word" protocol, returning negative errno
- * else zero on success.
+ * @param[in] client  客户端
+ * @param[in] command 从设备解释的命令字节
+ * @param[in] value   要写入的 16 位字
+ *
+ * @return 0 表示成功，否则为负错误码
  */
 int32_t i2c_smbus_write_word_data(const struct i2c_client *client, uint8_t command, uint16_t value)
 {
@@ -2477,19 +3258,16 @@ int32_t i2c_smbus_write_word_data(const struct i2c_client *client, uint8_t comma
 EXPORT_SYMBOL(i2c_smbus_write_word_data);
 
 /**
- * i2c_smbus_read_block_data - SMBus "block read" protocol
- * @client: Handle to slave device
- * @command: Byte interpreted by slave
- * @values: Byte array into which data will be read; big enough to hold
- *  the data returned by the slave.  SMBus allows at most 32 bytes.
+ * @brief 执行 SMBus "block read" 协议
  *
- * This executes the SMBus "block read" protocol, returning negative errno
- * else the number of data bytes in the slave's response.
+ * @details 传输成功后把 data.block[1..] 处 data.block[0] 个字节复制到
+ *          values，并返回块长度。
  *
- * Note that using this function requires that the client's adapter support
- * the I2C_FUNC_SMBUS_READ_BLOCK_DATA functionality.  Not all adapter drivers
- * support this; its emulation through I2C messaging relies on a specific
- * mechanism (I2C_M_RECV_LEN) which may not be implemented.
+ * @param[in]  client  客户端
+ * @param[in]  command 从设备解释的命令字节
+ * @param[out] values  输出缓冲区，至少能容纳 32 字节
+ *
+ * @return 读到的数据字节数，失败时为负错误码
  */
 int32_t i2c_smbus_read_block_data(const struct i2c_client *client, uint8_t command, uint8_t *values)
 {
@@ -2509,14 +3287,17 @@ int32_t i2c_smbus_read_block_data(const struct i2c_client *client, uint8_t comma
 EXPORT_SYMBOL(i2c_smbus_read_block_data);
 
 /**
- * i2c_smbus_write_block_data - SMBus "block write" protocol
- * @client: Handle to slave device
- * @command: Byte interpreted by slave
- * @length: Size of data block; SMBus allows at most 32 bytes
- * @values: Byte array which will be written.
+ * @brief 执行 SMBus "block write" 协议
  *
- * This executes the SMBus "block write" protocol, returning negative errno
- * else zero on success.
+ * @details 长度超过 I2C_SMBUS_BLOCK_MAX 时截断；block[0] 记录长度，
+ *          数据依次复制到 block[1..] 后发起传输。
+ *
+ * @param[in] client  客户端
+ * @param[in] command 从设备解释的命令字节
+ * @param[in] length  数据块长度
+ * @param[in] values  待写入数据
+ *
+ * @return 0 表示成功，否则为负错误码
  */
 int32_t i2c_smbus_write_block_data(const struct i2c_client *client, uint8_t command, uint8_t length, const uint8_t *values)
 {
@@ -2533,7 +3314,20 @@ int32_t i2c_smbus_write_block_data(const struct i2c_client *client, uint8_t comm
 
 EXPORT_SYMBOL(i2c_smbus_write_block_data);
 
-/* Returns the number of read bytes */
+/**
+ * @brief 执行 I2C 块读（非 SMBus 块长度编码）
+ *
+ * @details 长度先截断到 I2C_SMBUS_BLOCK_MAX 并写入 block[0] 作为读取
+ *          字节数；成功后把 block[1..] 的数据复制到 values，返回实际
+ *          读取的字节数。
+ *
+ * @param[in]  client  客户端
+ * @param[in]  command 从设备解释的命令字节
+ * @param[in]  length  期望读取的字节数
+ * @param[out] values  输出缓冲区
+ *
+ * @return 实际读取字节数，失败时为负错误码
+ */
 int32_t i2c_smbus_read_i2c_block_data(const struct i2c_client *client, uint8_t command, uint8_t length, uint8_t *values)
 {
     union i2c_smbus_data data;
@@ -2556,6 +3350,20 @@ int32_t i2c_smbus_read_i2c_block_data(const struct i2c_client *client, uint8_t c
 
 EXPORT_SYMBOL(i2c_smbus_read_i2c_block_data);
 
+/**
+ * @brief 执行 I2C 块写（非 SMBus 块长度编码）
+ *
+ * @details 长度截断到 I2C_SMBUS_BLOCK_MAX 并写入 block[0]，数据复制到
+ *          block[1..] 后发起传输。
+ *
+ * @param[in] client  客户端
+ * @param[in] command 从设备解释的命令字节
+ * @param[in] length  数据块长度
+ * @param[in] values  待写入数据
+ *
+ * @return 0 表示成功，否则为负错误码
+ */
+
 int32_t i2c_smbus_write_i2c_block_data(const struct i2c_client *client, uint8_t command, uint8_t length, const uint8_t *values)
 {
     union i2c_smbus_data data;
@@ -2573,6 +3381,33 @@ EXPORT_SYMBOL(i2c_smbus_write_i2c_block_data);
 
 /* Simulate a SMBus command using the i2c protocol
    No checking of parameters is done!  */
+/**
+ * @brief 用普通 I2C 消息模拟 SMBus 协议
+ *
+ * @details 实现要点：
+ *          - 默认按“先写命令字节、再读数据”准备两条消息，写操作只用
+ *            一条；随后按协议调整长度与标志：QUICK 不带数据，BYTE 读
+ *            只需一条读消息，BYTE/WORD_DATA 区分读写长度，PROC_CALL 与
+ *            BLOCK_PROC_CALL 使用两条消息，BLOCK_DATA 读用 I2C_M_RECV_LEN
+ *            由底层驱动补充长度，I2C_BLOCK_DATA 使用显式长度；
+ *          - 写协议会检查块长度上限，越界返回 -EINVAL，未知协议返回
+ *            -EOPNOTSUPP；
+ *          - 若客户端启用 I2C_CLIENT_PEC 且协议支持，写消息追加 PEC，
+ *            写后读场景保留中间 PEC，最后一条读消息预留 PEC 字节并在
+ *            传输后校验；
+ *          - 读操作按协议把接收缓冲区内容回填到 data。
+ *
+ * @param[in]     adapter   适配器
+ * @param[in]     addr      从设备地址
+ * @param[in]     flags     客户端标志
+ * @param[in]     read_write I2C_SMBUS_READ 或 I2C_SMBUS_WRITE
+ * @param[in]     command   命令字节
+ * @param[in]     size      SMBus 协议类型
+ * @param[in,out] data      读写数据
+ *
+ * @return 0 表示成功，否则为负错误码
+ */
+
 static int32_t i2c_smbus_xfer_emulated(
     struct i2c_adapter *adapter, uint16_t addr, unsigned short flags, char read_write, uint8_t command, int size, union i2c_smbus_data *data)
 {
@@ -2775,6 +3610,8 @@ static int32_t i2c_smbus_xfer_emulated(
                 }
 
                 break;
+            default:
+                break;
         }
     }
 
@@ -2782,17 +3619,25 @@ static int32_t i2c_smbus_xfer_emulated(
 }
 
 /**
- * i2c_smbus_xfer - execute SMBus protocol operations
- * @adapter: Handle to I2C bus
- * @addr: Address of SMBus slave on that bus
- * @flags: I2C_CLIENT_* flags (usually zero or I2C_CLIENT_PEC)
- * @read_write: I2C_SMBUS_READ or I2C_SMBUS_WRITE
- * @command: Byte interpreted by slave, for protocols which use such bytes
- * @protocol: SMBus protocol operation to execute, such as I2C_SMBUS_PROC_CALL
- * @data: Data to be read or written
+ * @brief 执行 SMBus 协议操作
  *
- * This executes an SMBus protocol operation, and returns a negative
- * errno code else zero on success.
+ * @details 实现要点：
+ *          - 记录读写 tracepoint，并把标志裁剪为 TEN/PEC/SCCB；
+ *          - 适配器实现 smbus_xfer 时加锁调用，遇 -EAGAIN 在重试次数
+ *            与超时时间内重试，然后解锁；
+ *          - 原生实现返回 -EOPNOTSUPP 且适配器支持 master_xfer 时，
+ *            退化为 i2c_smbus_xfer_emulated()；
+ *          - 最后记录回复与结果 tracepoint。
+ *
+ * @param[in]     adapter    适配器
+ * @param[in]     addr       从设备地址
+ * @param[in]     flags      I2C_CLIENT_* 标志
+ * @param[in]     read_write I2C_SMBUS_READ 或 I2C_SMBUS_WRITE
+ * @param[in]     command    命令字节
+ * @param[in]     protocol   SMBus 协议类型
+ * @param[in,out] data       读写数据
+ *
+ * @return 0 表示成功，否则为负错误码
  */
 int32_t i2c_smbus_xfer(
     struct i2c_adapter *adapter, uint16_t addr, unsigned short flags, char read_write, uint8_t command, int protocol, union i2c_smbus_data *data)

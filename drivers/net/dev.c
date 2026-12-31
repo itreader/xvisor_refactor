@@ -28,12 +28,41 @@
 
 int netdev_budget __read_mostly = 300;
 
+/**
+ * @brief NAPI 轮询转接回调，把网络端口惰性传输事件转为一次 NAPI poll 调用
+ *
+ * @details 该函数作为 netport 惰性传输（lazy xfer）的回调注册，参数 @p arg 即
+ *          对应的 @c napi_struct。收到调度后直接以给定预算调用 napi->poll，
+ *          由具体网卡驱动完成收包处理；@p port 本身未使用。
+ *
+ * @param[in] port 触发本次调用的网络端口（未使用）
+ * @param[in] arg 指向 @c napi_struct 的指针，由 INIT_NETPORT_LAZY 注册时传入
+ * @param[in] budget 本次轮询允许处理的最大报文数
+ */
+
 static void lazy_xfer2napi_poll(struct vmm_netport *port, void *arg, int budget)
 {
     struct napi_struct *napi = arg;
 
     napi->poll(napi, budget);
 }
+
+/**
+ * @brief 为一个网络设备初始化 NAPI 实例
+ *
+ * @details 记录所属设备与轮询函数，并以设备的私有网络端口
+ *          （dev->nsw_private）为对象初始化惰性传输结构 @c napi->lazy，
+ *          预算取全局 netdev_budget，回调为 lazy_xfer2napi_poll。
+ *          若 @p weight 超过 NAPI_POLL_WEIGHT 仅打印一次告警，不做裁剪。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] napi 待初始化的 NAPI 实例
+ * @param[in] poll 驱动的轮询函数
+ * @param[in] weight 轮询权重，建议不超过 NAPI_POLL_WEIGHT
+ *
+ * @note 属代码现状，本批仅登记不改：本实现未校验 dev->nsw_private 是否为空，
+ *       若设备尚未绑定网络端口，后续 napi_schedule 才会发现端口无效。
+ */
 
 void netif_napi_add(struct net_device *dev, struct napi_struct *napi, int (*poll)(struct napi_struct *, int), int weight)
 {
@@ -53,6 +82,15 @@ void netif_napi_add(struct net_device *dev, struct napi_struct *napi, int (*poll
 
 EXPORT_SYMBOL(netif_napi_add);
 
+/**
+ * @brief 禁用 NAPI 实例（本移植版本为空实现）
+ *
+ * @details 原 Linux 实现中的状态位操作与睡眠等待均被 @c \#if 0 屏蔽，
+ *          函数保留仅为维持驱动代码的调用接口兼容。
+ *
+ * @param[in] n 目标 NAPI 实例（未使用）
+ */
+
 void napi_disable(struct napi_struct *n)
 {
 #if 0
@@ -66,6 +104,15 @@ void napi_disable(struct napi_struct *n)
 #endif
 }
 
+/**
+ * @brief 重新启用 NAPI 实例（本移植版本为空实现）
+ *
+ * @details 原实现中的状态断言与调度位清除均被 @c \#if 0 屏蔽，
+ *          保留空函数以兼容驱动侧的 enable/disable 调用配对。
+ *
+ * @param[in] n 目标 NAPI 实例（未使用）
+ */
+
 void napi_enable(struct napi_struct *n)
 {
 #if 0
@@ -74,6 +121,19 @@ void napi_enable(struct napi_struct *n)
     clear_bit(NAPI_STATE_SCHED, &n->state);
 #endif
 }
+
+/**
+ * @brief 请求调度一次 NAPI 轮询
+ *
+ * @details 从设备私有数据取出网络端口并校验其交换机绑定；端口或交换机
+ *          无效时打印错误并直接返回，否则把 @c n->lazy 挂入惰性传输队列，
+ *          由交换机侧稍后回调 poll 完成实际收包。
+ *
+ * @param[in] n 需要调度的 NAPI 实例
+ *
+ * @note 属代码现状，本批仅登记不改：取 @c n->dev->nsw_private 前未判断
+ *       @c n->dev 是否为空。
+ */
 
 void napi_schedule(struct napi_struct *n)
 {
@@ -87,12 +147,30 @@ void napi_schedule(struct napi_struct *n)
     vmm_port2switch_xfer_lazy(&n->lazy);
 }
 
+/**
+ * @brief 删除 NAPI 实例
+ *
+ * @details 本移植版本仅把惰性传输的调度计数清零，以阻止已排队的
+ *          轮询继续被触发，并不释放任何内存。
+ *
+ * @param[in] napi 待删除的 NAPI 实例
+ */
+
 void netif_napi_del(struct napi_struct *napi)
 {
     arch_atomic_write(&napi->lazy.sched_count, 0);
 }
 
 EXPORT_SYMBOL(netif_napi_del);
+
+/**
+ * @brief 完成一次 NAPI 轮询的内部实现（本移植版本为空）
+ *
+ * @details 原实现中的状态断言、链表摘除与调度位清除均被 @c \#if 0 屏蔽，
+ *          因此本函数不做任何实际工作。
+ *
+ * @param[in] n 目标 NAPI 实例（未使用）
+ */
 
 void __napi_complete(struct napi_struct *n)
 {
@@ -107,6 +185,16 @@ void __napi_complete(struct napi_struct *n)
 }
 
 EXPORT_SYMBOL(__napi_complete);
+
+/**
+ * @brief 结束本次 NAPI 轮询
+ *
+ * @details 原实现包含 GRO 刷新与关中断下的状态清理，在本移植版本中
+ *          全部被 @c \#if 0 屏蔽，函数体为空；调度计数的清零由驱动侧
+ *          调用 netif_napi_del 或惰性传输机制自行完成。
+ *
+ * @param[in] n 目标 NAPI 实例（未使用）
+ */
 
 void napi_complete(struct napi_struct *n)
 {
@@ -130,10 +218,12 @@ void napi_complete(struct napi_struct *n)
 EXPORT_SYMBOL(napi_complete);
 
 /**
- * __napi_schedule - schedule for receive
- * @n: entry to schedule
+ * @brief 在关中断上下文中调度 NAPI（本移植版本为空实现）
  *
- * The entry's receive function will be scheduled to run
+ * @details 原实现把实例加入每 CPU 的 softnet_data 轮询链表，这里整段
+ *          被 @c \#if 0 屏蔽；实际调度请使用 napi_schedule。
+ *
+ * @param[in] n 需要调度的 NAPI 实例（未使用）
  */
 void __napi_schedule(struct napi_struct *n)
 {

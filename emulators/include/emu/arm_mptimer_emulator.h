@@ -18,7 +18,7 @@
  *
  * @file arm_mptimer_emulator.h
  * @author Sukanto Ghosh (sukantoghosh@gmail.com)
- * @brief ARM MP private & watchdog timer emulator exported APIs
+ * @brief ARM MP 私有定时器/看门狗模拟器导出 API
  */
 #ifndef __ARM_MPTIMER_EMULATOR_H__
 #define __ARM_MPTIMER_EMULATOR_H__
@@ -26,25 +26,45 @@
 #include "vmm_manager.h"
 #include "vmm_types.h"
 
-/** State is private to emulator */
+/** 状态结构体对模拟器内部私有，此处仅作前向声明 */
 struct mptimer_state;
 struct vmm_emulate_device;
 typedef struct vmm_emulate_device vmm_emulate_device_t;
 
-/** MPTimer Register write */
+/**
+ * @brief 写入 MPTimer 私有外设寄存器
+ *
+ * @note   依据当前调度上下文中的 vCPU 选择对应 CPU 的定时器/看门狗实例
+ */
 int mptimer_reg_write(struct mptimer_state *s, uint32_t offset, uint32_t src_mask, uint32_t src);
 
-/** MPTimer Register read */
+/**
+ * @brief 读取 MPTimer 私有外设寄存器
+ *
+ *
+ */
 int mptimer_reg_read(struct mptimer_state *s, uint32_t offset, uint32_t *dst);
 
-/** Resets the MPTimer state */
+/**
+ * @brief 复位 MPTimer 状态
+ *
+ * @note   停止全部定时器/看门狗宿主事件并清零寄存器状态，
+ *         复位后把客户机中断电平降为 0
+ */
 int mptimer_state_reset(struct mptimer_state *mpt);
 
-/** Allocate and initializes the MPTimer state */
+/**
+ * @brief 分配并初始化 MPTimer 状态
+ *
+ * @note  形参与返回值语义见 arm_mptimer.c 中该函数定义处的注释
+ */
 struct mptimer_state *mptimer_state_alloc(
     struct vmm_guest *guest, vmm_emulate_device_t *edev, uint32_t num_cpu, uint32_t periphclk, uint32_t timer_irq, uint32_t wdt_irq);
 
-/** Destructor for the MPTimer state */
+/**
+ * @brief 释放 MPTimer 状态
+ *
+ */
 int mptimer_state_free(struct mptimer_state *s);
 
 #endif /* __ARM_MPTIMER_EMULATOR_H__ */

@@ -18,7 +18,7 @@
  *
  * @file vsdaemon_management_terminal.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief vserial daemon management_terminal transport implementation
+ * @brief vserial 守护进程 management_terminal 传输实现
  */
 
 #include <libs/fifo.h>
@@ -60,6 +60,20 @@ struct vsdaemon_management_terminal {
 #endif
 };
 
+/**
+ * @brief 管理终端字符设备的写回调
+ *
+ * @details 把数据转发到守护进程关联的虚拟串口。
+ *
+ * @param[in] cdev 字符设备
+ * @param[in] src 待发送数据
+ * @param[in] len 待发送长度
+ * @param[in] off 偏移（未使用）
+ * @param[in] sleep 是否允许睡眠（未使用）
+ *
+ * @return 实际发送的字节数；参数非法时为 0
+ */
+
 static uint32_t vsdaemon_management_terminal_char_device_write(vmm_char_device_t *cdev, uint8_t *src, size_t len, off_t __unused *off, bool sleep)
 {
     struct vsdaemon_management_terminal *vmanagement_terminal;
@@ -72,6 +86,21 @@ static uint32_t vsdaemon_management_terminal_char_device_write(vmm_char_device_t
 
     return vmm_vserial_send(vmanagement_terminal->vsd->vser, src, len);
 }
+
+/**
+ * @brief 管理终端字符设备的读回调
+ *
+ * @details 从接收 FIFO 取出最多 len 字节。sleep 为真时逐字节阻塞等待
+ *          rx_avail 完成量，直到取满 len 字节；否则 FIFO 为空时提前返回。
+ *
+ * @param[in] cdev 字符设备
+ * @param[out] dest 接收缓冲区
+ * @param[in] len 期望读取的字节数
+ * @param[in] off 偏移（未使用）
+ * @param[in] sleep 是否阻塞等待数据
+ *
+ * @return 实际读取的字节数；参数非法时为 0
+ */
 
 static uint32_t vsdaemon_management_terminal_char_device_read(vmm_char_device_t *cdev, uint8_t *dest, size_t len, off_t __unused *off, bool sleep)
 {
@@ -101,6 +130,19 @@ static uint32_t vsdaemon_management_terminal_char_device_read(vmm_char_device_t 
     return i;
 }
 
+/**
+ * @brief 命令过滤器，屏蔽管理终端自身的 vserial 命令
+ *
+ * @details 当命令为 “vserial bind” 或 “vserial dump” 时返回 TRUE，避免在
+ *          管理终端中重复绑定或转储虚拟串口。
+ *
+ * @param[in] cdev 字符设备（未使用）
+ * @param[in] argc 参数个数
+ * @param[in] argv 参数数组
+ *
+ * @return 需要过滤时返回 TRUE，否则返回 FALSE
+ */
+
 static bool vsdaemon_management_terminal_cmd_filter(vmm_char_device_t *cdev, int argc, char **argv)
 {
     if ((argc > 1) && !strcmp(argv[0], "vserial") && (!strcmp(argv[1], "bind") || !strcmp(argv[1], "dump"))) {
@@ -111,6 +153,15 @@ static bool vsdaemon_management_terminal_cmd_filter(vmm_char_device_t *cdev, int
     return FALSE;
 }
 
+/**
+ * @brief 管理终端传输的字符接收回调
+ *
+ * @details 把字符放入接收 FIFO，并唤醒等待的读操作。
+ *
+ * @param[in] vsd vsdaemon 实例
+ * @param[in] ch 收到的字符
+ */
+
 static void vsdaemon_management_terminal_receive_char(struct vsdaemon *vsd, uint8_t ch)
 {
     struct vsdaemon_management_terminal *vmanagement_terminal = vsdaemon_transport_get_data(vsd);
@@ -120,12 +171,24 @@ static void vsdaemon_management_terminal_receive_char(struct vsdaemon *vsd, uint
     vmm_completion_complete(&vmanagement_terminal->rx_avail);
 }
 
+/**
+ * @brief 管理终端传输的主循环
+ *
+ * @details 循环打印提示符、读取一行命令（可选记录历史）、去掉行尾回车符
+ *          后交给命令管理器执行，执行时使用命令过滤器屏蔽 vserial 命令。
+ *          循环不会主动退出。
+ *
+ * @param[in] vsd vsdaemon 实例
+ *
+ * @return 仅在循环退出时返回 VMM_OK（当前实现中不可达）
+ */
+
 static int vsdaemon_management_terminal_main_loop(struct vsdaemon *vsd)
 {
     size_t                               cmds_len;
     struct vsdaemon_management_terminal *vmanagement_terminal = vsdaemon_transport_get_data(vsd);
 
-    while (1) {
+    for (;;) {
         vmm_cdev_printf(&vmanagement_terminal->cdev, "XVisor# ");
 
         memset(vmanagement_terminal->cmds, 0, sizeof(vmanagement_terminal->cmds));
@@ -152,6 +215,20 @@ static int vsdaemon_management_terminal_main_loop(struct vsdaemon *vsd)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化管理终端传输
+ *
+ * @details 分配传输私有数据，用守护进程名初始化内部字符设备并挂接读写
+ *          回调，创建接收 FIFO、初始化完成量（可选初始化命令历史），最后
+ *          保存到传输私有数据中。
+ *
+ * @param[in] vsd vsdaemon 实例
+ * @param[in] argc 参数个数（未使用）
+ * @param[in] argv 参数数组（未使用）
+ *
+ * @return VMM_OK 表示成功；内存或 FIFO 分配失败返回 VMM_ERR_NOMEM
+ */
 
 static int vsdaemon_management_terminal_setup(struct vsdaemon *vsd, int argc, char **argv)
 {
@@ -188,6 +265,14 @@ static int vsdaemon_management_terminal_setup(struct vsdaemon *vsd, int argc, ch
     return VMM_OK;
 }
 
+/**
+ * @brief 释放管理终端传输资源
+ *
+ * @details 清空传输私有数据，清理命令历史，释放接收 FIFO 与私有数据内存。
+ *
+ * @param[in] vsd vsdaemon 实例
+ */
+
 static void vsdaemon_management_terminal_cleanup(struct vsdaemon *vsd)
 {
     struct vsdaemon_management_terminal *vmanagement_terminal = vsdaemon_transport_get_data(vsd);
@@ -211,10 +296,22 @@ static struct vsdaemon_transport management_terminal = {
     .receive_char = vsdaemon_management_terminal_receive_char,
 };
 
+/**
+ * @brief 管理终端传输模块初始化
+ *
+ * @return 注册 management_terminal 传输实现的返回值
+ */
+
 static int __init vsdaemon_management_terminal_init(void)
 {
     return vsdaemon_transport_register(&management_terminal);
 }
+
+/**
+ * @brief 管理终端传输模块退出清理
+ *
+ * @details 注销 management_terminal 传输实现。
+ */
 
 static void __exit vsdaemon_management_terminal_exit(void)
 {

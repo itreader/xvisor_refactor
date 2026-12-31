@@ -18,6 +18,7 @@
  *
  * @file pci-driver.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
+ * @brief PCI 驱动注册、设备匹配绑定与电源管理回调
  *
  * All the work under drivers/pci/ is a derived work from Linux's
  * PCI Framework. The following is the commit ID from which it has
@@ -55,31 +56,33 @@
 #define MODULE_INIT      pci_core_init
 #define MODULE_EXIT      pci_core_exit
 
+/**
+ * @struct pci_dynid
+ * @brief 驱动动态设备 ID 的链表节点
+ *
+ * - node：链表节点
+ * - id：动态添加的设备 ID
+ */
 struct pci_dynid {
     list_head_t          node;
     struct pci_device_id id;
 };
 
 /**
- * pci_add_dynid - add a new PCI device ID to this driver and re-probe devices
- * @drv: target pci driver
- * @vendor: PCI vendor ID
- * @device: PCI device ID
- * @subvendor: PCI subvendor ID
- * @subdevice: PCI subdevice ID
- * @class: PCI class
- * @class_mask: PCI class mask
- * @driver_data: private driver data
+ * @brief 为驱动动态添加一个设备 ID 并重新探测
  *
- * Adds a new dynamic pci device ID to this driver and causes the
- * driver to probe for all devices again.  @drv must have been
- * registered prior to calling this function.
+ * @details 分配并填充动态 ID 节点，挂入驱动的动态 ID 链表后调用
+ *          driver_attach 让驱动重新尝试绑定现有设备。
  *
- * CONTEXT:
- * Does GFP_KERNEL allocation.
- *
- * RETURNS:
- * 0 on success, -errno on failure.
+ * @param[in] drv         目标驱动，调用前必须已注册
+ * @param[in] vendor      厂商 ID
+ * @param[in] devid       设备 ID
+ * @param[in] subvendor   子系统厂商 ID
+ * @param[in] subdevice   子系统设备 ID
+ * @param[in] class       设备类
+ * @param[in] class_mask  设备类掩码
+ * @param[in] driver_data 驱动私有数据
+ * @return 0 表示成功；否则返回负错误码
  */
 int pci_add_dynid(
     struct pci_driver *drv, uint32_t vendor, uint32_t devid, uint32_t subvendor, uint32_t subdevice, uint32_t class, uint32_t class_mask,
@@ -111,6 +114,13 @@ int pci_add_dynid(
 
 EXPORT_SYMBOL_GPL(pci_add_dynid);
 
+/**
+ * @brief 释放驱动的全部动态设备 ID
+ *
+ * @details 在自旋锁保护下逐个摘链并释放节点。
+ *
+ * @param[in] drv 目标驱动
+ */
 static void pci_free_dynids(struct pci_driver *drv)
 {
     struct pci_dynid *dynid, *n;
@@ -125,16 +135,14 @@ static void pci_free_dynids(struct pci_driver *drv)
 }
 
 /**
- * pci_match_id - See if a pci device matches a given pci_id table
- * @ids: array of PCI device id structures to search in
- * @dev: the PCI device structure to match against.
+ * @brief 在静态设备 ID 表中查找匹配项
  *
- * Used by a driver to check whether a PCI device present in the
- * system is in its list of supported devices.  Returns the matching
- * pci_device_id structure or %NULL if there is no match.
+ * @details 逐个比较表中的 ID，以全 0 条目作为结束标志；不含驱动后来动态
+ *          添加的 ID。
  *
- * Deprecated, don't use this as it will not catch any dynamic ids
- * that a driver might want to check for.
+ * @param[in] ids 设备 ID 表
+ * @param[in] dev 待匹配设备
+ * @return 命中的 ID 表项；未命中返回 NULL
  */
 const struct pci_device_id *pci_match_id(const struct pci_device_id *ids, struct pci_dev *dev)
 {
@@ -161,13 +169,15 @@ static const struct pci_device_id pci_device_id_any = {
 };
 
 /**
- * pci_match_device - Tell if a PCI device structure has a matching PCI device id structure
- * @drv: the PCI driver to match against
- * @dev: the PCI device structure to match against
+ * @brief 判断驱动是否支持指定设备并返回命中的 ID
  *
- * Used by a driver to check whether a PCI device present in the
- * system is in its list of supported devices.  Returns the matching
- * pci_device_id structure or %NULL if there is no match.
+ * @details 若设备设置了 driver_override，则只允许名称相同的驱动。匹配时
+ *          先查动态 ID 链表，再查静态 ID 表；仅由 driver_override 命中时
+ *          返回通配 ID。
+ *
+ * @param[in] drv 目标驱动
+ * @param[in] dev 待匹配设备
+ * @return 命中的设备 ID；不匹配返回 NULL
  */
 static const struct pci_device_id *pci_match_device(struct pci_driver *drv, struct pci_dev *dev)
 {
@@ -202,12 +212,30 @@ static const struct pci_device_id *pci_match_device(struct pci_driver *drv, stru
     return found_id;
 }
 
+/**
+ * @struct drv_dev_and_id
+ * @brief probe 工作项的参数打包
+ *
+ * - drv：目标驱动
+ * - dev：目标设备
+ * - id：匹配到的设备 ID
+ */
 struct drv_dev_and_id {
     struct pci_driver          *drv;
     struct pci_dev             *dev;
     const struct pci_device_id *id;
 };
 
+/**
+ * @brief 在指定 CPU 上执行驱动的 probe 回调
+ *
+ * @details 先获取运行时 PM 引用并把设备绑定到驱动，再调用驱动 probe。
+ *          返回负值时清空绑定并释放 PM 引用；返回正值视为成功但打印告警，
+ *          避免把错误码当成功继续使用。
+ *
+ * @param[in] _ddi 打包的驱动、设备与 ID 参数
+ * @return probe 的错误码；成功返回 0
+ */
 static long local_pci_probe(void *_ddi)
 {
     struct drv_dev_and_id *ddi     = _ddi;
@@ -246,6 +274,17 @@ static long local_pci_probe(void *_ddi)
     return 0;
 }
 
+/**
+ * @brief 在设备所属 NUMA 节点的 CPU 上调用 probe
+ *
+ * @details 多处理器配置下，若设备节点与当前节点不同，选取该节点上的任一
+ *          在线 CPU 通过 work_on_cpu 执行 probe；否则直接在当前上下文执行。
+ *
+ * @param[in] drv 目标驱动
+ * @param[in] dev 目标设备
+ * @param[in] id  命中的设备 ID
+ * @return probe 的错误码；成功返回 0
+ */
 static int pci_call_probe(struct pci_driver *drv, struct pci_dev *dev, const struct pci_device_id *id)
 {
     int                   error;
@@ -298,12 +337,14 @@ static int pci_call_probe(struct pci_driver *drv, struct pci_dev *dev, const str
 }
 
 /**
- * __pci_device_probe - check if a driver wants to claim a specific PCI device
- * @drv: driver to call to check if it wants the PCI device
- * @pci_dev: PCI device being probed
+ * @brief 尝试让驱动认领设备
  *
- * returns 0 on success, else error.
- * side-effect: pci_dev->driver is set to drv when drv claims pci_dev.
+ * @details 设备尚未绑定驱动且驱动提供 probe 时，先匹配设备 ID；命中后调用
+ *          实际 probe，成功后把结果归零。
+ *
+ * @param[in] drv     目标驱动
+ * @param[in] pci_dev 目标设备
+ * @return 0 表示认领成功；否则返回负错误码
  */
 static int __pci_device_probe(struct pci_driver *drv, struct pci_dev *pci_dev)
 {
@@ -327,6 +368,15 @@ static int __pci_device_probe(struct pci_driver *drv, struct pci_dev *pci_dev)
     return error;
 }
 
+/**
+ * @brief 设备模型的总线 probe 回调
+ *
+ * @details 取出驱动与设备，增加设备引用后调用 __pci_device_probe；失败时
+ *          释放刚增加的引用。
+ *
+ * @param[in] dev 目标设备
+ * @return probe 的错误码；成功返回 0
+ */
 static int pci_device_probe(struct device *dev)
 {
     int                error = 0;
@@ -345,6 +395,16 @@ static int pci_device_probe(struct device *dev)
     return error;
 }
 
+/**
+ * @brief 设备模型的总线 remove 回调
+ *
+ * @details 已绑定驱动时调用其 remove 回调并清空绑定；随后撤销 probe 时建立
+ *          的运行时 PM 引用，把仍处于 D0 的状态改为 UNKNOWN，最后释放设备
+ *          引用。
+ *
+ * @param[in] dev 目标设备
+ * @return 恒返回 0
+ */
 static int pci_device_remove(struct device *dev)
 {
     struct pci_dev    *pci_dev = to_pci_dev(dev);
@@ -384,6 +444,14 @@ static int pci_device_remove(struct device *dev)
     return 0;
 }
 
+/**
+ * @brief 设备模型的总线 shutdown 回调
+ *
+ * @details 先恢复运行时 PM，再调用驱动的 shutdown 回调，最后关闭设备的
+ *          MSI 与 MSI-X 中断。
+ *
+ * @param[in] dev 目标设备
+ */
 static void pci_device_shutdown(vmm_device_t *dev)
 {
     struct pci_dev    *pci_dev = to_pci_dev(dev);
@@ -404,8 +472,13 @@ static void pci_device_shutdown(vmm_device_t *dev)
 /* Auxiliary functions used for system resume and run-time resume. */
 
 /**
- * pci_restore_standard_config - restore standard config registers of PCI device
- * @pci_dev: PCI device to handle
+ * @brief 恢复设备的标准配置空间
+ *
+ * @details 把电源状态标记为未知后重新查询；仍不处于 D0 时先把设备置为
+ *          D0，失败则返回；最后从保存的配置快照恢复。
+ *
+ * @param[in] pci_dev 目标设备
+ * @return 0 表示成功；上电失败时返回错误码
  */
 static int pci_restore_standard_config(struct pci_dev *pci_dev)
 {
@@ -427,6 +500,13 @@ static int pci_restore_standard_config(struct pci_dev *pci_dev)
 
 #ifdef CONFIG_PM_SLEEP
 
+/**
+ * @brief 唤醒早期阶段的默认恢复动作
+ *
+ * @details 依次上电、恢复配置快照并执行 resume_early 阶段的固件 fixup。
+ *
+ * @param[in] pci_dev 目标设备
+ */
 static void pci_pm_default_resume_early(struct pci_dev *pci_dev)
 {
     pci_power_up(pci_dev);
@@ -434,9 +514,13 @@ static void pci_pm_default_resume_early(struct pci_dev *pci_dev)
     pci_fixup_device(pci_fixup_resume_early, pci_dev);
 }
 
-/*
- * Default "suspend" method for devices that have no driver provided suspend,
- * or not even a driver at all (second part).
+/**
+ * @brief 把设备的电源状态标记为未知
+ *
+ * @details 只有当前处于 D0 时才改为 UNKNOWN，因为挂起期间固件可能已经
+ *          改变了设备状态。
+ *
+ * @param[in,out] pci_dev 目标设备
  */
 static void pci_pm_set_unknown_state(struct pci_dev *pci_dev)
 {
@@ -449,9 +533,14 @@ static void pci_pm_set_unknown_state(struct pci_dev *pci_dev)
     }
 }
 
-/*
- * Default "resume" method for devices that have no driver provided resume,
- * or not even a driver at all (second part).
+/**
+ * @brief 重新使能设备并恢复总线主控
+ *
+ * @details 先重新使能设备；若挂起前设备是总线主控，再恢复其总线主控
+ *          能力。返回重新使能的结果。
+ *
+ * @param[in] pci_dev 目标设备
+ * @return 重新使能的错误码；成功返回 0
  */
 static int pci_pm_reenable_device(struct pci_dev *pci_dev)
 {
@@ -471,6 +560,17 @@ static int pci_pm_reenable_device(struct pci_dev *pci_dev)
     return retval;
 }
 
+/**
+ * @brief 旧式电源管理的挂起回调
+ *
+ * @details 驱动提供 suspend 时调用它并上报结果；成功但驱动既未保存状态、
+ *          又把设备留在 D0 与 UNKNOWN 之外时发出告警。最后执行 suspend
+ *          阶段的固件 fixup。
+ *
+ * @param[in] dev   目标设备
+ * @param[in] state 目标电源状态
+ * @return 0 表示成功；否则返回驱动错误码
+ */
 static int pci_legacy_suspend(struct device *dev, pm_message_t state)
 {
     struct pci_dev    *pci_dev = to_pci_dev(dev);
@@ -497,6 +597,16 @@ static int pci_legacy_suspend(struct device *dev, pm_message_t state)
     return 0;
 }
 
+/**
+ * @brief 旧式电源管理的 late 挂起回调
+ *
+ * @details 调用驱动的 suspend_late 并上报结果；状态未保存时先保存配置，再把
+ *          电源状态标记为未知；最后执行 suspend_late 阶段的固件 fixup。
+ *
+ * @param[in] dev   目标设备
+ * @param[in] state 目标电源状态
+ * @return 0 表示成功；否则返回驱动错误码
+ */
 static int pci_legacy_suspend_late(struct device *dev, pm_message_t state)
 {
     struct pci_dev    *pci_dev = to_pci_dev(dev);
@@ -531,6 +641,14 @@ Fixup:
     return 0;
 }
 
+/**
+ * @brief 旧式电源管理的 early 恢复回调
+ *
+ * @details 驱动提供 resume_early 时调用它，否则直接成功。
+ *
+ * @param[in] dev 目标设备
+ * @return 驱动返回值；未提供回调返回 0
+ */
 static int pci_legacy_resume_early(struct device *dev)
 {
     struct pci_dev    *pci_dev = to_pci_dev(dev);
@@ -539,6 +657,15 @@ static int pci_legacy_resume_early(struct device *dev)
     return drv && drv->resume_early ? drv->resume_early(pci_dev) : 0;
 }
 
+/**
+ * @brief 旧式电源管理的恢复回调
+ *
+ * @details 先执行 resume 阶段的固件 fixup；驱动提供 resume 时调用它，否则
+ *          走默认的重新使能与总线主控恢复。
+ *
+ * @param[in] dev 目标设备
+ * @return 驱动或默认恢复流程的返回值
+ */
 static int pci_legacy_resume(struct device *dev)
 {
     struct pci_dev    *pci_dev = to_pci_dev(dev);
@@ -551,6 +678,13 @@ static int pci_legacy_resume(struct device *dev)
 
 /* Auxiliary functions used by the new power management framework */
 
+/**
+ * @brief 新式电源管理的默认恢复动作
+ *
+ * @details 执行 resume 阶段的固件 fixup；非桥设备同时关闭唤醒使能。
+ *
+ * @param[in] pci_dev 目标设备
+ */
 static void pci_pm_default_resume(struct pci_dev *pci_dev)
 {
     pci_fixup_device(pci_fixup_resume, pci_dev);
@@ -560,6 +694,13 @@ static void pci_pm_default_resume(struct pci_dev *pci_dev)
     }
 }
 
+/**
+ * @brief 新式电源管理的默认挂起动作
+ *
+ * @details 对非桥设备禁用已经使能的设备。
+ *
+ * @param[in] pci_dev 目标设备
+ */
 static void pci_pm_default_suspend(struct pci_dev *pci_dev)
 {
     /* Disable non-bridge devices without PM support */
@@ -568,6 +709,15 @@ static void pci_pm_default_suspend(struct pci_dev *pci_dev)
     }
 }
 
+/**
+ * @brief 判断驱动是否使用旧式电源管理回调
+ *
+ * @details 驱动设置了任一旧式回调即视为支持；若驱动同时提供新式 PM 操作，
+ *          打印一次告警，因为两种框架不应混用。
+ *
+ * @param[in] pci_dev 目标设备
+ * @return true 表示使用旧式 PM；否则返回 false
+ */
 static bool pci_has_legacy_pm_support(struct pci_dev *pci_dev)
 {
     struct pci_driver *drv = pci_dev->driver;
@@ -585,6 +735,15 @@ static bool pci_has_legacy_pm_support(struct pci_dev *pci_dev)
 
 /* New power management framework */
 
+/**
+ * @brief 新式电源管理的 prepare 回调
+ *
+ * @details 设备设置了 ignore_children 时先恢复其运行时 PM，避免子设备在
+ *          后续挂起阶段无法处理；随后调用驱动注册的 prepare。
+ *
+ * @param[in] dev 目标设备
+ * @return 驱动返回值；成功返回 0
+ */
 static int pci_pm_prepare(struct device *dev)
 {
     struct device_driver *drv   = dev->driver;
@@ -613,6 +772,16 @@ static int pci_pm_prepare(struct device *dev)
 
 #ifdef CONFIG_SUSPEND
 
+/**
+ * @brief 新式电源管理的挂起回调
+ *
+ * @details 使用旧式 PM 的驱动转交 pci_legacy_suspend；没有 PM 操作时走默认
+ *          挂起。否则先恢复运行时 PM、清除状态保存标志，调用驱动 suspend
+ *          并校验状态是否被保存，最后执行 suspend 阶段的固件 fixup。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回驱动错误码
+ */
 static int pci_pm_suspend(struct device *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -661,6 +830,17 @@ Fixup:
     return 0;
 }
 
+/**
+ * @brief 新式电源管理的 late 挂起回调
+ *
+ * @details 旧式驱动转交 pci_legacy_suspend_late；没有 PM 操作时只保存配置。
+ *          否则调用驱动 suspend_noirq，必要时保存配置并为非桥设备准备睡眠，
+ *          标记状态未知；对 EHCI 控制器额外清零 COMMAND 寄存器以规避固件
+ *          缺陷，最后执行 suspend_late 阶段的固件 fixup。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回驱动错误码
+ */
 static int pci_pm_suspend_noirq(struct device *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -721,6 +901,15 @@ Fixup:
     return 0;
 }
 
+/**
+ * @brief 新式电源管理的 early 恢复回调
+ *
+ * @details 先执行默认 early 恢复；旧式驱动转交 pci_legacy_resume_early，
+ *          否则调用驱动的 resume_noirq。
+ *
+ * @param[in] dev 目标设备
+ * @return 驱动返回值；成功返回 0
+ */
 static int pci_pm_resume_noirq(struct device *dev)
 {
     struct pci_dev       *pci_dev = to_pci_dev(dev);
@@ -740,6 +929,16 @@ static int pci_pm_resume_noirq(struct device *dev)
     return error;
 }
 
+/**
+ * @brief 新式电源管理的恢复回调
+ *
+ * @details 挂起错误路径下可能尚未恢复标准配置，因此先按 state_saved 决定
+ *          是否恢复；旧式驱动转交 pci_legacy_resume。其余先执行默认恢复，
+ *          有 PM 操作时调用驱动 resume，否则重新使能设备。
+ *
+ * @param[in] dev 目标设备
+ * @return 驱动返回值；成功返回 0
+ */
 static int pci_pm_resume(struct device *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -788,6 +987,16 @@ static int pci_pm_resume(struct device *dev)
  */
 struct dev_pm_ops __weak pcibios_pm_ops;
 
+/**
+ * @brief 休眠冻结阶段的挂起回调
+ *
+ * @details 旧式驱动转交 pci_legacy_suspend；没有 PM 操作时走默认挂起。否则
+ *          恢复运行时 PM、清除状态保存标志并调用驱动 freeze，最后执行平台
+ *          注册的 freeze 钩子。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_freeze(vmm_device_t *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -830,6 +1039,15 @@ static int pci_pm_freeze(vmm_device_t *dev)
     return 0;
 }
 
+/**
+ * @brief 休眠冻结阶段的 late 挂起回调
+ *
+ * @details 旧式驱动转交 pci_legacy_suspend_late；否则调用 freeze_noirq、
+ *          保存配置、标记状态未知，最后执行平台钩子。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_freeze_noirq(vmm_device_t *dev)
 {
     struct pci_dev *pci_dev = to_pci_dev(dev);
@@ -863,6 +1081,16 @@ static int pci_pm_freeze_noirq(vmm_device_t *dev)
     return 0;
 }
 
+/**
+ * @brief 休眠解冻阶段的 early 恢复回调
+ *
+ * @details 先执行平台 thaw_noirq 钩子；旧式驱动转交
+ *          pci_legacy_resume_early；否则把电源状态更新为 D0 后调用驱动的
+ *          thaw_noirq。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_thaw_noirq(vmm_device_t *dev)
 {
     struct pci_dev *pci_dev = to_pci_dev(dev);
@@ -890,6 +1118,15 @@ static int pci_pm_thaw_noirq(vmm_device_t *dev)
     return error;
 }
 
+/**
+ * @brief 休眠解冻阶段的恢复回调
+ *
+ * @details 先执行平台 thaw 钩子；旧式驱动转交 pci_legacy_resume；否则调用
+ *          驱动 thaw，没有 PM 操作时重新使能设备。最后清除状态保存标志。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_thaw(vmm_device_t *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -921,6 +1158,16 @@ static int pci_pm_thaw(vmm_device_t *dev)
     return error;
 }
 
+/**
+ * @brief 休眠关机阶段的挂起回调
+ *
+ * @details 旧式驱动以 HIBERNATE 消息转交 pci_legacy_suspend；没有 PM 操作
+ *          时走默认挂起。否则恢复运行时 PM、清除状态保存标志并调用驱动
+ *          poweroff，之后执行固件 fixup 与平台 poweroff 钩子。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_poweroff(vmm_device_t *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -961,6 +1208,17 @@ Fixup:
     return 0;
 }
 
+/**
+ * @brief 休眠关机阶段的 late 挂起回调
+ *
+ * @details 旧式驱动转交 pci_legacy_suspend_late；没有驱动 PM 操作时只执行
+ *          固件 fixup。否则调用 poweroff_noirq，必要时为非桥设备准备睡眠，
+ *          对 EHCI 控制器清零 COMMAND 寄存器，最后执行固件 fixup 与平台
+ *          钩子。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_poweroff_noirq(vmm_device_t *dev)
 {
     struct pci_dev *pci_dev = to_pci_dev(dev);
@@ -1007,6 +1265,15 @@ static int pci_pm_poweroff_noirq(vmm_device_t *dev)
     return 0;
 }
 
+/**
+ * @brief 休眠恢复阶段的 early 恢复回调
+ *
+ * @details 先执行平台 restore_noirq 钩子，再执行默认 early 恢复；旧式驱动
+ *          转交 pci_legacy_resume_early，否则调用驱动的 restore_noirq。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_restore_noirq(vmm_device_t *dev)
 {
     struct pci_dev *pci_dev = to_pci_dev(dev);
@@ -1034,6 +1301,16 @@ static int pci_pm_restore_noirq(vmm_device_t *dev)
     return error;
 }
 
+/**
+ * @brief 休眠恢复阶段的恢复回调
+ *
+ * @details 先执行平台 restore 钩子；必要时恢复标准配置；旧式驱动转交
+ *          pci_legacy_resume。其余执行默认恢复，有 PM 操作时调用驱动
+ *          restore，否则重新使能设备。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_restore(vmm_device_t *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -1088,6 +1365,17 @@ static int pci_pm_restore(vmm_device_t *dev)
 
 #ifdef CONFIG_PM
 
+/**
+ * @brief 运行时挂起回调
+ *
+ * @details 未绑定驱动的设备保持 D0，直接成功；驱动未提供回调时返回
+ *          -ENOSYS。否则清除状态保存标志与 no_d3cold，调用驱动
+ *          runtime_suspend；不允许 D3cold 时置 no_d3cold；最后按需保存配置
+ *          并完成运行时挂起。
+ *
+ * @param[in] dev 目标设备
+ * @return 0 表示成功；否则返回错误码
+ */
 static int pci_pm_runtime_suspend(struct device *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -1135,6 +1423,16 @@ static int pci_pm_runtime_suspend(struct device *dev)
     return 0;
 }
 
+/**
+ * @brief 运行时恢复回调
+ *
+ * @details 未绑定驱动或未提供回调时分别直接成功或返回 -ENOSYS。否则恢复
+ *          标准配置、执行 resume_early 与 resume 阶段的固件 fixup、使能
+ *          唤醒，调用驱动 runtime_resume，并清除 runtime_d3cold 标志。
+ *
+ * @param[in] dev 目标设备
+ * @return 驱动返回值；成功返回 0
+ */
 static int pci_pm_runtime_resume(struct device *dev)
 {
     int                      rc;
@@ -1165,6 +1463,15 @@ static int pci_pm_runtime_resume(struct device *dev)
     return rc;
 }
 
+/**
+ * @brief 运行时空闲回调
+ *
+ * @details 未绑定驱动时直接成功；没有 PM 操作时返回 -ENOSYS；否则调用驱动
+ *          的 runtime_idle。
+ *
+ * @param[in] dev 目标设备
+ * @return 驱动返回值或错误码
+ */
 static int pci_pm_runtime_idle(struct device *dev)
 {
     struct pci_dev          *pci_dev = to_pci_dev(dev);
@@ -1222,15 +1529,14 @@ static const struct dev_pm_ops pci_dev_pm_ops = {
 #endif /* !CONFIG_PM */
 
 /**
- * __pci_register_driver - register a new pci driver
- * @drv: the driver structure to register
- * @owner: owner module of drv
- * @mod_name: module name string
+ * @brief 注册 PCI 驱动
  *
- * Adds the driver structure to the list of registered drivers.
- * Returns a negative value on error, otherwise 0.
- * If no error occurred, the driver remains registered even if
- * no device was claimed during registration.
+ * @details 初始化驱动的公共字段：复制名称、设置所属总线、初始化动态 ID
+ *          链表，然后交给驱动模型注册。即使注册时没有认领任何设备，只要
+ *          注册成功驱动就保持注册状态。
+ *
+ * @param[in] drv 待注册的驱动
+ * @return 0 表示成功；否则返回负错误码
  */
 int __pci_register_driver(struct pci_driver *drv)
 {
@@ -1248,15 +1554,13 @@ int __pci_register_driver(struct pci_driver *drv)
 EXPORT_SYMBOL(__pci_register_driver);
 
 /**
- * pci_unregister_driver - unregister a pci driver
- * @drv: the driver structure to unregister
+ * @brief 注销 PCI 驱动
  *
- * Deletes the driver structure from the list of registered PCI drivers,
- * gives it a chance to clean up by calling its remove() function for
- * each device it was responsible for, and marks those devices as
- * driverless.
+ * @details 先从驱动模型注销，使每个受管设备经过 remove 回调并变为无驱动
+ *          状态，然后释放该驱动的动态设备 ID 链表。
+ *
+ * @param[in] drv 待注销的驱动
  */
-
 void pci_unregister_driver(struct pci_driver *drv)
 {
     driver_unregister(&drv->driver);
@@ -1268,11 +1572,13 @@ EXPORT_SYMBOL(pci_unregister_driver);
 static struct pci_driver pci_compat_driver = {.name = "compat"};
 
 /**
- * pci_dev_driver - get the pci_driver of a device
- * @dev: the device to query
+ * @brief 查询设备当前使用的驱动
  *
- * Returns the appropriate pci_driver structure or %NULL if there is no
- * registered driver for the device.
+ * @details 设备已绑定驱动时直接返回；未绑定但存在被占用的 BAR 资源时返回
+ *          内置的兼容占位驱动，表示资源已由固件或旧式配置占用。
+ *
+ * @param[in] dev 目标设备
+ * @return 驱动指针；无驱动且无占用资源时返回 NULL
  */
 struct pci_driver *pci_dev_driver(const struct pci_dev *dev)
 {
@@ -1294,13 +1600,14 @@ struct pci_driver *pci_dev_driver(const struct pci_dev *dev)
 EXPORT_SYMBOL(pci_dev_driver);
 
 /**
- * pci_bus_match - Tell if a PCI device structure has a matching PCI device id structure
- * @dev: the PCI device structure to match against
- * @drv: the device driver to search for matching PCI device id structures
+ * @brief 总线匹配回调
  *
- * Used by a driver to check whether a PCI device present in the
- * system is in its list of supported devices. Returns the matching
- * pci_device_id structure or %NULL if there is no match.
+ * @details 设备未开启驱动匹配时直接返回不匹配；否则按设备 ID 判断驱动是否
+ *          支持该设备。
+ *
+ * @param[in] dev 目标设备
+ * @param[in] drv 候选驱动
+ * @return 1 表示匹配；0 表示不匹配
  */
 static int pci_bus_match(vmm_device_t *dev, vmm_driver_t *drv)
 {
@@ -1323,16 +1630,13 @@ static int pci_bus_match(vmm_device_t *dev, vmm_driver_t *drv)
 }
 
 /**
- * pci_dev_get - increments the reference count of the pci device structure
- * @dev: the device being referenced
+ * @brief 增加 PCI 设备的引用计数
  *
- * Each live reference to a device should be refcounted.
+ * @details 每个存活引用都应计数；设备指针为空时直接返回。驱动通常应在
+ *          probe 中记录引用，并在 disconnect 时用 pci_dev_put 释放。
  *
- * Drivers for PCI devices should normally record such references in
- * their probe() methods, when they bind to a device, and release
- * them by calling pci_dev_put(), in their disconnect() methods.
- *
- * A pointer to the device with the incremented reference counter is returned.
+ * @param[in] dev 目标设备，可为 NULL
+ * @return 传入的设备指针
  */
 struct pci_dev *pci_dev_get(struct pci_dev *dev)
 {
@@ -1346,11 +1650,12 @@ struct pci_dev *pci_dev_get(struct pci_dev *dev)
 EXPORT_SYMBOL(pci_dev_get);
 
 /**
- * pci_dev_put - release a use of the pci device structure
- * @dev: device that's been disconnected
+ * @brief 释放 PCI 设备的一次引用
  *
- * Must be called when a user of a device is finished with it.  When the last
- * user of the device calls this function, the memory of the device is freed.
+ * @details 设备指针为空时直接返回；最后一个引用释放时由设备模型回收设备
+ *          内存。
+ *
+ * @param[in] dev 目标设备，可为 NULL
  */
 void pci_dev_put(struct pci_dev *dev)
 {
@@ -1362,6 +1667,18 @@ void pci_dev_put(struct pci_dev *dev)
 EXPORT_SYMBOL(pci_dev_put);
 
 #if 0
+/**
+ * @brief 为 PCI 设备填充 uevent 环境变量
+ *
+ * @details 依次加入设备类、厂商与设备 ID、子系统 ID、槽位名以及 MODALIAS
+ *          别名；任一变量写入失败都返回 -ENOMEM。
+ *
+ * @param[in] dev 目标设备
+ * @param[in] env uevent 环境变量集合
+ * @return 0 表示成功；-ENODEV 表示设备为空；-ENOMEM 表示写入失败
+ *
+ * @note 该实现位于零恒假分支，当前不参与编译。
+ */
 static int pci_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
     struct pci_dev *pdev;
@@ -1395,8 +1712,13 @@ static int pci_uevent(struct device *dev, struct kobj_uevent_env *env)
 }
 #endif
 
-/*
- * PCI Bus Class
+/**
+ * @brief pci 总线设备类的释放回调
+ *
+ * @details 递减宿主桥引用，清空总线的资源登记，释放总线的设备树节点，
+ *          最后释放总线结构本身。
+ *
+ * @param[in] dev 待释放的总线设备
  */
 static void release_pcibus_dev(vmm_device_t *dev)
 {
@@ -1431,6 +1753,17 @@ vmm_class_t pcibus_class = {
     .release = &release_pcibus_dev,
 };
 
+/**
+ * @brief PCI 核心模块初始化
+ *
+ * @details 注册 pci 总线类型，再注册 pci_bus 设备类；总线注册失败直接返回，
+ *          类注册失败则回滚总线注册。
+ *
+ * @return 0 表示成功；否则返回注册错误码
+ *
+ * @note 类注册成功时也会继续落入 _error 标签，导致刚注册的总线被注销，而
+ *       设备类仍保持注册。属代码现状，本批仅登记不改。
+ */
 static int __init pci_core_init(void)
 {
     int rc = VMM_OK;
@@ -1449,6 +1782,14 @@ _error:
     return rc;
 }
 
+/**
+ * @brief PCI 核心模块退出
+ *
+ * @details 注销 pci 总线类型。
+ *
+ * @note 初始化时注册的 pcibus_class 没有在此注销。属代码现状，本批仅登记
+ *       不改。
+ */
 static void __exit pci_core_exit(void)
 {
     bus_unregister(&pci_bus_type);

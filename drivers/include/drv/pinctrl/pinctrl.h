@@ -69,13 +69,13 @@ struct pinctrl_pin_desc {
 };
 
 /* Convenience macro to define a single named or anonymous pin descriptor */
-#define PINCTRL_PIN(a, b)      \
-    {                          \
-        .number = a, .name = b \
+#define PINCTRL_PIN(a, b)                                                                                                                            \
+    {                                                                                                                                                \
+        .number = a, .name = b                                                                                                                       \
     }
-#define PINCTRL_PIN_ANON(a) \
-    {                       \
-        .number = a         \
+#define PINCTRL_PIN_ANON(a)                                                                                                                          \
+    {                                                                                                                                                \
+        .number = a                                                                                                                                  \
     }
 
 /**
@@ -194,6 +194,12 @@ extern int                        pinctrl_get_group_pins(pinctrl_device_t *pctld
 #ifdef CONFIG_OF
 extern pinctrl_device_t *of_pinctrl_get(vmm_device_tree_node_t *np);
 #else
+/**
+ * @brief 未启用设备树时按节点取引脚控制器的桩
+ *
+ * @param[in] np 目标设备节点，本实现未使用
+ * @return 恒为 NULL
+ */
 static inline pinctrl_device_t *of_pinctrl_get(vmm_device_tree_node_t *np)
 {
     return NULL;
@@ -209,6 +215,16 @@ struct pinctrl_device;
 typedef struct pinctrl_device pinctrl_device_t;
 
 /* Sufficiently stupid default functions when pinctrl is not in use */
+/**
+ * @brief 未启用 PINCTRL 时判断引脚编号是否可用
+ *
+ * @note 控制器形参被忽略，只判编号非负，因此任何正数都被当作有效引脚。
+ *       属代码现状，本批仅登记不改。
+ *
+ * @param[in] pctldev 引脚控制器，本实现未使用
+ * @param[in] pin     引脚编号
+ * @return 编号非负返回真
+ */
 static inline bool pin_is_valid(pinctrl_device_t *pctldev, int pin)
 {
     return pin >= 0;

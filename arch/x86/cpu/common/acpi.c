@@ -44,6 +44,16 @@ struct acpi_search_area acpi_areas[] = {
     {NULL,                             0,          0         },
 };
 
+/**
+ * @brief 在已映射的 BIOS 区域内按 16 字节对齐步长搜索 RSDP 签名
+ *
+ * ACPI 规范要求 RSDP 落在 16 字节段落边界上，故循环每次递增 16 字节，
+ * 用 memcmp() 比对 RSDP_SIGNATURE。
+ *
+ * @param vaddr 搜索区域的宿主虚拟地址（由物理区域映射而来）
+ * @param size 搜索区域的字节大小
+ * @return 找到 RSDP 时返回其虚拟地址；遍历完整个区域仍未匹配则返回 0
+ */
 static uint64_t __init locate_rsdp_in_area(virtual_addr_t vaddr, uint32_t size)
 {
     virtual_addr_t addr;
@@ -57,6 +67,16 @@ static uint64_t __init locate_rsdp_in_area(virtual_addr_t vaddr, uint32_t size)
     return 0;
 }
 
+/**
+ * @brief 校验 ACPI 表的字节和校验和
+ *
+ * 按 ACPI 规范，把表的前 size 字节逐字节累加（忽略进位），合法表的
+ * 校验和字段会使总和的低 8 位恰好为 0。
+ *
+ * @param tb 待校验的 ACPI 表头（按其后的原始字节参与累加）
+ * @param size 参与累加的表字节长度
+ * @return 校验通过（累加结果为 0）返回 0；否则返回 -1
+ */
 static int __init acpi_check_csum(struct acpi_sdt_hdr *tb, size_t size)
 {
     uint8_t total = 0;
@@ -69,11 +89,35 @@ static int __init acpi_check_csum(struct acpi_sdt_hdr *tb, size_t size)
     return total == 0 ? 0 : -1;
 }
 
+/**
+ * @brief 比较 ACPI 表签名与目标签名
+ *
+ * 只比较 SDT_SIGN_LEN（4）字节，不做字符串长度检查，因此调用方需保证
+ * 两处签名缓冲区至少含 4 字节有效数据。
+ *
+ * @param orig 表中读到的签名
+ * @param match 期望匹配的签名
+ * @return 签名一致返回 0；不一致返回 strncmp() 的非零差值
+ */
 static int __init acpi_check_signature(const char *orig, const char *match)
 {
     return strncmp(orig, match, SDT_SIGN_LEN);
 }
 
+/**
+ * @brief 从已映射的表地址读取并校验一张 ACPI SDT 表
+ *
+ * 先复制表头，比对签名与缓冲区大小，再复制整张表并校验字节和。若 tb 为
+ * NULL，则仅读取表头以获知表长度（用于探测表大小）。
+ *
+ * @param sdt_va 表在宿主页面上的虚拟地址
+ * @param tb 存放表内容的缓冲区；为 NULL 时只返回表长度不复制表体
+ * @param size tb 缓冲区的可用字节数，必须不小于表头声明的 len
+ * @param name 期望的表签名，同时用于错误信息打印
+ * @return 成功返回实际读取的表长度（tb 为 NULL 时返回表头声明的长度）；
+ *         签名不匹配、缓冲区过小或校验和错误时打印 ACPI 错误并返回
+ *         VMM_ERR_FAIL（负值）
+ */
 static int __init acpi_read_sdt_at(void *sdt_va, struct acpi_sdt_hdr *tb, size_t size, const char *name)
 {
     struct acpi_sdt_hdr hdr;
@@ -106,6 +150,17 @@ static int __init acpi_read_sdt_at(void *sdt_va, struct acpi_sdt_hdr *tb, size_t
     return tb->len;
 }
 
+/**
+ * @brief 在 MADT 表中按类型取第 idx 个条目
+ *
+ * 从 MADT 表头之后开始，依据每个条目的 struct acpi_madt_item_hdr 中的
+ * length 字段逐项前移，直到表尾（hdr->hdr.len）。
+ *
+ * @param hdr MADT（ACPI 签名 APIC）表头指针
+ * @param type 目标条目类型，如 ACPI_MADT_TYPE_IOAPIC、ACPI_MADT_TYPE_LAPIC
+ * @param idx 同一类型中的第几个条目（从 0 开始计数）
+ * @return 命中时返回该条目起始地址（指向原始表内）；类型或序号不存在时返回 NULL
+ */
 static void *__init acpi_madt_get_typed_item(struct acpi_madt_hdr *hdr, unsigned char type, unsigned idx)
 {
     uint8_t *t, *end;
@@ -131,6 +186,16 @@ static void *__init acpi_madt_get_typed_item(struct acpi_madt_hdr *hdr, unsigned
     return NULL;
 }
 
+/**
+ * @brief 在 BIOS 保留区域中查找根系统描述指针 RSDP
+ *
+ * 逐个遍历 acpi_areas[] 中的搜索区域（EBDA 与 BIOS 只读 ROM），把区域物理
+ * 地址范围映射为无缓存的宿主虚拟地址后调用 locate_rsdp_in_area() 搜索。
+ * 搜索失败的区域会被解除映射并继续下一个；找到的区域不做解除映射，因为
+ * 后续还要通过该虚拟地址读取 RSDP。
+ *
+ * @return 找到时返回 RSDP 的宿主虚拟地址（非 0）；所有区域都没有 RSDP 时返回 0
+ */
 static virtual_addr_t __init find_root_system_descriptor(void)
 {
     struct acpi_search_area *carea = &acpi_areas[0];
@@ -165,6 +230,17 @@ static virtual_addr_t __init find_root_system_descriptor(void)
     return rsdp_base;
 }
 
+/**
+ * @brief 依据 MADT 中的 IOAPIC 条目填充设备树
+ *
+ * 反复取出下一个 IOAPIC 条目，在父节点下建立 ioapic@N 节点，写入 phys_addr
+ * 与 gint_base 属性；条目取完（或属性写入失败）后退出循环，并把统计到的
+ * IOAPIC 个数写入父节点的 nr_ioapic 属性。
+ *
+ * @param madt_hdr MADT 表头指针，用于遍历 IOAPIC 条目
+ * @param cnode 承载 ioapic 子节点的设备树父节点
+ * @return 全部属性写入成功返回 VMM_OK；任一属性设置失败返回 VMM_ERR_FAIL
+ */
 static int __init acpi_populate_ioapic_device_tree(struct acpi_madt_hdr *madt_hdr, vmm_device_tree_node_t *cnode)
 {
     uint32_t                 idx = 0;
@@ -205,6 +281,17 @@ static int __init acpi_populate_ioapic_device_tree(struct acpi_madt_hdr *madt_hd
     return ret;
 }
 
+/**
+ * @brief 依据 MADT 中的 LAPIC 条目填充设备树
+ *
+ * 反复取出下一个 LAPIC 条目，在父节点下建立 lapic@N 节点，写入 acpi_cpu_id
+ * 与 lapic_id 属性；条目取完（或属性写入失败）后退出循环，并把统计到的
+ * LAPIC 个数写入父节点的 nr_lapic 属性。
+ *
+ * @param madt_hdr MADT 表头指针，用于遍历 LAPIC 条目
+ * @param cnode 承载 lapic 子节点的设备树父节点
+ * @return 全部属性写入成功返回 VMM_OK；任一属性设置失败返回 VMM_ERR_FAIL
+ */
 static int __init acpi_populate_lapic_device_tree(struct acpi_madt_hdr *madt_hdr, vmm_device_tree_node_t *cnode)
 {
     uint32_t                idx = 0;
@@ -245,6 +332,20 @@ static int __init acpi_populate_lapic_device_tree(struct acpi_madt_hdr *madt_hdr
     return ret;
 }
 
+/**
+ * @brief 处理单张 ACPI SDT 表并写入设备树
+ *
+ * 先在 motherboard 节点下以表签名为名建立子节点（父节点引用随即释放），再
+ * 按签名分派：APIC（MADT）交给 IOAPIC/LAPIC 填充函数；HPET 先用
+ * acpi_read_sdt_at() 校验表，再按 acpi_timer_blocks 大小算出定时器块数量，
+ * 写入 nr_hpet 并为每个定时器块建立 hpet@N 节点，记录 asid 与 base；其它
+ * 签名只建节点，不做解析。
+ *
+ * @param tab_sign 表签名字符串，同时用作新建设备树节点的名字
+ * @param tab_data 表内容在宿主页面上的虚拟地址
+ * @return 处理成功返回 VMM_OK；MADT 填充失败、HPET 表校验失败或 HPET
+ *         节点属性设置失败时返回 VMM_ERR_FAIL
+ */
 static int __init process_acpi_sdt_table(char *tab_sign, void *tab_data)
 {
     vmm_device_tree_node_t *node  = vmm_device_tree_getnode(VMM_DEVICE_TREE_PATH_SEPARATOR_STRING VMM_DEVICE_TREE_MOTHERBOARD_NODE_NAME);
@@ -303,6 +404,18 @@ static int __init process_acpi_sdt_table(char *tab_sign, void *tab_data)
     return VMM_OK;
 }
 
+/**
+ * @brief 解析宿主 ACPI 表并把设备信息导出到设备树
+ *
+ * 流程：查找 RSDP -> 取出其中的 RSDT 物理地址并映射 -> 用
+ * acpi_read_sdt_at() 校验并读取 RSDT -> 由表长推算系统描述头个数 ->
+ * 逐项映射各表、复制 4 字节签名后交给 process_acpi_sdt_table() 解析，
+ * 解析完毕即解除该表映射。出错时按 sdt_fail/rsdt_fail/rdesc_fail 逐级
+ * 解除已建立的映射。
+ *
+ * @return 全部表解析成功返回 VMM_OK；未找到 RSDP、RSDT 地址无效或映射
+ *         失败、RSDT/子表解析失败时返回 VMM_ERR_FAIL
+ */
 int __init acpi_init(void)
 {
     int               i, nr_sys_hdr, ret = VMM_ERR_FAIL;

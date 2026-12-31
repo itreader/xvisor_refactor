@@ -18,7 +18,7 @@
  *
  * @file virtio_mmio.c
  * @author Pranav Sawargaonkar (pranav.sawargaonkar@gmail.com)
- * @brief VirtIO MMIO Transport Device
+ * @brief VirtIO MMIO传输层设备模拟器
  */
 
 #include <vio/vmm_virtio.h>
@@ -36,13 +36,26 @@
 #define MODULE_INIT      virtio_mmio_init
 #define MODULE_EXIT      virtio_mmio_exit
 
+/**
+ * @brief VirtIO MMIO设备结构体
+ *
+ * 封装MMIO传输所需的客户机、VirtIO设备实例、MMIO配置空间及中断号。
+ */
 struct virtio_mmio_dev {
-    struct vmm_guest             *guest;
-    struct vmm_virtio_device      dev;
-    struct vmm_virtio_mmio_config config;
-    uint32_t                      irq;
+    struct vmm_guest             *guest;  /**<  所属客户机 */
+    struct vmm_virtio_device      dev;    /**<  VirtIO设备实例 */
+    struct vmm_virtio_mmio_config config; /**<  VirtIO MMIO配置空间 */
+    uint32_t                      irq;    /**<  中断号 */
 };
 
+/**
+ * @brief VirtIO MMIO虚拟队列通知回调
+ * @param dev VirtIO设备指针
+ * @param vq 虚拟队列编号
+ * @return VMM_OK 成功
+ * @details 置位VRING中断状态并向客户机注入中断。
+ * @note vq参数未参与处理，通知不区分具体虚拟队列。
+ */
 static int virtio_mmio_notify(struct vmm_virtio_device *dev, uint32_t vq)
 {
     struct virtio_mmio_dev *m = dev->tra_data;
@@ -54,6 +67,18 @@ static int virtio_mmio_notify(struct vmm_virtio_device *dev, uint32_t vq)
     return VMM_OK;
 }
 
+/**
+ * @brief 读取VirtIO MMIO公共配置寄存器
+ * @param m VirtIO MMIO设备状态指针
+ * @param offset MMIO配置寄存器偏移
+ * @param dst 输出缓冲区，成功时按32位写入寄存器值
+ * @param dst_len 访问长度，必须为4
+ * @return 成功返回VMM_OK；长度非4或偏移非法返回VMM_ERR_INVALID
+ * @details 处理magic、版本、设备/厂商ID、中断状态、主机特性、
+ * 队列PFN/队列数上限及状态等头部寄存器；主机特性按
+ * host_features_sel选择64位特性的低32位或高32位。
+ * @note 非法偏移或长度非法时不修改dst内容。
+ */
 int virtio_mmio_config_read(struct virtio_mmio_dev *m, uint32_t offset, void *dst, uint32_t dst_len)
 {
     int rc = VMM_OK;
@@ -114,6 +139,16 @@ int virtio_mmio_config_read(struct virtio_mmio_dev *m, uint32_t offset, void *ds
     return rc;
 }
 
+/**
+ * @brief 读取VirtIO MMIO寄存器空间
+ * @param m VirtIO MMIO设备指针
+ * @param offset 访问偏移
+ * @param dst 输出值（32位）
+ * @param dst_len 读取长度
+ * @return VMM_OK 成功，其他值表示失败
+ * @details 偏移落入设备专有配置区时转发给 vmm_virtio_config_read，
+ * 否则读取MMIO公共配置寄存器。
+ */
 static int virtio_mmio_read(struct virtio_mmio_dev *m, uint32_t offset, uint32_t *dst, uint32_t dst_len)
 {
     /* Device specific config write */
@@ -125,6 +160,16 @@ static int virtio_mmio_read(struct virtio_mmio_dev *m, uint32_t offset, uint32_t
     return virtio_mmio_config_read(m, offset, dst, dst_len);
 }
 
+/**
+ * @brief 写入VirtIO MMIO公共配置寄存器
+ * @param m VirtIO MMIO设备指针
+ * @param offset 寄存器偏移
+ * @param src 输入数据（按32位读取）
+ * @param src_len 写入长度（必须为4）
+ * @return VMM_OK 成功，VMM_ERR_INVALID 长度非法或偏移未知
+ * @details 仅支持4字节写入；按偏移分发到特性选择、队列初始化、
+ * 中断应答及状态变更等底层回调。
+ */
 static int virtio_mmio_config_write(struct virtio_mmio_dev *m, uint32_t offset, void *src, uint32_t src_len)
 {
     int      rc  = VMM_OK;
@@ -195,6 +240,18 @@ static int virtio_mmio_config_write(struct virtio_mmio_dev *m, uint32_t offset, 
     return rc;
 }
 
+/**
+ * @brief 写入VirtIO MMIO寄存器空间
+ * @param m VirtIO MMIO设备指针
+ * @param offset 访问偏移
+ * @param src_mask 写屏蔽位（置1的位对应的src字节在写入前被清零）
+ * @param src 写入数据
+ * @param src_len 写入长度
+ * @return VMM_OK 成功，其他值表示失败
+ * @details 先执行 src = src & ~src_mask 清掉屏蔽位，再分发：
+ * 偏移落入设备专有配置区时转发给 vmm_virtio_config_write，
+ * 否则写入MMIO公共配置寄存器。
+ */
 static int virtio_mmio_write(struct virtio_mmio_dev *m, uint32_t offset, uint32_t src_mask, uint32_t src, uint32_t src_len)
 {
     src = src & ~src_mask;
@@ -208,6 +265,15 @@ static int virtio_mmio_write(struct virtio_mmio_dev *m, uint32_t offset, uint32_
     return virtio_mmio_config_write(m, offset, &src, src_len);
 }
 
+/**
+ * @brief VirtIO MMIO设备8位读取
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param dst 输出字节
+ * @return VMM_OK 成功，VMM_ERR_INVALID 读取失败
+ * @note 读取长度以1字节传入公共寄存器区会因4字节校验返回
+ * VMM_ERR_INVALID；仅设备专有配置区支持8位读取。
+ */
 static int virtio_mmio_read8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t *dst)
 {
     int      rc;
@@ -222,6 +288,15 @@ static int virtio_mmio_read8(vmm_emulate_device_t *edev, physical_addr_t offset,
     return rc;
 }
 
+/**
+ * @brief VirtIO MMIO设备16位读取
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param dst 输出16位值
+ * @return VMM_OK 成功，VMM_ERR_INVALID 读取失败
+ * @note 读取长度以2字节传入公共寄存器区会因4字节校验返回
+ * VMM_ERR_INVALID；仅设备专有配置区支持16位读取。
+ */
 static int virtio_mmio_read16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t *dst)
 {
     int      rc;
@@ -236,26 +311,65 @@ static int virtio_mmio_read16(vmm_emulate_device_t *edev, physical_addr_t offset
     return rc;
 }
 
+/**
+ * @brief VirtIO MMIO设备32位读取
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param dst 输出32位值
+ * @return VMM_OK 成功，VMM_ERR_INVALID 无效偏移
+ */
 static int virtio_mmio_read32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst)
 {
     return virtio_mmio_read(edev->private, offset, dst, 4);
 }
 
+/**
+ * @brief VirtIO MMIO设备8位写入
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param src 写入字节
+ * @return VMM_OK 成功，VMM_ERR_INVALID 写入失败
+ * @note 写屏蔽高位保留低字节；公共寄存器区因4字节校验拒绝8位写入，
+ * 仅设备专有配置区支持。
+ */
 static int virtio_mmio_write8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t src)
 {
     return virtio_mmio_write(edev->private, offset, 0xFFFFFF00, src, 1);
 }
 
+/**
+ * @brief VirtIO MMIO设备16位写入
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param src 写入16位值
+ * @return VMM_OK 成功，VMM_ERR_INVALID 写入失败
+ * @note 写屏蔽高半字保留低半字；公共寄存器区因4字节校验拒绝16位写入，
+ * 仅设备专有配置区支持。
+ */
 static int virtio_mmio_write16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t src)
 {
     return virtio_mmio_write(edev->private, offset, 0xFFFF0000, src, 2);
 }
 
+/**
+ * @brief VirtIO MMIO设备32位写入
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param src 写入32位值
+ * @return VMM_OK 成功，VMM_ERR_INVALID 无效偏移
+ */
 static int virtio_mmio_write32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t src)
 {
     return virtio_mmio_write(edev->private, offset, 0x00000000, src, 4);
 }
 
+/**
+ * @brief VirtIO MMIO设备复位
+ * @param edev 模拟设备指针
+ * @return vmm_virtio_reset的返回值，成功为VMM_OK
+ * @details 清零特性选择、队列选择、中断状态与设备状态寄存器，
+ * 撤销中断并复位底层VirtIO设备。
+ */
 static int virtio_mmio_reset(vmm_emulate_device_t *edev)
 {
     struct virtio_mmio_dev *m    = edev->private;
@@ -270,11 +384,22 @@ static int virtio_mmio_reset(vmm_emulate_device_t *edev)
     return vmm_virtio_reset(&m->dev);
 }
 
+/** @brief VirtIO MMIO传输层操作集 */
 static struct vmm_virtio_transport mmio_tra = {
     .name   = "virtio_mmio",
     .notify = virtio_mmio_notify,
 };
 
+/**
+ * @brief VirtIO MMIO设备探测
+ * @param guest 客户机指针
+ * @param edev 模拟设备指针
+ * @param eid 设备树匹配节点ID
+ * @return VMM_OK 成功，VMM_ERR_NOMEM 内存不足，其他值表示设备树读取或注册失败
+ * @details 分配并初始化MMIO设备，填充魔术值/版本/厂商ID等配置，
+ * 读取virtio_type与中断号后注册VirtIO设备，失败时释放内存。
+ * @note eid参数当前未被使用。
+ */
 static int virtio_mmio_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     uint32_t                val = 0;
@@ -332,6 +457,12 @@ virtio_mmio_probe_done:
     return rc;
 }
 
+/**
+ * @brief VirtIO MMIO设备移除
+ * @param edev 模拟设备指针
+ * @return VMM_OK 成功
+ * @details 注销VirtIO设备并释放私有数据。
+ */
 static int virtio_mmio_remove(vmm_emulate_device_t *edev)
 {
     struct virtio_mmio_dev *m = edev->private;
@@ -345,6 +476,7 @@ static int virtio_mmio_remove(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
+/** @brief VirtIO MMIO模拟器设备树匹配表（type=virtio，compatible=virtio,mmio） */
 static struct vmm_device_tree_nodeid virtio_mmio_emuid_table[] = {
     {
      .type       = "virtio",
@@ -353,6 +485,7 @@ static struct vmm_device_tree_nodeid virtio_mmio_emuid_table[] = {
     {/* end of list */                     },
 };
 
+/** @brief VirtIO MMIO设备模拟器实例，串联探测、读写与复位回调 */
 static vmm_emulator_t virtio_mmio = {
     .name        = "virtio_mmio",
     .match_table = virtio_mmio_emuid_table,
@@ -368,11 +501,18 @@ static vmm_emulator_t virtio_mmio = {
     .remove      = virtio_mmio_remove,
 };
 
+/**
+ * @brief 模块初始化：注册VirtIO MMIO设备模拟器
+ * @return vmm_device_emulate_register_emulator的返回值，成功为VMM_OK
+ */
 static int __init virtio_mmio_init(void)
 {
     return vmm_device_emulate_register_emulator(&virtio_mmio);
 }
 
+/**
+ * @brief 模块退出：注销VirtIO MMIO设备模拟器
+ */
 static void __exit virtio_mmio_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&virtio_mmio);

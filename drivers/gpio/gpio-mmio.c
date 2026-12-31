@@ -1,4 +1,4 @@
-/*
+/**
  * Generic driver for memory-mapped GPIO controllers.
  *
  * Copyright 2008 MontaVista Software, Inc.
@@ -8,6 +8,9 @@
  * under  the terms of  the GNU General  Public License as published by the
  * Free Software Foundation;  either version 2 of the  License, or (at your
  * option) any later version.
+ *
+ * @file gpio-mmio.c
+ * @brief 通用内存映射 GPIO 控制器驱动：数据/置位/清除寄存器与方向控制
  *
  * ....``.```~~~~````.`.`.`.`.```````'',,,.........`````......`.......
  * ...``                                                         ```````..
@@ -33,7 +36,7 @@ o        `                     ~~~~\___/~~~~    ` controller in FPGA is ,.`
  * .. The expectation is that in at least some cases .    ,-~~~-,
  *  .this will be used with roll-your-own ASIC/FPGA .`     \   /
  *  .logic in Verilog or VHDL. ~~~`````````..`````~~`       \ /
- *  ..````````......```````````                             \o_
+ *  ..````````......```````````                             \\o_
  *                                                           |
  *                              ^^                          / \
  *
@@ -64,30 +67,75 @@ o        `                     ~~~~\___/~~~~    ` controller in FPGA is ,.`
 #include <linux/spinlock.h>
 #include <linux/types.h>
 
+/**
+ * @brief 以 8 位宽度写寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ * @param[in] data 待写数据，仅低 8 位有效
+ */
+
 static void bgpio_write8(void __iomem *reg, uint64_t data)
 {
     writeb(data, reg);
 }
+
+/**
+ * @brief 以 8 位宽度读寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ *
+ * @return 读到的寄存器值
+ */
 
 static uint64_t bgpio_read8(void __iomem *reg)
 {
     return readb(reg);
 }
 
+/**
+ * @brief 以 16 位宽度写寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ * @param[in] data 待写数据，仅低 16 位有效
+ */
+
 static void bgpio_write16(void __iomem *reg, uint64_t data)
 {
     writew(data, reg);
 }
+
+/**
+ * @brief 以 16 位宽度读寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ *
+ * @return 读到的寄存器值
+ */
 
 static uint64_t bgpio_read16(void __iomem *reg)
 {
     return readw(reg);
 }
 
+/**
+ * @brief 以 32 位宽度写寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ * @param[in] data 待写数据，仅低 32 位有效
+ */
+
 static void bgpio_write32(void __iomem *reg, uint64_t data)
 {
     writel(data, reg);
 }
+
+/**
+ * @brief 以 32 位宽度读寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ *
+ * @return 读到的寄存器值
+ */
 
 static uint64_t bgpio_read32(void __iomem *reg)
 {
@@ -95,10 +143,25 @@ static uint64_t bgpio_read32(void __iomem *reg)
 }
 
 #if BITS_PER_LONG >= 64
+/**
+ * @brief 以 64 位宽度写寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ * @param[in] data 待写数据
+ */
+
 static void bgpio_write64(void __iomem *reg, uint64_t data)
 {
     writeq(data, reg);
 }
+
+/**
+ * @brief 以 64 位宽度读寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ *
+ * @return 读到的寄存器值
+ */
 
 static uint64_t bgpio_read64(void __iomem *reg)
 {
@@ -106,35 +169,104 @@ static uint64_t bgpio_read64(void __iomem *reg)
 }
 #endif /* BITS_PER_LONG >= 64 */
 
+/**
+ * @brief 以大端 16 位宽度写寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ * @param[in] data 待写数据，仅低 16 位有效
+ */
+
 static void bgpio_write16be(void __iomem *reg, uint64_t data)
 {
     iowrite16be(data, reg);
 }
+
+/**
+ * @brief 以大端 16 位宽度读寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ *
+ * @return 读到的寄存器值
+ */
 
 static uint64_t bgpio_read16be(void __iomem *reg)
 {
     return ioread16be(reg);
 }
 
+/**
+ * @brief 以大端 32 位宽度写寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ * @param[in] data 待写数据，仅低 32 位有效
+ */
+
 static void bgpio_write32be(void __iomem *reg, uint64_t data)
 {
     iowrite32be(data, reg);
 }
+
+/**
+ * @brief 以大端 32 位宽度读寄存器
+ *
+ * @param[in] reg 寄存器虚拟地址
+ *
+ * @return 读到的寄存器值
+ */
 
 static uint64_t bgpio_read32be(void __iomem *reg)
 {
     return ioread32be(reg);
 }
 
+/**
+ * @brief 把引脚号转换为数据位掩码（小端位序）
+ *
+ * @details 0 号引脚对应最低位，即掩码为 1 左移引脚号。
+ *
+ * @param[in] gc GPIO 芯片（未使用）
+ * @param[in] pin 引脚号
+ *
+ * @return 该引脚对应的单比特掩码
+ *
+ * @note 表达式 `1 << pin` 以有符号 int 参与移位，引脚号不小于 31 时
+ *       移入符号位属未定义行为。属代码现状，本批仅登记不改。
+ */
+
 static uint64_t bgpio_pin2mask(struct gpio_chip *gc, uint32_t pin)
 {
     return 1 << pin;
 }
 
+/**
+ * @brief 把引脚号转换为数据位掩码（大端位序）
+ *
+ * @details 寄存器按大端解释，0 号引脚对应寄存器最高位，因此掩码为
+ *          1 左移（位宽减一减引脚号）。
+ *
+ * @param[in] gc GPIO 芯片，提供 bgpio_bits 位宽
+ * @param[in] pin 引脚号
+ *
+ * @return 该引脚对应的单比特掩码
+ */
+
 static uint64_t bgpio_pin2mask_be(struct gpio_chip *gc, uint32_t pin)
 {
     return 1 << (gc->bgpio_bits - 1 - pin);
 }
+
+/**
+ * @brief 读取引脚电平（输出方向时读 set 寄存器）
+ *
+ * @details 方向位为 1 表示输出，此时从 set 寄存器回读实际输出值；
+ *          输入方向则读数据寄存器。仅在设置了
+ *          BGPIOF_READ_OUTPUT_REG_SET 时才会安装为本回调。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ *
+ * @return 引脚电平（0 或 1）
+ */
 
 static int bgpio_get_set(struct gpio_chip *gc, uint32_t gpio)
 {
@@ -147,12 +279,42 @@ static int bgpio_get_set(struct gpio_chip *gc, uint32_t gpio)
     }
 }
 
+/**
+ * @brief 从数据寄存器读取引脚电平
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ *
+ * @return 引脚电平（0 或 1）
+ */
+
 static int bgpio_get(struct gpio_chip *gc, uint32_t gpio)
 {
     return !!(gc->read_reg(gc->reg_dat) & gc->pin2mask(gc, gpio));
 }
 
+/**
+ * @brief 只读控制器的置值空实现
+ *
+ * @details 带 BGPIOF_NO_OUTPUT 标志时安装，任何置值请求都被忽略。
+ *
+ * @param[in] gc GPIO 芯片（未使用）
+ * @param[in] gpio 引脚号（未使用）
+ * @param[in] val 期望电平（未使用）
+ */
+
 static void bgpio_set_none(struct gpio_chip *gc, uint32_t gpio, int val) {}
+
+/**
+ * @brief 通过单一数据寄存器设置引脚电平
+ *
+ * @details 在自旋锁保护下更新影子值 bgpio_data 的对应位，再把整字写回
+ *          数据寄存器，避免读改写竞争。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ * @param[in] val 期望电平，非 0 表示高电平
+ */
 
 static void bgpio_set(struct gpio_chip *gc, uint32_t gpio, int val)
 {
@@ -172,6 +334,17 @@ static void bgpio_set(struct gpio_chip *gc, uint32_t gpio, int val)
     spin_unlock_irq_restore(&gc->bgpio_lock, flags);
 }
 
+/**
+ * @brief 通过置位/清除寄存器对设置引脚电平
+ *
+ * @details 高电平向 set 寄存器写掩码，低电平向 clr 寄存器写掩码，
+ *          无需读改写。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ * @param[in] val 期望电平，非 0 表示高电平
+ */
+
 static void bgpio_set_with_clear(struct gpio_chip *gc, uint32_t gpio, int val)
 {
     uint64_t mask = gc->pin2mask(gc, gpio);
@@ -182,6 +355,16 @@ static void bgpio_set_with_clear(struct gpio_chip *gc, uint32_t gpio, int val)
         gc->write_reg(gc->reg_clr, mask);
     }
 }
+
+/**
+ * @brief 通过单一 set 寄存器设置引脚电平
+ *
+ * @details 在自旋锁保护下更新影子值，再把完整影子值写入 set 寄存器。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ * @param[in] val 期望电平，非 0 表示高电平
+ */
 
 static void bgpio_set_set(struct gpio_chip *gc, uint32_t gpio, int val)
 {
@@ -200,6 +383,19 @@ static void bgpio_set_set(struct gpio_chip *gc, uint32_t gpio, int val)
 
     spin_unlock_irq_restore(&gc->bgpio_lock, flags);
 }
+
+/**
+ * @brief 把批量置值请求拆成置位与清除两个掩码
+ *
+ * @details 逐个检查 mask 中的位，同时清除 mask 中已处理的位；bits 中对
+ *          应位为 1 的引脚归入 set_mask，否则归入 clear_mask。
+ *
+ * @param[in] gc GPIO 芯片，提供位宽与位序
+ * @param[in,out] mask 待处理引脚掩码，处理过程中被清空
+ * @param[in] bits 目标电平位图
+ * @param[out] set_mask 需要置高的引脚掩码
+ * @param[out] clear_mask 需要拉低的引脚掩码
+ */
 
 static void bgpio_multiple_get_masks(struct gpio_chip *gc, uint64_t *mask, uint64_t *bits, uint64_t *set_mask, uint64_t *clear_mask)
 {
@@ -223,6 +419,18 @@ static void bgpio_multiple_get_masks(struct gpio_chip *gc, uint64_t *mask, uint6
     }
 }
 
+/**
+ * @brief 在单个寄存器上批量设置引脚电平
+ *
+ * @details 自旋锁保护下把置位/清除掩码合并进影子值，再把整字写入指定
+ *          寄存器。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in,out] mask 待处理引脚掩码，处理过程中被清空
+ * @param[in] bits 目标电平位图
+ * @param[in] reg 目标寄存器
+ */
+
 static void bgpio_set_multiple_single_reg(struct gpio_chip *gc, uint64_t *mask, uint64_t *bits, void __iomem *reg)
 {
     uint64_t flags;
@@ -240,15 +448,42 @@ static void bgpio_set_multiple_single_reg(struct gpio_chip *gc, uint64_t *mask, 
     spin_unlock_irq_restore(&gc->bgpio_lock, flags);
 }
 
+/**
+ * @brief 在数据寄存器上批量设置引脚电平
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in,out] mask 待处理引脚掩码，处理过程中被清空
+ * @param[in] bits 目标电平位图
+ */
+
 static void bgpio_set_multiple(struct gpio_chip *gc, uint64_t *mask, uint64_t *bits)
 {
     bgpio_set_multiple_single_reg(gc, mask, bits, gc->reg_dat);
 }
 
+/**
+ * @brief 在 set 寄存器上批量设置引脚电平
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in,out] mask 待处理引脚掩码，处理过程中被清空
+ * @param[in] bits 目标电平位图
+ */
+
 static void bgpio_set_multiple_set(struct gpio_chip *gc, uint64_t *mask, uint64_t *bits)
 {
     bgpio_set_multiple_single_reg(gc, mask, bits, gc->reg_set);
 }
+
+/**
+ * @brief 通过置位/清除寄存器对批量设置引脚电平
+ *
+ * @details 拆出置位与清除掩码后分别写入 set 与 clr 寄存器，掩码为 0 时
+ *          跳过对应写操作。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in,out] mask 待处理引脚掩码，处理过程中被清空
+ * @param[in] bits 目标电平位图
+ */
 
 static void bgpio_set_multiple_with_clear(struct gpio_chip *gc, uint64_t *mask, uint64_t *bits)
 {
@@ -265,15 +500,49 @@ static void bgpio_set_multiple_with_clear(struct gpio_chip *gc, uint64_t *mask, 
     }
 }
 
+/**
+ * @brief 无方向寄存器控制器的输入方向切换空实现
+ *
+ * @param[in] gc GPIO 芯片（未使用）
+ * @param[in] gpio 引脚号（未使用）
+ *
+ * @return 始终返回 0
+ */
+
 static int bgpio_simple_dir_in(struct gpio_chip *gc, uint32_t gpio)
 {
     return 0;
 }
 
+/**
+ * @brief 只读控制器的输出方向回调
+ *
+ * @details 带 BGPIOF_NO_OUTPUT 且没有方向寄存器时安装，任何输出请求
+ *          都返回错误。
+ *
+ * @param[in] gc GPIO 芯片（未使用）
+ * @param[in] gpio 引脚号（未使用）
+ * @param[in] val 期望电平（未使用）
+ *
+ * @return 始终返回 @c -EINVAL
+ */
+
 static int bgpio_dir_out_err(struct gpio_chip *gc, uint32_t gpio, int val)
 {
     return -EINVAL;
 }
+
+/**
+ * @brief 无方向寄存器控制器的输出方向切换
+ *
+ * @details 先把电平写入数据寄存器，即视为切换到输出。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ * @param[in] val 期望电平
+ *
+ * @return 始终返回 0
+ */
 
 static int bgpio_simple_dir_out(struct gpio_chip *gc, uint32_t gpio, int val)
 {
@@ -281,6 +550,17 @@ static int bgpio_simple_dir_out(struct gpio_chip *gc, uint32_t gpio, int val)
 
     return 0;
 }
+
+/**
+ * @brief 通过输出方向寄存器把引脚切为输入
+ *
+ * @details 方向寄存器中 1 表示输出，故清除对应位后写回。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ *
+ * @return 始终返回 0
+ */
 
 static int bgpio_dir_in(struct gpio_chip *gc, uint32_t gpio)
 {
@@ -296,11 +576,32 @@ static int bgpio_dir_in(struct gpio_chip *gc, uint32_t gpio)
     return 0;
 }
 
+/**
+ * @brief 查询引脚方向（方向位 1 表示输出）
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ *
+ * @return 输出方向返回 0，输入方向返回 1
+ */
+
 static int bgpio_get_dir(struct gpio_chip *gc, uint32_t gpio)
 {
     /* Return 0 if output, 1 of input */
     return !(gc->read_reg(gc->reg_dir) & gc->pin2mask(gc, gpio));
 }
+
+/**
+ * @brief 通过输出方向寄存器把引脚切为输出
+ *
+ * @details 先写电平，再在自旋锁保护下置位方向寄存器中对应位。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ * @param[in] val 期望电平
+ *
+ * @return 始终返回 0
+ */
 
 static int bgpio_dir_out(struct gpio_chip *gc, uint32_t gpio, int val)
 {
@@ -318,6 +619,17 @@ static int bgpio_dir_out(struct gpio_chip *gc, uint32_t gpio, int val)
     return 0;
 }
 
+/**
+ * @brief 通过输入方向寄存器把引脚切为输入
+ *
+ * @details 输入方向寄存器中 1 表示输入，故置位对应位后写回。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ *
+ * @return 始终返回 0
+ */
+
 static int bgpio_dir_in_inv(struct gpio_chip *gc, uint32_t gpio)
 {
     uint64_t flags;
@@ -331,6 +643,18 @@ static int bgpio_dir_in_inv(struct gpio_chip *gc, uint32_t gpio)
 
     return 0;
 }
+
+/**
+ * @brief 通过输入方向寄存器把引脚切为输出
+ *
+ * @details 先写电平，再清除输入方向寄存器中的对应位。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ * @param[in] val 期望电平
+ *
+ * @return 始终返回 0
+ */
 
 static int bgpio_dir_out_inv(struct gpio_chip *gc, uint32_t gpio, int val)
 {
@@ -348,11 +672,35 @@ static int bgpio_dir_out_inv(struct gpio_chip *gc, uint32_t gpio, int val)
     return 0;
 }
 
+/**
+ * @brief 查询引脚方向（输入方向寄存器中 1 表示输入）
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] gpio 引脚号
+ *
+ * @return 输出方向返回 0，输入方向返回 1
+ */
+
 static int bgpio_get_dir_inv(struct gpio_chip *gc, uint32_t gpio)
 {
     /* Return 0 if output, 1 if input */
     return !!(gc->read_reg(gc->reg_dir) & gc->pin2mask(gc, gpio));
 }
+
+/**
+ * @brief 按寄存器位宽与字节序安装读写访问器
+ *
+ * @details 依据 bgpio_bits 选择 8/16/32/64 位访问函数；16/32 位在
+ *          byte_be 为真时改用大端版本。64 位大端不受支持，直接报错。
+ *          位序由 bit_be 决定，用于选择 pin2mask 实现。
+ *
+ * @param[in] dev 用于打印错误信息的设备
+ * @param[in] gc GPIO 芯片
+ * @param[in] bit_be 是否大端位序
+ * @param[in] byte_be 是否大端字节序
+ *
+ * @return 成功返回 0；位宽不受支持或 64 位大端返回 @c -EINVAL
+ */
 
 static int bgpio_setup_accessors(struct device *dev, struct gpio_chip *gc, bool bit_be, bool byte_be)
 {
@@ -408,27 +756,21 @@ static int bgpio_setup_accessors(struct device *dev, struct gpio_chip *gc, bool 
     return 0;
 }
 
-/*
- * Create the device and allocate the resources.  For setting GPIO's there are
- * three supported configurations:
+/**
+ * @brief 按寄存器组合安装置值与读取回调
  *
- *  - single input/output register resource (named "dat").
- *  - set/clear pair (named "set" and "clr").
- *  - single output register resource and single input resource ("set" and
- *  dat").
+ * @details dat 必须存在。set 与 clr 同时存在时按置位/清除对处理；
+ *          只有 set 时按单一 set 寄存器处理；带 BGPIOF_NO_OUTPUT 时使用
+ *          空置值实现；否则按单一数据寄存器读改写处理。读取回调在
+ *          允许且需要回读输出寄存器时选用 bgpio_get_set()。
  *
- * For the single output register, this drives a 1 by setting a bit and a zero
- * by clearing a bit.  For the set clr pair, this drives a 1 by setting a bit
- * in the set register and clears it by setting a bit in the clear register.
- * The configuration is detected by which resources are present.
+ * @param[in] gc GPIO 芯片
+ * @param[in] dat 数据寄存器
+ * @param[in] set 置位寄存器，可为 NULL
+ * @param[in] clr 清除寄存器，可为 NULL
+ * @param[in] flags 控制器标志
  *
- * For setting the GPIO direction, there are three supported configurations:
- *
- *  - simple bidirection GPIO that requires no configuration.
- *  - an output direction register (named "dirout") where a 1 bit
- *  indicates the GPIO is an output.
- *  - an input direction register (named "dirin") where a 1 bit indicates
- *  the GPIO is an input.
+ * @return dat 为空返回 @c -EINVAL，否则返回 0
  */
 static int bgpio_setup_io(struct gpio_chip *gc, void __iomem *dat, void __iomem *set, void __iomem *clr, uint64_t flags)
 {
@@ -464,6 +806,21 @@ static int bgpio_setup_io(struct gpio_chip *gc, void __iomem *dat, void __iomem 
     return 0;
 }
 
+/**
+ * @brief 按方向寄存器配置安装方向回调
+ *
+ * @details dirout 中 1 表示输出，dirin 中 1 表示输入，两者只能给出一个；
+ *          都没有时使用无需方向寄存器的简单实现，带 BGPIOF_NO_OUTPUT
+ *          时输出回调固定返回错误。
+ *
+ * @param[in] gc GPIO 芯片
+ * @param[in] dirout 输出方向寄存器，可为 NULL
+ * @param[in] dirin 输入方向寄存器，可为 NULL
+ * @param[in] flags 控制器标志
+ *
+ * @return 成功返回 0；同时给出 dirout 与 dirin 返回 @c -EINVAL
+ */
+
 static int bgpio_setup_direction(struct gpio_chip *gc, void __iomem *dirout, void __iomem *dirin, uint64_t flags)
 {
     if (dirout && dirin) {
@@ -491,6 +848,15 @@ static int bgpio_setup_direction(struct gpio_chip *gc, void __iomem *dirout, voi
     return 0;
 }
 
+/**
+ * @brief 校验请求的引脚号是否在芯片范围内
+ *
+ * @param[in] chip GPIO 芯片
+ * @param[in] gpio_pin 引脚号
+ *
+ * @return 引脚合法返回 0，越界返回 @c -EINVAL
+ */
+
 static int bgpio_request(struct gpio_chip *chip, unsigned gpio_pin)
 {
     if (gpio_pin < chip->ngpio) {
@@ -499,6 +865,27 @@ static int bgpio_request(struct gpio_chip *chip, unsigned gpio_pin)
 
     return -EINVAL;
 }
+
+/**
+ * @brief 初始化一个内存映射 GPIO 芯片
+ *
+ * @details 要求 size 为以字节计、2 的幂的寄存器宽度，换算出的位宽不得
+ *          超过 BITS_PER_LONG。随后初始化锁、标签、编号与请求回调，
+ *          依次建立 I/O 访问器、寄存器读写函数与方向回调，最后把
+ *          data、set、dir 寄存器的当前值读入影子变量。
+ *
+ * @param[in,out] gc 待初始化的 GPIO 芯片
+ * @param[in] dev 父设备，用于取得标签
+ * @param[in] size 单个寄存器宽度（字节）
+ * @param[in] dat 数据寄存器
+ * @param[in] set 置位寄存器，可为 NULL
+ * @param[in] clr 清除寄存器，可为 NULL
+ * @param[in] dirout 输出方向寄存器，可为 NULL
+ * @param[in] dirin 输入方向寄存器，可为 NULL
+ * @param[in] flags 控制器标志
+ *
+ * @return 成功返回 0；尺寸非法或各项建立失败时返回对应错误码
+ */
 
 int bgpio_init(
     struct gpio_chip *gc, struct device *dev, uint64_t size, void __iomem *dat, void __iomem *set, void __iomem *clr, void __iomem *dirout,
@@ -560,6 +947,23 @@ EXPORT_SYMBOL_GPL(bgpio_init);
 
 #if 0
 
+/**
+ * @brief 按名称映射平台设备的 MMIO 资源
+ *
+ * @details 取指定名称的内存资源，校验其大小与期望值一致，申请资源区域
+ *          并完成映射。
+ *
+ * @param[in] pdev 平台设备
+ * @param[in] name 资源名
+ * @param[in] sane_sz 期望的资源大小
+ *
+ * @return 成功返回映射后的虚拟地址；资源不存在返回 NULL；大小不符、
+ *         区域被占用或映射失败时返回错误指针
+ *
+ * @note 该函数位于 @c \#if 0 中，函数体的 `*err = 0;` 还引用了未声明
+ *       的标识符，从未参与编译。属代码现状，本批仅登记不改。
+ */
+
 static void __iomem *bgpio_map(struct platform_device *pdev,
                                const char *name,
                                resource_size_t sane_sz)
@@ -603,6 +1007,20 @@ static const struct of_device_id bgpio_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, bgpio_of_match);
 
+/**
+ * @brief 从设备树解析通用 GPIO 的平台数据
+ *
+ * @details 仅当设备匹配内建 compatible 表时解析：分配平台数据、把基址
+ *          设为动态分配，并根据设备树属性补充大端字节序与只读标志。
+ *
+ * @param[in] pdev 平台设备
+ * @param[in,out] flags 控制器标志，按设备树属性追加
+ *
+ * @return 不匹配返回 NULL；内存不足返回错误指针；否则返回平台数据
+ *
+ * @note 该函数位于 @c \#if 0 中，未参与编译。属代码现状，本批仅登记不改。
+ */
+
 static struct bgpio_pdata *bgpio_parse_dt(struct platform_device *pdev,
         uint64_t *flags)
 {
@@ -628,12 +1046,37 @@ static struct bgpio_pdata *bgpio_parse_dt(struct platform_device *pdev,
     return pdata;
 }
 #else
+/**
+ * @brief 未启用设备树时的平台数据解析桩
+ *
+ * @param[in] pdev 平台设备（未使用）
+ * @param[in,out] flags 控制器标志（未使用）
+ *
+ * @return 始终返回 NULL
+ *
+ * @note 该函数位于 @c \#if 0 中，未参与编译。属代码现状，本批仅登记不改。
+ */
+
 static struct bgpio_pdata *bgpio_parse_dt(struct platform_device *pdev,
         uint64_t *flags)
 {
     return NULL;
 }
 #endif /* CONFIG_OF */
+
+/**
+ * @brief 平台设备的通用 GPIO 探测
+ *
+ * @details 解析设备树或平台数据取得标志，按名称映射 dat/set/clr/
+ *          dirout/dirin 五组寄存器，初始化 gpio_chip 后用平台数据覆盖
+ *          标签、基址与引脚数，最后注册芯片。
+ *
+ * @param[in] pdev 平台设备
+ *
+ * @return 成功返回 0，否则返回映射、初始化或注册的错误码
+ *
+ * @note 该函数位于 @c \#if 0 中，未参与编译。属代码现状，本批仅登记不改。
+ */
 
 static int bgpio_pdev_probe(struct platform_device *pdev)
 {
@@ -717,6 +1160,16 @@ static int bgpio_pdev_probe(struct platform_device *pdev)
     return gpiochip_add(gc);
 }
 
+/**
+ * @brief 平台设备的通用 GPIO 注销
+ *
+ * @param[in] pdev 平台设备
+ *
+ * @return gpiochip_remove() 的返回值
+ *
+ * @note 该函数位于 @c \#if 0 中，未参与编译。属代码现状，本批仅登记不改。
+ */
+
 static int bgpio_pdev_remove(struct platform_device *pdev)
 {
     struct gpio_chip *gc = platform_get_drvdata(pdev);
@@ -744,6 +1197,19 @@ module_platform_driver(bgpio_driver);
 
 #else
 
+/**
+ * @brief 按名称映射设备树中的 MMIO 寄存器
+ *
+ * @details 先确认设备树中存在该名称的寄存器集合，再按名称映射。名称
+ *          不存在时返回 NULL，表示该组寄存器为可选配置。
+ *
+ * @param[in] dev 设备
+ * @param[in] name 寄存器名
+ *
+ * @return 成功返回虚拟地址；寄存器集合不存在返回 NULL；映射失败返回
+ *         错误指针
+ */
+
 static void *bgpio_map(vmm_device_t *dev, const char *name)
 {
     int            rc;
@@ -764,6 +1230,14 @@ static void *bgpio_map(vmm_device_t *dev, const char *name)
     return (void *)ret;
 }
 
+/**
+ * @brief 解除按名称映射的 MMIO 寄存器
+ *
+ * @param[in] dev 设备
+ * @param[in] reg 寄存器虚拟地址，为 NULL 时直接返回
+ * @param[in] name 寄存器名
+ */
+
 static void bgpio_unmap(vmm_device_t *dev, void *reg, const char *name)
 {
     virtual_addr_t regva = (virtual_addr_t)reg;
@@ -781,6 +1255,18 @@ static struct vmm_device_tree_nodeid bgpio_of_match[] = {
     {.compatible = "bgpio,generic"},
     {/* end of list */},
 };
+
+/**
+ * @brief 从设备树解析通用 GPIO 的平台数据
+ *
+ * @details 分配设备托管内存并把基址设为动态分配，再根据设备树属性
+ *          补充大端字节序与只读标志。
+ *
+ * @param[in] dev 设备
+ * @param[in,out] flags 控制器标志，按设备树属性追加
+ *
+ * @return 成功返回平台数据，内存不足返回错误指针
+ */
 
 static struct bgpio_pdata *bgpio_parse_dt(vmm_device_t *dev, uint64_t *flags)
 {
@@ -804,6 +1290,22 @@ static struct bgpio_pdata *bgpio_parse_dt(vmm_device_t *dev, uint64_t *flags)
 
     return pdata;
 }
+
+/**
+ * @brief 通用 GPIO 设备探测
+ *
+ * @details 解析设备树取得标志，以 dat 资源的尺寸作为寄存器宽度，按名称
+ *          映射 dat/set/clr/dirout/dirin，初始化 gpio_chip 后用平台数据
+ *          覆盖标签、基址与引脚数，最后注册芯片。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 成功返回 0；映射、初始化或注册失败时返回对应错误码
+ *
+ * @note bgpio_parse_dt() 只会返回有效指针或错误指针，`if (!pdata)` 分支
+ *       不可达；该分支还会把 `of_node->system_data` 直接当作
+ *       @c bgpio_pdata 使用而不做类型校验。属代码现状，本批仅登记不改。
+ */
 
 static int bgpio_probe(vmm_device_t *dev)
 {
@@ -899,6 +1401,19 @@ static int bgpio_probe(vmm_device_t *dev)
     return gpiochip_add(gc);
 }
 
+/**
+ * @brief 通用 GPIO 设备注销
+ *
+ * @details 注销 gpiochip，并按名称解除 dat/set/clr 以及实际存在的
+ *          dirout 或 dirin 寄存器映射。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 始终返回 @c VMM_OK
+ *
+ * @note gpiochip_remove() 的返回值被忽略。属代码现状，本批仅登记不改。
+ */
+
 static int bgpio_remove(vmm_device_t *dev)
 {
     struct gpio_chip *gc = vmm_device_driver_get_data(dev);
@@ -925,10 +1440,20 @@ static vmm_driver_t bgpio_driver = {
     .remove      = bgpio_remove,
 };
 
+/**
+ * @brief 驱动初始化入口：注册通用 GPIO 驱动
+ *
+ * @return vmm_device_driver_register_driver() 的返回值
+ */
+
 static int __init bgpio_driver_init(void)
 {
     return vmm_device_driver_register_driver(&bgpio_driver);
 }
+
+/**
+ * @brief 驱动退出入口：注销通用 GPIO 驱动
+ */
 
 static void __exit bgpio_driver_exit(void)
 {

@@ -18,7 +18,7 @@
  *
  * @file bitops.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief Interface for generic bit operations.
+ * @brief 通用位操作接口
  *
  * The header has been largely adapted from:
  * linux-xxx/include/linux/bitops.h
@@ -60,12 +60,13 @@
 #define GENMASK_ULL(h, l)    (((~0ULL) - (1ULL << (l)) + 1) & (~0ULL >> (BITS_PER_LONG_LONG - 1 - (h))))
 
 /**
- * ffs - Find first bit set
- * @x: the word to search
+ * @brief 查找最低位的置位比特
  *
- * This is defined the same way as
- * the libc and compiler builtin ffs routines, therefore
- * differs in spirit from the above ffz (man ffs).
+ * @param[in] x 待搜索的字
+ *
+ * @return 最低置位比特的位置（从 1 开始计数）；x 为 0 时返回 0
+ *
+ * @details 与 libc/编译器内建 ffs 的语义一致，采用 1 基下标。
  */
 static inline int ffs(int x)
 {
@@ -104,10 +105,15 @@ static inline int ffs(int x)
 }
 
 /**
- * __ffs - find first bit in word.
- * @word: The word to search
+ * @brief 查找最低位的置位比特（0 基下标）
  *
- * Undefined if no bit exists, so code should check against 0 first.
+ * @param[in] word 待搜索的字
+ *
+ * @return 最低置位比特的位置（从 0 开始计数）
+ *
+ * @note word 为 0 时结果未定义，调用前需自行判零。
+ *       在 32 位体系结构上只处理低 32 位，高 32 位非零时结果错误。
+ *       属代码现状，本批仅登记不改。
  */
 static inline __always_inline int __ffs(uint64_t word)
 {
@@ -158,11 +164,13 @@ static inline __always_inline int __ffs(uint64_t word)
 #define ffz(x) __ffs(~(x))
 
 /**
- * fls - find last (most-significant) bit set
- * @x: the word to search
+ * @brief 查找最高位的置位比特
  *
- * This is defined the same way as ffs.
- * Note fls(0) = 0, fls(1) = 1, fls(0x80000000) = 32.
+ * @param[in] x 待搜索的 32 位字
+ *
+ * @return 最高置位比特的位置（从 1 开始计数）；x 为 0 时返回 0
+ *
+ * @details 例如 fls(1) = 1，fls(0x80000000) = 32。
  */
 
 static inline __always_inline int fls(int x)
@@ -202,10 +210,14 @@ static inline __always_inline int fls(int x)
 }
 
 /**
- * __fls - find last (most-significant) set bit in a long word
- * @word: the word to search
+ * @brief 查找最高位的置位比特（0 基下标）
  *
- * Undefined if no set bit exists, so code should check against 0 first.
+ * @param[in] word 待搜索的字
+ *
+ * @return 最高置位比特的位置（从 0 开始计数）
+ *
+ * @note word 为 0 时结果未定义，调用前需自行判零。
+ *       在 32 位体系结构上只处理低 32 位。属代码现状，本批仅登记不改。
  */
 static inline __always_inline uint64_t __fls(uint64_t word)
 {
@@ -259,6 +271,16 @@ static inline __always_inline uint64_t __fls(uint64_t word)
  * at position 64.
  */
 #if BITS_PER_LONG == 32
+/**
+ * @brief 查找 64 位字最高位的置位比特
+ *
+ * @param[in] x 待搜索的 64 位字
+ *
+ * @return 最高置位比特的位置（从 1 开始计数）；x 为 0 时返回 0
+ *
+ * @details 32 位体系结构的实现：高 32 位非零时对高半部取 fls 再加 32，
+ *          否则直接对低半部取 fls。最高位的位置最大为 64。
+ */
 static inline __always_inline int fls64(uint64_t x)
 {
     uint32_t h = x >> 32;
@@ -270,6 +292,16 @@ static inline __always_inline int fls64(uint64_t x)
     return fls(x);
 }
 #elif BITS_PER_LONG == 64
+/**
+ * @brief 查找 64 位字最高位的置位比特
+ *
+ * @param[in] x 待搜索的 64 位字
+ *
+ * @return 最高置位比特的位置（从 1 开始计数）；x 为 0 时返回 0
+ *
+ * @details 64 位体系结构的实现：先单独判零，再返回 __fls(x) + 1，最高位
+ *          的位置最大为 64。
+ */
 static inline __always_inline int fls64(uint64_t x)
 {
     if (x == 0) {
@@ -283,15 +315,33 @@ static inline __always_inline int fls64(uint64_t x)
 #endif
 
 /**
- * sign_extend32 - sign extend a 32-bit value using specified bit as sign-bit
- * @value: value to sign extend
- * @index: 0 based bit index (0<=index<32) to sign bit
+ * @brief 按指定符号位把 32 位值做符号扩展
+ *
+ * @param[in] value 待扩展的值
+ * @param[in] index 符号位下标，取值 0 <= index < 32
+ *
+ * @return 符号扩展后的 32 位有符号值
+ *
+ * @details 先左移 31 - index 位把符号位顶到最高位，再算术右移回来。
+ *
+ * @note index >= 32 时移位量为负，属未定义行为。属代码现状，本批仅登记不改。
  */
 static inline int32_t sign_extend32(uint32_t value, int index)
 {
     uint8_t shift = 31 - index;
     return (int32_t)(value << shift) >> shift;
 }
+
+/**
+ * @brief 对 long 宽度取最高置位比特位置
+ *
+ * @param[in] l 待搜索的值
+ *
+ * @return 与 fls64 相同，为 1 基下标；l 为 0 时返回 0
+ *
+ * @note 形参类型是 uint64_t，sizeof(l) 恒为 8，32 位分支永远不会执行，
+ *       实际总是调用 fls64。属代码现状，本批仅登记不改。
+ */
 
 static inline unsigned fls_long(uint64_t l)
 {
@@ -301,6 +351,16 @@ static inline unsigned fls_long(uint64_t l)
 
     return fls64(l);
 }
+
+/**
+ * @brief 求能把 count 向上取整到 2 的幂的阶数
+ *
+ * @param[in] count 元素个数
+ *
+ * @return 所需阶数；count 为 0 时返回 -1
+ *
+ * @details 先减一再取 fls，使 count 本身为 2 的幂时返回对应指数。
+ */
 
 static inline int get_count_order(uint32_t count)
 {
@@ -312,10 +372,11 @@ static inline int get_count_order(uint32_t count)
 }
 
 /**
- * get_count_order_long - get order after rounding @l up to power of 2
- * @l: parameter
+ * @brief 求能把 l 向上取整到 2 的幂的阶数（64 位版本）
  *
- * it is same as get_count_order() but with long type parameter
+ * @param[in] l 元素个数
+ *
+ * @return 所需阶数；l 为 0 时返回 -1
  */
 static inline int get_count_order_long(uint64_t l)
 {
@@ -327,12 +388,16 @@ static inline int get_count_order_long(uint64_t l)
 }
 
 /**
- * __ffs64 - find first set bit in a 64 bit word
- * @word: The 64 bit word
+ * @brief 查找 64 位字中最低位的置位比特
  *
- * On 64 bit arches this is a synomyn for __ffs
- * The result is not defined if no bits are set, so check that @word
- * is non-zero before calling this.
+ * @param[in] word 待搜索的 64 位字
+ *
+ * @return 最低置位比特的位置（从 0 开始计数）
+ *
+ * @details 在 32 位体系结构上，低 32 位为 0 时先对高 32 位求 __ffs 再加
+ *          32；64 位体系结构上直接等价于 __ffs。
+ *
+ * @note word 为 0 时结果未定义。属代码现状，本批仅登记不改。
  */
 static inline uint64_t __ffs64(uint64_t word)
 {
@@ -362,6 +427,16 @@ static inline uint64_t __ffs64(uint64_t word)
 #define for_each_clear_bit_from(bit, addr, size)                                                                                                     \
     for ((bit) = find_next_zero_bit((addr), (size), (bit)); (bit) < (size); (bit) = find_next_zero_bit((addr), (size), (bit) + 1))
 
+/**
+ * @brief 求掩码阶数
+ *
+ * @param[in] count 用于计算掩码的值
+ *
+ * @return fls(count)，即覆盖 count 所需的最少比特数
+ *
+ * @note count 为 0 时返回 0。属代码现状，本批仅登记不改。
+ */
+
 static __inline__ int get_bitmask_order(uint32_t count)
 {
     int order;
@@ -371,9 +446,15 @@ static __inline__ int get_bitmask_order(uint32_t count)
 }
 
 /**
- * rol64 - rotate a 64-bit value left
- * @word: value to rotate
- * @shift: bits to roll
+ * @brief 64 位值循环左移
+ *
+ * @param[in] word  待旋转的值
+ * @param[in] shift 左移位数
+ *
+ * @return 循环左移后的值
+ *
+ * @note shift 必须位于 [1, 63]；shift 为 0 时表达式会右移 64 位，属未定义
+ *       行为。rol32/rol16/rol8 及对应的 ror 系列有同样约束。属代码现状，本批仅登记不改。
  */
 static inline uint64_t rol64(uint64_t word, uint32_t shift)
 {
@@ -381,9 +462,12 @@ static inline uint64_t rol64(uint64_t word, uint32_t shift)
 }
 
 /**
- * ror64 - rotate a 64-bit value right
- * @word: value to rotate
- * @shift: bits to roll
+ * @brief 64 位值循环右移
+ *
+ * @param[in] word  待旋转的值
+ * @param[in] shift 右移位数
+ *
+ * @return 循环右移后的值
  */
 static inline uint64_t ror64(uint64_t word, uint32_t shift)
 {
@@ -391,9 +475,12 @@ static inline uint64_t ror64(uint64_t word, uint32_t shift)
 }
 
 /**
- * rol32 - rotate a 32-bit value left
- * @word: value to rotate
- * @shift: bits to roll
+ * @brief 32 位值循环左移
+ *
+ * @param[in] word  待旋转的值
+ * @param[in] shift 左移位数，需位于 [1, 31]
+ *
+ * @return 循环左移后的值
  */
 static inline uint32_t rol32(uint32_t word, uint32_t shift)
 {
@@ -401,9 +488,12 @@ static inline uint32_t rol32(uint32_t word, uint32_t shift)
 }
 
 /**
- * ror32 - rotate a 32-bit value right
- * @word: value to rotate
- * @shift: bits to roll
+ * @brief 32 位值循环右移
+ *
+ * @param[in] word  待旋转的值
+ * @param[in] shift 右移位数，需位于 [1, 31]
+ *
+ * @return 循环右移后的值
  */
 static inline uint32_t ror32(uint32_t word, uint32_t shift)
 {
@@ -411,9 +501,12 @@ static inline uint32_t ror32(uint32_t word, uint32_t shift)
 }
 
 /**
- * rol16 - rotate a 16-bit value left
- * @word: value to rotate
- * @shift: bits to roll
+ * @brief 16 位值循环左移
+ *
+ * @param[in] word  待旋转的值
+ * @param[in] shift 左移位数，需位于 [1, 15]
+ *
+ * @return 循环左移后的值
  */
 static inline uint16_t rol16(uint16_t word, uint32_t shift)
 {
@@ -421,9 +514,12 @@ static inline uint16_t rol16(uint16_t word, uint32_t shift)
 }
 
 /**
- * ror16 - rotate a 16-bit value right
- * @word: value to rotate
- * @shift: bits to roll
+ * @brief 16 位值循环右移
+ *
+ * @param[in] word  待旋转的值
+ * @param[in] shift 右移位数，需位于 [1, 15]
+ *
+ * @return 循环右移后的值
  */
 static inline uint16_t ror16(uint16_t word, uint32_t shift)
 {
@@ -431,9 +527,12 @@ static inline uint16_t ror16(uint16_t word, uint32_t shift)
 }
 
 /**
- * rol8 - rotate an 8-bit value left
- * @word: value to rotate
- * @shift: bits to roll
+ * @brief 8 位值循环左移
+ *
+ * @param[in] word  待旋转的值
+ * @param[in] shift 左移位数，需位于 [1, 7]
+ *
+ * @return 循环左移后的值
  */
 static inline uint8_t rol8(uint8_t word, uint32_t shift)
 {
@@ -441,9 +540,12 @@ static inline uint8_t rol8(uint8_t word, uint32_t shift)
 }
 
 /**
- * ror8 - rotate an 8-bit value right
- * @word: value to rotate
- * @shift: bits to roll
+ * @brief 8 位值循环右移
+ *
+ * @param[in] word  待旋转的值
+ * @param[in] shift 右移位数，需位于 [1, 7]
+ *
+ * @return 循环右移后的值
  */
 static inline uint8_t ror8(uint8_t word, uint32_t shift)
 {
@@ -538,19 +640,13 @@ extern arch_spinlock_t __atomic_hash[ATOMIC_HASH_SIZE];
 #endif
 
 /**
- * set_bit - Atomically set a bit in memory
- * @nr: the bit to set
- * @addr: the address to start counting from
+ * @brief 原子地置位内存中的某一位
  *
- * This function is atomic and may not be reordered.  See __set_bit()
- * if you do not require the atomic guarantees.
+ * @param[in] nr   位号，可跨越任意多个字
+ * @param[in] addr 位图起始地址
  *
- * Note: there are no guarantees that this function will not be reordered
- * on non x86 architectures, so if you are writing portable code,
- * make sure not to rely on its reordering guarantees.
- *
- * Note that @nr may be almost arbitrarily large; this function is not
- * restricted to acting on a single-word quantity.
+ * @details 以目标字地址散列到自旋锁数组，关中断后加锁完成读改写再解锁。
+ *          操作不会被打断，但不保证对其他体系结构上的访存有序。
  */
 static inline void set_bit(int nr, volatile uint64_t *addr)
 {
@@ -564,12 +660,15 @@ static inline void set_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * clear_bit - Clears a bit in memory
- * @nr: Bit to clear
- * @addr: Address to start counting from
+ * @brief 原子地清除内存中的某一位
  *
- * clear_bit() is atomic and may not be reordered.  However, it does
- * not contain a memory barrier.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @details 与 set_bit 相同的散列自旋锁加锁流程；操作原子但不含内存屏障。
+ *
+ * @note 局部变量 flags 声明为 uint64_t 而非 irq_flags_t，与其余位操作函数
+ *       不一致。属代码现状，本批仅登记不改。
  */
 static inline void clear_bit(int nr, volatile uint64_t *addr)
 {
@@ -583,10 +682,18 @@ static inline void clear_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * clear_bits - Clears a set of contiguous bits in memory
- * @sbit: Start bit to clear. Inclusive.
- * @len: Number of bits to clear.
- * @addr: Address to start counting from
+ * @brief 原子地清除一段连续的比特
+ *
+ * @param[in] sbit 起始位号（含）
+ * @param[in] len  要清除的位数
+ * @param[in] addr 位图起始地址
+ *
+ * @details 构造 (2^len - 1) << sbit 的掩码，对起始位所在的那个字加锁
+ *          取反清除。
+ *
+ * @note 只处理起始位所在的一个字：sbit + len 跨越字边界时后半段不会被
+ *       清除，且 len 等于 BITS_PER_LONG 时掩码为 0、什么也不做。
+ *       属代码现状，本批仅登记不改。
  */
 static inline void clear_bits(int sbit, int len, volatile uint64_t *addr)
 {
@@ -601,14 +708,12 @@ static inline void clear_bits(int sbit, int len, volatile uint64_t *addr)
 }
 
 /**
- * change_bit - Toggle a bit in memory
- * @nr: Bit to change
- * @addr: Address to start counting from
+ * @brief 原子地翻转内存中的某一位
  *
- * change_bit() is atomic and may not be reordered. It may be
- * reordered on other architectures than x86.
- * Note that @nr may be almost arbitrarily large; this function is not
- * restricted to acting on a single-word quantity.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @details 加散列自旋锁后按位异或，操作原子但不保证跨体系结构的有序性。
  */
 static inline void change_bit(int nr, volatile uint64_t *addr)
 {
@@ -622,13 +727,12 @@ static inline void change_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * test_and_set_bit - Set a bit and return its old value
- * @nr: Bit to set
- * @addr: Address to count from
+ * @brief 原子地置位并返回原值
  *
- * This operation is atomic and cannot be reordered.
- * It may be reordered on other architectures than x86.
- * It also implies a memory barrier.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @return 该位原来为 1 返回非 0，原来为 0 返回 0
  */
 static inline int test_and_set_bit(int nr, volatile uint64_t *addr)
 {
@@ -646,13 +750,12 @@ static inline int test_and_set_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * test_and_clear_bit - Clear a bit and return its old value
- * @nr: Bit to clear
- * @addr: Address to count from
+ * @brief 原子地清位并返回原值
  *
- * This operation is atomic and cannot be reordered.
- * It can be reorderdered on other architectures other than x86.
- * It also implies a memory barrier.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @return 该位原来为 1 返回非 0，原来为 0 返回 0
  */
 static inline int test_and_clear_bit(int nr, volatile uint64_t *addr)
 {
@@ -670,12 +773,12 @@ static inline int test_and_clear_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * test_and_change_bit - Change a bit and return its old value
- * @nr: Bit to change
- * @addr: Address to count from
+ * @brief 原子地翻转并返回原值
  *
- * This operation is atomic and cannot be reordered.
- * It also implies a memory barrier.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @return 该位原来为 1 返回非 0，原来为 0 返回 0
  */
 static inline int test_and_change_bit(int nr, volatile uint64_t *addr)
 {
@@ -693,13 +796,13 @@ static inline int test_and_change_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * __set_bit - Set a bit in memory
- * @nr: the bit to set
- * @addr: the address to start counting from
+ * @brief 非原子地置位内存中的某一位
  *
- * Unlike set_bit(), this function is non-atomic and may be reordered.
- * If it's called on the same region of memory simultaneously, the effect
- * may be that only one operation succeeds.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @details 直接读改写，不加锁也不保证顺序；并发访问同一区域时可能只有
+ *          一次操作生效，需要调用者自行同步。
  */
 static inline void __set_bit(int nr, volatile uint64_t *addr)
 {
@@ -708,6 +811,15 @@ static inline void __set_bit(int nr, volatile uint64_t *addr)
 
     *p |= mask;
 }
+
+/**
+ * @brief 非原子地清除内存中的某一位
+ *
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @details 直接读改写，不加锁也不保证顺序。
+ */
 
 static inline void __clear_bit(int nr, volatile uint64_t *addr)
 {
@@ -718,13 +830,12 @@ static inline void __clear_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * __change_bit - Toggle a bit in memory
- * @nr: the bit to change
- * @addr: the address to start counting from
+ * @brief 非原子地翻转内存中的某一位
  *
- * Unlike change_bit(), this function is non-atomic and may be reordered.
- * If it's called on the same region of memory simultaneously, the effect
- * may be that only one operation succeeds.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @details 直接读改写，不加锁也不保证顺序。
  */
 static inline void __change_bit(int nr, volatile uint64_t *addr)
 {
@@ -735,13 +846,14 @@ static inline void __change_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * __test_and_set_bit - Set a bit and return its old value
- * @nr: Bit to set
- * @addr: Address to count from
+ * @brief 非原子地置位并返回原值
  *
- * This operation is non-atomic and can be reordered.
- * If two examples of this operation race, one can appear to succeed
- * but actually fail.  You must protect multiple accesses with a lock.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @return 该位原来为 1 返回非 0，原来为 0 返回 0
+ *
+ * @note 并发调用可能互相覆盖，必须由调用者加锁保护。
  */
 static inline int __test_and_set_bit(int nr, volatile uint64_t *addr)
 {
@@ -754,13 +866,14 @@ static inline int __test_and_set_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * __test_and_clear_bit - Clear a bit and return its old value
- * @nr: Bit to clear
- * @addr: Address to count from
+ * @brief 非原子地清位并返回原值
  *
- * This operation is non-atomic and can be reordered.
- * If two examples of this operation race, one can appear to succeed
- * but actually fail.  You must protect multiple accesses with a lock.
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @return 该位原来为 1 返回非 0，原来为 0 返回 0
+ *
+ * @note 并发调用可能互相覆盖，必须由调用者加锁保护。
  */
 static inline int __test_and_clear_bit(int nr, volatile uint64_t *addr)
 {
@@ -772,7 +885,16 @@ static inline int __test_and_clear_bit(int nr, volatile uint64_t *addr)
     return (old & mask) != 0;
 }
 
-/* WARNING: non atomic and it can be reordered! */
+/**
+ * @brief 非原子地翻转并返回原值
+ *
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @return 该位原来为 1 返回非 0，原来为 0 返回 0
+ *
+ * @note 不加锁且可能被重排，并发场景必须由调用者保护。属代码现状，本批仅登记不改。
+ */
 static inline int __test_and_change_bit(int nr, volatile uint64_t *addr)
 {
     uint64_t  mask = BIT_MASK(nr);
@@ -784,9 +906,12 @@ static inline int __test_and_change_bit(int nr, volatile uint64_t *addr)
 }
 
 /**
- * test_bit - Determine whether a bit is set
- * @nr: bit number to test
- * @addr: Address to start counting from
+ * @brief 测试指定比特位是否置位
+ *
+ * @param[in] nr   位号
+ * @param[in] addr 位图起始地址
+ *
+ * @return 该位为 1 返回 1，为 0 返回 0
  */
 static inline int test_bit(int nr, const volatile uint64_t *addr)
 {

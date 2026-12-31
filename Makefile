@@ -140,7 +140,7 @@ AS		=	$(CC)
 DTC		=	dtc
 
 # Check whether the compiler supports --no-warn-rwx-segments
-CC_SUPPORT_WARN_RWX_SEGMENTS := $(shell $(CC) -nostdlib -Wl,--no-warn-rwx-segments -x c /dev/null -o /dev/null 2>&1 | grep "\-no\-warn\-rwx\-segments" >/dev/null && echo n || echo y)
+CC_SUPPORT_WARN_RWX_SEGMENTS := $(shell $(CC) -nostdlib -Wl,--no-warn-rwx-segments -x c /dev/null -o /dev/null 2>&1 | grep -- "--no-warn-rwx-segments" >/dev/null && echo n || echo y)
 
 # Setup compilation flags
 cppflags=-include $(OPENCONF_TMPDIR)/$(OPENCONF_AUTOHEADER)
@@ -166,7 +166,7 @@ cppflags+=-I$(libs_dir)/include
 cppflags+=$(cpu-cppflags)
 cppflags+=$(board-cppflags)
 cppflags+=$(libs-cppflags-y)
-cflags=-g -Wall -nostdlib --sysroot=$(drivers_dir)/include -fno-builtin -fno-stack-protector -D__VMM__
+cflags=-std=gnu11 -g -Wall -nostdlib --sysroot=$(drivers_dir)/include -fno-builtin -fno-stack-protector -D__VMM__
 cflags+=$(board-cflags)
 cflags+=$(cpu-cflags)
 cflags+=$(libs-cflags-y)
@@ -241,7 +241,7 @@ compile_ld = $(V)mkdir -p `dirname $(1)`; \
 	     $(CC) $(3) $(ldflags) -Wl,-T$(2) -o $(1)
 compile_nm = $(V)mkdir -p `dirname $(1)`; \
 	     echo " (nm)        $(subst $(build_dir)/,,$(1))"; \
-	     $(NM) -n $(2) | grep -v '\( [aNUw] \)\|\(__crc_\)\|\( \$[adt]\)' > $(1)
+	     $(NM) -n $(2) | grep -v '\( [aNUw] \)\|\(__crc_\)\|\( \$$[adt]\)' > $(1)
 compile_objcopy = $(V)mkdir -p `dirname $(1)`; \
 	     echo " (objcopy)   $(subst $(build_dir)/,,$(1))"; \
 	     $(OBJCOPY) -O binary $(2) $(1)
@@ -443,10 +443,11 @@ $(build_dir)/%.xo: $(build_dir)/%.o
 
 # Include built-in and module objects dependency files
 # Dependency files should only be included after default Makefile rule
-# They should not be included for any "xxxconfig" or "xxxclean" rule
-all-deps-1 = $(if $(findstring config,$(MAKECMDGOALS)),,$(deps-y))
-all-deps-2 = $(if $(findstring clean,$(MAKECMDGOALS)),,$(all-deps-1))
--include $(all-deps-2)
+# They should not be included for any "xxxconfig", "xxxclean", or "cscope" rule
+NO_DEP_TARGETS := %config %clean cscope
+ifeq ($(filter $(NO_DEP_TARGETS),$(MAKECMDGOALS)),)
+ -include $(deps-y)
+endif
 
 # Rule for "make clean"
 .PHONY: clean
@@ -464,6 +465,8 @@ clean:
 	$(V)find $(build_dir) -type f -name "*.elf" -exec rm -rf {} +
 	$(if $(V), @echo " (rm)        $(build_dir)/*.bin")
 	$(V)find $(build_dir) -type f -name "*.bin" -exec rm -rf {} +
+	$(if $(V), @echo " (rm)        $(build_dir)/linker.ld")
+	$(V)find $(build_dir) -type f -name "linker.ld" -exec rm -rf {} +
 
 # Rule for "make distclean"
 .PHONY: distclean

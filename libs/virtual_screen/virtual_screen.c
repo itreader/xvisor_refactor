@@ -18,7 +18,7 @@
  *
  * @file virtual_screen.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Implementation frame buffer based virtual screen capturing
+ * @brief 基于帧缓冲的虚拟屏幕实现（把虚拟显示的像素抓取到物理屏幕）
  */
 
 #include <arch_atomic.h>
@@ -135,6 +135,16 @@ struct virtual_screen_list_elt {
 
 static struct virtual_screen_ctrl virtual_screenctrl;
 
+/**
+ * @brief 向虚拟屏幕工作队列投递一个工作项
+ *
+ * @details 处于 freeze（屏幕已交还他人）状态或工作类型越界时直接打印错误并
+ *          放弃投递；否则分配一个工作节点挂到 cntx->work_list 尾部（自旋锁
+ *          保护），随后 complete work_avail 唤醒处理线程立即处理。
+ *
+ * @param[in] cntx 目标虚拟屏幕上下文
+ * @param[in] type 工作类型，目前仅 VSCREEN_WORK_EXIT
+ */
 static void virtual_screen_enqueue_work(struct virtual_screen_context *cntx, uint32_t type)
 {
     irq_flags_t                 flags;
@@ -167,6 +177,15 @@ static void virtual_screen_enqueue_work(struct virtual_screen_context *cntx, uin
     vmm_completion_complete(&cntx->work_avail);
 }
 
+/**
+ * @brief 用背景色擦除整个屏幕
+ *
+ * @details 以帧缓冲像素坐标 (0,0) 为起点，按 xres_virtual × yres_virtual 的
+ *          虚拟分辨率构造矩形，颜色取当前背景色 cntx->bc、ROP 为 ROP_COPY，
+ *          交给 frame_buffer_fillrect() 完成整屏填充。
+ *
+ * @param[in] cntx 目标虚拟屏幕上下文
+ */
 static void virtual_screen_blank_display(struct virtual_screen_context *cntx)
 {
     struct frame_buffer_fillrect rect;
@@ -182,6 +201,16 @@ static void virtual_screen_blank_display(struct virtual_screen_context *cntx)
     cntx->info->fbops->frame_buffer_fillrect(cntx->info, &rect);
 }
 
+/**
+ * @brief 把输入子系统键码转换为 Xvisor 虚拟键值
+ *
+ * @details 按 switch 表逐一映射 KEY_*（字母、数字、功能键、小键盘、方向键、
+ *          修饰键等）到对应的 VMM_VKEY_*；表中没有的键统一落到 default。
+ *
+ * @param[in] code Linux 输入子系统的键码（KEY_*）
+ *
+ * @return 对应的 VMM_VKEY_* 虚拟键值，未识别时返回 VMM_VKEY_MAX（调用者据此判无效）
+ */
 static int virtual_screen_code2vkey(uint32_t code)
 {
     int ret;
@@ -662,6 +691,20 @@ static int virtual_screen_code2vkey(uint32_t code)
     return ret;
 }
 
+/**
+ * @brief 处理键盘事件：退出组合键检测与虚拟键盘注入
+ *
+ * @details 先用 esc_key_state 的 bit0~bit2 分别记录三个退出键的按下状态
+ *          （value 为 0 清位、为 1 置位、为 2 的自动重复不改变状态），三位
+ *          同时置位即向工作队列投递 VSCREEN_WORK_EXIT 请求退出；随后若未绑定
+ *          虚拟键盘则直接返回，否则把键码转成虚拟键值、再转成扫描码：value
+ *          非 0 时发送按下码（带 SCANCODE_GREY 的键先补发 SCANCODE_EMUL0
+ *          前缀），value 为 0 时发送带 SCANCODE_UP 的抬起码。
+ *
+ * @param[in,out] cntx 目标虚拟屏幕上下文
+ * @param[in] code 输入子系统的键码（KEY_*）
+ * @param[in] value 键状态：0 释放、1 按下、2 自动重复
+ */
 static void virtual_screen_keyboard_event(struct virtual_screen_context *cntx, uint32_t code, int value)
 {
     int i, vkey, vkeycode;
@@ -727,6 +770,18 @@ static void virtual_screen_keyboard_event(struct virtual_screen_context *cntx, u
     }
 }
 
+/**
+ * @brief 处理鼠标事件并注入虚拟鼠标
+ *
+ * @details 未绑定虚拟鼠标时直接返回；否则把按键状态与相对位移原样转交给
+ *          vmm_vmouse_event()，由虚拟鼠标子系统完成坐标累加与事件分发。
+ *
+ * @param[in] cntx 目标虚拟屏幕上下文
+ * @param[in] btn 按键位掩码（VMM_MOUSE_LBUTTON/RBUTTON/MBUTTON 的组合）
+ * @param[in] dx X 方向相对位移
+ * @param[in] dy Y 方向相对位移
+ * @param[in] dz Z 方向（滚轮）相对位移
+ */
 static void virtual_screen_mouse_event(struct virtual_screen_context *cntx, int btn, int dx, int dy, int dz)
 {
     /* If no virtual mouse then do nothing */
@@ -740,6 +795,30 @@ static void virtual_screen_mouse_event(struct virtual_screen_context *cntx, int 
     vmm_vmouse_event(cntx->vmou, dx, dy, dz, btn);
 }
 
+/**
+ * @brief 输入事件回调：采集按键/鼠标状态并在 SYN 时统一注入
+ *
+ * @details freeze 状态下直接忽略全部事件。EV_KEY 中 BTN_TOUCH/BTN_LEFT、
+ *          BTN_RIGHT、BTN_MIDDLE 用于维护 mouse_btn 的左/右/中键位，其余键
+ *          记录到 key_code/key_value（value 为 2 的自动重复被丢弃）；EV_REL
+ *          记录 REL_X/REL_Y/REL_Z 相对位移；EV_ABS 把触摸屏的绝对坐标按
+ *          hard_var 的分辨率与设备 absinfo 的 maximum 归一化，再减去虚拟鼠标
+ *          当前坐标换算成相对位移。真正的注入动作推迟到 EV_SYN 时刻完成，
+ *          随后清零所有跟踪状态，保证一次 SYN 对应一次完整的事件上报。
+ *
+ * @param[in] ihnd 输入处理器，其 private 字段指向虚拟屏幕上下文
+ * @param[in] idev 产生事件的输入设备，提供 absinfo（绝对值范围）
+ * @param[in] type 事件类型（EV_SYN/EV_KEY/EV_REL/EV_ABS）
+ * @param[in] code 事件码（按键码、相对轴、绝对轴等）
+ * @param[in] value 事件值（按键状态或位移量）
+ *
+ * @return 恒为 VMM_OK
+ *
+ * @note EV_ABS 分支直接访问 cntx->vmou（vmm_vmouse_absolute_x() 与
+ *       vmou->abs_y），未做空指针检查；若虚拟鼠标被销毁（通知回调已把
+ *       vmou 置 NULL）后触摸屏仍上报绝对坐标，会发生空指针解引用。
+ *       属代码现状，本批仅登记不改。
+ */
 static int virtual_screen_event(struct input_handler *ihnd, input_device_t *idev, uint32_t type, uint32_t code, int value)
 {
     struct virtual_screen_context *cntx    = ihnd->private;
@@ -879,6 +958,20 @@ done:
     return VMM_OK;
 }
 
+/**
+ * @brief 软绑定方式刷新屏幕（直接拷贝像素数据）
+ *
+ * @details freeze 或未绑定虚拟显示时直接返回 VMM_OK；否则向虚拟显示查询
+ *          像素格式、行列数与物理地址。当屏幕分辨率与位深同虚拟显示完全
+ *          一致时，按 cols*rows*bits_per_pixel/8 计算数据量，用
+ *          vmm_host_memory_read() 把虚拟显示的像素直接拷贝到帧缓冲
+ *          screen_base；模式不一致时不做事并返回 VMM_ERR_FAIL（缩放尚未实现）。
+ *
+ * @param[in] cntx 目标虚拟屏幕上下文
+ *
+ * @return VMM_OK 表示已刷新或无需刷新；模式不一致返回 VMM_ERR_FAIL；
+ *         其余为虚拟显示查询接口的错误码
+ */
 static int virtual_screen_soft_refresh(struct virtual_screen_context *cntx)
 {
     int                    rc;
@@ -923,6 +1016,15 @@ static int virtual_screen_soft_refresh(struct virtual_screen_context *cntx)
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 撤销硬绑定，恢复帧缓冲原来的内存与模式
+ *
+ * @details 仅当处于硬绑定模式（is_hard）且当前确实占用了物理屏幕
+ *          （hard_vdis）时才动作：把 smem 起始地址/长度与 variable screen info
+ *          恢复成 setup 阶段保存的原始值，并把 hard_vdis 清零。
+ *
+ * @param[in,out] cntx 目标虚拟屏幕上下文
+ */
 static void virtual_screen_hard_switch_back(struct virtual_screen_context *cntx)
 {
     /* Do nothing for soft bind */
@@ -945,6 +1047,22 @@ static void virtual_screen_hard_switch_back(struct virtual_screen_context *cntx)
     cntx->hard_vdis = FALSE;
 }
 
+/**
+ * @brief 硬绑定方式刷新：把物理屏幕切到虚拟显示的内存
+ *
+ * @details freeze 或未绑定虚拟显示时直接返回 VMM_OK；查询虚拟显示像素数据
+ *          失败时先撤销硬绑定再返回 VMM_OK。若当前分辨率、位深与物理地址
+ *          已与虚拟显示一致则无需切换；否则记录虚拟显示的物理地址与长度，
+ *          用 fb_find_best_mode() 找匹配模式，依次 fb_videomode_to_var()、
+ *          fb_check_var()、fb_set_var()、fb_set_smem() 把物理屏幕指向虚拟
+ *          显示的内存，成功后置 hard_vdis 为 TRUE；中途失败则打印诊断信息
+ *          并返回错误码（错误路径不再恢复原设置）。
+ *
+ * @param[in,out] cntx 目标虚拟屏幕上下文
+ *
+ * @return VMM_OK 表示成功或无需切换；VMM_ERR_NOTAVAIL 表示找不到匹配模式；
+ *         其余为 fb_* 接口返回的错误码
+ */
 static int virtual_screen_hard_refresh(struct virtual_screen_context *cntx)
 {
     int                    rc;
@@ -1041,6 +1159,19 @@ hard_bind_error:
     return rc;
 }
 
+/**
+ * @brief 虚拟显示销毁通知回调
+ *
+ * @details 只处理 VMM_VDISPLAY_EVENT_DESTROY：若被销毁的虚拟显示正是本上下文
+ *          绑定的 vdis，则投递 VSCREEN_WORK_EXIT 请求退出线程并清空 vdis
+ *          指针，避免后续访问已释放对象；其他事件一律忽略。
+ *
+ * @param[in] nb 通知块，通过 container_of() 反查所属的虚拟屏幕上下文
+ * @param[in] evt 事件类型
+ * @param[in] data 事件数据，此处为 struct vmm_virtual_display_event *
+ *
+ * @return NOTIFY_OK 表示事件已处理，NOTIFY_DONE 表示不关心
+ */
 static int virtual_screen_virtual_display_notification(vmm_notifier_block_t *nb, uint64_t evt, void *data)
 {
     struct vmm_virtual_display_event *event = data;
@@ -1063,6 +1194,19 @@ static int virtual_screen_virtual_display_notification(vmm_notifier_block_t *nb,
     return NOTIFY_DONE;
 }
 
+/**
+ * @brief 虚拟键盘/鼠标销毁通知回调
+ *
+ * @details VMM_VINPUT_EVENT_DESTROY_KEYBOARD 且销毁的是本上下文的键盘时清空
+ *          vkbd；VMM_VINPUT_EVENT_DESTROY_MOUSE 且销毁的是本上下文的鼠标时
+ *          清空 vmou；两者都返回 NOTIFY_OK，其余事件返回 NOTIFY_DONE。
+ *
+ * @param[in] nb 通知块，通过 container_of() 反查所属的虚拟屏幕上下文
+ * @param[in] evt 事件类型
+ * @param[in] data 事件数据，此处为 struct vmm_virtual_input_event *
+ *
+ * @return NOTIFY_OK 表示事件已处理，NOTIFY_DONE 表示不关心
+ */
 static int virtual_screen_virtual_input_notification(vmm_notifier_block_t *nb, uint64_t evt, void *data)
 {
     struct vmm_virtual_input_event *event = data;
@@ -1090,6 +1234,17 @@ static int virtual_screen_virtual_input_notification(vmm_notifier_block_t *nb, u
     return NOTIFY_DONE;
 }
 
+/**
+ * @brief 帧缓冲被抢占时的保存回调
+ *
+ * @details 由 fb_open() 注册，在其它使用者要接管帧缓冲时被调用，依次：
+ *          先置 freeze 阻断新的输入与刷新（必须是第一步），撤销硬绑定，
+ *          断开输入处理器，复位按键/鼠标跟踪状态，最后用背景色擦除屏幕，
+ *          把干净的屏幕交还出去。
+ *
+ * @param[in] info 被接管的帧缓冲，本函数未使用
+ * @param[in] private 对应的虚拟屏幕上下文
+ */
 static void virtual_screen_save(struct frame_buffer_info *info, void *private)
 {
     struct virtual_screen_context *cntx = private;
@@ -1117,6 +1272,16 @@ static void virtual_screen_save(struct frame_buffer_info *info, void *private)
     virtual_screen_blank_display(cntx);
 }
 
+/**
+ * @brief 帧缓冲归还后的恢复回调
+ *
+ * @details 依次清空退出键状态、恢复 variable screen info 与颜色表、擦除
+ *          屏幕、重新连接输入处理器，最后清除 freeze 标志（必须是最后一步，
+ *          确保恢复期间不会收到事件）。
+ *
+ * @param[in] info 归还的帧缓冲，本函数未使用
+ * @param[in] private 对应的虚拟屏幕上下文
+ */
 static void virtual_screen_restore(struct frame_buffer_info *info, void *private)
 {
     struct virtual_screen_context *cntx = private;
@@ -1140,6 +1305,17 @@ static void virtual_screen_restore(struct frame_buffer_info *info, void *private
     cntx->freeze = FALSE;
 }
 
+/**
+ * @brief 虚拟屏幕线程的主循环：等待工作或超时刷新
+ *
+ * @details 每次以 work_timeout（1e9/refresh_rate 纳秒）为超时等待 work_avail；
+ *          超时说明该刷新了，按 is_hard 调用 virtual_screen_hard_refresh() 或
+ *          virtual_screen_soft_refresh()；任何错误都跳出循环否则加锁取出一个
+ *          工作节点，遇 VSCREEN_WORK_EXIT 置退出标志，释放节点后按标志跳出。
+ *          循环结束后置 freeze 并清空队列中剩余的工作节点。
+ *
+ * @param[in,out] cntx 目标虚拟屏幕上下文
+ */
 static void virtual_screen_process(struct virtual_screen_context *cntx)
 {
     int                         rc;
@@ -1149,7 +1325,7 @@ static void virtual_screen_process(struct virtual_screen_context *cntx)
     double_list_t              *l;
     struct virtual_screen_work *work;
 
-    while (1) {
+    for (;;) {
         /* Try to wait for work with timeout */
         timeout = cntx->work_timeout;
         rc      = vmm_completion_wait_timeout(&cntx->work_avail, &timeout);
@@ -1214,6 +1390,22 @@ static void virtual_screen_process(struct virtual_screen_context *cntx)
     vmm_spin_unlock_irq_restore(&cntx->work_list_lock, flags);
 }
 
+/**
+ * @brief 初始化虚拟屏幕上下文及其所有运行期资源
+ *
+ * @details 用静态原子计数生成 "virtual_screen-%d" 名字；清 freeze 与退出键
+ *          状态；注册并连接输入处理器（订阅 EV_SYN/EV_KEY/EV_REL/EV_ABS）；
+ *          fb_open() 注册 save/restore 回调；挑选不小于当前分辨率的视频模式
+ *          并 fb_check_var()/fb_set_var()；分配 8 项颜色表并填入 8 种 ANSI
+ *          颜色、置默认前景白/背景黑后 fb_set_cmap()；保存当前 smem 起始地址
+ *          与长度；复位事件跟踪状态与硬绑定标志；按 refresh_rate 计算工作超时
+ *          并初始化工作队列与完成量；最后注册虚拟显示与虚拟输入通知客户端。
+ *          任一步失败都按 goto 标签逐级回滚已申请的资源。
+ *
+ * @param[in,out] cntx 待初始化的虚拟屏幕上下文
+ *
+ * @return VMM_OK 表示成功，否则返回首个失败步骤的错误码
+ */
 static int virtual_screen_setup(struct virtual_screen_context *cntx)
 {
     int             rc;
@@ -1382,6 +1574,17 @@ setup_fail:
     return rc;
 }
 
+/**
+ * @brief 释放虚拟屏幕上下文占用的全部资源
+ *
+ * @details 依次撤销硬绑定、注销虚拟输入与虚拟显示通知客户端、释放颜色表、
+ *          fb_release()、断开并注销输入处理器；三个可失败的调用按
+ *          fb_release -> 断开 -> 注销 的顺序返回第一个错误码。
+ *
+ * @param[in,out] cntx 待清理的虚拟屏幕上下文
+ *
+ * @return VMM_OK 表示全部成功，否则返回首个非零错误码
+ */
 static int virtual_screen_cleanup(struct virtual_screen_context *cntx)
 {
     int rc, rc1, rc2;
@@ -1418,6 +1621,15 @@ static int virtual_screen_cleanup(struct virtual_screen_context *cntx)
     return VMM_OK;
 }
 
+/**
+ * @brief 延迟执行最终清理的工作项
+ *
+ * @details 由系统工作队列在虚拟屏幕线程之外执行：持锁把对应的链表元素从
+ *          全局链表摘除，释放虚拟屏幕上下文，销毁（已退出的）工作线程，最后
+ *          释放链表元素自身。
+ *
+ * @param[in] work 内嵌在 struct virtual_screen_list_elt 中的清理工作项
+ */
 static void virtual_screen_cleanup_work(vmm_work_t *work)
 {
     struct virtual_screen_list_elt *velt = container_of(work, struct virtual_screen_list_elt, cleanup_work);
@@ -1438,6 +1650,18 @@ static void virtual_screen_cleanup_work(vmm_work_t *work)
     vmm_free(velt);
 }
 
+/**
+ * @brief 虚拟屏幕线程入口
+ *
+ * @details 先进入 virtual_screen_process() 循环处理刷新与工作项，直到收到
+ *          退出请求；随后调用 virtual_screen_cleanup() 释放资源，并把
+ *          cleanup_work 投递到系统工作队列，由其它线程完成线程销毁与内存
+ *          释放（避免线程销毁自身）。
+ *
+ * @param[in] data 指向 struct virtual_screen_list_elt 的链表元素
+ *
+ * @return virtual_screen_cleanup() 的返回值
+ */
 static int virtual_screen_thread(void *data)
 {
     int                             rc   = VMM_OK;
@@ -1456,6 +1680,16 @@ static int virtual_screen_thread(void *data)
     return rc;
 }
 
+/**
+ * @brief 按帧缓冲查找已绑定的虚拟屏幕链表元素
+ *
+ * @details 持全局链表锁遍历 virtual_screen_list，比较元素的 cntx->info 与
+ *          传入指针，命中后先解锁再返回。
+ *
+ * @param[in] info 待查找的帧缓冲
+ *
+ * @return 匹配的链表元素；未绑定则返回 NULL
+ */
 static struct virtual_screen_list_elt *virtual_screen_frame_buffer_info_find(struct frame_buffer_info *info)
 {
     irq_flags_t                     flags;
@@ -1474,6 +1708,29 @@ static struct virtual_screen_list_elt *virtual_screen_frame_buffer_info_find(str
     return NULL;
 }
 
+/**
+ * @brief 把指定的帧缓冲绑定为某个虚拟显示的镜像屏幕
+ *
+ * @details 只允许在 Orphan（或线程）上下文调用；校验 info/vdis 非空、
+ *          refresh_rate 落在 [VSCREEN_REFRESH_RATE_MIN, VSCREEN_REFRESH_RATE_MAX]、
+ *          帧缓冲为 FB_VISUAL_TRUECOLOR 且尚未被绑定；随后分配上下文、保存
+ *          全部参数，调用 virtual_screen_setup()，分配并挂入全局链表元素，
+ *          最后创建并启动名为 "virtual_screen/<info->name>" 的工作线程。
+ *          任一步失败都沿 goto 标签逐级回滚。
+ *
+ * @param[in] is_hard 绑定方式：TRUE 为硬绑定（直接把物理屏幕切到虚拟显示内存），
+ *            FALSE 为软绑定（周期性地把像素拷到帧缓冲）
+ * @param[in] refresh_rate 屏幕刷新率（Hz）
+ * @param[in] esc_key_code0 退出组合键中的第 0 个 input 键码
+ * @param[in] esc_key_code1 退出组合键中的第 1 个 input 键码
+ * @param[in] esc_key_code2 退出组合键中的第 2 个 input 键码
+ * @param[in] info 要显示的目标帧缓冲
+ * @param[in] vdis 被镜像的虚拟显示
+ * @param[in] vkbd 用于注入键盘事件的虚拟键盘，可为 NULL
+ * @param[in] vmou 用于注入鼠标事件的虚拟鼠标，可为 NULL
+ *
+ * @return VMM_OK 表示绑定成功，否则返回错误码
+ */
 int virtual_screen_bind(
     bool is_hard, uint32_t refresh_rate, uint32_t esc_key_code0, uint32_t esc_key_code1, uint32_t esc_key_code2, struct frame_buffer_info *info,
     struct vmm_virtual_display *vdis, struct vmm_vkeyboard *vkbd, struct vmm_vmouse *vmou)
@@ -1578,6 +1835,17 @@ err_list:
 
 VMM_ERR_XPORT_SYMBOL(virtual_screen_bind);
 
+/**
+ * @brief 解除某个帧缓冲上的虚拟屏幕绑定
+ *
+ * @details 按帧缓冲查找绑定元素，找到后向对应上下文投递 VSCREEN_WORK_EXIT
+ *          请求；函数本身只负责投递请求，实际的资源释放由该虚拟屏幕线程
+ *          异步完成（最终由 cleanup_work 回收）。
+ *
+ * @param[in] info 要解除绑定的帧缓冲
+ *
+ * @return VMM_OK 表示退出请求已投递；未找到绑定则返回 VMM_ERR_NOTAVAIL
+ */
 int virtual_screen_unbind(struct frame_buffer_info *info)
 {
     struct virtual_screen_list_elt *velt = NULL;
@@ -1595,6 +1863,14 @@ int virtual_screen_unbind(struct frame_buffer_info *info)
 
 VMM_ERR_XPORT_SYMBOL(virtual_screen_unbind);
 
+/**
+ * @brief 模块初始化入口
+ *
+ * @details 初始化全局虚拟屏幕链表的自旋锁与链表头，使后续 bind/unbind
+ *          可以在加锁状态下操作链表。
+ *
+ * @return 恒为 0
+ */
 static int __init virtual_screen_init(void)
 {
     INIT_SPIN_LOCK(&virtual_screenctrl.virtual_screen_list_lock);
@@ -1603,6 +1879,13 @@ static int __init virtual_screen_init(void)
     return 0;
 }
 
+/**
+ * @brief 模块退出入口
+ *
+ * @details 持锁遍历全局虚拟屏幕链表，为每个上下文投递 VSCREEN_WORK_EXIT，
+ *          由各自的线程异步完成清理；源码 TODO 指出模块内存可能在退出
+ *          工作真正执行之前就被释放。
+ */
 static void __exit virtual_screen_exit(void)
 {
     irq_flags_t                     flags;

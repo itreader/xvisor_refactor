@@ -71,7 +71,21 @@
 #define SMC_outsl(a, r, p, l) writesl((a) + (r), p, l)
 #define SMC_IRQ_FLAGS         (-1) /* from resource */
 
-/* We actually can't write halfwords properly if not word aligned */
+
+/**
+ * @brief 在 Lubbock/Mainstone 等平台上写 16 位寄存器
+ *
+ * @details 仅在 CONFIG_ARCH_LUBBOCK、CONFIG_MACH_MAINSTONE 等一组配置下
+ *          编译。若当前机器是 Mainstone 或 Stargate2 且 reg 的 bit1 为 1，
+ *          则该半字位于一个 32 位字的髙半部分，需先读回对齐地址
+ *          reg 与 ~2 处的 32 位值、保留低 16 位，再与 val 左移 16 位组合后
+ *          整体写回；其余情况直接 writew 到 ioaddr + reg。
+ *
+ * @param[in] val 待写入的 16 位值
+ * @param[in] ioaddr 寄存器基址
+ * @param[in] reg 寄存器偏移
+ */
+
 static inline void SMC_outw(uint16_t val, void __iomem *ioaddr, int reg)
 {
     if ((machine_is_mainstone() || machine_is_stargate2()) && reg & 2) {
@@ -189,7 +203,20 @@ static inline void SMC_outw(uint16_t val, void __iomem *ioaddr, int reg)
 #define SMC_outsl(a, r, p, l) writesl((a) + (r), p, l)
 #define SMC_IRQ_FLAGS         (-1) /* from resource */
 
-/* We actually can't write halfwords properly if not word aligned */
+
+/**
+ * @brief 在 Innokom/PXA IDP 等平台上写 16 位寄存器
+ *
+ * @details 仅在 CONFIG_ARCH_INNOKOM、CONFIG_ARCH_PXA_IDP、
+ *          CONFIG_ARCH_RAMSES、CONFIG_ARCH_PCM027 下编译。reg 的 bit1 为 1
+ *          时表示目标半字位于 32 位字的上半部分：读出 reg 与 ~2 处的 32 位
+ *          值，保留低 16 位，与 val 左移 16 位组合后写回；否则直接 writew。
+ *
+ * @param[in] val 待写入的 16 位值
+ * @param[in] ioaddr 寄存器基址
+ * @param[in] reg 寄存器偏移
+ */
+
 static inline void SMC_outw(uint16_t val, void __iomem *ioaddr, int reg)
 {
     if (reg & 2) {
@@ -296,6 +323,22 @@ static inline void SMC_outw(uint16_t val, void __iomem *ioaddr, int reg)
 
 #define SMC_insw               LPD7_SMC_insw
 
+
+/**
+ * @brief LPD7A40x 平台上连续读取 16 位数据
+ *
+ * @details 仅在 CONFIG_MACH_LPD79520、CONFIG_MACH_LPD7A400、
+ *          CONFIG_MACH_LPD7A404 下编译。把 p 视为 16 位指针，循环 l 次从
+ *          a + r 读取一个半字写入目标，每次访问后执行 LPD7X_IOBARRIER
+ *          读屏障，以规避该芯片片选时序问题。
+ *
+ * @param[in] a 寄存器基址
+ * @param[in] r 寄存器偏移
+ * @param[out] p 目标缓冲区
+ * @param[in] l 要读取的半字个数
+ */
+
+
 static inline void LPD7_SMC_insw(unsigned char *a, int r, unsigned char *p, int l)
 {
     unsigned short *ps = (unsigned short *)p;
@@ -307,6 +350,21 @@ static inline void LPD7_SMC_insw(unsigned char *a, int r, unsigned char *p, int 
 }
 
 #define SMC_outsw              LPD7_SMC_outsw
+
+
+/**
+ * @brief LPD7A40x 平台上连续写入 16 位数据
+ *
+ * @details 仅在 CONFIG_MACH_LPD79520、CONFIG_MACH_LPD7A400、
+ *          CONFIG_MACH_LPD7A404 下编译。把 p 视为 16 位指针，循环 l 次把
+ *          一个半字写到 a + r，每次访问后执行 LPD7X_IOBARRIER 读屏障。
+ *
+ * @param[in] a 寄存器基址
+ * @param[in] r 寄存器偏移
+ * @param[in] p 源缓冲区
+ * @param[in] l 要写入的半字个数
+ */
+
 
 static inline void LPD7_SMC_outsw(unsigned char *a, int r, unsigned char *p, int l)
 {
@@ -446,6 +504,26 @@ struct smc_local {
 #undef SMC_insl
 #define SMC_insl(a, r, p, l) smc_pxa_dma_insl(a, lp, r, dev->dma, p, l)
 
+
+/**
+ * @brief 用 PXA DMA 从 FIFO 读取 32 位数据
+ *
+ * @details 仅在 CONFIG_ARCH_PXA 下编译。dma 等于 0xFF 表示没有可用通道，
+ *          退化为 readsl() 直接读取。否则处理 8 字节对齐：若 buf 落在 4 字节
+ *          但非 8 字节边界，先用 SMC_inl() 读一个字，指针后移 4 字节、字数
+ *          减 1；把字数换算为字节数后用 dma_map_single() 建立
+ *          DMA_FROM_DEVICE 映射，配置 DCSR、DTADR、DSADR 与 DCMD 并启动，
+ *          然后忙等 DCSR_STOPSTATE，最后清 DCSR 并解除映射。
+ *
+ * @param[in] ioaddr 寄存器基址
+ * @param[in] lp 网卡私有数据，提供物理地址与 DMA 设备
+ * @param[in] reg FIFO 寄存器偏移
+ * @param[in] dma DMA 通道号，0xFF 表示不可用
+ * @param[out] buf 目标缓冲区
+ * @param[in] len 32 位字的个数
+ */
+
+
 static inline void smc_pxa_dma_insl(void __iomem *ioaddr, struct smc_local *lp, int reg, int dma, uint8_t *buf, int len)
 {
     uint64_t   physaddr = lp->physaddr;
@@ -485,6 +563,24 @@ static inline void smc_pxa_dma_insl(void __iomem *ioaddr, struct smc_local *lp, 
 #undef SMC_insw
 #define SMC_insw(a, r, p, l) smc_pxa_dma_insw(a, lp, r, dev->dma, p, l)
 
+
+/**
+ * @brief 用 PXA DMA 从 FIFO 读取 16 位数据
+ *
+ * @details 仅在 CONFIG_ARCH_PXA 下编译。dma 等于 0xFF 时退化为 readsw()。
+ *          否则先用 SMC_inw() 逐半字搬运，直到 buf 满足 8 字节对齐；把字数
+ *          换算为字节数后建立 DMA_FROM_DEVICE 映射，按 2 字节宽度配置 DCMD
+ *          并启动，忙等 DCSR_STOPSTATE 后清 DCSR 并解除映射。
+ *
+ * @param[in] ioaddr 寄存器基址
+ * @param[in] lp 网卡私有数据，提供物理地址与 DMA 设备
+ * @param[in] reg FIFO 寄存器偏移
+ * @param[in] dma DMA 通道号，0xFF 表示不可用
+ * @param[out] buf 目标缓冲区
+ * @param[in] len 16 位字的个数
+ */
+
+
 static inline void smc_pxa_dma_insw(void __iomem *ioaddr, struct smc_local *lp, int reg, int dma, uint8_t *buf, int len)
 {
     uint64_t   physaddr = lp->physaddr;
@@ -519,6 +615,18 @@ static inline void smc_pxa_dma_insw(void __iomem *ioaddr, struct smc_local *lp, 
     dma_unmap_single(lp->device, dmabuf, len, DMA_FROM_DEVICE);
 }
 #endif
+
+
+/**
+ * @brief PXA DMA 完成中断处理
+ *
+ * @details 仅在 CONFIG_ARCH_PXA 下编译。把指定通道的 DCSR 清零，以停止
+ *          通道并清除中断状态；不解除 DMA 映射，也不访问数据缓冲区。
+ *
+ * @param[in] dma DMA 通道号
+ * @param[in] dummy 中断注册时传入的未使用参数
+ */
+
 
 static void smc_pxa_dma_irq(int dma, void *dummy)
 {

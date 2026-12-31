@@ -158,10 +158,20 @@ struct hc_driver {
 };
 
 /**
- * usb_hcd_priv - Get HCD driver private context
- * @hcd: pointer to the HCD representing the controller
+ * @brief Get HCD driver private context
+ *
+ * - hcd：pointer to the HCD representing the controller
  *
  * Note: This can be called from any context.
+ */
+/**
+ * @brief 取得 HCD 控制器驱动的私有数据区
+ *
+ * 返回 `hcd_priv` 柔性数组的起始地址，该区由 `usb_create_hcd()` 随
+ * `struct usb_hcd` 一并分配；任何上下文均可调用。
+ *
+ * @param[in] hcd 主控制器实例
+ * @return 私有数据区首地址（未校验 hcd，NULL 会解引用）
  */
 static inline void *usb_hcd_private(struct usb_hcd *hcd)
 {
@@ -169,28 +179,31 @@ static inline void *usb_hcd_private(struct usb_hcd *hcd)
 }
 
 /**
- * usb_hcd_submit_urb - submit URB to HCD
- * @urb: urb that is to be submitted.
- * @status: completion status code for the URB.
+ * @brief submit URB to HCD
+ *
+ * - urb：urb that is to be submitted.
+ * - status：completion status code for the URB.
  *
  * Note: This can be called from any context.
  */
 int usb_hcd_submit_urb(struct urb *urb);
 
 /**
- * usb_hcd_unlink_urb - unlink a submitted URB from HCD
- * @urb: urb that is already submitted.
- * @status: completion status code for the URB.
+ * @brief unlink a submitted URB from HCD
+ *
+ * - urb：urb that is already submitted.
+ * - status：completion status code for the URB.
  *
  * Note: This can be called from any context.
  */
 int usb_hcd_unlink_urb(struct urb *urb, int status);
 
 /**
- * usb_hcd_giveback_urb - return URB from HCD to device driver
- * @hcd: host controller returning the URB
- * @urb: urb being returned to the USB device driver.
- * @status: completion status code for the URB.
+ * @brief return URB from HCD to device driver
+ *
+ * - hcd：host controller returning the URB
+ * - urb：urb being returned to the USB device driver.
+ * - status：completion status code for the URB.
  *
  * This hands the URB from HCD to its USB device driver, using its
  * completion function.  The HCD has freed all per-urb resources
@@ -201,8 +214,9 @@ int usb_hcd_unlink_urb(struct urb *urb, int status);
 void usb_hcd_giveback_urb(struct usb_hcd *hcd, struct urb *urb, int status);
 
 /**
- * usb_hcd_poll_rh_status - Poll for Root Hub status
- * @hcd: pointer to the HCD representing the controller
+ * @brief Poll for Root Hub status
+ *
+ * - hcd：pointer to the HCD representing the controller
  *
  * Root Hub interrupt transfers are polled using a timer if the
  * driver requests it; otherwise the driver is responsible for
@@ -213,10 +227,11 @@ void usb_hcd_giveback_urb(struct usb_hcd *hcd, struct urb *urb, int status);
 void usb_hcd_poll_rh_status(struct usb_hcd *hcd);
 
 /**
- * usb_create_hcd - create and initialize an HCD structure
- * @driver: HC driver that will use this hcd
- * @dev: device for this HC, stored in hcd->self.controller
- * @bus_name: value to store in hcd->self.bus_name
+ * @brief create and initialize an HCD structure
+ *
+ * - driver：HC driver that will use this hcd
+ * - dev：device for this HC, stored in hcd->self.controller
+ * - bus_name：value to store in hcd->self.bus_name
  *
  * Allocate a struct usb_hcd, with extra space at the end for the
  * HC driver's private data.  Initialize the generic members of the
@@ -229,10 +244,11 @@ void usb_hcd_poll_rh_status(struct usb_hcd *hcd);
 struct usb_hcd *usb_create_hcd(const struct hc_driver *driver, vmm_device_t *dev, const char *bus_name);
 
 /**
- * usb_add_hcd - finish generic HCD structure initialization and register
- * @hcd: the usb_hcd structure to initialize
- * @irqnum: Interrupt line to allocate
- * @irqflags: Interrupt type flags
+ * @brief finish generic HCD structure initialization and register
+ *
+ * - hcd：the usb_hcd structure to initialize
+ * - irqnum：Interrupt line to allocate
+ * - irqflags：Interrupt type flags
  *
  * Finish the remaining parts of generic HCD initialization: allocate the
  * buffers of consistent memory, register the bus, request the IRQ line,
@@ -243,8 +259,9 @@ struct usb_hcd *usb_create_hcd(const struct hc_driver *driver, vmm_device_t *dev
 int usb_add_hcd(struct usb_hcd *hcd, uint32_t irqnum, uint64_t irqflags);
 
 /**
- * usb_hcd_died - report abnormal shutdown of a host controller (bus glue)
- * @hcd: pointer to the HCD representing the controller
+ * @brief report abnormal shutdown of a host controller (bus glue)
+ *
+ * - hcd：pointer to the HCD representing the controller
  *
  * This is called by bus glue to report a USB host controller that died
  * while operations may still have been pending.  It's called automatically
@@ -255,8 +272,9 @@ int usb_add_hcd(struct usb_hcd *hcd, uint32_t irqnum, uint64_t irqflags);
 void usb_hcd_died(struct usb_hcd *hcd);
 
 /**
- * usb_remove_hcd - shutdown processing for generic HCDs
- * @hcd: the usb_hcd structure to remove
+ * @brief shutdown processing for generic HCDs
+ *
+ * - hcd：the usb_hcd structure to remove
  *
  * Disconnects the root hub, then reverses the effects of usb_add_hcd(),
  * invoking the HCD's stop() method.
@@ -266,24 +284,27 @@ void usb_hcd_died(struct usb_hcd *hcd);
 void usb_remove_hcd(struct usb_hcd *hcd);
 
 /**
- * usb_ref_hcd - increment reference count of generic HCD structure
- * @hcd: pointer to the HCD representing the controller
+ * @brief increment reference count of generic HCD structure
+ *
+ * - hcd：pointer to the HCD representing the controller
  *
  * Note: This can be called from any context.
  */
 void usb_ref_hcd(struct usb_hcd *hcd);
 
 /**
- * usb_dref_hcd - de-refernce generic HCD structure
- * @hcd: pointer to the HCD representing the controller
+ * @brief de-refernce generic HCD structure
+ *
+ * - hcd：pointer to the HCD representing the controller
  *
  * Note: This can be called from any context.
  */
 void usb_dref_hcd(struct usb_hcd *hcd);
 
 /**
- * usb_hcd_shutdown - shutdown generic HCD structure
- * @hcd: pointer to the HCD representing the controller
+ * @brief shutdown generic HCD structure
+ *
+ * - hcd：pointer to the HCD representing the controller
  *
  * Note: This can be called from any context.
  */

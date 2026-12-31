@@ -43,8 +43,22 @@
 
 #include "fb_draw.h"
 
-/*
- *  Aligned pattern fill using 32/64-bit memory accesses
+/**
+ * @brief 以重复模式对齐填充系统内存中的一段连续像素位
+ *
+ * @details 与 @c cfbfillrect.c 同名函数算法一致，目标为普通系统内存，
+ *          直接解引用而不是通过 @c FB_READL/@c FB_WRITEL。首字与末字用
+ *          @c FB_SHIFT_HIGH 生成的掩码读-改-写，中间完整字直接赋值，
+ *          从而保留区间外的相邻像素。@p n 为 0 时立即返回。
+ *
+ * @param[in] p 帧缓冲信息，用于像素序掩码计算
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 起始位偏移（位于 @p dst 首字内）
+ * @param[in] pat 已按当前像素格式展开的整字填充模式
+ * @param[in] n 需要填充的位数
+ * @param[in] bits 机器字长度（位）
+ *
+ * @return 无
  */
 
 static void bitfill_aligned(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t pat, unsigned n, int bits)
@@ -101,11 +115,24 @@ static void bitfill_aligned(struct frame_buffer_info *p, uint64_t *dst, int dst_
     }
 }
 
-/*
- *  Unaligned generic pattern fill using 32/64-bit memory accesses
- *  The pattern must have been expanded to a full 32/64-bit value
- *  Left/right are the appropriate shifts to convert to the pattern to be
- *  used for the next 32/64-bit word
+/**
+ * @brief 以重复模式非对齐填充系统内存中的一段连续像素位
+ *
+ * @details 用于每字不能容纳整数个像素的格式：先用掩码改写首字中的
+ *          目标位，之后每写一个字都把模式按 @c pat << left | pat >> right
+ *          循环移位，使像素边界与字边界同步平移；末字再用掩码合并。
+ *          @p n 为 0 时立即返回。
+ *
+ * @param[in] p 帧缓冲信息，用于像素序掩码计算
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 起始位偏移（位于 @p dst 首字内）
+ * @param[in] pat 已旋转到起始位置的整字填充模式
+ * @param[in] left 写入下一个字时的左移位数
+ * @param[in] right 写入下一个字时的右移位数
+ * @param[in] n 需要填充的位数
+ * @param[in] bits 机器字长度（位）
+ *
+ * @return 无
  */
 
 static void bitfill_unaligned(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t pat, int left, int right, unsigned n, int bits)
@@ -163,8 +190,21 @@ static void bitfill_unaligned(struct frame_buffer_info *p, uint64_t *dst, int ds
     }
 }
 
-/*
- *  Aligned pattern invert using 32/64-bit memory accesses
+/**
+ * @brief 对齐地以重复模式异或（反色）填充系统内存像素位
+ *
+ * @details 对应 @c ROP_XOR：把目标区间内容与整字模式 @p pat 异或后写回，
+ *          而非直接覆盖。首字与末字通过掩码只翻转目标位，中间完整字
+ *          直接执行异或赋值。@p n 为 0 时立即返回。
+ *
+ * @param[in] p 帧缓冲信息，用于像素序掩码计算
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 起始位偏移（位于 @p dst 首字内）
+ * @param[in] pat 参与异或的整字模式
+ * @param[in] n 需要处理的位数
+ * @param[in] bits 机器字长度（位）
+ *
+ * @return 无
  */
 static void bitfill_aligned_rev(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t pat, unsigned n, int bits)
 {
@@ -220,11 +260,23 @@ static void bitfill_aligned_rev(struct frame_buffer_info *p, uint64_t *dst, int 
     }
 }
 
-/*
- *  Unaligned generic pattern invert using 32/64-bit memory accesses
- *  The pattern must have been expanded to a full 32/64-bit value
- *  Left/right are the appropriate shifts to convert to the pattern to be
- *  used for the next 32/64-bit word
+/**
+ * @brief 非对齐地以重复模式异或（反色）填充系统内存像素位
+ *
+ * @details 与 @c bitfill_unaligned 一样按 @p left/@p right 逐字循环移位
+ *          模式，但每个字执行“读-异或-写”，对应 @c ROP_XOR。首字与
+ *          末字仍用掩码限定只翻转目标位。
+ *
+ * @param[in] p 帧缓冲信息，用于像素序掩码计算
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 起始位偏移（位于 @p dst 首字内）
+ * @param[in] pat 已旋转到起始位置的异或模式
+ * @param[in] left 写入下一个字时的左移位数
+ * @param[in] right 写入下一个字时的右移位数
+ * @param[in] n 需要处理的位数
+ * @param[in] bits 机器字长度（位）
+ *
+ * @return 无
  */
 
 static void bitfill_unaligned_rev(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t pat, int left, int right, unsigned n, int bits)
@@ -282,6 +334,24 @@ static void bitfill_unaligned_rev(struct frame_buffer_info *p, uint64_t *dst, in
         }
     }
 }
+
+/**
+ * @brief 用纯色填充系统内存帧缓冲中的一块矩形区域
+ *
+ * @details 先把颜色按视觉类型换算（TRUECOLOR/DIRECTCOLOR 查
+ *          @c pseudo_palette）并用 @c pixel_to_pat 展开成整字模式，再按
+ *          行填充。字长能被每像素位数整除时走对齐路径，否则在每行按
+ *          起始位偏移旋转模式后走非对齐路径。@c rect->rop 为
+ *          @c ROP_XOR 时异或填充，其余按 @c ROP_COPY 覆盖并打印告警。
+ *          帧缓冲状态非 RUNNING 时直接返回；填充前调用可选的
+ *          @c fb_sync。
+ *
+ * @param[in] p 目标帧缓冲信息，要求 @c screen_base、@c fix.line_length、
+ *              @c var.bits_per_pixel 与 @c fbops 已初始化
+ * @param[in] rect 填充区域描述，含左上角坐标、宽高、颜色与光栅操作
+ *
+ * @return 无
+ */
 
 void sys_fillrect(struct frame_buffer_info *p, const struct frame_buffer_fillrect *rect)
 {

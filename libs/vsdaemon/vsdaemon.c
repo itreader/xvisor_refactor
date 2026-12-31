@@ -18,7 +18,7 @@
  *
  * @file vsdaemon.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief vserial daemon library implementation
+ * @brief vserial 守护进程库实现
  */
 
 #include <libs/stringlib.h>
@@ -44,6 +44,19 @@ struct vsdaemon_control {
 };
 
 static struct vsdaemon_control vsdc;
+
+/**
+ * @brief 注册一个 vsdaemon 传输实现
+ *
+ * @details 在全局传输链表中按名称查重，重复则失败；否则初始化链表节点、
+ *          清零引用计数并追加到链表尾部。调用者必须处于调度器孤儿上下文
+ *          （函数内部有 BUG_ON 校验）。
+ *
+ * @param[in] trans 待注册的传输实现，name 字段需已初始化
+ *
+ * @return VMM_OK 表示成功；trans 为空返回 VMM_ERR_INVALID；同名传输已存在
+ *         返回 VMM_ERR_EXIST
+ */
 
 int vsdaemon_transport_register(struct vsdaemon_transport *trans)
 {
@@ -84,6 +97,19 @@ fail:
 }
 
 VMM_ERR_XPORT_SYMBOL(vsdaemon_transport_register);
+
+/**
+ * @brief 注销一个 vsdaemon 传输实现
+ *
+ * @details 按指针在全局链表中查找；未找到或仍被守护进程引用时失败，否则
+ *          从链表摘除。调用者必须处于调度器孤儿上下文（函数内部有 BUG_ON
+ *          校验）。
+ *
+ * @param[in] trans 待注销的传输实现
+ *
+ * @return VMM_OK 表示成功；trans 为空返回 VMM_ERR_INVALID；未注册返回
+ *         VMM_ERR_NOTAVAIL；引用计数非零返回 VMM_ERR_BUSY
+ */
 
 int vsdaemon_transport_unregister(struct vsdaemon_transport *trans)
 {
@@ -128,7 +154,15 @@ fail:
 
 VMM_ERR_XPORT_SYMBOL(vsdaemon_transport_unregister);
 
-/* Note: Must be called with vsd_list_lock held */
+/**
+ * @brief 按名称查找已注册的传输实现
+ *
+ * @details 调用者必须持有 vsdc.vsd_list_lock，函数本身不加锁。
+ *
+ * @param[in] trans 传输名称
+ *
+ * @return 找到返回传输指针，否则返回 NULL
+ */
 static struct vsdaemon_transport *__vsdaemon_transport_find(const char *trans)
 {
     bool                       found;
@@ -145,6 +179,17 @@ static struct vsdaemon_transport *__vsdaemon_transport_find(const char *trans)
 
     return (found) ? t : NULL;
 }
+
+/**
+ * @brief 按索引获取已注册的传输实现
+ *
+ * @details 索引从 0 开始，遍历时逐次递减；调用者必须处于调度器孤儿上下文
+ *          （函数内部有 BUG_ON 校验）。返回的指针不计引用计数。
+ *
+ * @param[in] index 传输索引
+ *
+ * @return 找到返回传输指针；index 为负或越界返回 NULL
+ */
 
 struct vsdaemon_transport *vsdaemon_transport_get(int index)
 {
@@ -182,6 +227,15 @@ struct vsdaemon_transport *vsdaemon_transport_get(int index)
 
 VMM_ERR_XPORT_SYMBOL(vsdaemon_transport_get);
 
+/**
+ * @brief 统计已注册的传输实现数量
+ *
+ * @details 在锁保护下遍历全局传输链表。调用者必须处于调度器孤儿上下文
+ *          （函数内部有 BUG_ON 校验）。
+ *
+ * @return 已注册的传输实现数量
+ */
+
 uint32_t vsdaemon_transport_count(void)
 {
     uint32_t                   retval = 0;
@@ -203,6 +257,14 @@ uint32_t vsdaemon_transport_count(void)
 
 VMM_ERR_XPORT_SYMBOL(vsdaemon_transport_count);
 
+/**
+ * @brief vserial 接收回调，把字符转交给当前传输实现
+ *
+ * @param[in] vser 虚拟串口（未使用）
+ * @param[in] private vsdaemon 实例
+ * @param[in] ch 收到的字符
+ */
+
 static void vsdaemon_vserial_recv(struct vmm_vserial *vser, void *private, uint8_t ch)
 {
     struct vsdaemon *vsd = private;
@@ -210,12 +272,40 @@ static void vsdaemon_vserial_recv(struct vmm_vserial *vser, void *private, uint8
     vsd->trans->receive_char(vsd, ch);
 }
 
+/**
+ * @brief vsdaemon 工作线程入口
+ *
+ * @param[in] data vsdaemon 实例
+ *
+ * @return 传输实现 main_loop 的返回值
+ */
+
 static int vsdaemon_main(void *data)
 {
     struct vsdaemon *vsd = data;
 
     return vsd->trans->main_loop(vsd);
 }
+
+/**
+ * @brief 创建并启动一个 vsdaemon 实例
+ *
+ * @details 先按名称查找虚拟串口与传输实现，再检查守护进程名是否重复；
+ *          随后分配实例、调用传输的 setup、注册 vserial 接收者并创建工作
+ *          线程，最后加入全局链表、增加传输引用计数并启动线程。任一步失败
+ *          都会回滚已完成的步骤。调用者必须处于调度器孤儿上下文，且整个
+ *          创建过程持有 vsdc.vsd_list_lock。
+ *
+ * @param[in] transport_name 传输实现名称
+ * @param[in] vserial_name 关联的虚拟串口名称
+ * @param[in] daemon_name 新守护进程名称
+ * @param[in] argc 传给传输 setup 的参数个数
+ * @param[in] argv 传给传输 setup 的参数数组
+ *
+ * @return VMM_OK 表示成功；参数为空、串口或传输不存在时返回
+ *         VMM_ERR_INVALID；名称重复返回 VMM_ERR_EXIST；内存不足返回
+ *         VMM_ERR_NOMEM；其余为 setup、接收者注册或线程创建的错误码
+ */
 
 int vsdaemon_create(const char *transport_name, const char *vserial_name, const char *daemon_name, int argc, char **argv)
 {
@@ -313,7 +403,17 @@ fail1:
 
 VMM_ERR_XPORT_SYMBOL(vsdaemon_create);
 
-/* Note: must be called with vsd_list_lock held */
+/**
+ * @brief 停止并释放一个 vsdaemon 实例
+ *
+ * @details 调用者必须持有 vsdc.vsd_list_lock。依次停止并销毁工作线程、
+ *          减少传输引用计数、从全局链表摘除、注销 vserial 接收者、调用
+ *          传输 cleanup 并释放实例。
+ *
+ * @param[in] vsd 要销毁的实例
+ *
+ * @return 始终返回 VMM_OK
+ */
 static int __vsdaemon_destroy(struct vsdaemon *vsd)
 {
     vmm_threads_stop(vsd->thread);
@@ -331,6 +431,14 @@ static int __vsdaemon_destroy(struct vsdaemon *vsd)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 按名称销毁 vsdaemon 实例
+ *
+ * @param[in] daemon_name 守护进程名称
+ *
+ * @return VMM_OK 表示成功；名称为空或未找到对应实例时返回 VMM_ERR_INVALID
+ */
 
 int vsdaemon_destroy(const char *daemon_name)
 {
@@ -369,6 +477,17 @@ done:
 
 VMM_ERR_XPORT_SYMBOL(vsdaemon_destroy);
 
+/**
+ * @brief 按索引获取 vsdaemon 实例
+ *
+ * @details 索引从 0 开始，遍历时逐次递减；调用者必须处于调度器孤儿上下文
+ *          （函数内部有 BUG_ON 校验）。返回的指针不计引用计数。
+ *
+ * @param[in] index 实例索引
+ *
+ * @return 找到返回实例指针；index 为负或越界返回 NULL
+ */
+
 struct vsdaemon *vsdaemon_get(int index)
 {
     bool             found;
@@ -405,6 +524,15 @@ struct vsdaemon *vsdaemon_get(int index)
 
 VMM_ERR_XPORT_SYMBOL(vsdaemon_get);
 
+/**
+ * @brief 统计当前存活的 vsdaemon 实例数量
+ *
+ * @details 在锁保护下遍历全局实例链表。调用者必须处于调度器孤儿上下文
+ *          （函数内部有 BUG_ON 校验）。
+ *
+ * @return 实例数量
+ */
+
 uint32_t vsdaemon_count(void)
 {
     uint32_t         retval = 0;
@@ -425,6 +553,20 @@ uint32_t vsdaemon_count(void)
 }
 
 VMM_ERR_XPORT_SYMBOL(vsdaemon_count);
+
+/**
+ * @brief vserial 事件通知回调，清理绑定的守护进程
+ *
+ * @details 仅处理 VMM_VSERIAL_EVENT_DESTROY 事件：循环销毁所有绑定到被
+ *          销毁虚拟串口的守护进程；其他事件直接忽略。
+ *
+ * @param[in] nb 通知器块
+ * @param[in] evt 事件类型
+ * @param[in] data vmm_vserial_event 事件数据
+ *
+ * @return 未处理或没有匹配实例时返回 NOTIFY_DONE；至少销毁一个实例时
+ *         返回 NOTIFY_OK
+ */
 
 static int vsdaemon_vserial_notification(vmm_notifier_block_t *nb, uint64_t evt, void *data)
 {
@@ -471,6 +613,14 @@ again:
     return NOTIFY_OK;
 }
 
+/**
+ * @brief vsdaemon 库初始化
+ *
+ * @details 清零全局控制块、初始化互斥锁与两条链表，并注册 vserial 客户端。
+ *
+ * @return VMM_OK 表示成功；否则为通知器注册的错误码
+ */
+
 static int __init vsdaemon_init(void)
 {
     int rc;
@@ -491,6 +641,12 @@ static int __init vsdaemon_init(void)
 
     return VMM_OK;
 }
+
+/**
+ * @brief vsdaemon 库退出清理
+ *
+ * @details 注销 vserial 客户端。
+ */
 
 static void __exit vsdaemon_exit(void)
 {

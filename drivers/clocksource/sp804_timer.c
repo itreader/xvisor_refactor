@@ -16,7 +16,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file timer.c
+ * @file sp804_timer.c
  * @author Anup Patel (anup@brainfault.org)
  * @brief SP804 Dual-Mode Timer Implementation
  */
@@ -55,6 +55,19 @@
 #define TIMER_RIS           0x10
 #define TIMER_MIS           0x14
 #define TIMER_BGLOAD        0x18
+
+/**
+ * @brief 准备并使能 SP804 时钟后取得其频率
+ *
+ * @details 依次调用 clock_prepare、clock_enable、clock_get_rate。
+ *          任一步失败都会按逆序回滚（unprepare、disable、put）并返回错误；
+ *          成功时时钟保持“已准备+已使能”状态且引用计数不释放，
+ *          由对应的 clocksource/clockchip 长期持有。
+ *
+ * @param[in] clk 已取得的时钟句柄
+ *
+ * @return 成功返回频率（Hz），失败返回负的错误码
+ */
 
 static long __init sp804_get_clock_rate(struct clk *clk)
 {
@@ -95,6 +108,17 @@ struct sp804_clocksource {
     vmm_clocksource_t clock_src;
 };
 
+/**
+ * @brief 读取 SP804 递减计数器的时钟源计数
+ *
+ * @details 硬件计数寄存器 TIMER_VALUE 递减计数，这里取反后作为递增计数返回，
+ *          与时钟源的递增语义保持一致。
+ *
+ * @param[in] cs 时钟源描述符，private 指向 struct sp804_clocksource
+ *
+ * @return 取反后的 32 位计数值
+ */
+
 static uint64_t sp804_clocksource_read(vmm_clocksource_t *cs)
 {
     uint32_t                  count;
@@ -104,6 +128,25 @@ static uint64_t sp804_clocksource_read(vmm_clocksource_t *cs)
 
     return ~count;
 }
+
+/**
+ * @brief 初始化 SP804 时钟源
+ *
+ * @details 实现要点：
+ *          - 映射第 0 个寄存器区域；
+ *          - 依次尝试 clocks 第 1 项、第 0 项、名为 "sp804"/"arm,sp804" 的系统时钟；
+ *          - 取得时钟频率后组装 32 位、rating 300 的时钟源；
+ *          - 配置定时器：控制寄存器清零、装载值 0xFFFFFFFF、
+ *            以 32 位周期模式启动，使计数器自由递减；
+ *          - 注册时钟源并返回注册结果。
+ *
+ * @param[in] node 设备树节点（compatible 为 "arm,sp804"）
+ *
+ * @return VMM_OK 表示成功，否则为映射、时钟、内存或注册失败的错误码
+ *
+ * @note 属代码现状，本批仅登记不改：vmm_zalloc 失败时直接返回，
+ *       未调用 vmm_device_tree_regunmap_release 释放已建立的寄存器映射。
+ */
 
 static int __init sp804_clocksource_init(vmm_device_tree_node_t *node)
 {
@@ -176,6 +219,18 @@ struct sp804_clock_chip {
     vmm_clock_chip_t clock_chip;
 };
 
+/**
+ * @brief SP804 时钟事件中断处理
+ *
+ * @details 向 TIMER_INTCLR 写 1 清除中断，然后调用 clockchip 的
+ *          event_handler 上报事件；不做中断来源判断。
+ *
+ * @param[in] irq_no 中断号（未使用）
+ * @param[in] dev 注册时传入的 struct sp804_clock_chip 指针
+ *
+ * @return 始终返回 VMM_IRQ_HANDLED
+ */
+
 static vmm_irq_return_t sp804_clock_chip_irq_handler(int irq_no, void *dev)
 {
     struct sp804_clock_chip *tcc = dev;
@@ -187,6 +242,21 @@ static vmm_irq_return_t sp804_clock_chip_irq_handler(int irq_no, void *dev)
 
     return VMM_IRQ_HANDLED;
 }
+
+/**
+ * @brief 设置 SP804 定时器工作模式
+ *
+ * @details 先以“32 位 + 中断使能但不启动”的配置写入控制寄存器以停止计数，然后：
+ *          - 周期模式：装载值写 10000，并置周期与使能位后启动；
+ *          - 单次模式：置单次位，等待 set_next_event 装载并启动；
+ *          - 空闲/关闭及其他模式：保持停止。
+ *
+ * @param[in] mode 目标时钟芯片模式
+ * @param[in] cc 时钟芯片描述符，private 指向 struct sp804_clock_chip
+ *
+ * @note 属代码现状，本批仅登记不改：周期模式的装载值被硬编码为 10000
+ *       （源码中的 FIXME），未按时钟频率换算，实际周期与 HZ 无关。
+ */
 
 static void sp804_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *cc)
 {
@@ -215,6 +285,18 @@ static void sp804_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip
     vmm_writel(ctrl, (void *)(tcc->base + TIMER_CTRL));
 }
 
+/**
+ * @brief 设置 SP804 下一次单次事件
+ *
+ * @details 把延迟 next 写入装载寄存器 TIMER_LOAD，并在保留原有控制位的前提下
+ *          置使能位启动计数；定时器为递减计数，next 即到期所需的计数次数。
+ *
+ * @param[in] next 距当前时刻的延迟（定时器计数单位）
+ * @param[in] cc 时钟芯片描述符，private 指向 struct sp804_clock_chip
+ *
+ * @return 始终返回 VMM_OK
+ */
+
 static int sp804_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 {
     struct sp804_clock_chip *tcc  = cc->private;
@@ -225,6 +307,25 @@ static int sp804_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化 SP804 时钟事件芯片
+ *
+ * @details 实现要点：
+ *          - 解析第 0 个中断映射并映射第 0 个寄存器区域；
+ *          - 寄存器基址追加 0x20，即使用双定时器中的第二个定时器；
+ *          - 时钟查找顺序同时钟源（clocks 第 1 项、第 0 项、系统时钟）；
+ *          - 组装 clockchip：rating 300、全 CPU 掩码、周期与单次能力，
+ *            最小延迟按 0xF、最大延迟按 0xFFFFFFFF 换算；
+ *          - 注册中断处理与 clockchip，注册失败时注销中断并释放内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "arm,sp804"）
+ *
+ * @return VMM_OK 表示成功，否则为 VMM_ERR_NODEV、VMM_ERR_FAIL 或映射/注册错误码
+ *
+ * @note 属代码现状，本批仅登记不改：base 已加 0x20，失败路径调用
+ *       vmm_device_tree_regunmap(node, base, 0) 时传入的是偏移后的地址。
+ */
 
 static int __init sp804_clock_chip_init(vmm_device_tree_node_t *node)
 {

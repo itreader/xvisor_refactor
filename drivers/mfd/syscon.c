@@ -79,6 +79,25 @@ static const struct regmap_config syscon_regmap_config = {
     .reg_stride = 4,
 };
 
+/**
+ * @brief 为设备树节点创建并注册 syscon 及其 regmap
+ *
+ * @details 实现要点：
+ *          - 分配 struct syscon，增加节点引用计数并初始化链表节点；
+ *          - 读取第 0 个寄存器区域的物理地址与长度，并把该区域映射到虚拟地址；
+ *          - 依据 big-endian/little-endian/native-endian 属性设置访问字节序；
+ *          - 读取 reg-io-width（缺省 4 字节），据此设置 reg_stride、val_bits
+ *            与 max_register（区域长度减去一个访问宽度）；
+ *          - 调用 regmap_init_mmio() 建立 regmap，成功后把 syscon 挂入全局
+ *            syscon_list（关中断自旋锁保护）并打印注册日志；
+ *          - 任一失败点都按逆序释放节点引用、内存与寄存器映射，
+ *            以错误指针形式返回错误码。
+ *
+ * @param[in] np syscon 对应的设备树节点
+ *
+ * @return 成功返回 syscon 指针，失败返回错误指针（需用 VMM_IS_ERR 判断）
+ */
+
 static struct syscon *of_syscon_register(vmm_device_tree_node_t *np)
 {
     int                  ret;
@@ -172,6 +191,15 @@ static struct syscon *of_syscon_register(vmm_device_tree_node_t *np)
     return syscon;
 }
 
+/**
+ * @brief 注销 syscon 并释放全部资源
+ *
+ * @details 在自旋锁（关中断）保护下把 syscon 从全局链表摘除，然后释放 regmap、
+ *          解除寄存器映射、减少节点引用计数并释放结构本身。
+ *
+ * @param[in] syscon 待注销的 syscon，为 NULL 时直接返回
+ */
+
 static void of_syscon_unregister(struct syscon *syscon)
 {
     irq_flags_t flags;
@@ -192,6 +220,19 @@ static void of_syscon_unregister(struct syscon *syscon)
 
     vmm_free(syscon);
 }
+
+/**
+ * @brief 按设备树节点取得（必要时创建）syscon
+ *
+ * @details 在自旋锁保护下遍历 syscon_list 查找 np 相同的条目；
+ *          未找到时调用 of_syscon_register() 新建一个。
+ *
+ * @param[in] np syscon 对应的设备树节点
+ *
+ * @return 成功返回 syscon 指针，失败返回错误指针
+ *
+ * @note 查找与插入不在同一临界区内，并发调用同一节点可能产生重复条目。
+ */
 
 static struct syscon *node_to_syscon(vmm_device_tree_node_t *np)
 {
@@ -215,6 +256,17 @@ static struct syscon *node_to_syscon(vmm_device_tree_node_t *np)
     return syscon;
 }
 
+/**
+ * @brief 取得设备树节点对应的 syscon regmap
+ *
+ * @details 通过 node_to_syscon() 获取（或创建）syscon，然后返回其 regmap；
+ *          syscon 获取失败时把错误指针原样返回。
+ *
+ * @param[in] np syscon 对应的设备树节点
+ *
+ * @return 成功返回 regmap 指针，失败返回错误指针
+ */
+
 struct regmap *syscon_node_to_regmap(vmm_device_tree_node_t *np)
 {
     struct syscon *syscon = node_to_syscon(np);
@@ -227,6 +279,18 @@ struct regmap *syscon_node_to_regmap(vmm_device_tree_node_t *np)
 }
 
 VMM_ERR_XPORT_SYMBOL(syscon_node_to_regmap);
+
+/**
+ * @brief 按 compatible 字符串查找 syscon regmap
+ *
+ * @details 在设备树中查找 compatible 匹配的节点，取得其 regmap 后释放查找
+ *          得到的节点引用。
+ *
+ * @param[in] s compatible 字符串
+ *
+ * @return 成功返回 regmap，找不到节点返回 VMM_ERR_NODEV 错误指针，
+ *         其他失败返回对应错误指针
+ */
 
 struct regmap *syscon_regmap_lookup_by_compatible(const char *s)
 {
@@ -247,10 +311,34 @@ struct regmap *syscon_regmap_lookup_by_compatible(const char *s)
 
 VMM_ERR_XPORT_SYMBOL(syscon_regmap_lookup_by_compatible);
 
+/**
+ * @brief 判断设备名是否匹配且由 syscon 驱动绑定
+ *
+ * @details 用于平台总线设备遍历：要求 dev->name 与 data 字符串相同，
+ *          且 dev->driver 就是 syscon_driver。
+ *
+ * @param[in] dev 待检查的设备
+ * @param[in] data 期望的设备名（const char *）
+ *
+ * @return 非 0 表示匹配，0 表示不匹配
+ */
+
 static int syscon_match_pdevname(vmm_device_t *dev, void *data)
 {
     return !strcmp(dev->name, (const char *)data) && (dev->driver == &syscon_driver);
 }
+
+/**
+ * @brief 按平台设备名查找 syscon regmap
+ *
+ * @details 在 platform_bus 上按名称查找已由 syscon 驱动绑定的设备，
+ *          然后返回其驱动私有数据（struct syscon）中的 regmap。
+ *
+ * @param[in] s 平台设备名
+ *
+ * @return 成功返回 regmap；设备未找到时返回 VMM_ERR_PROBE_DEFER 错误指针，
+ *         便于调用者稍后重试
+ */
 
 struct regmap *syscon_regmap_lookup_by_pdevname(const char *s)
 {
@@ -269,6 +357,18 @@ struct regmap *syscon_regmap_lookup_by_pdevname(const char *s)
 }
 
 VMM_ERR_XPORT_SYMBOL(syscon_regmap_lookup_by_pdevname);
+
+/**
+ * @brief 按 phandle 属性（或节点自身）查找 syscon regmap
+ *
+ * @details property 非空时解析 np 中该属性的第 0 个 phandle 得到目标节点，
+ *          否则直接使用 np；随后取得目标节点的 regmap 并释放节点引用。
+ *
+ * @param[in] np 引用 syscon 的设备树节点
+ * @param[in] property phandle 属性名，可为 NULL
+ *
+ * @return 成功返回 regmap，解析不到节点返回 VMM_ERR_NODEV 错误指针
+ */
 
 struct regmap *syscon_regmap_lookup_by_phandle(vmm_device_tree_node_t *np, const char *property)
 {
@@ -293,6 +393,17 @@ struct regmap *syscon_regmap_lookup_by_phandle(vmm_device_tree_node_t *np, const
 
 VMM_ERR_XPORT_SYMBOL(syscon_regmap_lookup_by_phandle);
 
+/**
+ * @brief syscon 驱动探测
+ *
+ * @details 为设备的设备树节点获取（或创建）syscon，并把 syscon 指针
+ *          保存为设备驱动私有数据，供 remove 使用。
+ *
+ * @param[in] dev 匹配 "syscon" 的设备
+ *
+ * @return VMM_OK 表示成功，否则为 node_to_syscon 返回的错误码
+ */
+
 static int syscon_probe(vmm_device_t *dev)
 {
     struct syscon *syscon = node_to_syscon(dev->of_node);
@@ -305,6 +416,16 @@ static int syscon_probe(vmm_device_t *dev)
 
     return VMM_OK;
 }
+
+/**
+ * @brief syscon 驱动移除
+ *
+ * @details 取出驱动私有数据并调用 of_syscon_unregister() 释放该 syscon。
+ *
+ * @param[in] dev 待移除的设备
+ *
+ * @return 始终返回 VMM_OK
+ */
 
 static int syscon_remove(vmm_device_t *dev)
 {
@@ -329,10 +450,24 @@ static vmm_driver_t syscon_driver = {
     .remove      = syscon_remove,
 };
 
+/**
+ * @brief syscon 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 syscon_driver，匹配 compatible 为 "syscon" 的节点。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init syscon_init(void)
 {
     return vmm_device_driver_register_driver(&syscon_driver);
 }
+
+/**
+ * @brief syscon 驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 syscon_driver，触发已绑定设备的 remove。
+ */
 
 static void __exit syscon_exit(void)
 {

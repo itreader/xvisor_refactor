@@ -18,7 +18,7 @@
  *
  * @file red_black_tree.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief Interface for Red Back Trees.
+ * @brief 红黑树接口与内联工具
  *
  * The header has been largely adapted from:
  * linux-xxx/include/linux/red_black_tree.h
@@ -31,7 +31,7 @@
  * I know it's not the cleaner way,  but in C (not in C++) to get
  * performances and genericity...
  *
- * See <linux_source>/Documentation/red_black_tree.txt for documentation and samples.
+ * See linux_source/Documentation/red_black_tree.txt for documentation and samples.
  *
  * The original code is licensed under the GPL.
  */
@@ -55,7 +55,11 @@ typedef struct red_black_root {
 
 #define rb_parent(r) ((red_black_node_t *)((r)->red_black_parent_color & ~3))
 
-#define RB_ROOT   (red_black_root_t) { NULL}
+#define RB_ROOT                                                                                                                                      \
+    (red_black_root_t)                                                                                                                               \
+    {                                                                                                                                                \
+        NULL                                                                                                                                         \
+    }
 
 #define rb_entry(ptr, type, member) container_of(ptr, type, member)
 
@@ -81,6 +85,18 @@ extern red_black_node_t *rb_next_postorder(const red_black_node_t *);
 /* Fast replacement of a single node without remove/rebalance/add/rebalance */
 extern void rb_replace_node(red_black_node_t *victim, red_black_node_t *new, red_black_root_t *root);
 
+/**
+ * @brief 把新结点挂到父结点上并清空其子指针
+ *
+ * @param[out] node    待插入的结点
+ * @param[in]  parent  父结点（根结点插入时可为 NULL）
+ * @param[out] rb_link 父结点中指向该位置的指针（或根指针）的地址
+ *
+ * @details 只完成指针链接，不做颜色设置与平衡；调用者随后必须调用
+ *          rb_insert_color 恢复红黑性质。新结点颜色字段初始即等于父结点
+ *          地址，即默认红色。
+ */
+
 static inline void rb_link_node(red_black_node_t *node, red_black_node_t *parent, red_black_node_t **rb_link)
 {
     node->red_black_parent_color = (uint64_t)parent;
@@ -96,13 +112,15 @@ static inline void rb_link_node(red_black_node_t *node, red_black_node_t *parent
     })
 
 /**
- * red_black_tree_postorder_for_each_entry_safe - iterate over red_black_root in post order of
- * given type safe against removal of red_black_node entry
+ * @brief 按后序方式安全遍历红黑树
  *
- * @pos:    the 'type *' to use as a loop cursor.
- * @n:      another 'type *' to use as temporary storage
- * @root:   'red_black_root *' of the red_black_tree.
- * @field:  the name of the red_black_node field within 'type'.
+ * @param pos   用作循环游标的宿主结构体指针
+ * @param n     用于临时保存下一项的宿主结构体指针
+ * @param root  红黑树根结点
+ * @param field 宿主结构体中 red_black_node_t 成员的字段名
+ *
+ * @details 后序即先子结点后父结点；因提前取好下一项，允许在循环体中删除
+ *          当前项。
  */
 #define red_black_tree_postorder_for_each_entry_safe(pos, n, root, field)                                                                            \
     for (pos = rb_entry_safe(rb_first_postorder(root), typeof(*pos), field);                                                                         \

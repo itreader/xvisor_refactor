@@ -35,17 +35,35 @@
 #include <arm_psci.h>
 #include <smp_ops.h>
 
+/**
+ * @brief PSCI SMP 操作集初始化
+ *
+ * @details PSCI 由固件提供，无需额外初始化，空实现。
+ */
 static void __init psci_smp_ops_init(void)
 {
     /* Nothing to do here. */
 }
 
+/**
+ * @brief 针对 CPU 设备树节点读取 PSCI 启动所需数据
+ *
+ * @param node CPU 设备树节点（未使用）
+ * @param cpu 逻辑 CPU 编号（未使用）
+ * @return 始终返回 VMM_OK
+ */
 static int __init psci_smp_init(vmm_device_tree_node_t *node, uint32_t cpu)
 {
     /* Nothing to do here. */
     return VMM_OK;
 }
 
+/**
+ * @brief CPU 启动前的早期一次性准备
+ *
+ * @param cpu 逻辑 CPU 编号（未使用）
+ * @return 始终返回 VMM_OK
+ */
 static int __init psci_smp_prepare(uint32_t cpu)
 {
     /* Nothing to do here. */
@@ -54,6 +72,15 @@ static int __init psci_smp_prepare(uint32_t cpu)
 
 extern uint8_t _start_secondary_nopen;
 
+/**
+ * @brief 通过 PSCI CPU_ON 调用启动指定的次级 CPU
+ *
+ * @param cpu 待启动的逻辑 CPU 编号
+ * @return 成功返回 psci_cpu_on 的结果；获取入口物理地址失败时返回其错误码
+ *
+ * @details 先取次级核启动代码 _start_secondary_nopen 的物理地址作为入口点，
+ *          再以逻辑 CPU 对应的硬件 ID（smp_logical_map）调用 psci_cpu_on。
+ */
 static int __init psci_smp_boot(uint32_t cpu)
 {
     int             rc;

@@ -139,6 +139,23 @@ struct xenon_sdhci_priv {
     int   pad_type;
 };
 
+/**
+ * @brief 初始化 Xenon SDHC 的 eMMC PHY
+ *
+ * @details 先在 EMMC_PHY_TIMING_ADJUST 中使能 QSP 采样反相；若当前
+ *          timing 属于低速模式（SDR50/SDR25/SDR12/SD_HS/LEGACY）则
+ *          额外置 SLOW_MODE。随后轮询 SDHCI_CLOCK_CONTROL 的
+ *          INT_STABLE 位（最多 100 次、每次 100us），再置
+ *          PHY_INITIALIZAION 并轮询该位清零，表示 PHY 初始化完成。
+ *
+ * @param[in] host SDHCI 主机控制器
+ *
+ * @return 0 表示成功；两个等待阶段超时返回 VMM_ERR_TIMEDOUT
+ *
+ * @note time 为 uint32_t，while(time--) 结束后必然回绕为 UINT_MAX，
+ *       因此 if (time <= 0) 永不成立，两处超时判断实际失效；属代码
+ *       现状，本批仅登记不改。
+ */
 static int xenon_mmc_phy_init(struct sdhci_host *host)
 {
     struct xenon_sdhci_priv *private = sdhci_private(host);
@@ -213,6 +230,15 @@ static int xenon_mmc_phy_init(struct sdhci_host *host)
 #define ARMADA_3700_SOC_PAD_1_8V 0x1
 #define ARMADA_3700_SOC_PAD_3_3V 0x0
 
+/**
+ * @brief 设置 Armada 3700 SoC PAD 的供电电压
+ *
+ * @details 依据 pad_type：固定 1.8V 的槽位把 PAD 控制寄存器写为
+ *          ARMADA_3700_SOC_PAD_1_8V；普通 SD 槽位写为
+ *          ARMADA_3700_SOC_PAD_3_3V。其他类型不做处理。
+ *
+ * @param[in] host SDHCI 主机控制器，私有数据中带 PAD 控制寄存器
+ */
 static void armada_3700_soc_pad_voltage_set(struct sdhci_host *host)
 {
     struct xenon_sdhci_priv *private = sdhci_private(host);
@@ -224,6 +250,19 @@ static void armada_3700_soc_pad_voltage_set(struct sdhci_host *host)
     }
 }
 
+/**
+ * @brief 按当前 timing 重新配置 eMMC PHY
+ *
+ * @details 打开 PAD 控制的自动接收使能与 QSP/CMD/DQ 接收使能，配置
+ *          CMD 与 DQ 上拉并关闭下拉；若 timing 属于高速档（HS400、
+ *          HS200、SDR50、SDR104、DDR50、SDR25、DDR52）则使能 QSN 输出
+ *          相位选择。由于修改 EMMC_PHY_FUNC_CONTROL 时 SD 时钟必须
+ *          关闭，函数先清 CARD_EN、按卡是否工作在 DDR 模式设置 DQ/CMD
+ *          DDR 位、再恢复 CARD_EN，最后调用 xenon_mmc_phy_init 完成
+ *          PHY 初始化。
+ *
+ * @param[in] host SDHCI 主机控制器
+ */
 static void xenon_mmc_phy_set(struct sdhci_host *host)
 {
     struct xenon_sdhci_priv *private = sdhci_private(host);
@@ -278,7 +317,15 @@ static void xenon_mmc_phy_set(struct sdhci_host *host)
     xenon_mmc_phy_init(host);
 }
 
-/* Enable/Disable the Auto Clock Gating function of this slot */
+/**
+ * @brief 开关该槽位的自动时钟门控
+ *
+ * @details 自动门控由 SDHC_SYS_OP_CTRL 的 AUTO_CLKGATE_DISABLE 位反向
+ *          控制：enable 为真时清除该位，否则置位。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] enable true 表示启用自动时钟门控
+ */
 static void xenon_mmc_set_acg(struct sdhci_host *host, bool enable)
 {
     uint32_t var;
@@ -296,7 +343,14 @@ static void xenon_mmc_set_acg(struct sdhci_host *host, bool enable)
 
 #define SLOT_MASK(slot) BIT(slot)
 
-/* Enable specific slot */
+/**
+ * @brief 使能指定槽位
+ *
+ * @details 在 SDHC_SYS_OP_CTRL 中置位 SLOT_ENABLE 区域的 slot 号对应位。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] slot 槽位编号
+ */
 static void xenon_mmc_enable_slot(struct sdhci_host *host, uint8_t slot)
 {
     uint32_t var;
@@ -306,7 +360,14 @@ static void xenon_mmc_enable_slot(struct sdhci_host *host, uint8_t slot)
     sdhci_writel(host, var, SDHC_SYS_OP_CTRL);
 }
 
-/* Enable Parallel Transfer Mode */
+/**
+ * @brief 使能槽位的并行传输模式
+ *
+ * @details 在 SDHC_SYS_EXT_OP_CTRL 中置位 slot 对应的位。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] slot 槽位编号
+ */
 static void xenon_mmc_enable_parallel_tran(struct sdhci_host *host, uint8_t slot)
 {
     uint32_t var;
@@ -316,6 +377,16 @@ static void xenon_mmc_enable_parallel_tran(struct sdhci_host *host, uint8_t slot
     sdhci_writel(host, var, SDHC_SYS_EXT_OP_CTRL);
 }
 
+/**
+ * @brief 关闭槽位的重调谐（re-tuning）功能
+ *
+ * @details 清除 SDHC_SLOT_RETUNING_REQ_CTRL 中的 RETUNING_COMPATIBLE
+ *          位，取消重调谐请求能力；再清除 SDHCI_SIGNAL_ENABLE 中的
+ *          RETUNE_EVT 中断使能位，避免重调谐事件上报。slot 参数未使用。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] slot 槽位编号（本实现未使用）
+ */
 static void xenon_mmc_disable_tuning(struct sdhci_host *host, uint8_t slot)
 {
     uint32_t var;
@@ -331,7 +402,14 @@ static void xenon_mmc_disable_tuning(struct sdhci_host *host, uint8_t slot)
     sdhci_writel(host, var, SDHCI_SIGNAL_ENABLE);
 }
 
-/* Mask command conflict error */
+/**
+ * @brief 屏蔽命令冲突错误
+ *
+ * @details 置位 SDHC_SYS_EXT_OP_CTRL 中的 MASK_CMD_CONFLICT_ERROR，
+ *          使硬件不再上报命令冲突错误。
+ *
+ * @param[in] host SDHCI 主机控制器
+ */
 static void xenon_mask_cmd_conflict_err(struct sdhci_host *host)
 {
     uint32_t reg;
@@ -341,7 +419,17 @@ static void xenon_mask_cmd_conflict_err(struct sdhci_host *host)
     sdhci_writel(host, reg, SDHC_SYS_EXT_OP_CTRL);
 }
 
-/* Platform specific function for post set_ios configuration */
+/**
+ * @brief set_ios 之后的平台相关收尾配置
+ *
+ * @details 读取电源寄存器判断是否 1.8V 供电，并据此与卡类型推导
+ *          timing：SD 卡在 1.8V 下按 DDR 标志、速率是否超过 25MHz 选择
+ *          DDR50/SDR25/SDR50，3.3V 下选择 LEGACY 或 SD_HS；eMMC 按 DDR
+ *          标志、速率是否超过 26MHz 选择 DDR52/LEGACY/MMC_HS。更新
+ *          timing 后重新配置 PHY。
+ *
+ * @param[in] host SDHCI 主机控制器
+ */
 static void xenon_sdhci_set_ios_post(struct sdhci_host *host)
 {
     struct xenon_sdhci_priv *private = sdhci_private(host);
@@ -385,6 +473,22 @@ static void xenon_sdhci_set_ios_post(struct sdhci_host *host)
     xenon_mmc_phy_set(host);
 }
 
+/**
+ * @brief 探测并注册 Marvell Xenon SDHC 控制器
+ *
+ * @details 分配 host 与私有区后映射主寄存器（必需）与 PAD 寄存器
+ *          （可选，失败则 pad_ctrl_reg 置空并继续）；解析中断、获取
+ *          时钟与频率，设置 quirk（命令后等待、32 位 DMA 地址）与默认
+ *          LEGACY timing。初始化阶段关闭自动时钟门控、使能槽位、按需
+ *          设置 PAD 电压，并根据设备树 "bus-width"（8/4/1）补充位宽
+ *          能力，非法值直接失败。注册 host 成功后再开启并行传输、关闭
+ *          重调谐、恢复自动时钟门控并屏蔽命令冲突错误。
+ *
+ * @param[in] dev 匹配 xenon 兼容串的设备
+ *
+ * @return VMM_OK 表示成功；内存、映射、中断、时钟、bus-width 或注册
+ *         失败时返回相应错误码
+ */
 static int xenon_sdhci_driver_probe(vmm_device_t *dev)
 {
     int                rc;
@@ -526,6 +630,17 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief 卸载 Marvell Xenon SDHC 控制器
+ *
+ * @details host 或私有数据为空时返回 VMM_ERR_NODEV；否则移除主机、
+ *          释放时钟、按需释放 PAD 与主寄存器映射并释放 host 内存，
+ *          最后清空 dev->private。
+ *
+ * @param[in] dev 已绑定的设备
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_NODEV 表示设备未正确初始化
+ */
 static int xenon_sdhci_driver_remove(vmm_device_t *dev)
 {
     struct sdhci_host *host          = dev->private;
@@ -572,11 +687,23 @@ static vmm_driver_t xenon_sdhci_driver = {
     .remove      = xenon_sdhci_driver_remove,
 };
 
+/**
+ * @brief 驱动模块初始化入口
+ *
+ * @details 向设备模型注册 xenon_sdhci_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
 static int __init xenon_sdhci_driver_init(void)
 {
     return vmm_device_driver_register_driver(&xenon_sdhci_driver);
 }
 
+/**
+ * @brief 驱动模块卸载入口
+ *
+ * @details 从设备模型注销 xenon_sdhci_driver。
+ */
 static void __exit xenon_sdhci_driver_exit(void)
 {
     vmm_device_driver_unregister_driver(&xenon_sdhci_driver);

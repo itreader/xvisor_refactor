@@ -18,7 +18,7 @@
  *
  * @file fat_node.c
  * @author Anup Patel. (anup@brainfault.org)
- * @brief source file for FAT node functions
+ * @brief FAT 节点操作实现
  */
 
 #include <libs/mathlib.h>
@@ -29,6 +29,21 @@
 
 #include "fat_control.h"
 #include "fat_node.h"
+
+/**
+ * @brief 在节点的目录项查找缓存中按名称查找
+ *
+ * @details 使用不区分大小写的比较遍历缓存槽位，命中后拷贝目录项及其
+ *          在目录中的偏移和长度。
+ *
+ * @param[in] dnode FAT 节点
+ * @param[in] name 待查找的文件名
+ * @param[out] dent 命中的目录项
+ * @param[out] off 目录项在目录中的起始偏移
+ * @param[out] len 目录项（含长文件名项）的总长度
+ *
+ * @return 命中返回缓存槽位下标，未命中返回 -1
+ */
 
 static int fatfs_node_find_lookup_dirent(struct fatfs_node *dnode, const char *name, struct fat_directory_entry *dent, uint32_t *off, uint32_t *len)
 {
@@ -52,6 +67,19 @@ static int fatfs_node_find_lookup_dirent(struct fatfs_node *dnode, const char *n
 
     return idx;
 }
+
+/**
+ * @brief 把目录项加入节点的查找缓存
+ *
+ * @details 名称为空则直接返回；已存在同名项时不重复添加；否则使用
+ *          lookup_victim 轮转选择一个槽位覆盖。名称超出槽位容量时放弃缓存。
+ *
+ * @param[in,out] dnode FAT 节点
+ * @param[in] name 文件名
+ * @param[in] dent 目录项内容
+ * @param[in] off 目录项在目录中的起始偏移
+ * @param[in] len 目录项总长度
+ */
 
 static void fatfs_node_add_lookup_dirent(struct fatfs_node *dnode, const char *name, struct fat_directory_entry *dent, uint32_t off, uint32_t len)
 {
@@ -87,6 +115,15 @@ static void fatfs_node_add_lookup_dirent(struct fatfs_node *dnode, const char *n
     }
 }
 
+/**
+ * @brief 从节点的查找缓存中删除指定名称
+ *
+ * @details 命中后清空名称、偏移和长度字段。
+ *
+ * @param[in,out] dnode FAT 节点
+ * @param[in] name 待删除的文件名
+ */
+
 static void fatfs_node_del_lookup_dirent(struct fatfs_node *dnode, const char *name)
 {
     int idx;
@@ -104,6 +141,17 @@ static void fatfs_node_del_lookup_dirent(struct fatfs_node *dnode, const char *n
         }
     }
 }
+
+/**
+ * @brief 把脏的缓存簇写回块设备
+ *
+ * @details 仅当缓存簇有效且被标记为脏时，按数据区起始位置和簇号计算
+ *          偏移，写入整个簇并清除脏标志。
+ *
+ * @param[in,out] node FAT 节点
+ *
+ * @return VMM_OK 表示成功；写入长度不符返回 VMM_ERR_IO
+ */
 
 static int fatfs_node_sync_cached_cluster(struct fatfs_node *node)
 {
@@ -125,6 +173,21 @@ static int fatfs_node_sync_cached_cluster(struct fatfs_node *node)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 把节点的父目录项写回父节点
+ *
+ * @details 仅在存在父节点且目录项为脏时，计算目录项在父目录中的位置并
+ *          通过 fatfs_node_write 写入，成功后清除脏标志。
+ *
+ * @param[in,out] node FAT 节点
+ *
+ * @return VMM_OK 表示成功；偏移下溢返回 VMM_ERR_FAIL；写入长度不符返回
+ *         VMM_ERR_IO
+ *
+ * @note 这里写父节点时未对父节点加锁（源码中已有 FIXME），并发访问父节点
+ *       可能产生竞争。属代码现状，本批仅登记不改。
+ */
 
 static int fatfs_node_sync_parent_dent(struct fatfs_node *node)
 {
@@ -155,6 +218,14 @@ static int fatfs_node_sync_parent_dent(struct fatfs_node *node)
     return VMM_OK;
 }
 
+/**
+ * @brief 获取节点对应文件的字节大小
+ *
+ * @param[in] node FAT 节点
+ *
+ * @return 文件大小；node 为空时返回 0
+ */
+
 uint32_t fatfs_node_get_size(struct fatfs_node *node)
 {
     if (!node) {
@@ -163,6 +234,21 @@ uint32_t fatfs_node_get_size(struct fatfs_node *node)
 
     return __le32(node->parent_dent.file_size);
 }
+
+/**
+ * @brief 从节点读取数据
+ *
+ * @details FAT12/16 的根目录没有父节点，直接从根目录扇区读取并按根区
+ *          末尾截断；其他节点按簇链遍历，经由节点缓存簇读取，切换簇前
+ *          会先回写脏缓存。
+ *
+ * @param[in,out] node FAT 节点
+ * @param[in] pos 文件内起始偏移
+ * @param[in] len 期望读取的字节数
+ * @param[out] buf 接收缓冲区
+ *
+ * @return 实际读取的字节数；出错时返回 0 或已读取的部分长度
+ */
 
 uint32_t fatfs_node_read(struct fatfs_node *node, uint32_t pos, uint32_t len, uint8_t *buf)
 {
@@ -252,6 +338,24 @@ uint32_t fatfs_node_read(struct fatfs_node *node, uint32_t pos, uint32_t len, ui
 
     return r;
 }
+
+/**
+ * @brief 向节点写入数据
+ *
+ * @details FAT12/16 根目录直接写入根目录扇区；其他节点必要时分配首个
+ *          簇并追加空闲簇，再按簇写入选定数据，最后更新文件大小、修改
+ *          时间并把父目录项标记为脏。
+ *
+ * @param[in,out] node FAT 节点
+ * @param[in] pos 文件内起始偏移
+ * @param[in] len 期望写入的字节数
+ * @param[in] buf 待写入数据
+ *
+ * @return 实际写入的字节数；分配失败或写入不完整时返回 0 或已写入的部分长度
+ *
+ * @note 更新修改时间时把分钟值写入了小时字段（lmodify_time_hours = min），
+ *       生成的时间戳不正确。属代码现状，本批仅登记不改。
+ */
 
 uint32_t fatfs_node_write(struct fatfs_node *node, uint32_t pos, uint32_t len, uint8_t *buf)
 {
@@ -410,6 +514,26 @@ done:
     return w;
 }
 
+/**
+ * @brief 把节点截断到指定长度
+ *
+ * @details FAT12/16 根目录直接忽略；否则定位截断后最后一个簇，释放其后
+ *          的所有簇，并据截断位置清空首簇或把前一簇标记为末簇，随后更新
+ *          文件大小、修改时间与父目录项脏标志。
+ *
+ * @param[in,out] node FAT 节点
+ * @param[in] pos 保留的字节数
+ *
+ * @return VMM_OK 表示成功；其余为簇定位、释放或标记末簇的错误码
+ *
+ * @note 更新修改时间时把分钟值写入了小时字段（lmodify_time_hours = min），
+ *       生成的时间戳不正确。属代码现状，本批仅登记不改。
+ *
+ * @note 当截断点落在最后一个簇内部时，代码会按“簇数”下标调用
+ *       fatfs_control_nth_cluster()，该下标已越过簇链而返回错误，导致截断
+ *       失败。属代码现状，本批仅登记不改。
+ */
+
 int fatfs_node_truncate(struct fatfs_node *node, uint32_t pos)
 {
     int              rc;
@@ -484,6 +608,16 @@ int fatfs_node_truncate(struct fatfs_node *node, uint32_t pos)
     return VMM_OK;
 }
 
+/**
+ * @brief 同步节点的缓存簇与父目录项
+ *
+ * @details 先回写脏的缓存簇，再回写脏的父目录项。
+ *
+ * @param[in,out] node FAT 节点
+ *
+ * @return VMM_OK 表示成功；否则为对应回写步骤的错误码
+ */
+
 int fatfs_node_sync(struct fatfs_node *node)
 {
     int rc;
@@ -502,6 +636,18 @@ int fatfs_node_sync(struct fatfs_node *node)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化 FAT 节点
+ *
+ * @details 清空父节点、父目录项、首簇、缓存状态与目录项查找表，并绑定
+ *          所属的 FAT 控制结构。
+ *
+ * @param[in] ctrl FAT 控制结构
+ * @param[out] node 待初始化的节点
+ *
+ * @return 始终返回 VMM_OK
+ */
 
 int fatfs_node_init(fatfs_control_t *ctrl, struct fatfs_node *node)
 {
@@ -530,6 +676,16 @@ int fatfs_node_init(fatfs_control_t *ctrl, struct fatfs_node *node)
     return VMM_OK;
 }
 
+/**
+ * @brief 释放 FAT 节点占用的缓存
+ *
+ * @details 若缓存簇内存存在则释放，并复位簇号、指针与脏标志。
+ *
+ * @param[in,out] node FAT 节点
+ *
+ * @return 始终返回 VMM_OK
+ */
+
 int fatfs_node_exit(struct fatfs_node *node)
 {
     if (node->cached_data) {
@@ -542,6 +698,17 @@ int fatfs_node_exit(struct fatfs_node *node)
     return VMM_OK;
 }
 
+/**
+ * @brief 计算 11 字节短文件名的长文件名校验和
+ *
+ * @details 对每个字节执行循环右移一位后累加，用于关联短文件名与长文件名
+ *          目录项。
+ *
+ * @param[in] name 指向 11 字节短文件名（8 字节名 + 3 字节扩展名）
+ *
+ * @return 8 位校验和
+ */
+
 static uint8_t fatfs_node_lfn_checksum(const uint8_t *name)
 {
     int     i;
@@ -553,6 +720,22 @@ static uint8_t fatfs_node_lfn_checksum(const uint8_t *name)
 
     return sum;
 }
+
+/**
+ * @brief 读取目录中的一个有效目录项
+ *
+ * @details 从给定偏移开始逐项扫描，跳过已删除项、"."/".." 项和卷标，
+ *          组装并校验长文件名，必要时由短文件名生成小写名称，最后填充
+ *          dirent 并把目录项加入查找缓存。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] off 目录内偏移，必须按目录项大小对齐
+ * @param[out] d 输出的目录项信息
+ *
+ * @return VMM_OK 表示成功；偏移未对齐返回 VMM_ERR_INVALID；读取不完整
+ *         返回 VMM_ERR_IO；到达目录末尾返回 VMM_ERR_NOENT；名称过长返回
+ *         VMM_ERR_OVERFLOW
+ */
 
 int fatfs_node_read_dirent(struct fatfs_node *dnode, loff_t off, struct dirent *d)
 {
@@ -571,7 +754,7 @@ int fatfs_node_read_dirent(struct fatfs_node *dnode, loff_t off, struct dirent *
     d->d_off    = off;
     d->d_reclen = 0;
 
-    while (1) {
+    for (;;) {
         rlen = fatfs_node_read(dnode, fileoff, sizeof(struct fat_directory_entry), (uint8_t *)&dent);
 
         if (rlen != sizeof(struct fat_directory_entry)) {
@@ -683,6 +866,22 @@ int fatfs_node_read_dirent(struct fatfs_node *dnode, loff_t off, struct dirent *
     return VMM_OK;
 }
 
+/**
+ * @brief 在目录中按名称查找目录项
+ *
+ * @details 先查询节点的查找缓存，未命中则从头扫描目录，跳过已删除项、
+ *          "."/".." 项和卷标，组装并校验长文件名（无长名时由短名生成
+ *          小写名称），命中后输出目录项及其偏移、长度并写入缓存。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] name 待查找的文件名
+ * @param[out] dent 命中的目录项
+ * @param[out] dent_off 目录项起始偏移
+ * @param[out] dent_len 目录项总长度（含长文件名项）
+ *
+ * @return VMM_OK 表示找到；否则返回 VMM_ERR_NOENT
+ */
+
 int fatfs_node_find_dirent(struct fatfs_node *dnode, const char *name, struct fat_directory_entry *dent, uint32_t *dent_off, uint32_t *dent_len)
 {
     uint8_t             lcsum = 0, dcsum = 0, check[11];
@@ -701,7 +900,7 @@ int fatfs_node_find_dirent(struct fatfs_node *dnode, const char *name, struct fa
 
     off = 0;
 
-    while (1) {
+    for (;;) {
         rlen = fatfs_node_read(dnode, off, sizeof(struct fat_directory_entry), (uint8_t *)dent);
 
         if (rlen != sizeof(struct fat_directory_entry)) {
@@ -811,6 +1010,21 @@ int fatfs_node_find_dirent(struct fatfs_node *dnode, const char *name, struct fa
     return VMM_ERR_NOENT;
 }
 
+/**
+ * @brief 在目录中新增一个目录项
+ *
+ * @details 按名称长度计算所需的长文件名项数量，扫描目录寻找足够的连续
+ *          空闲项；随后用当前时间戳生成随机短文件名、计算校验和，写入
+ *          长文件名项和最终短目录项。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] name 新文件名
+ * @param[in] ndent 待写入的目录项模板
+ *
+ * @return VMM_OK 表示成功；没有足够空间返回 VMM_ERR_EXIST；写入长度不符
+ *         返回 VMM_ERR_IO
+ */
+
 int fatfs_node_add_dirent(struct fatfs_node *dnode, const char *name, struct fat_directory_entry *ndent)
 {
     bool                       found;
@@ -835,7 +1049,7 @@ int fatfs_node_add_dirent(struct fatfs_node *dnode, const char *name, struct fat
     found    = FALSE;
     dent_off = 0x0;
 
-    while (1) {
+    for (;;) {
         len = fatfs_node_read(dnode, dent_off, sizeof(struct fat_directory_entry), (uint8_t *)&dent);
 
         if (len != sizeof(struct fat_directory_entry)) {
@@ -938,6 +1152,20 @@ int fatfs_node_add_dirent(struct fatfs_node *dnode, const char *name, struct fat
 
     return VMM_OK;
 }
+
+/**
+ * @brief 删除目录项
+ *
+ * @details 先从查找缓存移除该名称，再用首字节为 0xE5 的全零目录项覆盖
+ *          [dent_off, dent_off + dent_len) 范围内的每个目录项槽位。
+ *
+ * @param[in,out] dnode 目录节点
+ * @param[in] name 待删除的文件名
+ * @param[in] dent_off 目录项起始偏移
+ * @param[in] dent_len 目录项总长度（含长文件名项）
+ *
+ * @return VMM_OK 表示成功；写入长度不符返回 VMM_ERR_IO
+ */
 
 int fatfs_node_del_dirent(struct fatfs_node *dnode, const char *name, uint32_t dent_off, uint32_t dent_len)
 {

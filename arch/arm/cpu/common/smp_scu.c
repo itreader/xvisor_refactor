@@ -50,21 +50,38 @@
 #define SCU_INVALIDATE    0x0c
 #define SCU_FPGA_REVISION 0x10
 
-/*
- * Get the number of CPU cores from the SCU configuration
+/**
+ * @brief 从 SCU 配置寄存器读取 CPU 核心数量
+ *
+ * @param scu_base SCU 寄存器基地址
+ * @return 核心数量，即 SCU_CONFIG 低 2 位（编码值）加 1
  */
 static uint32_t scu_get_core_count(void *scu_base)
 {
     return (vmm_readl(scu_base + SCU_CONFIG) & 0x03) + 1;
 }
 
+/**
+ * @brief 查询指定核心在 SCU 配置中是否为使能的 SMP 核心
+ *
+ * @param scu_base SCU 寄存器基地址
+ * @param cpu 核心编号
+ * @return SCU_CONFIG 的第 (4+cpu) 位为 1（该核心参与 SMP）时返回 TRUE，否则返回 FALSE
+ */
 static bool scu_cpu_core_is_smp(void *scu_base, uint32_t cpu)
 {
     return (vmm_readl(scu_base + SCU_CONFIG) >> (4 + cpu)) & 0x01;
 }
 
-/*
- * Enable the SCU
+/**
+ * @brief 使能 SCU（协同处理单元）
+ *
+ * @param scu_base SCU 寄存器基地址
+ *
+ * @details 若 SCU_CTRL 使能位已置起则直接返回；否则置起使能位并回写，
+ *          最后刷新全部缓存，确保 CPU0 在 SCU 初始化前写入的数据对其余
+ *          核心可见。启用 CONFIG_ARM_ERRATA_764369 时还会先处理
+ *          Cortex-A9（Tegra 2/3）的勘误寄存器（当前未启用、未测试）。
  */
 static void scu_enable(void *scu_base)
 {
@@ -116,6 +133,14 @@ static struct vmm_device_tree_nodeid scu_matches[] = {
     {/* end of list */},
 };
 
+/**
+ * @brief SCU 平台操作初始化（smp_ops 的 ops_init 回调）
+ *
+ * @details 在设备树中查找匹配的 SCU 节点（arm,arm11mp-scu 或
+ *          arm,cortex-a9-scu），将其第 0 个 reg 区间映射到全局 scu_base；
+ *          未找到节点或映射失败时打印错误并直接返回，映射失败不会
+ *          阻止后续启动流程。
+ */
 static void __init scu_ops_init(void)
 {
     int                     rc;
@@ -136,6 +161,18 @@ static void __init scu_ops_init(void)
     }
 }
 
+/**
+ * @brief 按设备树 CPU 节点初始化指定核心的 SCU 启动信息
+ *
+ * @param node 该 CPU 对应的设备树节点
+ * @param cpu 核心编号
+ * @return 成功返回 VMM_OK；SCU 未映射返回 VMM_ERR_NODEV；
+ *         核心编号超出 SCU 核心数或该核心未使能 SMP 返回 VMM_ERR_NOSYS
+ *
+ * @details 从节点读取 cpu-clear-addr 与 cpu-release-addr 地址属性，分别记录
+ *          到 clear_addr[] 与 release_addr[]（缺失时记 0），随后校验
+ *          SCU 核心数量与核心 SMP 使能状态。
+ */
 static int __init scu_cpu_init(vmm_device_tree_node_t *node, uint32_t cpu)
 {
     int             rc;
@@ -182,6 +219,16 @@ static int __init scu_cpu_init(vmm_device_tree_node_t *node, uint32_t cpu)
 
 extern uint8_t _start_secondary_nopen;
 
+/**
+ * @brief 启动指定次级核心前的准备工作（smp_ops 的 cpu_prepare 回调）
+ *
+ * @param cpu 待启动的核心编号
+ * @return 成功返回 VMM_OK；次级启动代码物理地址转换失败时返回其错误码
+ *
+ * @details 取得 _start_secondary_nopen 的物理地址；若 SCU 已映射则先使能
+ *          SCU 监听（snooping）；随后写全 1 到该核心的 clear 地址、写
+ *          次级启动代码物理地址到 release 地址，每次写入前执行写内存屏障。
+ */
 static int __init scu_cpu_prepare(uint32_t cpu)
 {
     int             rc;
@@ -217,6 +264,14 @@ static int __init scu_cpu_prepare(uint32_t cpu)
     return VMM_OK;
 }
 
+/**
+ * @brief 启动指定次级核心（smp_ops 的 cpu_boot 回调）
+ *
+ * @param cpu 待启动的核心编号
+ * @return 恒返回 VMM_OK
+ *
+ * @details 向目标核心的掩码发送 0 号 IPI，将其从 wfe/wfi 等待中唤醒。
+ */
 static int __init scu_cpu_boot(uint32_t cpu)
 {
     const vmm_cpumask_t *mask = get_cpu_mask(cpu);

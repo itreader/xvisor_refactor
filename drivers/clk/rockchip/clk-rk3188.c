@@ -13,6 +13,14 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rk3188.c
+ * @brief Rockchip RK3066/RK3188 系列时钟控制器的时钟表与初始化。
+ *
+ * 同一份驱动按设备树兼容串区分 RK3066A、RK3188A 与 RK3188，共用一套公共
+ * 分支时钟与初始化流程，再叠加各自的 PLL 表、CPU 频率表与分支表。
+ */
+
 #include <dt-bindings/clock/rk3188-cru-common.h>
 #include <linux/clk-provider.h>
 #include <linux/clk.h>
@@ -27,6 +35,15 @@
 #define RK3188_SPDIF_FRAC_MAX_PRATE 600000000
 #define RK3188_HSADC_FRAC_MAX_PRATE 300000000
 
+/**
+ * @enum rk3188_plls
+ * @brief RK3066/RK3188 各路 PLL 在时钟描述符数组中的下标。
+ *
+ * - apll：应用处理器 PLL，ARMCLK 主源。
+ * - dpll：DDR PLL，速率表为空。
+ * - cpll：通用 PLL，带速率同步标志。
+ * - gpll：通用 PLL，外设与总线主源，带速率同步标志。
+ */
 enum rk3188_plls {
     apll,
     cpll,
@@ -34,6 +51,11 @@ enum rk3188_plls {
     gpll,
 };
 
+/*
+ * RK3066/RK3188 共用 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。
+ * 每项由 RK3066_PLL_RATE 展开为 rate、nr、nf、no 与 nb：输出频率等于 24MHz
+ * 乘 nf 再除以 nr 与 no 之积。
+ */
 static struct rockchip_pll_rate_table rk3188_pll_rates[] = {
     RK3066_PLL_RATE(2208000000, 1, 92, 1), RK3066_PLL_RATE(2184000000, 1, 91, 1), RK3066_PLL_RATE(2160000000, 1, 90, 1),
     RK3066_PLL_RATE(2136000000, 1, 89, 1), RK3066_PLL_RATE(2112000000, 1, 88, 1), RK3066_PLL_RATE(2088000000, 1, 87, 1),
@@ -61,6 +83,12 @@ static struct rockchip_pll_rate_table rk3188_pll_rates[] = {
     RK3066_PLL_RATE(126000000, 1, 84, 16), RK3066_PLL_RATE(48000000, 1, 64, 32),  {/* sentinel */},
 };
 
+/*
+ * RK3066 在 CLKSEL_CON(0) 与 CLKSEL_CON(1) 中使用的高位掩码字段：CORE_PERIPH
+ * 位于 CLKSEL_CON(0) 第 7 到 6 位，ACLK_CORE 位于 CLKSEL_CON(1) 第 2 到 0
+ * 位，ACLK_HCLK 位于第 9 到 8 位，ACLK_PCLK 位于第 14 到 12 位，AHB2APB 位于
+ * 第 15 到 14 位。写入时配合高 16 位写使能掩码。
+ */
 #define RK3066_DIV_CORE_PERIPH_MASK  0x3
 #define RK3066_DIV_CORE_PERIPH_SHIFT 6
 #define RK3066_DIV_ACLK_CORE_MASK    0x7
@@ -72,10 +100,19 @@ static struct rockchip_pll_rate_table rk3188_pll_rates[] = {
 #define RK3066_DIV_AHB2APB_MASK      0x3
 #define RK3066_DIV_AHB2APB_SHIFT     14
 
+/*
+ * 构造 RK3066 CORE_PERIPH 分频设置：reg 为 CLKSEL_CON(0)，val 用
+ * HIWORD_UPDATE 生成，只覆盖第 7 到 6 位。
+ */
 #define RK3066_CLKSEL0(_core_peri)                                                                                                                   \
     {                                                                                                                                                \
         .reg = RK2928_CLKSEL_CON(0), .val = HIWORD_UPDATE(_core_peri, RK3066_DIV_CORE_PERIPH_MASK, RK3066_DIV_CORE_PERIPH_SHIFT)                     \
     }
+
+/*
+ * 构造 RK3066 CLKSEL_CON(1) 的四个分频设置：ACLK_CORE、ACLK_HCLK、
+ * ACLK_PCLK 与 AHB2APB 的 HIWORD_UPDATE 值相或，一次写全部更新。
+ */
 #define RK3066_CLKSEL1(_aclock_core, _aclock_hclk, _aclock_pclk, _ahb2apb)                                                                           \
     {                                                                                                                                                \
         .reg = RK2928_CLKSEL_CON(1),                                                                                                                 \
@@ -85,6 +122,10 @@ static struct rockchip_pll_rate_table rk3188_pll_rates[] = {
                HIWORD_UPDATE(_ahb2apb, RK3066_DIV_AHB2APB_MASK, RK3066_DIV_AHB2APB_SHIFT),                                                           \
     }
 
+/*
+ * 构造 RK3066 CPU 频率表条目：prate 为目标主频，divs 两项分别写 CLKSEL_CON(0)
+ * 的 CORE_PERIPH 分频与 CLKSEL_CON(1) 的四个总线分频。
+ */
 #define RK3066_CPUCLK_RATE(_prate, _core_peri, _acore, _ahclk, _apclk, _h2p)                                                                         \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -94,12 +135,22 @@ static struct rockchip_pll_rate_table rk3188_pll_rates[] = {
         },                                                                                                                                          \
     }
 
+/*
+ * RK3066A 的 CPU 频率与配套分频表，按频率降序排列。每个条目的 divs 依次
+ * 写 CLKSEL_CON(0) 的 CORE_PERIPH 分频和 CLKSEL_CON(1) 的 ACLK_CORE、
+ * ACLK_HCLK、ACLK_PCLK、AHB2APB 四个分频。
+ */
 static struct rockchip_cpuclock_rate_table rk3066_cpuclock_rates[] __initdata = {
     RK3066_CPUCLK_RATE(1416000000, 2, 3, 1, 2, 1), RK3066_CPUCLK_RATE(1200000000, 2, 3, 1, 2, 1), RK3066_CPUCLK_RATE(1008000000, 2, 2, 1, 2, 1),
     RK3066_CPUCLK_RATE(816000000, 2, 2, 1, 2, 1),  RK3066_CPUCLK_RATE(600000000, 1, 2, 1, 2, 1),  RK3066_CPUCLK_RATE(504000000, 1, 1, 1, 2, 1),
     RK3066_CPUCLK_RATE(312000000, 0, 1, 1, 1, 0),
 };
 
+/*
+ * RK3066A 的 ARMCLK 寄存器布局：core_reg 指向 CLKSEL_CON(0)，核心分频在
+ * 第 0 位起、掩码 0x1f；复用器在第 8 位、掩码 1，0 选择 apll，1 选择
+ * gpll_armclk。
+ */
 static const struct rockchip_cpuclock_reg_data rk3066_cpuclock_data = {
     .core_reg       = RK2928_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -110,13 +161,26 @@ static const struct rockchip_cpuclock_reg_data rk3066_cpuclock_data = {
     .mux_core_mask  = 0x1,
 };
 
+/*
+ * RK3188 的 ACLK_CORE 位段：位于 CLKSEL_CON(1) 第 5 到 3 位，掩码 0x7；
+ * 该常量只描述位段，写入时需配合高 16 位写使能掩码。
+ */
 #define RK3188_DIV_ACLK_CORE_MASK  0x7
 #define RK3188_DIV_ACLK_CORE_SHIFT 3
 
+/*
+ * 构造 RK3188 ACLK_CORE 分频设置：reg 为 CLKSEL_CON(1)，只覆盖第 5 到 3 位；
+ * CORE_PERIPH 单独由 CLKSEL_CON(0) 的设置写入。
+ */
 #define RK3188_CLKSEL1(_aclock_core)                                                                                                                 \
     {                                                                                                                                                \
         .reg = RK2928_CLKSEL_CON(1), .val = HIWORD_UPDATE(_aclock_core, RK3188_DIV_ACLK_CORE_MASK, RK3188_DIV_ACLK_CORE_SHIFT)                       \
     }
+
+/*
+ * 构造 RK3188 CPU 频率表条目：prate 为目标主频，divs 两项分别写
+ * CLKSEL_CON(0) 的 CORE_PERIPH 分频与 CLKSEL_CON(1) 的 ACLK_CORE 分频。
+ */
 #define RK3188_CPUCLK_RATE(_prate, _core_peri, _aclock_core)                                                                                         \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -126,12 +190,21 @@ static const struct rockchip_cpuclock_reg_data rk3066_cpuclock_data = {
         },                                                                                                                                          \
     }
 
+/*
+ * RK3188 的 CPU 频率与配套分频表，按频率降序排列；分频项布局与 RK3066A
+ * 相同，但 ACLK_CORE 的位段由 RK3188_CLKSEL1 生成。
+ */
 static struct rockchip_cpuclock_rate_table rk3188_cpuclock_rates[] __initdata = {
     RK3188_CPUCLK_RATE(1608000000, 2, 3), RK3188_CPUCLK_RATE(1416000000, 2, 3), RK3188_CPUCLK_RATE(1200000000, 2, 3),
     RK3188_CPUCLK_RATE(1008000000, 2, 3), RK3188_CPUCLK_RATE(816000000, 2, 3),  RK3188_CPUCLK_RATE(600000000, 1, 3),
     RK3188_CPUCLK_RATE(504000000, 1, 3),  RK3188_CPUCLK_RATE(312000000, 0, 1),
 };
 
+/*
+ * RK3188 的 ARMCLK 寄存器布局：core_reg 指向 CLKSEL_CON(0)，核心分频在
+ * 第 9 位起、掩码 0x1f；复用器在第 8 位、掩码 1，0 选择 apll，1 选择
+ * gpll_armclk。
+ */
 static const struct rockchip_cpuclock_reg_data rk3188_cpuclock_data = {
     .core_reg       = RK2928_CLKSEL_CON(0),
     .div_core_shift = 9,
@@ -159,6 +232,10 @@ PNAME(mux_sclock_hsadc_p)                                       = {"hsadc_src", 
 PNAME(mux_mac_p)                                                = {"gpll", "dpll"};
 PNAME(mux_sclock_macref_p)                                      = {"mac_src", "ext_rmii"};
 
+/*
+ * RK3066A 的四路 PLL 描述符，类型 pll_rk3066；PLL_CON 偏移按 0x10 递增，
+ * 模式位依次落在 MODE_CON 的第 0、4、8、12 位，锁定状态位从第 5 位递增。
+ */
 static struct rockchip_pll_clock rk3066_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3066, PLL_APLL, "apll", mux_pll_p, 0, RK2928_PLL_CON(0), RK2928_MODE_CON, 0, 5, 0, rk3188_pll_rates),
     [dpll] = PLL(pll_rk3066, PLL_DPLL, "dpll", mux_pll_p, 0, RK2928_PLL_CON(4), RK2928_MODE_CON, 4, 4, 0, NULL),
@@ -166,6 +243,10 @@ static struct rockchip_pll_clock rk3066_pll_clocks[] __initdata = {
     [gpll] = PLL(pll_rk3066, PLL_GPLL, "gpll", mux_pll_p, 0, RK2928_PLL_CON(12), RK2928_MODE_CON, 12, 7, ROCKCHIP_PLL_SYNC_RATE, rk3188_pll_rates),
 };
 
+/*
+ * RK3188 的四路 PLL 描述符，寄存器布局与 RK3066A 相同，但锁定状态位整体
+ * 后移一位（第 6 到 8 位），与芯片实际的 PLL 锁定寄存器对应。
+ */
 static struct rockchip_pll_clock rk3188_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3066, PLL_APLL, "apll", mux_pll_p, 0, RK2928_PLL_CON(0), RK2928_MODE_CON, 0, 6, 0, rk3188_pll_rates),
     [dpll] = PLL(pll_rk3066, PLL_DPLL, "dpll", mux_pll_p, 0, RK2928_PLL_CON(4), RK2928_MODE_CON, 4, 5, 0, NULL),
@@ -178,7 +259,10 @@ static struct rockchip_pll_clock rk3188_pll_clocks[] __initdata = {
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 #define IFLAGS ROCKCHIP_INVERTER_HIWORD_MASK
 
-/* 2 ^ (val + 1) */
+/*
+ * core_peri 的分频查表：把寄存器编码映射为实际分频值，供带分频表的复合
+ * 时钟计算频率时使用。
+ */
 static struct clock_div_table div_core_peri_t[] = {
     {.val = 0, .div = 2},
     {.val = 1, .div = 4},
@@ -187,6 +271,10 @@ static struct clock_div_table div_core_peri_t[] = {
     {/* sentinel */},
 };
 
+/*
+ * 共用的小数分频后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在
+ * 源时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT。
+ */
 static struct rockchip_clock_branch common_hsadc_out_fracmux __initdata =
     MUX(0, "sclock_hsadc_out", mux_sclock_hsadc_p, 0, RK2928_CLKSEL_CON(22), 4, 2, MFLAGS);
 
@@ -205,6 +293,15 @@ static struct rockchip_clock_branch common_uart2_fracmux __initdata =
 static struct rockchip_clock_branch common_uart3_fracmux __initdata =
     MUX(SCLK_UART3, "sclock_uart3", mux_sclock_uart3_p, 0, RK2928_CLKSEL_CON(16), 8, 2, MFLAGS);
 
+/*
+ * RK3066/RK3188 共用的分支时钟表，按芯片时钟架构图分组：
+ * - GATE 在 CLKGATE_CON 的指定偏移与位号建门控。
+ * - COMPOSITE 在同一 CLKSEL_CON 内组合复用器、分频器与门控。
+ * - COMPOSITE_NOMUX、COMPOSITE_NODIV 为省略复用器或分频器的组合。
+ * - COMPOSITE_FRACMUX 为小数分频器加输出复用器。
+ * - DIV、FACTOR、FACTOR_GATE、MMC 与 INVERTER 对应纯分频、固定比例、
+ *   带门控比例、MMC 相位与反相时钟。
+ */
 static struct rockchip_clock_branch common_clock_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 2
@@ -412,6 +509,10 @@ PNAME(mux_sclock_cif1_p)                         = {"cif1_pre", "xin24m"};
 PNAME(mux_sclock_i2s1_p)                         = {"i2s1_pre", "i2s1_frac", "xin12m"};
 PNAME(mux_sclock_i2s2_p)                         = {"i2s2_pre", "i2s2_frac", "xin12m"};
 
+/*
+ * RK3066A 的 aclock_cpu 分频查表：把寄存器编码映射为实际分频值，供装载该
+ * 表的复合时钟在计算频率时使用。
+ */
 static struct clock_div_table div_aclock_cpu_t[] = {
     {.val = 0, .div = 1},
     {.val = 1, .div = 2},
@@ -421,6 +522,10 @@ static struct clock_div_table div_aclock_cpu_t[] = {
     {/* sentinel */},
 };
 
+/*
+ * RK3066A 的 I2S 小数分频后级复用器描述符：在 CLKSEL_CON 第 8 位起取 2 位，
+ * 在源时钟、小数分频输出与晶振之间选择。
+ */
 static struct rockchip_clock_branch rk3066a_i2s0_fracmux __initdata =
     MUX(SCLK_I2S0, "sclock_i2s0", mux_sclock_i2s0_p, 0, RK2928_CLKSEL_CON(2), 8, 2, MFLAGS);
 
@@ -430,6 +535,10 @@ static struct rockchip_clock_branch rk3066a_i2s1_fracmux __initdata =
 static struct rockchip_clock_branch rk3066a_i2s2_fracmux __initdata =
     MUX(SCLK_I2S2, "sclock_i2s2", mux_sclock_i2s2_p, 0, RK2928_CLKSEL_CON(4), 8, 2, MFLAGS);
 
+/*
+ * RK3066A 专属的分支时钟表：补充公共表之外的音频、显示与外设时钟，复用
+ * 公共表已建立的时钟名作为父时钟。
+ */
 static struct rockchip_clock_branch rk3066a_clock_branches[] __initdata = {
     DIVTBL(0, "aclock_cpu_pre", "armclk", 0, RK2928_CLKSEL_CON(1), 0, 3, DFLAGS | CLK_DIVIDER_READ_ONLY, div_aclock_cpu_t),
     DIV(0, "pclock_cpu_pre", "aclock_cpu_pre", 0, RK2928_CLKSEL_CON(1), 12, 2, DFLAGS | CLK_DIVIDER_POWER_OF_TWO | CLK_DIVIDER_READ_ONLY),
@@ -490,6 +599,10 @@ static struct rockchip_clock_branch rk3066a_clock_branches[] __initdata = {
     GATE(PCLK_TSADC, "pclock_tsadc", "pclock_peri", 0, RK2928_CLKGATE_CON(4), 13, GFLAGS),
 };
 
+/*
+ * RK3188 的 aclock_core 分频查表：把寄存器编码映射为实际分频值，供装载该
+ * 表的复合时钟在计算频率时使用。
+ */
 static struct clock_div_table div_rk3188_aclock_core_t[] = {
     {.val = 0, .div = 1},
     {.val = 1, .div = 2},
@@ -501,9 +614,17 @@ static struct clock_div_table div_rk3188_aclock_core_t[] = {
 
 PNAME(mux_hsicphy_p) = {"sclock_otgphy0_480m", "sclock_otgphy1_480m", "gpll", "cpll"};
 
+/*
+ * RK3188 的 I2S 小数分频后级复用器描述符，位段与选择关系同 RK3066A，但
+ * 寄存器偏移按 RK3188 的时钟架构取值。
+ */
 static struct rockchip_clock_branch rk3188_i2s0_fracmux __initdata =
     MUX(SCLK_I2S0, "sclock_i2s0", mux_sclock_i2s0_p, 0, RK2928_CLKSEL_CON(3), 8, 2, MFLAGS);
 
+/*
+ * RK3188 专属的分支时钟表：补充公共表之外的显示、摄像头与外设时钟，父
+ * 时钟来自公共表。
+ */
 static struct rockchip_clock_branch rk3188_clock_branches[] __initdata = {
     COMPOSITE_NOMUX_DIVTBL(
         0, "aclock_core", "armclk", CLK_IGNORE_UNUSED, RK2928_CLKSEL_CON(1), 3, 3, DFLAGS | CLK_DIVIDER_READ_ONLY, div_rk3188_aclock_core_t,
@@ -556,10 +677,28 @@ static struct rockchip_clock_branch rk3188_clock_branches[] __initdata = {
     GATE(ACLK_GPS, "aclock_gps", "aclock_peri", 0, RK2928_CLKGATE_CON(8), 13, GFLAGS),
 };
 
+/*
+ * 关键时钟名单：覆盖 CPU、外设总线与显示总线时钟。注册后统一提升引用计数
+ * 并禁止关闭，避免时钟框架晚期初始化时误关。
+ */
 static const char *const rk3188_critical_clocks[] __initconst = {
     "aclock_cpu", "aclock_peri", "hclock_peri", "pclock_cpu", "pclock_peri", "hclock_cpubus", "hclock_vio_bus", "hclock_ahb2apb",
 };
 
+/**
+ * @brief RK3066/RK3188 系列共用的 CRU 初始化。
+ *
+ * 映射 CRU 寄存器区并建立提供者上下文，随后只注册公共分支时钟表，再挂上
+ * 9 组软复位（基址偏移 0x110）与 0x100 的重启通知；PLL、CPU 频率表与各
+ * 型号专属分支表由调用者继续注册。
+ *
+ * 映射失败或上下文初始化失败时都会打印错误并返回 ERR_PTR(-ENOMEM)，
+ * 上下文失败时还会解除已建立的映射，调用者据此直接返回。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ *
+ * @return 成功时返回时钟提供者上下文，失败时返回错误指针。
+ */
 static struct rockchip_clock_provider *__init rk3188_common_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;
@@ -589,6 +728,15 @@ static struct rockchip_clock_provider *__init rk3188_common_clock_init(struct de
     return ctx;
 }
 
+/**
+ * @brief 初始化 RK3066A 时钟并注册型号专属表。
+ *
+ * 先调用公共初始化取得上下文，失败则直接返回；成功后注册 RK3066A 的 PLL
+ * 表（GRF 状态偏移 0x15c）、专属分支表、ARMCLK 与关键时钟，最后登记时钟
+ * 提供者。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3066a_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;
@@ -610,6 +758,16 @@ static void __init rk3066a_clock_init(struct device_node *np)
 
 CLK_OF_DECLARE(rk3066a_cru, "rockchip,rk3066a-cru", rk3066a_clock_init);
 
+/**
+ * @brief 初始化 RK3188A 时钟并调整 CPU 父时钟。
+ *
+ * 公共初始化成功后注册 RK3188 的 PLL 表（GRF 状态偏移 0xac）、专属分支表、
+ * ARMCLK 与关键时钟。随后查找 aclock_cpu_pre 与 gpll 两个时钟，记录前者
+ * 当前频率，把父时钟改为 gpll 后再按记录值恢复频率；时钟缺失或改父失败只
+ * 打印告警，不回滚已注册的时钟。最后登记时钟提供者。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3188a_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;
@@ -653,6 +811,15 @@ static void __init rk3188a_clock_init(struct device_node *np)
 
 CLK_OF_DECLARE(rk3188a_cru, "rockchip,rk3188a-cru", rk3188a_clock_init);
 
+/**
+ * @brief RK3188 入口：修正 PLL 速率表后转交 RK3188A 初始化。
+ *
+ * 逐路检查 PLL 描述符，对带速率表的 PLL 把表中每个条目的 nb 字段改为 1，
+ * 因为 RK3188 的 PLL 在该频点下必须走旁路；速率表为空时跳过。完成后直接
+ * 调用 rk3188a_clock_init 完成注册。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3188_clock_init(struct device_node *np)
 {
     int i;

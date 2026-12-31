@@ -1,6 +1,6 @@
 /**
- * @file
- * Network buffer management
+ * @file netbuf.c
+ * @brief 网络缓冲区管理：在 pbuf 之上附带地址与端口信息
  *
  */
 
@@ -46,11 +46,12 @@
 #include <libs/stringlib.h>
 
 /**
- * Create (allocate) and initialize a new netbuf.
- * The netbuf doesn't yet contain a packet buffer!
+ * @brief 从内存池分配并初始化一个 netbuf
  *
- * @return a pointer to a new netbuf
- *         NULL on lack of memory
+ * @details 新 netbuf 不包含任何 pbuf：p/ptr 置 NULL，地址置为任意地址，
+ *          端口清零，并按配置初始化 checksum/receivin 相关字段。
+ *
+ * @return 成功返回新 netbuf 指针，内存池耗尽时返回 NULL
  */
 struct netbuf *netbuf_new(void)
 {
@@ -79,9 +80,12 @@ struct netbuf *netbuf_new(void)
 }
 
 /**
- * Deallocate a netbuf allocated by netbuf_new().
+ * @brief 释放 netbuf 及其持有的 pbuf
  *
- * @param buf pointer to a netbuf allocated by netbuf_new()
+ * @details buf 非空时先释放其 pbuf 链（若有），再把 netbuf 结构归还内存池；
+ *          传入 NULL 时直接返回。
+ *
+ * @param[in] buf 由 netbuf_new() 分配的 netbuf，可为 NULL
  */
 void netbuf_delete(struct netbuf *buf)
 {
@@ -96,12 +100,18 @@ void netbuf_delete(struct netbuf *buf)
 }
 
 /**
- * Allocate memory for a packet buffer for a given netbuf.
+ * @brief 为 netbuf 分配一块 PBUF_RAM 类型的包缓冲
  *
- * @param buf the netbuf for which to allocate a packet buffer
- * @param size the size of the packet buffer to allocate
- * @return pointer to the allocated memory
- *         NULL if no memory could be allocated
+ * @details 若 netbuf 已有 pbuf 则先释放，然后按 size 分配新的 pbuf，
+ *          并把 buf->ptr 指向链首。
+ *
+ * @param[in,out] buf 目标 netbuf
+ * @param[in] size 需要分配的负载字节数
+ *
+ * @return 成功返回 pbuf 负载区首地址，分配失败返回 NULL
+ *
+ * @note 调用者必须保证 size 能由单个 pbuf 容纳，否则仅触发
+ *       "check that first pbuf can hold size" 断言，属代码现状，本批仅登记不改。
  */
 void *netbuf_alloc(struct netbuf *buf, u16_t size)
 {
@@ -124,9 +134,12 @@ void *netbuf_alloc(struct netbuf *buf, u16_t size)
 }
 
 /**
- * Free the packet buffer included in a netbuf
+ * @brief 释放 netbuf 内部的包缓冲但保留 netbuf 结构
  *
- * @param buf pointer to the netbuf which contains the packet buffer to free
+ * @details 释放 buf->p 指向的 pbuf 链后把 p/ptr 置 NULL，
+ *          以便复用该 netbuf 再次分配。
+ *
+ * @param[in,out] buf 目标 netbuf
  */
 void netbuf_free(struct netbuf *buf)
 {
@@ -140,13 +153,19 @@ void netbuf_free(struct netbuf *buf)
 }
 
 /**
- * Let a netbuf reference existing (non-volatile) data.
+ * @brief 让 netbuf 以 PBUF_REF 方式引用外部数据
  *
- * @param buf netbuf which should reference the data
- * @param dataptr pointer to the data to reference
- * @param size size of the data
- * @return ERR_OK if data is referenced
- *         ERR_MEM if data couldn't be referenced due to lack of memory
+ * @details 释放原有 pbuf 后分配一个长度为 0 的 PBUF_REF pbuf，
+ *          直接把 payload 指向 dataptr 并把 len/tot_len 置为 size。
+ *
+ * @param[in,out] buf 目标 netbuf
+ * @param[in] dataptr 被引用的数据，调用期间必须保持有效
+ * @param[in] size 数据长度
+ *
+ * @return ERR_OK 表示引用成功，ERR_MEM 表示 pbuf 分配失败，
+ *         ERR_ARG 表示 buf 为 NULL
+ *
+ * @note 数据不会被复制，调用者需保证其在发送完成前不被修改或释放。
  */
 err_t netbuf_ref(struct netbuf *buf, const void *dataptr, u16_t size)
 {
@@ -170,10 +189,16 @@ err_t netbuf_ref(struct netbuf *buf, const void *dataptr, u16_t size)
 }
 
 /**
- * Chain one netbuf to another (@see pbuf_chain)
+ * @brief 把 tail 的包缓冲链接到 head 之后
  *
- * @param head the first netbuf
- * @param tail netbuf to chain after head, freed by this function, may not be reference after returning
+ * @details 通过 pbuf_cat() 把 tail->p 接到 head->p 链尾，重置 head->ptr
+ *          指向链首，并释放 tail 的 netbuf 结构（其 pbuf 已归入 head）。
+ *
+ * @param[in,out] head 链首 netbuf
+ * @param[in] tail 被追加的 netbuf，函数返回后即被释放，不可再引用
+ *
+ * @note 仅校验 head/tail 非空，未校验两者的 p 成员；任一为 NULL 时会触发
+ *       pbuf_cat() 内部断言或空指针访问，属代码现状，本批仅登记不改。
  */
 void netbuf_chain(struct netbuf *head, struct netbuf *tail)
 {
@@ -185,13 +210,16 @@ void netbuf_chain(struct netbuf *head, struct netbuf *tail)
 }
 
 /**
- * Get the data pointer and length of the data inside a netbuf.
+ * @brief 获取 netbuf 当前分片的负载地址与长度
  *
- * @param buf netbuf to get the data from
- * @param dataptr pointer to a void pointer where to store the data pointer
- * @param len pointer to an u16_t where the length of the data is stored
- * @return ERR_OK if the information was retreived,
- *         ERR_BUF on error.
+ * @details 读取 buf->ptr 指向分片的 payload 与 len；不影响 netbuf 状态。
+ *
+ * @param[in] buf 目标 netbuf
+ * @param[out] dataptr 用于返回当前分片负载地址
+ * @param[out] len 用于返回当前分片长度
+ *
+ * @return ERR_OK 表示读取成功，ERR_BUF 表示当前无可用分片（ptr 为 NULL），
+ *         ERR_ARG 表示入参非法
  */
 err_t netbuf_data(struct netbuf *buf, void **dataptr, u16_t *len)
 {
@@ -209,14 +237,15 @@ err_t netbuf_data(struct netbuf *buf, void **dataptr, u16_t *len)
 }
 
 /**
- * Move the current data pointer of a packet buffer contained in a netbuf
- * to the next part.
- * The packet buffer itself is not modified.
+ * @brief 把 netbuf 的当前分片指针移到下一个分片
  *
- * @param buf the netbuf to modify
- * @return -1 if there is no next part
- *         1  if moved to the next part but now there is no next part
- *         0  if moved to the next part and there are still more parts
+ * @param[in,out] buf 目标 netbuf
+ *
+ * @return -1 表示没有下一个分片；1 表示已移动且后续再无分片；
+ *         0 表示已移动且后面还有分片
+ *
+ * @note 未检查 buf->ptr 是否为 NULL（例如 netbuf_ref() 分配失败后），
+ *       此时会直接解引用空指针，属代码现状，本批仅登记不改。
  */
 s8_t netbuf_next(struct netbuf *buf)
 {
@@ -236,11 +265,11 @@ s8_t netbuf_next(struct netbuf *buf)
 }
 
 /**
- * Move the current data pointer of a packet buffer contained in a netbuf
- * to the beginning of the packet.
- * The packet buffer itself is not modified.
+ * @brief 把 netbuf 的当前分片指针复位到链首
  *
- * @param buf the netbuf to modify
+ * @details 令 buf->ptr = buf->p，使后续 netbuf_data() 重新从第一个分片开始读取。
+ *
+ * @param[in,out] buf 目标 netbuf
  */
 void netbuf_first(struct netbuf *buf)
 {

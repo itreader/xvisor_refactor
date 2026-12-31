@@ -1,6 +1,6 @@
 /**
- * @file
- * This is the IPv4 address tools implementation.
+ * @file ip_addr.c
+ * @brief IPv4 地址工具实现（广播/掩码判断、点分十进制与二进制地址互转）。
  *
  */
 
@@ -45,11 +45,16 @@ const ip_addr_t ip_addr_any       = {IPADDR_ANY};
 const ip_addr_t ip_addr_broadcast = {IPADDR_BROADCAST};
 
 /**
- * Determine if an address is a broadcast address on a network interface
+ * @brief 判断给定 IPv4 地址是否为某网络接口上的广播地址
  *
- * @param addr address to be checked
- * @param netif the network interface against which the address is checked
- * @return returns non-zero if the address is a broadcast address
+ * @details 全 1（255.255.255.255）或全 0 的地址视为广播；接口未置位
+ *          NETIF_FLAG_BROADCAST 时视为不支持广播；与接口自身地址相同则不是广播；
+ *          与接口同子网且主机位全 1 时为子网广播地址。
+ *
+ * @param[in] addr 待检查的 IPv4 地址（网络字节序）
+ * @param[in] netif 用于比较的网络接口
+ *
+ * @return 是广播地址返回 1，否则返回 0
  */
 u8_t ip4_addr_isbroadcast(u32_t addr, const struct netif *netif)
 {
@@ -79,10 +84,14 @@ u8_t ip4_addr_isbroadcast(u32_t addr, const struct netif *netif)
     }
 }
 
-/** Checks if a netmask is valid (starting with ones, then only zeros)
+/**
+ * @brief 检查 IPv4 子网掩码是否合法
  *
- * @param netmask the IPv4 netmask to check (in network byte order!)
- * @return 1 if the netmask is valid, 0 if it is not
+ * @details 先转换为主机字节序，再要求高位连续为 1、其后全部为 0。
+ *
+ * @param[in] netmask 待检查的子网掩码（网络字节序）
+ *
+ * @return 合法返回 1，不合法返回 0
  */
 u8_t ip4_addr_netmask_valid(u32_t netmask)
 {
@@ -119,11 +128,13 @@ u8_t ip4_addr_netmask_valid(u32_t netmask)
 #endif
 
 /**
- * Ascii internet address interpretation routine.
- * The value returned is in network order.
+ * @brief 将点分十进制字符串转换为 IPv4 地址
  *
- * @param cp IP address in ascii represenation (e.g. "127.0.0.1")
- * @return ip address in network order
+ * @param[in] cp 以 '\0' 结尾的地址字符串
+ *
+ * @return 成功返回网络字节序地址，失败返回 IPADDR_NONE（255.255.255.255）
+ *
+ * @note 失败返回值与合法的广播地址 255.255.255.255 无法区分，需要区分时应使用 ipaddr_aton()。
  */
 u32_t ipaddr_addr(const char *cp)
 {
@@ -137,15 +148,16 @@ u32_t ipaddr_addr(const char *cp)
 }
 
 /**
- * Check whether "cp" is a valid ascii representation
- * of an Internet address and convert to a binary address.
- * Returns 1 if the address is valid, 0 if not.
- * This replaces inet_addr, the return value from which
- * cannot distinguish between failure and a local broadcast address.
+ * @brief 解析 IPv4 地址字符串并转换为二进制地址
  *
- * @param cp IP address in ascii represenation (e.g. "127.0.0.1")
- * @param addr pointer to which to save the ip address in network order
- * @return 1 if cp could be converted to addr, 0 on failure
+ * @details 支持 a.b.c.d、a.b.c、a.b、a 四种形式；每段支持十进制、以 0 开头的
+ *          八进制以及以 0x 开头的十六进制；地址末尾允许空白字符。
+ *          相比 inet_addr，可通过返回值区分解析失败与本地广播地址。
+ *
+ * @param[in] cp 以 '\0' 结尾的地址字符串
+ * @param[out] addr 解析结果（网络字节序）；为 NULL 时只做语法校验
+ *
+ * @return 解析成功返回 1，失败返回 0
  */
 int ipaddr_aton(const char *cp, ip_addr_t *addr)
 {
@@ -267,12 +279,15 @@ int ipaddr_aton(const char *cp, ip_addr_t *addr)
 }
 
 /**
- * Convert numeric IP address into decimal dotted ASCII representation.
- * returns ptr to static buffer; not reentrant!
+ * @brief 将 IPv4 地址转换为点分十进制字符串
  *
- * @param addr ip address in network order to convert
- * @return pointer to a global static (!) buffer that holds the ASCII
- *         represenation of addr
+ * @details 结果写入函数内部的 16 字节静态缓冲区。
+ *
+ * @param[in] addr 网络字节序的 IPv4 地址
+ *
+ * @return 指向静态缓冲区内字符串的指针
+ *
+ * @note 使用静态缓冲区，不可重入，连续调用会相互覆盖；多线程环境应使用 ipaddr_ntoa_r()。
  */
 char *ipaddr_ntoa(const ip_addr_t *addr)
 {
@@ -281,13 +296,15 @@ char *ipaddr_ntoa(const ip_addr_t *addr)
 }
 
 /**
- * Same as ipaddr_ntoa, but reentrant since a user-supplied buffer is used.
+ * @brief 将 IPv4 地址转换为点分十进制字符串（可重入版本）
  *
- * @param addr ip address in network order to convert
- * @param buf target buffer where the string is stored
- * @param buflen length of buf
- * @return either pointer to buf which now holds the ASCII
- *         representation of addr or NULL if buf was too small
+ * @details 逐个八位组在副本上做除 10 取余，反序写入调用者提供的缓冲区。
+ *
+ * @param[in] addr 网络字节序的 IPv4 地址
+ * @param[out] buf 输出缓冲区
+ * @param[in] buflen 缓冲区长度
+ *
+ * @return 成功返回 buf，缓冲区不足时返回 NULL
  */
 char *ipaddr_ntoa_r(const ip_addr_t *addr, char *buf, int buflen)
 {

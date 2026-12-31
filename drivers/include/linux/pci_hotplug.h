@@ -25,148 +25,142 @@
  * Send feedback to <kristen.c.accardi@intel.com>
  *
  */
+/**
+ * @file pci_hotplug.h
+ * @brief PCI 热插拔核心接口
+ *
+ * 定义 PCI 热插拔子系统的核心数据结构和接口，
+ * 包括插槽操作回调、插槽状态信息和热插拔参数。
+ */
+
 #ifndef _PCI_HOTPLUG_H
 #define _PCI_HOTPLUG_H
 
 /**
- * struct hotplug_slot_ops -the callbacks that the hotplug pci core can use
- * @owner: The module owner of this structure
- * @mod_name: The module name (KBUILD_MODNAME) of this structure
- * @enable_slot: Called when the user wants to enable a specific pci slot
- * @disable_slot: Called when the user wants to disable a specific pci slot
- * @set_attention_status: Called to set the specific slot's attention LED to
- * the specified value
- * @hardware_test: Called to run a specified hardware test on the specified
- * slot.
- * @get_power_status: Called to get the current power status of a slot.
- *  If this field is NULL, the value passed in the struct hotplug_slot_info
- *  will be used when this value is requested by a user.
- * @get_attention_status: Called to get the current attention status of a slot.
- *  If this field is NULL, the value passed in the struct hotplug_slot_info
- *  will be used when this value is requested by a user.
- * @get_latch_status: Called to get the current latch status of a slot.
- *  If this field is NULL, the value passed in the struct hotplug_slot_info
- *  will be used when this value is requested by a user.
- * @get_adapter_status: Called to get see if an adapter is present in the slot or not.
- *  If this field is NULL, the value passed in the struct hotplug_slot_info
- *  will be used when this value is requested by a user.
- * @reset_slot: Optional interface to allow override of a bus reset for the
- *  slot for cases where a secondary bus reset can result in spurious
- *  hotplug events or where a slot can be reset independent of the bus.
+ * @brief PCI 热插拔插槽操作集
  *
- * The table of function pointers that is passed to the hotplug pci core by a
- * hotplug pci driver.  These functions are called by the hotplug pci core when
- * the user wants to do something to a specific slot (query it for information,
- * set an LED, enable / disable power, etc.)
+ * 热插拔 PCI 驱动向热插拔核心注册的回调函数表。
+ * 当用户希望对特定插槽执行操作时 (查询信息、设置 LED、
+ * 启用/禁用电源等)，核心会调用这些回调。
  */
 struct hotplug_slot_ops {
-    struct module *owner;
-    const char    *mod_name;
-    int (*enable_slot)(struct hotplug_slot *slot);
-    int (*disable_slot)(struct hotplug_slot *slot);
-    int (*set_attention_status)(struct hotplug_slot *slot, uint8_t value);
-    int (*hardware_test)(struct hotplug_slot *slot, uint32_t value);
-    int (*get_power_status)(struct hotplug_slot *slot, uint8_t *value);
-    int (*get_attention_status)(struct hotplug_slot *slot, uint8_t *value);
-    int (*get_latch_status)(struct hotplug_slot *slot, uint8_t *value);
-    int (*get_adapter_status)(struct hotplug_slot *slot, uint8_t *value);
-    int (*reset_slot)(struct hotplug_slot *slot, int probe);
+    struct module *owner;                                                   /**<  拥有此操作集的模块 */
+    const char    *mod_name;                                                /**<  模块名称 (KBUILD_MODNAME) */
+    int (*enable_slot)(struct hotplug_slot *slot);                          /**<  启用指定插槽 */
+    int (*disable_slot)(struct hotplug_slot *slot);                         /**<  禁用指定插槽 */
+    int (*set_attention_status)(struct hotplug_slot *slot, uint8_t value);  /**<  设置注意 LED 状态 */
+    int (*hardware_test)(struct hotplug_slot *slot, uint32_t value);        /**<  运行硬件测试 */
+    int (*get_power_status)(struct hotplug_slot *slot, uint8_t *value);     /**<  获取当前电源状态 */
+    int (*get_attention_status)(struct hotplug_slot *slot, uint8_t *value); /**<  获取当前注意状态 */
+    int (*get_latch_status)(struct hotplug_slot *slot, uint8_t *value);     /**<  获取当前锁扣状态 */
+    int (*get_adapter_status)(struct hotplug_slot *slot, uint8_t *value);   /**<  获取适配器存在状态 */
+    int (*reset_slot)(struct hotplug_slot *slot, int probe);                /**<  重置插槽总线 */
 };
 
 /**
- * struct hotplug_slot_info - used to notify the hotplug pci core of the state of the slot
- * @power_status: if power is enabled or not (1/0)
- * @attention_status: if the attention light is enabled or not (1/0)
- * @latch_status: if the latch (if any) is open or closed (1/0)
- * @adapter_status: if there is a pci board present in the slot or not (1/0)
+ * @brief PCI 热插拔插槽状态信息
  *
- * Used to notify the hotplug pci core of the status of a specific slot.
+ * 用于通知热插拔核心插槽的当前状态。
  */
 struct hotplug_slot_info {
-    uint8_t power_status;
-    uint8_t attention_status;
-    uint8_t latch_status;
-    uint8_t adapter_status;
+    uint8_t power_status;     /**<  电源是否启用 (1=启用/0=禁用) */
+    uint8_t attention_status; /**<  注意灯是否点亮 (1=亮/0=灭) */
+    uint8_t latch_status;     /**<  锁扣是否关闭 (1=开/0=关) */
+    uint8_t adapter_status;   /**<  插槽中是否有适配器 (1=有/0=无) */
 };
 
 /**
- * struct hotplug_slot - used to register a physical slot with the hotplug pci core
- * @ops: pointer to the &struct hotplug_slot_ops to be used for this slot
- * @info: pointer to the &struct hotplug_slot_info for the initial values for
- * this slot.
- * @release: called during pci_hp_deregister to free memory allocated in a
- * hotplug_slot structure.
- * @private: used by the hotplug pci controller driver to store whatever it
- * needs.
+ * @brief PCI 热插拔插槽结构体
+ *
+ * 表示一个物理热插拔插槽，通过此结构体向热插拔核心注册。
  */
 struct hotplug_slot {
-    struct hotplug_slot_ops  *ops;
-    struct hotplug_slot_info *info;
-    void (*release)(struct hotplug_slot *slot);
-    void *private;
+    struct hotplug_slot_ops  *ops;              /**<  插槽操作集指针 */
+    struct hotplug_slot_info *info;             /**<  插槽初始状态信息 */
+    void (*release)(struct hotplug_slot *slot); /**<  注销时的释放回调 */
+    void *private;                              /**<  驱动私有数据 */
 
-    /* Variables below this are for use only by the hotplug pci core. */
-    list_head_t      slot_list;
-    struct pci_slot *pci_slot;
+    /* 以下变量仅供热插拔核心使用 */
+    list_head_t      slot_list; /**<  插槽链表节点 */
+    struct pci_slot *pci_slot;  /**<  关联的 PCI 插槽 */
 };
 
+/** @brief 获取热插拔插槽名称 */
 static inline const char *hotplug_slot_name(const struct hotplug_slot *slot)
 {
     return pci_slot_name(slot->pci_slot);
 }
 
+/** @brief 注册 PCI 热插拔插槽 (内部接口) */
 int __pci_hp_register(struct hotplug_slot *slot, struct pci_bus *pbus, int nr, const char *name, struct module *owner, const char *mod_name);
+/** @brief 注销 PCI 热插拔插槽 */
 int pci_hp_deregister(struct hotplug_slot *slot);
+/** @brief 变更热插拔插槽状态信息 */
 int __must_check pci_hp_change_slot_info(struct hotplug_slot *slot, struct hotplug_slot_info *info);
 
 /* use a define to avoid include chaining to get THIS_MODULE & friends */
 #define pci_hp_register(slot, pbus, devnr, name) __pci_hp_register(slot, pbus, devnr, name, THIS_MODULE, KBUILD_MODNAME)
 
-/* PCI Setting Record (Type 0) */
+/**
+ * @brief PCI 设置记录 (Type 0) - 传统 PCI 设备参数
+ *
+ * 从固件获取的 PCI 设备硬件配置参数。
+ */
 struct hpp_type0 {
-    uint32_t revision;
-    uint8_t  cache_line_size;
-    uint8_t  latency_timer;
-    uint8_t  enable_serr;
-    uint8_t  enable_perr;
+    uint32_t revision;        /**<  记录修订版本 */
+    uint8_t  cache_line_size; /**<  缓存行大小 */
+    uint8_t  latency_timer;   /**<  延迟定时器值 */
+    uint8_t  enable_serr;     /**<  是否启用 SERR# */
+    uint8_t  enable_perr;     /**<  是否启用地址奇偶校验 */
 };
 
-/* PCI-X Setting Record (Type 1) */
+/**
+ * @brief PCI-X 设置记录 (Type 1) - PCI-X 设备参数
+ */
 struct hpp_type1 {
-    uint32_t revision;
-    uint8_t  max_mem_read;
-    uint8_t  avg_max_split;
-    uint16_t tot_max_split;
+    uint32_t revision;      /**<  记录修订版本 */
+    uint8_t  max_mem_read;  /**<  最大内存读取大小 */
+    uint8_t  avg_max_split; /**<  平均最大拆分 */
+    uint16_t tot_max_split; /**<  总计最大拆分 */
 };
 
-/* PCI Express Setting Record (Type 2) */
+/**
+ * @brief PCI Express 设置记录 (Type 2) - PCIe 设备参数
+ *
+ * 从固件获取的 PCIe 设备高级错误报告 (AER) 和链路控制参数。
+ */
 struct hpp_type2 {
-    uint32_t revision;
-    uint32_t unc_err_mask_and;
-    uint32_t unc_err_mask_or;
-    uint32_t unc_err_sever_and;
-    uint32_t unc_err_sever_or;
-    uint32_t cor_err_mask_and;
-    uint32_t cor_err_mask_or;
-    uint32_t adv_err_cap_and;
-    uint32_t adv_err_cap_or;
-    uint16_t pci_exp_devctl_and;
-    uint16_t pci_exp_devctl_or;
-    uint16_t pci_exp_lnkctl_and;
-    uint16_t pci_exp_lnkctl_or;
-    uint32_t sec_unc_err_sever_and;
-    uint32_t sec_unc_err_sever_or;
-    uint32_t sec_unc_err_mask_and;
-    uint32_t sec_unc_err_mask_or;
+    uint32_t revision;              /**<  记录修订版本 */
+    uint32_t unc_err_mask_and;      /**<  不可纠正错误掩码 AND */
+    uint32_t unc_err_mask_or;       /**<  不可纠正错误掩码 OR */
+    uint32_t unc_err_sever_and;     /**<  不可纠正错误严重性 AND */
+    uint32_t unc_err_sever_or;      /**<  不可纠正错误严重性 OR */
+    uint32_t cor_err_mask_and;      /**<  可纠正错误掩码 AND */
+    uint32_t cor_err_mask_or;       /**<  可纠正错误掩码 OR */
+    uint32_t adv_err_cap_and;       /**<  高级错误能力 AND */
+    uint32_t adv_err_cap_or;        /**<  高级错误能力 OR */
+    uint16_t pci_exp_devctl_and;    /**<  PCIe 设备控制 AND */
+    uint16_t pci_exp_devctl_or;     /**<  PCIe 设备控制 OR */
+    uint16_t pci_exp_lnkctl_and;    /**<  PCIe 链路控制 AND */
+    uint16_t pci_exp_lnkctl_or;     /**<  PCIe 链路控制 OR */
+    uint32_t sec_unc_err_sever_and; /**<  次要不可纠正错误严重性 AND */
+    uint32_t sec_unc_err_sever_or;  /**<  次要不可纠正错误严重性 OR */
+    uint32_t sec_unc_err_mask_and;  /**<  次要不可纠正错误掩码 AND */
+    uint32_t sec_unc_err_mask_or;   /**<  次要不可纠正错误掩码 OR */
 };
 
+/**
+ * @brief 热插拔参数集合
+ *
+ * 聚合所有类型的 PCI 硬件配置参数，从固件获取。
+ */
 struct hotplug_params {
-    struct hpp_type0 *t0; /* Type0: NULL if not available */
-    struct hpp_type1 *t1; /* Type1: NULL if not available */
-    struct hpp_type2 *t2; /* Type2: NULL if not available */
-    struct hpp_type0  type0_data;
-    struct hpp_type1  type1_data;
-    struct hpp_type2  type2_data;
+    struct hpp_type0 *t0;         /**<  Type0 参数指针 (不可用时为 NULL) */
+    struct hpp_type1 *t1;         /**<  Type1 参数指针 (不可用时为 NULL) */
+    struct hpp_type2 *t2;         /**<  Type2 参数指针 (不可用时为 NULL) */
+    struct hpp_type0  type0_data; /**<  Type0 数据实例 */
+    struct hpp_type1  type1_data; /**<  Type1 数据实例 */
+    struct hpp_type2  type2_data; /**<  Type2 数据实例 */
 };
 
 #ifdef CONFIG_ACPI
@@ -178,6 +172,16 @@ int acpi_pci_check_ejectable(struct pci_bus *pbus, acpi_handle handle);
 int acpi_pci_detect_ejectable(acpi_handle handle);
 #endif
 #else
+/**
+ * @brief 未启用 ACPI 时获取 PCI 热插拔固件参数的实现
+ *
+ * 启用分支的 ACPI 取参声明整块被零恒假预处理分支屏蔽，因此本仓库中
+ * 热插拔参数永远无法从固件取得。
+ *
+ * @param[in]  dev 目标 PCI 设备（桩内未使用）
+ * @param[out] hpp 参数输出结构（桩内未使用）
+ * @return 恒为 `-ENODEV`
+ */
 static inline int pci_get_hp_params(struct pci_dev *dev, struct hotplug_params *hpp)
 {
     return -ENODEV;

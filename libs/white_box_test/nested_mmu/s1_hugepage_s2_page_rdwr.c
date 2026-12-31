@@ -16,9 +16,9 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file s1_huge_page_s2_page_rdwr.c
+ * @file s1_hugepage_s2_page_rdwr.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief s1_huge_page_s2_page_rdwr test implementation
+ * @brief 嵌套 MMU 测试：stage-1 大页与 stage-2 4K 页的读写映射
  *
  * This tests the handling of read-write huge_pages in stage1 page tables
  * and pages in stage2 page tables.
@@ -38,6 +38,17 @@
 #define MODULE_INIT      s1_huge_page_s2_page_rdwr_init
 #define MODULE_EXIT      s1_huge_page_s2_page_rdwr_exit
 
+/**
+ * @brief 执行 s1_huge_page_s2_page_rdwr 嵌套 MMU 场景
+ *
+ * @details 先分配 1 个宿主 4K 页（可读写普通内存）作为映射目标；创建 stage-1 与 stage-2 页表，stage-1 按宿主大页（vmm_host_huge_page_size()）粒度、stage-2 按4K 页（VMM_PAGE_SIZE）粒度建立映射。stage-1 建立两块可读写区域，stage-2 只为第一块建立宿主物理映射。第一块的读、写均应成功并转换到宿主物理地址；第二块能通过 stage-1 但 stage-2 未映射，应产生 NOMAP 异常；另在 stage-1 也未映射的地址上验证 S1|NOMAP 异常。此外，第一块 stage-1 大页中超出 4K stage-2 映射的偏移也应产生 stage-2 NOMAP 异常。任一探测返回错误或地址、故障标志与预期不符时跳转清理并返回。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号（本测试未使用）
+ *
+ * @return 全部探测符合预期返回 VMM_OK；内存分配、页表创建、地址查找、映射或探测失败时返回相应错误码
+ */
 static int s1_huge_page_s2_page_rdwr_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                    rc = VMM_OK;
@@ -69,7 +80,8 @@ static int s1_huge_page_s2_page_rdwr_run(struct white_box_test *test, vmm_char_d
     map_nomap_s2_guest_pa = map_guest_pa + vmm_host_huge_page_size();
 
     nested_mmu_test_map_page_table(
-        cdev, test, rc, fail_free_s2_page_table, s1_page_table, map_guest_va, map_guest_pa, vmm_host_huge_page_size(), NESTED_MMU_TEST_RDWR_MEM_FLAGS);
+        cdev, test, rc, fail_free_s2_page_table, s1_page_table, map_guest_va, map_guest_pa, vmm_host_huge_page_size(),
+        NESTED_MMU_TEST_RDWR_MEM_FLAGS);
 
     nested_mmu_test_map_page_table(
         cdev, test, rc, fail_free_s2_page_table, s1_page_table, map_nomap_s2_guest_va, map_nomap_s2_guest_pa, vmm_host_huge_page_size(),
@@ -230,11 +242,23 @@ static struct white_box_test s1_huge_page_s2_page_rdwr = {
     .run  = s1_huge_page_s2_page_rdwr_run,
 };
 
+/**
+ * @brief 注册 s1_huge_page_s2_page_rdwr 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "nested_mmu" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init s1_huge_page_s2_page_rdwr_init(void)
 {
     return wboxtest_register("nested_mmu", &s1_huge_page_s2_page_rdwr);
 }
 
+/**
+ * @brief 注销 s1_huge_page_s2_page_rdwr 测试
+ *
+ * @details 模块退出时从 "nested_mmu" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit s1_huge_page_s2_page_rdwr_exit(void)
 {
     wboxtest_unregister(&s1_huge_page_s2_page_rdwr);

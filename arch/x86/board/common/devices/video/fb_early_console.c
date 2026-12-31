@@ -49,6 +49,17 @@ static uint8_t  fg_colour, bg_colour;
 static bool     next_char_is_escape_seq, is_bold;
 
 extern struct multiboot_info boot_info;
+/**
+ * @brief 在引导（bootstrap）四级页表中建立一条映射表项
+ *
+ * @param va 待映射的虚拟地址
+ * @param pa 映射到的物理地址
+ * @param page_size 页大小，仅接受 PAGE_SIZE_2M 或 PAGE_SIZE_4K
+ * @param wt 非 0 时置写穿透（PWT）缓存属性
+ * @param cd 非 0 时置禁缓存（PCD）缓存属性
+ * @return 成功返回 VMM_OK；page_size 非法、上层表项缺失或无效、
+ *         早期页池耗尽时返回 VMM_ERR_FAIL
+ */
 extern int                   __create_bootstrap_page_table_entry(uint64_t va, uint64_t pa, uint32_t page_size, uint8_t wt, uint8_t cd);
 
 #define VMM_ROUNDUP2_SIZE(_address, _size) ((_address & ~(_size - 1)) + _size)
@@ -58,11 +69,23 @@ static uint32_t early_fb_console_col_map[16] = {0x000000, 0x0000AA, 0x00AA00, 0x
 
                                                 0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};
 
+/**
+ * @brief 将指定内存区域清零
+ *
+ * @param area 待清零区域的起始地址
+ * @param size 待清零的字节数
+ */
 static void early_memclr(void *area, uint32_t size)
 {
     memset(area, 0, size);
 }
 
+/**
+ * @brief 设置早期帧缓冲控制台使用的字体
+ *
+ * @param reg 常规字体位图，非空时保存到 font_reg
+ * @param bold 粗体字体位图，非空时保存到 font_bold
+ */
 static void early_fb_console_set_font(void *reg, void *bold)
 {
     if (reg) {
@@ -74,6 +97,14 @@ static void early_fb_console_set_font(void *reg, void *bold)
     }
 }
 
+/**
+ * @brief 帧缓冲内容整体上移若干行
+ *
+ * @param num_rows 上移的文本行数（按字符高度折算为像素）
+ *
+ * @details 先将 num_rows 行之后的像素数据拷贝到帧缓冲起始处，
+ *          再清零屏幕底部新空出的行。
+ */
 static void early_fb_console_scroll_up(uint32_t num_rows)
 {
     /* Copy rows upwards */
@@ -87,6 +118,12 @@ static void early_fb_console_scroll_up(uint32_t num_rows)
     early_memclr(read_ptr, bytesPerLine * (num_rows * CHAR_HEIGHT));
 }
 
+/**
+ * @brief 处理控制台控制字符
+ *
+ * @param c 待处理的控制字符；仅处理换行符 '\n'（列归零，
+ *          位于最后一行时滚动屏幕，否则行号加一），其余字符忽略
+ */
 static void early_fb_console_control(unsigned char c)
 {
     switch (c) {
@@ -107,6 +144,15 @@ static void early_fb_console_control(unsigned char c)
     }
 }
 
+/**
+ * @brief 早期帧缓冲控制台输出单个字符
+ *
+ * @param c 待输出的字符；0x01 为转义引导符，其后紧跟 0x00-0x0F
+ *          设置前景色、0x10/0x11 关闭或开启粗体；'\n' 交由
+ *          early_fb_console_control() 处理；其余字符按当前字体
+ *          与颜色绘制到帧缓冲
+ * @return 恒返回 VMM_OK
+ */
 int early_fb_default_terminal_putc(unsigned char c)
 {
     if (c == '\n') {
@@ -184,6 +230,16 @@ int early_fb_default_terminal_putc(unsigned char c)
     return VMM_OK;
 }
 
+/**
+ * @brief 初始化早期帧缓冲控制台
+ *
+ * @return 成功返回 VMM_OK；引导页表映射帧缓冲失败时返回 VMM_ERR_FAIL
+ *
+ * @details 从 multiboot 信息读取画面参数（行字节数、宽高、色深），
+ *          按 2M 大页逐页建立帧缓冲物理地址的同址映射，随后设置
+ *          字体、清屏、复位光标与颜色状态，并将 early_putc 指向
+ *          early_fb_default_terminal_putc()。
+ */
 int init_early_fb_console(void)
 {
     virtual_size_t fb_length;

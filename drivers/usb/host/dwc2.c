@@ -75,137 +75,16 @@
 #define DWC2_MAX_ENDPOINT    16
 
 /**
- * Parameters for configuring the dwc2 driver
+ * @brief DWC2 控制器可配置参数集
  *
- * @otg_cap:            Specifies the OTG capabilities.
- *                       0 - HNP and SRP capable
- *                       1 - SRP Only capable
- *                       2 - No HNP/SRP capable (always available)
- *                      Defaults to best available option (0, 1, then 2)
- * @otg_ver:            OTG version supported
- *                       0 - 1.3 (default)
- *                       1 - 2.0
- * @dma_enable:         Specifies whether to use slave or DMA mode for accessing
- *                      the data FIFOs. The driver will automatically detect the
- *                      value for this parameter if none is specified.
- *                       0 - Slave (always available)
- *                       1 - DMA (default, if available)
- * @dma_desc_enable:    When DMA mode is enabled, specifies whether to use
- *                      address DMA mode or descriptor DMA mode for accessing
- *                      the data FIFOs. The driver will automatically detect the
- *                      value for this if none is specified.
- *                       0 - Address DMA
- *                       1 - Descriptor DMA (default, if available)
- * @dma_burst_size:     Specifies burst len of DMA
- * @speed:              Specifies the maximum speed of operation in host and
- *                      device mode. The actual speed depends on the speed of
- *                      the attached device and the value of phy_type.
- *                       0 - High Speed
- *                           (default when phy_type is UTMI+ or ULPI)
- *                       1 - Full Speed
- *                           (default when phy_type is Full Speed)
- * @enable_dynamic_fifo: 0 - Use coreConsultant-specified FIFO size parameters
- *                       1 - Allow dynamic FIFO sizing (default, if available)
- * @en_multiple_tx_fifo: Specifies whether dedicated per-endpoint transmit FIFOs
- *                      are enabled
- * @host_rx_fifo_size:  Number of 4-byte words in the Rx FIFO in host mode when
- *                      dynamic FIFO sizing is enabled
- *                       16 to 32768
- *                      Actual maximum value is autodetected and also
- *                      the default.
- * @host_nperio_tx_fifo_size: Number of 4-byte words in the non-periodic Tx FIFO
- *                      in host mode when dynamic FIFO sizing is enabled
- *                       16 to 32768
- *                      Actual maximum value is autodetected and also
- *                      the default.
- * @host_perio_tx_fifo_size: Number of 4-byte words in the periodic Tx FIFO in
- *                      host mode when dynamic FIFO sizing is enabled
- *                       16 to 32768
- *                      Actual maximum value is autodetected and also
- *                      the default.
- * @max_transfer_size:  The maximum transfer size supported, in bytes
- *                       2047 to 65,535
- *                      Actual maximum value is autodetected and also
- *                      the default.
- * @max_packet_count:   The maximum number of packets in a transfer
- *                       15 to 511
- *                      Actual maximum value is autodetected and also
- *                      the default.
- * @host_channels:      The number of host channel registers to use
- *                       1 to 16
- *                      Actual maximum value is autodetected and also
- *                      the default.
- * @phy_type:           Specifies the type of PHY interface to use. By default,
- *                      the driver will automatically detect the phy_type.
- *                       0 - Full Speed Phy
- *                       1 - UTMI+ Phy
- *                       2 - ULPI Phy
- *                      Defaults to best available option (2, 1, then 0)
- * @phy_utmi_width:     Specifies the UTMI+ Data Width (in bits). This parameter
- *                      is applicable for a phy_type of UTMI+ or ULPI. (For a
- *                      ULPI phy_type, this parameter indicates the data width
- *                      between the MAC and the ULPI Wrapper.) Also, this
- *                      parameter is applicable only if the OTG_HSPHY_WIDTH cC
- *                      parameter was set to "8 and 16 bits", meaning that the
- *                      core has been configured to work at either data path
- *                      width.
- *                       8 or 16 (default 16 if available)
- * @phy_ulpi_ddr:       Specifies whether the ULPI operates at double or single
- *                      data rate. This parameter is only applicable if phy_type
- *                      is ULPI.
- *                       0 - single data rate ULPI interface with 8 bit wide
- *                           data bus (default)
- *                       1 - double data rate ULPI interface with 4 bit wide
- *                           data bus
- * @phy_ulpi_ext_vbus:  For a ULPI phy, specifies whether to use the internal or
- *                      external supply to drive the VBus
- *                       0 - Internal supply (default)
- *                       1 - External supply
- * @i2c_enable:         Specifies whether to use the I2Cinterface for a full
- *                      speed PHY. This parameter is only applicable if phy_type
- *                      is FS.
- *                       0 - No (default)
- *                       1 - Yes
- * @ulpi_fs_ls:         Make ULPI phy operate in FS/LS mode only
- *                       0 - No (default)
- *                       1 - Yes
- * @host_support_fs_ls_low_power: Specifies whether low power mode is supported
- *                      when attached to a Full Speed or Low Speed device in
- *                      host mode.
- *                       0 - Don't support low power mode (default)
- *                       1 - Support low power mode
- * @host_ls_low_power_phy_clock: Specifies the PHY clock rate in low power mode
- *                      when connected to a Low Speed device in host
- *                      mode. This parameter is applicable only if
- *                      host_support_fs_ls_low_power is enabled.
- *                       0 - 48 MHz
- *                           (default when phy_type is UTMI+ or ULPI)
- *                       1 - 6 MHz
- *                           (default when phy_type is Full Speed)
- * @ts_dline:           Enable Term Select Dline pulsing
- *                       0 - No (default)
- *                       1 - Yes
- * @reload_ctl:         Allow dynamic reloading of HFIR register during runtime
- *                       0 - No (default for core < 2.92a)
- *                       1 - Yes (default for core >= 2.92a)
- * @ahbcfg:             This field allows the default value of the GAHBCFG
- *                      register to be overridden
- *                       -1         - GAHBCFG value will be set to 0x06
- *                                    (INCR4, default)
- *                       all others - GAHBCFG value will be overridden with
- *                                    this value
- *                      Not all bits can be controlled like this, the
- *                      bits defined by GAHBCFG_CTRL_MASK are controlled
- *                      by the driver and are ignored in this
- *                      configuration value.
- * @uframe_sched:       True to enable the microframe scheduler
- * @ic_usb_cap:     True to enable bit26 of GUSBCFG
+ * @details 描述 OTG 能力与版本、DMA 使能与突发长度、最大工作速度、动态 FIFO
+ *      使能以及 Rx/非周期 Tx/周期 Tx 三个 FIFO 的深度（单位为 4 字节字）、
+ *      最大传输长度与最大包数、主机通道数、PHY 类型与 UTMI+/ULPI 细节、VBUS
+ *      与 I2C 选项、TS Dline 脉冲、HFIR 动态重载、GAHBCFG 覆盖值、微帧调度、
+ *      IC_USB 能力以及 DMA 地址偏移。任一取值为 -1 或越界时表示“读硬件或
+ *      采用内建默认值”。
  *
- * The following parameters may be specified when starting the module. These
- * parameters define how the DWC2 controller should be configured. A
- * value of -1 (or any other out of range value) for any parameter means
- * to read the value from hardware (if possible) or use the builtin
- * default described above.
+ * @note 所有成员均为 int（bool 例外），因为参数批量赋值逻辑依赖该布局。
  */
 struct dwc2_core_params {
     /*
@@ -275,8 +154,18 @@ struct dwc2_control {
     struct dwc2_hc hcs[16];
 };
 
-/*
- * DWC2 IP interface
+/**
+ * @brief 轮询寄存器直到指定位达到期望状态
+ *
+ * @details 最多循环 1000000 次，每次读寄存器并按需取反：set 为 true 时要求
+ *      (val & mask) == mask，为 false 时要求对应位全为 0。每次检查失败后
+ *      vmm_udelay(1) 等待 1 微秒，因此总超时约为 1 秒。
+ *
+ * @param[in] reg 寄存器地址。
+ * @param[in] mask 关注的位掩码。
+ * @param[in] set true 表示等待置位，false 表示等待清零。
+ *
+ * @return 0 表示条件满足；超时返回 VMM_ERR_TIMEDOUT。
  */
 
 static int wait_for_bit(void *reg, const uint32_t mask, bool set)
@@ -301,9 +190,14 @@ static int wait_for_bit(void *reg, const uint32_t mask, bool set)
     return VMM_ERR_TIMEDOUT;
 }
 
-/*
- * Initializes the FSLSPClkSel field of the HCFG register
- * depending on the PHY type.
+/**
+ * @brief 按 PHY 类型配置 HCFG 的 FSLSPclkSel 字段
+ *
+ * @details 全速 PHY（phy_type 为 0）选 48MHz；高速 PHY 选 30/60MHz。若启用
+ *      ulpi_fs_ls 且硬件配置显示 HS PHY 为 ULPI、FS PHY 为全速，则改用
+ *      48MHz。结果经清位-置位方式写入 HCFG.FSLSPclksel。
+ *
+ * @param[in,out] dwc2 控制器实例，使用其参数与寄存器基址。
  */
 static void dwc2_init_fslspclksel(struct dwc2_control *dwc2)
 {
@@ -329,8 +223,14 @@ static void dwc2_init_fslspclksel(struct dwc2_control *dwc2)
     vmm_clrsetbits_le32(&dwc2->regs->host_regs.hcfg, DWC2_HCFG_FSLSPCLKSEL_MASK, phyclk << DWC2_HCFG_FSLSPCLKSEL_OFFSET);
 }
 
-/*
- * Flush a Tx FIFO.
+/**
+ * @brief 冲刷一个或全部发送 FIFO
+ *
+ * @details 置位 GRSTCTL.TxFFlsh 并写入目标 FIFO 号，然后等待该位自动清零；
+ *      超时只打印提示，随后固定延时 10 微秒等待 3 个 PHY 时钟。
+ *
+ * @param[in,out] dwc2 控制器实例。
+ * @param[in] num FIFO 编号，0x10 表示全部 Tx FIFO。
  */
 static void dwc2_flush_tx_fifo(struct dwc2_control *dwc2, const int num)
 {
@@ -347,8 +247,13 @@ static void dwc2_flush_tx_fifo(struct dwc2_control *dwc2, const int num)
     vmm_usleep(10);
 }
 
-/*
- * Flush Rx FIFO.
+/**
+ * @brief 冲刷接收 FIFO
+ *
+ * @details 置位 GRSTCTL.RxFFlsh 后等待硬件清零，超时只打印提示，最后延时
+ *      10 微秒等待 3 个 PHY 时钟。
+ *
+ * @param[in,out] dwc2 控制器实例。
  */
 static void dwc2_flush_rx_fifo(struct dwc2_control *dwc2)
 {
@@ -365,9 +270,15 @@ static void dwc2_flush_rx_fifo(struct dwc2_control *dwc2)
     vmm_usleep(10);
 }
 
-/*
- * Do core a soft reset of the core.  Be careful with this because it
- * resets all the internal state machines of the core.
+/**
+ * @brief 对 DWC2 内核做软复位
+ *
+ * @details 先等待 GRSTCTL.AHBIdle 置位（AHB 主控空闲），再写 CSFTRST 触发
+ *      软复位并等待其清零。两次等待超时都只打印提示、继续执行，最后固定
+ *      睡眠 100 毫秒让内核退出复位；注释强调这段长延时对保持主机模式必不
+ *      可少。
+ *
+ * @param[in,out] dwc2 控制器实例，复位会清除其内部状态机。
  */
 static void dwc2_core_reset(struct dwc2_control *dwc2)
 {
@@ -396,6 +307,16 @@ static void dwc2_core_reset(struct dwc2_control *dwc2)
     vmm_msleep(100);
 }
 
+/**
+ * @brief 读取硬件支持的主机通道数
+ *
+ * @details 从 GHWCFG2.NumHostChan 字段取值并加 1（该字段编码为“通道数-1”）。
+ *
+ * @param[in] dwc2 控制器实例。
+ *
+ * @return 主机通道数量。
+ */
+
 static uint32_t dwc2_hc_count(struct dwc2_control *dwc2)
 {
     uint32_t num_channels;
@@ -408,13 +329,16 @@ static uint32_t dwc2_hc_count(struct dwc2_control *dwc2)
     return num_channels;
 }
 
-/*
- * This function initializes the DWC2 controller registers for
- * host mode.
+/**
+ * @brief 把控制器初始化为主机模式
  *
- * This function flushes the Tx and Rx FIFOs and it flushes any entries in the
- * request queues. Host channels are reset to ensure that they are ready for
- * performing transfers.
+ * @details 先重启 PHY 时钟并初始化 FSLSPclkSel；全速模式置 HCFG.FSLSSupp；
+ *      在硬件支持动态 FIFO 时按参数写入 Rx、非周期 Tx、周期 Tx 的深度与起始
+ *      地址；清除 GOTGCTL 的 HNP 使能，冲刷全部 Tx/Rx FIFO；随后对所有通道
+ *      先置 CHDIS 再置 CHDIS|CHEN 并等待 CHEN 清零，把通道停到已知状态；最后
+ *      若当前处于主机模式且端口未上电，则置 HPRT0.PrtPwr 给下游供电。
+ *
+ * @param[in,out] dwc2 控制器实例。
  */
 static void dwc2_core_host_init(struct dwc2_control *dwc2)
 {
@@ -487,9 +411,17 @@ static void dwc2_core_host_init(struct dwc2_control *dwc2)
     }
 }
 
-/*
- * This function initializes the DWC2 controller registers and
- * prepares the core for device mode or host mode operation.
+/**
+ * @brief 完成 DWC2 内核的通用初始化
+ *
+ * @details 先按参数改写 GUSBCFG 的 ULPI 外部 VBUS、指示器透传与 TS Dline
+ *      脉冲位，然后软复位。全速 PHY 模式走专门序列：置 PHYsSel、再次复位、
+ *      必要时配置 FSLSPclkSel 与 I2C 接口；其余模式选择 ULPI/UTMI+ 接口、
+ *      UTMI 位宽或 ULPI DDR，写回后再次复位。随后配置 ULPI FS/LS 位，按
+ *      GHWCFG2 的架构类型（Slave、外部 DMA、内部 DMA）计算 GAHBCFG 的突发
+ *      长度并按需使能 DMA，最后置 HNP/SRP 能力与可选 IC_USB 能力。
+ *
+ * @param[in,out] dwc2 控制器实例。
  */
 static void dwc2_core_init(struct dwc2_control *dwc2)
 {
@@ -623,6 +555,8 @@ static void dwc2_core_init(struct dwc2_control *dwc2)
             }
 
             break;
+        default:
+            break;
     }
 
     vmm_writel(ahbcfg, &dwc2->regs->gahbcfg);
@@ -635,11 +569,20 @@ static void dwc2_core_init(struct dwc2_control *dwc2)
     }
 }
 
-/*
- * Prepares a host channel for transferring packets to/from a specific
- * endpoint. The HCCHARn register is set up with the characteristics specified
- * in _hc. Host channel interrupts that may need to be serviced while this
- * transfer is in progress are enabled.
+/**
+ * @brief 按端点特性初始化一个主机通道
+ *
+ * @details 把设备地址、端点号、方向、端点类型与最大包长拼进 HCCHAR，低速
+ *      设备额外置 LSPdDev 位，写回 HCCHAR 后把 HCSPLT 清零（默认不做
+ *      SPLIT 事务）。
+ *
+ * @param[in,out] hc_regs 目标通道寄存器组。
+ * @param[in] dev_addr USB 设备地址。
+ * @param[in] ep_num 端点号。
+ * @param[in] ep_is_in 非 0 表示 IN 方向。
+ * @param[in] ep_type DWC2_HCCHAR_EPTYPE_* 端点类型。
+ * @param[in] max_packet 端点最大包长。
+ * @param[in] speed 设备速度，USB_SPEED_LOW 时置低速标志。
  */
 static void dwc2_hc_init(
     struct dwc2_hc_regs *hc_regs, uint8_t dev_addr, uint8_t ep_num, uint8_t ep_is_in, uint8_t ep_type, uint16_t max_packet, int speed)
@@ -661,6 +604,17 @@ static void dwc2_hc_init(
     vmm_writel(0, &hc_regs->hcsplt);
 }
 
+/**
+ * @brief 为高速 hub 后的全速/低速设备配置 SPLIT 事务
+ *
+ * @details 在 HCSPLT 中使能 SPLT，并填入 hub 设备地址与 hub 端口号，使后续
+ *      传输经由该 hub 做 split。
+ *
+ * @param[in,out] hc_regs 目标通道寄存器组。
+ * @param[in] hub_devnum 高速 hub 的设备地址。
+ * @param[in] hub_port 设备所接的 hub 端口号。
+ */
+
 static void dwc2_hc_init_split(struct dwc2_hc_regs *hc_regs, uint8_t hub_devnum, uint8_t hub_port)
 {
     uint32_t hcsplt = 0;
@@ -677,7 +631,21 @@ static void dwc2_hc_init_split(struct dwc2_hc_regs *hc_regs, uint8_t hub_devnum,
  * DWC2 to USB API interface
  */
 
-/* Direction: In ; Request: Status */
+/**
+ * @brief 模拟根 hub 的 GET_STATUS 请求
+ *
+ * @details 按接收者返回不同内容：设备返回 2 字节的 1；接口与端点返回 2 字节
+ *      的 0；类请求（接收者为其他）返回 4 字节的 0；“其他+类”组合则从 HPRT0
+ *      解析端口状态与变化位（连接、使能、挂起、过流、复位、上电），并恒置
+ *      USB_PORT_STAT_HIGH_SPEED，把变化位放在高 16 位。实际长度取数据长度与
+ *      缓冲区长度的较小值。
+ *
+ * @param[in] dwc2 控制器实例。
+ * @param[in,out] u 根 hub 的控制 URB，输出 actual_length。
+ * @param[in] cmd 已解析的控制请求。
+ *
+ * @return VMM_OK 表示应答完成；不支持的接收者返回 VMM_ERR_NOTAVAIL。
+ */
 static int dwc2_rh_msg_in_status(struct dwc2_control *dwc2, struct urb *u, struct usb_ctrlrequest *cmd)
 {
     int      len = 0, rc = VMM_OK;
@@ -761,7 +729,22 @@ static int dwc2_rh_msg_in_status(struct dwc2_control *dwc2, struct urb *u, struc
     return rc;
 }
 
-/* Direction: In ; Request: Descriptor */
+/**
+ * @brief 模拟根 hub 的 GET_DESCRIPTOR 请求
+ *
+ * @details 接收者为设备时按 wValue 高字节区分：0x01 返回设备描述符、0x02 返回
+ *      配置描述符、0x03 按低字节返回 0..3 号字符串描述符；数据均来自
+ *      roothubdesc.h 中的静态描述符。接收者为类时在栈上现场组装 9 字节 hub
+ *      类描述符（仅 1 个端口、无电源切换与过流保护），并按端口数决定是否
+ *      追加 2 字节的设备 removable 位图。拷贝长度取缓冲区长度与 wLength 的
+ *      较小值。
+ *
+ * @param[in] dwc2 控制器实例，本函数不使用。
+ * @param[in,out] u 根 hub 的控制 URB，输出 actual_length。
+ * @param[in] cmd 已解析的控制请求。
+ *
+ * @return VMM_OK 表示应答完成；不支持的类型返回 VMM_ERR_NOTAVAIL。
+ */
 static int dwc2_rh_msg_in_descriptor(struct dwc2_control *dwc2, struct urb *u, struct usb_ctrlrequest *cmd)
 {
     uint32_t dsc;
@@ -805,6 +788,8 @@ static int dwc2_rh_msg_in_descriptor(struct dwc2_control *dwc2, struct urb *u, s
                         case 0x03:
                             len = min3(buffer_len, (int)sizeof(root_hub_str_index3), (int)wLength);
                             memcpy(buffer, root_hub_str_index3, len);
+                            break;
+                        default:
                             break;
                     };
 
@@ -867,7 +852,18 @@ static int dwc2_rh_msg_in_descriptor(struct dwc2_control *dwc2, struct urb *u, s
     return rc;
 }
 
-/* Direction: In ; Request: Configuration */
+/**
+ * @brief 模拟根 hub 的 GET_CONFIGURATION 请求
+ *
+ * @details 仅支持接收者为设备的情形，返回 1 字节配置值 1；其他接收者视为
+ *      不支持。
+ *
+ * @param[in] dwc2 控制器实例，本函数不使用。
+ * @param[in,out] u 根 hub 的控制 URB，输出 actual_length。
+ * @param[in] cmd 已解析的控制请求。
+ *
+ * @return VMM_OK 表示应答完成；不支持的接收者返回 VMM_ERR_NOTAVAIL。
+ */
 static int dwc2_rh_msg_in_configuration(struct dwc2_control *dwc2, struct urb *u, struct usb_ctrlrequest *cmd)
 {
     int   len = 0, rc = VMM_OK;
@@ -894,7 +890,19 @@ static int dwc2_rh_msg_in_configuration(struct dwc2_control *dwc2, struct urb *u
     return rc;
 }
 
-/* Direction: In */
+/**
+ * @brief 分发根 hub 的 IN 方向控制请求
+ *
+ * @details 按 bRequest 分派到 GET_STATUS、GET_DESCRIPTOR、
+ *      GET_CONFIGURATION 三个处理函数；其余请求打印提示并返回
+ *      VMM_ERR_INVALID。
+ *
+ * @param[in] dwc2 控制器实例。
+ * @param[in,out] u 根 hub 的控制 URB。
+ * @param[in] cmd 已解析的控制请求。
+ *
+ * @return 对应处理函数的结果；未知请求返回 VMM_ERR_INVALID。
+ */
 static int dwc2_rh_msg_in(struct dwc2_control *dwc2, struct urb *u, struct usb_ctrlrequest *cmd)
 {
     switch (cmd->bRequest) {
@@ -916,7 +924,25 @@ static int dwc2_rh_msg_in(struct dwc2_control *dwc2, struct urb *u, struct usb_c
     return VMM_ERR_INVALID;
 }
 
-/* Direction: Out */
+/**
+ * @brief 模拟根 hub 的 OUT 方向控制请求
+ *
+ * @details 把 bRequestType 与 bRequest 拼成一个 16 位键进行匹配：
+ *      CLEAR_FEATURE（端点/类）直接成功；CLEAR_FEATURE（其他+类）在特性为
+ *      C_CONNECTION 时置 HPRT0.PrtConnDet 清除连接变化；SET_FEATURE（其他+
+ *      类）中 SUSPEND 与 ENABLE 不做动作，RESET 先置 PrtRst 延时 50ms 再清除，
+ *      POWER 分支也写 PrtRst；SET_ADDRESS 记录根 hub 设备号；SET_CONFIGURATION
+ *      直接成功。其余请求返回 VMM_ERR_NOTAVAIL。
+ *
+ * @param[in,out] dwc2 控制器实例，SET_ADDRESS 会更新 rh_devnum。
+ * @param[in,out] u 根 hub 的控制 URB，actual_length 固定置 0。
+ * @param[in] cmd 已解析的控制请求。
+ *
+ * @return VMM_OK 表示已处理；不支持的请求返回 VMM_ERR_NOTAVAIL。
+ *
+ * @note 属代码现状，本批仅登记不改：SET_FEATURE 的 POWER 分支复用了端口复位
+ *      的写法（置 PrtRst），并没有置 PrtPwr 给端口上电。
+ */
 static int dwc2_rh_msg_out(struct dwc2_control *dwc2, struct urb *u, struct usb_ctrlrequest *cmd)
 {
     int      rc           = VMM_OK;
@@ -932,6 +958,8 @@ static int dwc2_rh_msg_out(struct dwc2_control *dwc2, struct urb *u, struct usb_
             switch (wValue) {
                 case USB_PORT_FEAT_C_CONNECTION:
                     vmm_setbits_le32(&dwc2->regs->hprt0, DWC2_HPRT0_PRTCONNDET);
+                    break;
+                default:
                     break;
             };
 
@@ -958,6 +986,8 @@ static int dwc2_rh_msg_out(struct dwc2_control *dwc2, struct urb *u, struct usb_
 
                 case USB_PORT_FEAT_ENABLE:
                     break;
+                default:
+                    break;
             };
 
             break;
@@ -983,6 +1013,19 @@ static int dwc2_rh_msg_out(struct dwc2_control *dwc2, struct urb *u, struct usb_
     return rc;
 }
 
+/**
+ * @brief 根 hub 控制请求的统一入口
+ *
+ * @details 从 URB 的 setup_packet 取出控制请求，按 bRequestType 的方向位
+ *      选择 IN 或 OUT 分发函数；这两条路径都由软件直接填充数据，不经过
+ *      硬件通道。
+ *
+ * @param[in] dwc2 控制器实例。
+ * @param[in,out] u 根 hub 的控制 URB。
+ *
+ * @return 分发函数的结果。
+ */
+
 static int dwc2_control_rh_msg(struct dwc2_control *dwc2, struct urb *u)
 {
     int                     rc;
@@ -996,6 +1039,19 @@ static int dwc2_control_rh_msg(struct dwc2_control *dwc2, struct urb *u)
 
     return rc;
 }
+
+/**
+ * @brief DWC2 主机控制器中断处理
+ *
+ * @details 在 host_regs_lock 保护下读取 HAINT，对每个有待处理通道的位清除
+ *      HAINTMSK 中对应使能位，从而只唤醒一次工作线程；若有任何通道待处理则
+ *      完成 worker_irq_wait 完成量，由 dwc2_worker 去读 HCINT 并推进传输。
+ *      不直接处理具体通道状态。
+ *
+ * @param[in] hcd 主机控制器，其私有区为 struct dwc2_control。
+ *
+ * @return 恒为 VMM_IRQ_HANDLED。
+ */
 
 static vmm_irq_return_t dwc2_irq(struct usb_hcd *hcd)
 {
@@ -1033,6 +1089,21 @@ static int dwc2_eptype[] = {
     DWC2_HCCHAR_EPTYPE_CONTROL,
     DWC2_HCCHAR_EPTYPE_BULK,
 };
+
+/**
+ * @brief 等待通道暂停并解析本次传输结果
+ *
+ * @details 先等待 HCINT.CHHLTD 置位，然后读取 HCINT 与 HCTSIZ，输出剩余传输
+ *      长度与 PID（数据翻转）状态。HCINT 含 XFERCOMP 视为成功；SETUP 阶段
+ *      出现 XACTERR（设备忙未应答）以及 NAK、帧溢出都返回 VMM_ERR_AGAIN 以便
+ *      上层重试；其他错误返回 VMM_ERR_INVALID。
+ *
+ * @param[in] hc 目标主机通道。
+ * @param[out] sub 剩余未传输的字节数。
+ * @param[in,out] toggle 输入的当前 PID，输出硬件更新后的 PID。
+ *
+ * @return VMM_OK 表示传输完成；VMM_ERR_AGAIN 表示可重试；其余为错误。
+ */
 
 static int wait_for_chhltd(struct dwc2_hc *hc, uint32_t *sub, uint8_t *toggle)
 {
@@ -1079,6 +1150,30 @@ static int wait_for_chhltd(struct dwc2_hc *hc, uint32_t *sub, uint8_t *toggle)
     DPRINTF("%s: Error (HCINT=%08x)\n", __func__, hcint);
     return VMM_ERR_INVALID;
 }
+
+/**
+ * @brief 在主机通道上发起一个数据块传输并等待完成
+ *
+ * @details 先写 HCTSIZ（长度、包数、PID），把缓冲区映射为 DMA 地址并按
+ *      dma_offset 加上平台偏移后写入 HCDMA；清除 HCINT 旧状态。中断管道额外
+ *      打开该通道的 HCINTMSK 与 HAINTMSK，并限时 3 秒等待 worker_irq_wait；
+ *      随后置 CHEN（同时设置 MULTICNT 与 ODD/sFr 位）启动传输，再
+ *      wait_for_chhltd() 轮询结果。成功时把 actual_len 设为请求长度；结束前
+ *      恢复中断使能并解除 DMA 映射。
+ *
+ * @param[in,out] dwc2 控制器实例。
+ * @param[in,out] hc 目标主机通道。
+ * @param[in,out] pid 输入当前 PID，输出硬件更新后的 PID。
+ * @param[in] in 非 0 表示 IN 传输。
+ * @param[in,out] buffer 数据缓冲区，必须满足 DMA 映射要求。
+ * @param[in] num_packets 本块允许的最大包数。
+ * @param[in] xfer_len 本块字节数。
+ * @param[out] actual_len 成功时写为 xfer_len，失败时不修改。
+ * @param[in] odd_frame 非 0 表示按奇数帧调度（置 ODD/sFr）。
+ * @param[in] xfer_intr 非 0 表示中断管道，需走中断等待路径。
+ *
+ * @return VMM_OK 表示完成；其他为等待或传输错误码。
+ */
 
 static int transfer_chunk(
     struct dwc2_control *dwc2, struct dwc2_hc *hc, uint8_t *pid, int in, void *buffer, int num_packets, int xfer_len, int *actual_len, int odd_frame,
@@ -1142,6 +1237,30 @@ done:
 
     return ret;
 }
+
+/**
+ * @brief 把一个 URB 的数据按通道能力切块传输
+ *
+ * @details 由管道解析设备地址、端点、最大包长与端点类型，并按编译期上限算出
+ *      单次最大传输长度（不超过 CONFIG_DWC2_MAX_PACKET_COUNT 个包、
+ *      CONFIG_DWC2_MAX_TRANSFER_SIZE 与 DWC2_DATA_BUF_SIZE）。初始化通道后，
+ *      若设备不是高速且根端口为高速，则查询其所属 USB2 hub 并配置 SPLIT，
+ *      同时把单块限制为一个包。循环中逐块调用 transfer_chunk()，处理
+ *      complete-split 的 NYET（帧差超过 4 视为需重试）与 start-split 的 ACK
+ *      （记录帧号并转入 complete split）；出错即退出，短包则停止后续传输。
+ *      结束时把 urb->status 清零、actual_length 置为累计长度，非中断管道还会
+ *      清空 HCINT 与 HCINTMSK。
+ *
+ * @param[in,out] dwc2 控制器实例。
+ * @param[in,out] hc 使用的空闲主机通道。
+ * @param[in,out] u 待传输的 URB，输出 actual_length。
+ * @param[in,out] pid 输入当前 PID，输出硬件更新后的 PID（用于数据翻转）。
+ * @param[in] in 非 0 表示 IN 方向。
+ * @param[in] buffer 数据缓冲区。
+ * @param[in] len 本次要传的字节数。
+ *
+ * @return VMM_OK 表示传输完成；否则为通道等待或传输错误码。
+ */
 
 static int chunk_msg(struct dwc2_control *dwc2, struct dwc2_hc *hc, struct urb *u, uint8_t *pid, int in, void *buffer, int len)
 {
@@ -1288,6 +1407,23 @@ static int chunk_msg(struct dwc2_control *dwc2, struct dwc2_hc *hc, struct urb *
     return ret;
 }
 
+/**
+ * @brief 在主机通道上执行一次控制传输
+ *
+ * @details 若 URB 的设备号等于 rh_devnum（根 hub），改由
+ *      dwc2_control_rh_msg() 软件模拟。否则依次执行三个阶段：SETUP 阶段以
+ *      SETUP PID 发送 8 字节 setup 包；DATA 阶段在存在数据缓冲时以 DATA1 PID
+ *      按管道方向分块传输并累计长度；STATUS 阶段同样用 DATA1 PID，有数据时
+ *      方向取管道输出的反方向，无数据时固定为 IN，借用通道的 status_buffer
+ *      发送零长度事务。每个阶段遇到 VMM_ERR_AGAIN 都会重试。
+ *
+ * @param[in,out] dwc2 控制器实例。
+ * @param[in,out] hc 目标主机通道。
+ * @param[in,out] u 控制 URB，输出 actual_length。
+ *
+ * @return VMM_OK 表示三阶段完成；否则为失败阶段的错误码。
+ */
+
 static int dwc2_control_msg(struct dwc2_control *dwc2, struct dwc2_hc *hc, struct urb *u)
 {
     int     ret, act_len;
@@ -1351,6 +1487,22 @@ static int dwc2_control_msg(struct dwc2_control *dwc2, struct dwc2_hc *hc, struc
     return VMM_OK;
 }
 
+/**
+ * @brief 在主机通道上执行一次批量传输
+ *
+ * @details 先拒绝设备号越界（不小于 DWC2_MAX_DEVICE）以及设备号为根 hub 的
+ *      URB，并把 urb->status 置 0；要求传输缓冲区按缓存行对齐，否则告警并
+ *      返回 VMM_ERR_IO；然后按方向选取该设备该端点的数据翻转状态，交给
+ *      chunk_msg() 完成实际传输。
+ *
+ * @param[in,out] dwc2 控制器实例，提供数据翻转表。
+ * @param[in,out] hc 目标主机通道。
+ * @param[in,out] u 批量 URB。
+ *
+ * @return VMM_OK 表示完成；设备号非法返回 VMM_ERR_INVALID；缓冲未对齐返回
+ *      VMM_ERR_IO；其余为 chunk_msg 的错误码。
+ */
+
 static int dwc2_bulk_msg(struct dwc2_control *dwc2, struct dwc2_hc *hc, struct urb *u)
 {
     int      devnum = u->dev->devnum;
@@ -1380,6 +1532,20 @@ static int dwc2_bulk_msg(struct dwc2_control *dwc2, struct dwc2_hc *hc, struct u
     return chunk_msg(dwc2, hc, u, pid, usb_pipein(u->pipe), buffer, len);
 }
 
+/**
+ * @brief 轮询方式启动一次中断端点传输
+ *
+ * @details 按 USB_TIMEOUT_MS(pipe) 计算截止时间（中断管道为 1000ms），在
+ *      截止前反复调用 dwc2_bulk_msg()，直到返回值不再是 VMM_ERR_AGAIN（即
+ *      传输完成或出现硬错误）。超时打印提示并返回 VMM_ERR_TIMEDOUT。
+ *
+ * @param[in,out] dwc2 控制器实例。
+ * @param[in,out] hc 目标主机通道。
+ * @param[in,out] u 中断 URB。
+ *
+ * @return 非重试的传输结果；超时返回 VMM_ERR_TIMEDOUT。
+ */
+
 static int dwc2_int_msg_start(struct dwc2_control *dwc2, struct dwc2_hc *hc, struct urb *u)
 {
     uint64_t timeout;
@@ -1404,6 +1570,18 @@ static int dwc2_int_msg_start(struct dwc2_control *dwc2, struct dwc2_hc *hc, str
     return VMM_OK;
 }
 
+/**
+ * @brief 停止中断端点传输并释放 URB 引用
+ *
+ * @details 主动停止通道的逻辑尚未实现（仅有 TODO 注释），函数只通过
+ *      usb_free_urb() 归还 URB 在提交时增加的引用。
+ *
+ * @param[in] dwc2 控制器实例，本函数不使用。
+ * @param[in] hc 目标主机通道，本函数不使用。
+ * @param[in,out] u 要释放引用的 URB。
+ * @param[in] urb_int_active 是否仍有活跃的中断传输，本实现未使用。
+ */
+
 static void dwc2_int_msg_stop(struct dwc2_control *dwc2, struct dwc2_hc *hc, struct urb *u, bool urb_int_active)
 {
     if (urb_int_active) {
@@ -1413,6 +1591,21 @@ static void dwc2_int_msg_stop(struct dwc2_control *dwc2, struct dwc2_hc *hc, str
     /* Free the URB because we had got URB with incremented ref count */
     usb_free_urb(u);
 }
+
+/**
+ * @brief DWC2 的 URB 处理工作线程
+ *
+ * @details 无限循环：先等待 worker_urb_pending 完成量，然后在 hcs_lock 保护下
+ *      从上次位置开始轮转遍历所有主机通道，取第一个非空待处理链表，摘下首个
+ *      URB 并记录其通道；没有可取 URB 时继续等待。随后按管道类型分派给控制、
+ *      批量或中断处理函数；控制与批量传输结束后调用 usb_hcd_giveback_urb()
+ *      上报结果，中断传输则只轮询结果，不调用 giveback（其引用由撤销路径的
+ *      dwc2_int_msg_stop() 释放）。
+ *
+ * @param[in] data 指向 struct dwc2_control 的控制器实例。
+ *
+ * @return 永不返回；线程被 vmm_threads_stop() 终止。
+ */
 
 static int dwc2_worker(void *data)
 {
@@ -1424,7 +1617,7 @@ static int dwc2_worker(void *data)
     struct dwc2_control *dwc2 = data;
     struct usb_hcd      *hcd  = dwc2->hcd;
 
-    while (1) {
+    for (;;) {
         vmm_completion_wait(&dwc2->worker_urb_pending);
 
         u  = NULL;
@@ -1482,6 +1675,16 @@ static int dwc2_worker(void *data)
     return VMM_OK;
 }
 
+/**
+ * @brief 以失败状态冲刷所有通道上待处理的 URB
+ *
+ * @details 在 hcs_lock 保护下遍历全部通道，逐个摘下待处理链表中的 URB；
+ *      每次先解锁再调用 usb_hcd_giveback_urb(hcd, u, VMM_ERR_FAIL)，避免在
+ *      持锁状态下执行完成回调，上报后重新加锁继续。
+ *
+ * @param[in] hcd 主机控制器，其私有区为 struct dwc2_control。
+ */
+
 static void dwc2_flush_work(struct usb_hcd *hcd)
 {
     uint32_t             i;
@@ -1507,6 +1710,17 @@ static void dwc2_flush_work(struct usb_hcd *hcd)
     vmm_spin_unlock_irq_restore(&dwc2->hcs_lock, f);
 }
 
+/**
+ * @brief 主机控制器的一次性初始化回调
+ *
+ * @details 清除记录的根 hub 设备号 rh_devnum，并对 DWC2 内核执行软复位，
+ *      供 usb_add_hcd() 在启动控制器前调用。
+ *
+ * @param[in,out] hcd 主机控制器。
+ *
+ * @return 恒为 VMM_OK。
+ */
+
 static int dwc2_reset(struct usb_hcd *hcd)
 {
     struct dwc2_control *dwc2 = usb_hcd_private(hcd);
@@ -1519,6 +1733,19 @@ static int dwc2_reset(struct usb_hcd *hcd)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 启动主机控制器
+ *
+ * @details 依次完成内核通用初始化和主机模式初始化，然后对端口 0 做一次复位
+ *      脉冲（置 PrtRst 保持 50ms 后清除，同时清掉各变化位）；把全部设备、
+ *      全部端点的输入/输出数据翻转重置为 DATA0；若控制器处于主机模式，再
+ *      延时 1 秒，给总线扫描留出稳定时间。
+ *
+ * @param[in,out] hcd 主机控制器。
+ *
+ * @return 恒为 VMM_OK。
+ */
 
 static int dwc2_start(struct usb_hcd *hcd)
 {
@@ -1559,6 +1786,15 @@ static int dwc2_start(struct usb_hcd *hcd)
     return VMM_OK;
 }
 
+/**
+ * @brief 停止主机控制器
+ *
+ * @details 先 dwc2_flush_work() 以失败状态归还所有待处理 URB，然后把端口
+ *      置入复位状态（置 HPRT0.PrtRst），使控制器不再产生总线活动。
+ *
+ * @param[in,out] hcd 主机控制器。
+ */
+
 static void dwc2_stop(struct usb_hcd *hcd)
 {
     struct dwc2_control *dwc2 = usb_hcd_private(hcd);
@@ -1570,6 +1806,24 @@ static void dwc2_stop(struct usb_hcd *hcd)
     vmm_clrsetbits_le32(
         &dwc2->regs->hprt0, DWC2_HPRT0_PRTENA | DWC2_HPRT0_PRTCONNDET | DWC2_HPRT0_PRTENCHNG | DWC2_HPRT0_PRTOVRCURRCHNG, DWC2_HPRT0_PRTRST);
 }
+
+/**
+ * @brief 把 URB 放入主机通道的待处理队列
+ *
+ * @details 在 hcs_lock 保护下选通道：中断管道从位图的高半区
+ *      （hc_count/2 起）动态分配一个空闲通道，失败即返回；其他管道按设备号
+ *      对 hc_count/2 取模固定映射到低半区。中断 URB 若是该通道第一个，还会
+ *      记录到 hc->urb_int。随后把 URB 追加到通道的待处理链表，解锁并完成
+ *      worker_urb_pending 以唤醒工作线程。
+ *
+ * @param[in,out] hcd 主机控制器。
+ * @param[in,out] urb 待入队的 URB。
+ *
+ * @return VMM_OK 表示入队成功；中断通道位图耗尽时返回其负索引错误码。
+ *
+ * @note 非中断 URB 只使用前一半通道，后一半保留给中断端点；若硬件通道数为
+ *      1，hc_count/2 为 0，取模与位图操作都会失效。
+ */
 
 static int dwc2_urb_enqueue(struct usb_hcd *hcd, struct urb *urb)
 {
@@ -1607,6 +1861,25 @@ static int dwc2_urb_enqueue(struct usb_hcd *hcd, struct urb *urb)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 从待处理队列中撤销一个 URB
+ *
+ * @details 中断管道在 hcs_lock 下从高半区通道中查找该 URB，命中后从链表摘除、
+ *      清除 hc->urb_int、释放位图并调用 dwc2_int_msg_stop() 释放引用，解锁后
+ *      以给定状态 giveback；非中断管道按设备号定位通道后从链表摘除，不做
+ *      giveback。未找到返回 VMM_ERR_NOTAVAIL。
+ *
+ * @param[in,out] hcd 主机控制器。
+ * @param[in,out] urb 要撤销的 URB。
+ * @param[in] status 上报给完成回调的取消状态。
+ *
+ * @return VMM_OK 表示已撤销；未在队列中找到返回 VMM_ERR_NOTAVAIL。
+ *
+ * @note 属代码现状，本批仅登记不改：两条分支在遍历
+ *      list_for_each_entry(u, &hc->urb_pending_list, ...) 时 hc 仍是初值
+ *      NULL（非中断分支甚至尚未计算通道），会直接解引用空指针。
+ */
 
 static int dwc2_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
 {
@@ -1687,6 +1960,14 @@ static const struct hc_driver dwc2_hc = {
     .urb_dequeue   = dwc2_urb_dequeue,
 };
 
+/**
+ * @brief 打开控制器的全局中断
+ *
+ * @details 读改写 GAHBCFG，置位 GLBLIntrMsk，使控制器向 CPU 上报中断。
+ *
+ * @param[in,out] dwc2 控制器实例。
+ */
+
 static void dwc2_interrupts_enable(struct dwc2_control *dwc2)
 {
     uint32_t ahbcfg = vmm_readl(&dwc2->regs->gahbcfg);
@@ -1694,12 +1975,36 @@ static void dwc2_interrupts_enable(struct dwc2_control *dwc2)
     vmm_writel(ahbcfg, &dwc2->regs->gahbcfg);
 }
 
+/**
+ * @brief 关闭控制器的全局中断
+ *
+ * @details 读改写 GAHBCFG，清除 GLBLIntrMsk，控制器不再向 CPU 上报中断。
+ *
+ * @param[in,out] dwc2 控制器实例。
+ */
+
 static void dwc2_interrupts_disable(struct dwc2_control *dwc2)
 {
     uint32_t ahbcfg = vmm_readl(&dwc2->regs->gahbcfg);
     ahbcfg &= ~(DWC2_GAHBCFG_GLBLINTRMSK);
     vmm_writel(ahbcfg, &dwc2->regs->gahbcfg);
 }
+
+/**
+ * @brief DWC2 平台设备的探测与注册
+ *
+ * @details 匹配设备树项取得参数集后创建 hcd，读取寄存器地址与长度并映射，
+ *      解析中断；初始化锁，校验 SNPSID 确为 DWC2 2.x 内核，读取通道数并为每个
+ *      通道建立待处理链表、记录寄存器组并分配 DMA 状态缓冲；初始化两个完成量
+ *      与工作线程；最后 usb_add_hcd() 启动控制器，成功后把 hcd 存入
+ *      dev->private，清 GINTSTS 并写 GINTMSK（第 25 位）后打开全局中断。
+ *
+ * @param[in,out] dev 平台设备，成功后其 private 指向 usb_hcd。
+ *
+ * @return VMM_OK 表示注册成功；无匹配项、无中断、SNPSID 不符返回
+ *      VMM_ERR_NODEV；内存不足返回 VMM_ERR_NOMEM；线程创建失败返回
+ *      VMM_ERR_NOSPC；其余为各步骤错误码。
+ */
 
 static int dwc2_driver_probe(vmm_device_t *dev)
 {
@@ -1844,6 +2149,18 @@ fail:
     return rc;
 }
 
+/**
+ * @brief DWC2 平台设备的移除处理
+ *
+ * @details 先关闭全局中断，调用 usb_remove_hcd() 注销根 hub 并停控制器；随后
+ *      停止并销毁工作线程，释放每个通道的 DMA 状态缓冲，解除寄存器映射，
+ *      最后 usb_dref_hcd() 递减 HCD 引用计数。
+ *
+ * @param[in,out] dev 平台设备，其 private 为 probe 时保存的 usb_hcd。
+ *
+ * @return 恒为 VMM_OK。
+ */
+
 static int dwc2_driver_remove(vmm_device_t *dev)
 {
     uint32_t             i;
@@ -1954,10 +2271,26 @@ static vmm_driver_t dwc2_driver = {
     .remove      = dwc2_driver_remove,
 };
 
+/**
+ * @brief DWC2 驱动模块初始化
+ *
+ * @details 向 VMM 设备驱动框架注册 dwc2_driver，匹配表为 dwc2_devid_table
+ *      （BCM2835/BCM2836 的 Designware USB 控制器）。
+ *
+ * @return 驱动注册结果，VMM_OK 表示成功。
+ */
+
 static int __init dwc2_driver_init(void)
 {
     return vmm_device_driver_register_driver(&dwc2_driver);
 }
+
+/**
+ * @brief DWC2 驱动模块卸载
+ *
+ * @details 从 VMM 设备驱动框架注销 dwc2_driver，已探测的设备会依次走 remove
+ *      路径释放资源。
+ */
 
 static void __exit dwc2_driver_exit(void)
 {

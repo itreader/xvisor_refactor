@@ -18,7 +18,7 @@
  *
  * @file md5.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
- * @brief Implementation of MD5 hash
+ * @brief MD5 消息摘要算法的实现
  *
  * The code has been taken from https://www.fourmilab.ch/md5/md5.tar.gz
  * which is released in public domain without any specific licensing.
@@ -56,6 +56,18 @@
 #if BYTE_ORDER == BIG_ENDIAN
 #define reverse_byte_order(buf, len) /* Do Nothing */
 #else
+
+/**
+ * @brief 就地把大端字节序的 32 位字数组转为小端
+ *
+ * @details 仅在小端平台编译（大端平台上该名字被定义成空宏）：每次取出
+ *          4 个字节按 buf[3]<<8|buf[2] 等顺序拼成一个 32 位字并写回，
+ *          循环 longs 次。MD5 以 little-endian 存放 32 位字，因此在把
+ *          64 字节输入块交给 md5_transform() 之前需要先做这次转换。
+ *
+ * @param[in,out] buf 待转换的缓冲区，按 4 字节为一组处理后原地覆盖
+ * @param[in] longs 需要处理的 32 位字个数，即缓冲区字节数除以 4
+ */
 void reverse_byte_order(uint8_t *buf, uint32_t longs)
 {
     uint32_t t;
@@ -68,9 +80,13 @@ void reverse_byte_order(uint8_t *buf, uint32_t longs)
 }
 #endif
 
-/*
- * Start MD5 accumulation.  Set bit count to 0 and buffer to mysterious
- * initialization constants.
+/**
+ * @brief 初始化 MD5 计算上下文
+ *
+ * @details 把 4 个状态字 buf[] 置为 MD5 规定的初始魔数（A/B/C/D 初值），
+ *          并把 64 位比特计数 bits[0]（低 32 位）与 bits[1]（高 32 位）清零。
+ *
+ * @param[out] ctx 待初始化的 MD5 上下文
  */
 void md5_init(struct md5_context *ctx)
 {
@@ -83,9 +99,18 @@ void md5_init(struct md5_context *ctx)
     ctx->bits[1] = 0;
 }
 
-/*
- * Update context to reflect the concatenation of another buffer full
- * of bytes.
+/**
+ * @brief 把一段数据追加到 MD5 摘要计算中
+ *
+ * @details 先按比特累加长度：bits[0] 加上 len<<3，发生回绕时 bits[1] 进位，
+ *          并把 len>>29 计入高位；接着用 t = (bits[0]>>3) & 0x3f 得到上下文中
+ *          已缓存的字节数，若已有残留数据则先补齐到 64 字节、反转字节序并
+ *          调用 md5_transform()；随后按 64 字节一块循环处理；不足一块的尾部
+ *          数据 memcpy 到 ctx->in 暂存，等待后续调用补齐。
+ *
+ * @param[in,out] ctx MD5 计算上下文
+ * @param[in] buf 待处理的数据
+ * @param[in] len 数据长度（字节）
  */
 void md5_update(struct md5_context *ctx, uint8_t *buf, uint32_t len)
 {
@@ -137,9 +162,21 @@ void md5_update(struct md5_context *ctx, uint8_t *buf, uint32_t len)
     memcpy(ctx->in, buf, len);
 }
 
-/*
- * Final wrapup - pad to 64-byte boundary with the bit pattern
- * 1 0* (64-bit count of bits processed, MSB-first)
+/**
+ * @brief 结束计算并输出 16 字节 MD5 摘要
+ *
+ * @details 先按 (bits[0]>>3) & 0x3f 求出当前块内偏移，写入 0x80 作为填充首
+ *          字节；剩余空间不足 8 字节时先把当前块补满并处理，再清零下一块；
+ *          否则直接补零到第 56 字节。随后在块尾写入 64 位比特长度（小端），
+ *          调用 md5_transform() 后把 buf[] 的 4 个状态字反转为大端字节序
+ *          拷贝到 digest。
+ *
+ * @param[out] digest 输出的 16 字节摘要缓冲区
+ * @param[in,out] ctx MD5 计算上下文
+ *
+ * @note 函数末尾的 memset(ctx, 0, sizeof(ctx)) 只清零了指针变量本身
+ *       （4/8 字节），并没有像注释期望的那样擦除整个上下文。
+ *       属代码现状，本批仅登记不改。
  */
 void md5_final(uint8_t digest[16], struct md5_context *ctx)
 {
@@ -194,10 +231,15 @@ void md5_final(uint8_t digest[16], struct md5_context *ctx)
 /* This is the central step in the MD5 algorithm. */
 #define MD5STEP(f, w, x, y, z, data, s) (w += f(x, y, z) + data, w = w << s | w >> (32 - s), w += x)
 
-/*
- * The core of the MD5 algorithm, this alters an existing MD5 hash to
- * reflect the addition of 16 longwords of new data.  MD5Update blocks
- * the data and converts bytes into longwords for this routine.
+/**
+ * @brief MD5 核心变换：混合 16 个消息字并更新状态
+ *
+ * @details 取出 4 个状态字 a/b/c/d，按 MD5 规范执行 4 轮（F1/F2/F3/F4 逻辑
+ *          函数）共 64 步 MD5STEP 运算，每步加上消息字与常量并循环左移；
+ *          最后把 a/b/c/d 累加回 buf[]，得到新的链值。
+ *
+ * @param[in,out] buf 4 个 32 位链值，进入时为旧状态，返回时为新状态
+ * @param[in] in 16 个 32 位消息字，须已是主机序
  */
 void md5_transform(uint32_t buf[4], uint32_t in[16])
 {

@@ -156,6 +156,22 @@ struct smc911x_local {
  */
 
 #ifdef SMC_DYNAMIC_BUS_CONFIG
+
+/**
+ * @brief 按运行时总线宽度读取一个 32 位寄存器
+ *
+ * @details 仅在定义 SMC_DYNAMIC_BUS_CONFIG 时提供。根据 lp->cfg.flags：
+ *          置有 SMC911X_USE_32BIT 时直接 readl；置有 SMC911X_USE_16BIT 时
+ *          在 reg 与 reg + 2 处各读一个 16 位值并拼成 32 位（高半字左移
+ *          16 位）；两种宽度都未配置时调用 BUG()。
+ *
+ * @param[in] lp 网卡私有数据，提供基址与总线宽度配置
+ * @param[in] reg 寄存器偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
+
 static inline uint32_t SMC_inl(struct smc911x_local *lp, int reg)
 {
     void __iomem *ioaddr = lp->base + reg;
@@ -170,6 +186,20 @@ static inline uint32_t SMC_inl(struct smc911x_local *lp, int reg)
 
     BUG();
 }
+
+
+/**
+ * @brief 按运行时总线宽度写入一个 32 位寄存器
+ *
+ * @details 仅在定义 SMC_DYNAMIC_BUS_CONFIG 时提供。32 位模式直接 writel；
+ *          16 位模式先写低 16 位到 reg，再把高 16 位写到 reg + 2；两种宽度
+ *          都未配置时调用 BUG()。
+ *
+ * @param[in] value 待写入的 32 位值
+ * @param[in] lp 网卡私有数据，提供基址与总线宽度配置
+ * @param[in] reg 寄存器偏移
+ */
+
 
 static inline void SMC_outl(uint32_t value, struct smc911x_local *lp, int reg)
 {
@@ -189,6 +219,21 @@ static inline void SMC_outl(uint32_t value, struct smc911x_local *lp, int reg)
     BUG();
 }
 
+
+/**
+ * @brief 从 FIFO 连续读取若干个 32 位字
+ *
+ * @details 仅在定义 SMC_DYNAMIC_BUS_CONFIG 时提供。32 位模式调用 readsl()
+ *          读取 count 个字；16 位模式调用 readsw() 读取 count * 2 个半字，
+ *          使总字节数保持不变；两种宽度都未配置时调用 BUG()。
+ *
+ * @param[in] lp 网卡私有数据，提供基址与总线宽度配置
+ * @param[in] reg FIFO 寄存器偏移
+ * @param[out] addr 目标缓冲区
+ * @param[in] count 32 位字的个数
+ */
+
+
 static inline void SMC_insl(struct smc911x_local *lp, int reg, void *addr, uint32_t count)
 {
     void __iomem *ioaddr = lp->base + reg;
@@ -205,6 +250,21 @@ static inline void SMC_insl(struct smc911x_local *lp, int reg, void *addr, uint3
 
     BUG();
 }
+
+
+/**
+ * @brief 向 FIFO 连续写入若干个 32 位字
+ *
+ * @details 仅在定义 SMC_DYNAMIC_BUS_CONFIG 时提供。32 位模式调用 writesl()
+ *          写入 count 个字；16 位模式调用 writesw() 写入 count * 2 个半字，
+ *          使总字节数保持不变；两种宽度都未配置时调用 BUG()。
+ *
+ * @param[in] lp 网卡私有数据，提供基址与总线宽度配置
+ * @param[in] reg FIFO 寄存器偏移
+ * @param[in] addr 源缓冲区
+ * @param[in] count 32 位字的个数
+ */
+
 
 static inline void SMC_outsl(struct smc911x_local *lp, int reg, void *addr, uint32_t count)
 {
@@ -275,6 +335,27 @@ static int        rx_dmalen, tx_dmalen;
 #undef SMC_insl
 #define SMC_insl(lp, r, p, l) smc_pxa_dma_insl(lp, lp->physaddr, r, lp->rxdma, p, l)
 
+
+/**
+ * @brief 用 PXA DMA 把 FIFO 数据搬到内存（32 位宽）
+ *
+ * @details 仅在 SMC_USE_PXA_DMA 下编译。内存到内存 DMA 要求 8 字节对齐：
+ *          若 buf 落在 4 字节但非 8 字节边界，先用 SMC_inl() 读一个字到
+ *          buf，指针后移 4 字节、字数减 1。随后把 len 由字数换算成字节数，
+ *          用 dma_map_single() 建立 DMA_FROM_DEVICE 映射，配置 DCSR、DTADR、
+ *          DSADR 与 DCMD（地址递增、32 字节突发、4 字节宽度、结束中断），
+ *          置 DCSR_RUN 启动传输。映射地址与长度保存在文件级静态变量
+ *          rx_dmabuf、rx_dmalen 中，传输完成与解映射由 DMA 中断处理。
+ *
+ * @param[in] lp 网卡私有数据，提供 DMA 设备与基址
+ * @param[in] physaddr 网卡寄存器空间的物理基址
+ * @param[in] reg FIFO 寄存器偏移
+ * @param[in] dma DMA 通道号
+ * @param[out] buf 目标缓冲区
+ * @param[in] len 32 位字的个数
+ */
+
+
 static inline void smc_pxa_dma_insl(struct smc911x_local *lp, uint64_t physaddr, int reg, int dma, uint8_t *buf, int len)
 {
     /* 64 bit alignment is required for memory to memory DMA */
@@ -298,6 +379,26 @@ static inline void smc_pxa_dma_insl(struct smc911x_local *lp, uint64_t physaddr,
 #ifdef SMC_outsl
 #undef SMC_outsl
 #define SMC_outsl(lp, r, p, l) smc_pxa_dma_outsl(lp, lp->physaddr, r, lp->txdma, p, l)
+
+
+/**
+ * @brief 用 PXA DMA 把内存数据搬到 FIFO（32 位宽）
+ *
+ * @details 仅在 SMC_USE_PXA_DMA 下编译。若 buf 只满足 4 字节而未满足 8 字节
+ *          对齐，先用 SMC_outl() 直接写出首字，指针后移 4 字节、字数减 1。
+ *          随后把 len 换算成字节数，用 dma_map_single() 建立 DMA_TO_DEVICE
+ *          映射，配置地址递增、32 字节突发、4 字节宽度的 DCMD 并启动传输。
+ *          映射地址与长度保存在文件级静态变量 tx_dmabuf、tx_dmalen 中，
+ *          传输完成与解映射由 DMA 中断处理。
+ *
+ * @param[in] lp 网卡私有数据，提供 DMA 设备与基址
+ * @param[in] physaddr 网卡寄存器空间的物理基址
+ * @param[in] reg FIFO 寄存器偏移
+ * @param[in] dma DMA 通道号
+ * @param[in] buf 源缓冲区
+ * @param[in] len 32 位字的个数
+ */
+
 
 static inline void smc_pxa_dma_outsl(struct smc911x_local *lp, uint64_t physaddr, int reg, int dma, uint8_t *buf, int len)
 {

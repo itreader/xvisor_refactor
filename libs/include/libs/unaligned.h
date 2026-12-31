@@ -1,3 +1,8 @@
+/**
+ * @file unaligned.h
+ * @brief 按目标端序选择的非对齐访问接口
+ */
+
 #ifndef _GENERIC_UNALIGNED_H
 #define _GENERIC_UNALIGNED_H
 

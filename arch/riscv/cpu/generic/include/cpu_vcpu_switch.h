@@ -18,7 +18,10 @@
  *
  * @file cpu_vcpu_switch.h
  * @author Anup Patel (anup.patel@wdc.com)
- * @brief RISC-V low-level VCPU save/restore functions
+ * @brief RISC-V 底层 VCPU 浮点与向量上下文保存/恢复接口
+ *
+ * @details 这些接口由汇编实现，直接操作 F/D 扩展浮点寄存器与 RVV 向量
+ *          寄存器，供 VCPU 浮点/向量状态的保存与恢复路径调用。
  */
 
 #ifndef _CPU_VCPU_SWITCH_H__
@@ -28,18 +31,50 @@
 
 struct riscv_priv_fp_f;
 
-/* Save FP 'F' context */
+/**
+ * @brief 保存 F 扩展浮点上下文
+ *
+ * @param f 指向 F 扩展浮点私有区的指针
+ */
 void __cpu_vcpu_fp_f_save(struct riscv_priv_fp_f *f);
 
-/* Restore FP 'F' context */
+/**
+ * @brief 恢复 F 扩展浮点上下文
+ *
+ * @param f 指向 F 扩展浮点私有区的指针
+ */
 void __cpu_vcpu_fp_f_restore(struct riscv_priv_fp_f *f);
 
 struct riscv_priv_fp_d;
 
-/* Save FP 'D' context */
+/**
+ * @brief 保存 D 扩展浮点上下文
+ *
+ * @param d 指向 D 扩展浮点私有区的指针
+ */
 void __cpu_vcpu_fp_d_save(struct riscv_priv_fp_d *d);
 
-/* Restore FP 'D' context */
+/**
+ * @brief 恢复 D 扩展浮点上下文
+ *
+ * @param d 指向 D 扩展浮点私有区的指针
+ */
 void __cpu_vcpu_fp_d_restore(struct riscv_priv_fp_d *d);
+
+struct riscv_priv_rvv;
+
+/**
+ * @brief 保存 RVV 向量上下文
+ *
+ * @param rvv 指向 RVV 私有区的指针
+ */
+void __cpu_vcpu_rvv_save(struct riscv_priv_rvv *rvv);
+
+/**
+ * @brief 恢复 RVV 向量上下文
+ *
+ * @param rvv 指向 RVV 私有区的指针
+ */
+void __cpu_vcpu_rvv_restore(struct riscv_priv_rvv *rvv);
 
 #endif

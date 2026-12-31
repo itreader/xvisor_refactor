@@ -17,15 +17,32 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+/**
+ * @file clk-bcm2835.c
+ * @brief Broadcom BCM2835 固定频率时钟注册
+ *
+ * 把 sys_pclk、apb_pclk、uart0_pclk、uart1_pclk 四个固定频率根时钟注册进
+ * 时钟框架，并为两个 UART 建立时钟别名；本文件不做门控与调频。
+ */
+
 #include <linux/clk-provider.h>
 #include <linux/clk/bcm2835.h>
 #include <linux/clkdev.h>
 #include <linux/of.h>
 
-/*
- * These are fixed clocks. They're probably not all root clocks and it may
- * be possible to turn them on and off but until this is mapped out better
- * it's the only way they can be used.
+/**
+ * @brief 注册 BCM2835 的固定频率时钟与两个 UART 别名
+ *
+ * 这些时钟目前一律当固定频率处理：它们未必都是根时钟、也许多数可以开关，
+ * 但在摸清硬件之前只能先这样注册。
+ *
+ * 依次以 CLK_IS_ROOT 注册四个根时钟：sys_pclk 250 MHz、apb_pclk 126 MHz、
+ * uart0_pclk 3 MHz、uart1_pclk 125 MHz；每次注册失败只打印错误并继续往下走。
+ * uart0_pclk 与 uart1_pclk 注册后还分别以 20201000.uart 与 20215000.uart
+ * 为设备名建立时钟别名。函数没有返回值。
+ *
+ * @note 两个别名登记在注册失败时仍会拿错误指针去调用 clock_register_clockdev，
+ *       失败分支没有提前返回。属代码现状，本批仅登记不改。
  */
 void __init bcm2835_init_clocks(void)
 {

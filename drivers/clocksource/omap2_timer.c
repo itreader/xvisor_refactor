@@ -178,15 +178,42 @@
 #define GPT_TOWR_OVF_WRAPPING_VALUE_S 0
 #define GPT_TOWR_OVF_WRAPPING_VALUE_M 0x00FFFFFF
 
+/**
+ * @brief 向 OMAP GPT 寄存器写入 32 位值
+ *
+ * @param[in] base GPT 寄存器映射基址
+ * @param[in] reg 相对基址的寄存器偏移
+ * @param[in] val 待写入的值
+ */
+
 static void gpt_write(virtual_addr_t base, uint32_t reg, uint32_t val)
 {
     vmm_writel(val, (void *)(base + reg));
 }
 
+/**
+ * @brief 读取 OMAP GPT 的 32 位寄存器
+ *
+ * @param[in] base GPT 寄存器映射基址
+ * @param[in] reg 相对基址的寄存器偏移
+ *
+ * @return 寄存器当前值
+ */
+
 static uint32_t gpt_read(virtual_addr_t base, uint32_t reg)
 {
     return vmm_readl((void *)(base + reg));
 }
+
+/**
+ * @brief 把 GPT 配置为单次（溢出中断）模式
+ *
+ * @details 清除 TCLR 的自动重装位 AR，使计数器到 0xFFFFFFFF 后停止；
+ *          随后把 TIER 整体写为溢出中断使能位，开启溢出中断
+ *          （该写入会覆盖 TIER 中原有的其他中断使能位）。
+ *
+ * @param[in] base GPT 寄存器映射基址
+ */
 
 static void gpt_oneshot(virtual_addr_t base)
 {
@@ -200,6 +227,18 @@ static void gpt_oneshot(virtual_addr_t base)
 }
 
 #if 0
+/**
+ * @brief 把 GPT 配置为连续（自动重装）模式
+ *
+ * @details 置 TCLR 的自动重装位、关闭 TIER 中全部中断、把重装值与计数器
+ *          清零并启动计数。
+ *
+ * @param[in] base GPT 寄存器映射基址
+ *
+ * @note 本函数位于源码的 \#if 0 块中，当前版本不会被编译或调用，
+ *       仅作历史实现保留。
+ */
+
 static void gpt_continuous(virtual_addr_t base)
 {
     uint32_t regval;
@@ -224,6 +263,18 @@ struct gpt_clock_chip {
     vmm_clock_chip_t clock_chip;
 };
 
+/**
+ * @brief OMAP GPT 时钟事件中断处理
+ *
+ * @details 写 TISR 的溢出标志位清除中断，随后清除 TCLR 的启动位停止计数，
+ *          再调用 clockchip 的 event_handler 上报事件。
+ *
+ * @param[in] irq_no 中断号（未使用）
+ * @param[in] dev 注册时传入的 struct gpt_clock_chip 指针
+ *
+ * @return 始终返回 VMM_IRQ_HANDLED
+ */
+
 static vmm_irq_return_t gpt_clockevent_irq_handler(int irq_no, void *dev)
 {
     uint32_t               regval;
@@ -240,6 +291,17 @@ static vmm_irq_return_t gpt_clockevent_irq_handler(int irq_no, void *dev)
 
     return VMM_IRQ_HANDLED;
 }
+
+/**
+ * @brief 设置 OMAP GPT 工作模式
+ *
+ * @details 单次模式调用 gpt_oneshot 关闭自动重装并打开溢出中断；
+ *          关闭模式清除 TCLR 启动位停止计数；周期模式与空闲模式
+ *          当前未实现（不做任何操作，与声明的能力不一致）。
+ *
+ * @param[in] mode 目标时钟芯片模式
+ * @param[in] cc 时钟芯片描述符，private 指向 struct gpt_clock_chip
+ */
 
 static void gpt_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *cc)
 {
@@ -265,6 +327,18 @@ static void gpt_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t
     }
 }
 
+/**
+ * @brief 设置 OMAP GPT 下一次单次事件
+ *
+ * @details GPT 为向上计数并在溢出时产生中断，因此把计数器 TCRR 置为
+ *          0xFFFFFFFF - next，使 next 个计数后恰好溢出；随后置 TCLR 启动位置启动。
+ *
+ * @param[in] next 距当前时刻的延迟（定时器计数单位）
+ * @param[in] cc 时钟芯片描述符，private 指向 struct gpt_clock_chip
+ *
+ * @return 始终返回 VMM_OK
+ */
+
 static int gpt_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 {
     uint32_t               regval;
@@ -278,6 +352,22 @@ static int gpt_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化 OMAP3430 GPT 时钟事件芯片
+ *
+ * @details 实现要点：
+ *          - 读取时钟频率与第 0 个中断映射；
+ *          - 分配结构并把名称固定为 "omap3430-timer"，映射第 0 个寄存器区域；
+ *          - 先注册中断处理，再填充 rating 200、全 CPU 掩码、仅单次能力，
+ *            按 10 秒跨度换算 mult/shift，最小延迟 0xFF、最大延迟 0xFFFFFFFF；
+ *          - 把 TCLR 清零（停止定时器、关闭自动重装）后注册 clockchip；
+ *          - 失败时依次注销中断、解除映射并释放内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "ti,omap3430-timer"）
+ *
+ * @return VMM_OK 表示成功，否则为 VMM_ERR_NODEV、VMM_ERR_FAIL 或映射/注册错误码
+ */
 
 static int __init gpt_clock_chip_init(vmm_device_tree_node_t *node)
 {

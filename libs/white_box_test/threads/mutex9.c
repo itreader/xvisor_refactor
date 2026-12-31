@@ -18,7 +18,7 @@
  *
  * @file mutex9.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief mutex9 test implementation
+ * @brief 互斥量超时精度测试（mutex9）
  *
  * This tests timeouts on a mutex. We make a thread block with timeout
  * on a mutex, and test that sufficient time has actually passed as
@@ -64,6 +64,15 @@ static vmm_thread_t *workers[NUM_THREADS];
 static DEFINE_MUTEX(mutex1);
 static volatile int shared_data;
 
+/**
+ * @brief mutex9 工作线程入口
+ *
+ * @details 获取 mutex1 后置位 shared_data，并无限 msleep 长期持有该锁，使主线程的带超时加锁必然超时。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return 不可达，线程在无限 msleep 循环中运行
+ */
 static int mutex9_worker_thread_main(void *data)
 {
     /* Acquire mutex */
@@ -76,13 +85,22 @@ static int mutex9_worker_thread_main(void *data)
     shared_data = 1;
 
     /* Wait indefinetly here. */
-    while (1) {
+    for (;;) {
         vmm_msleep(SLEEP_MSECS);
     }
 
     return 0;
 }
 
+/**
+ * @brief 执行 mutex9 测试主体
+ *
+ * @details 启动 worker 并等待其取得 mutex1 后，循环 10 次以 i 倍 SLEEP_MSECS 为超时调用 vmm_mutex_lock_timeout()；要求每次都返回 VMM_ERR_TIMEDOUT，且实际经过的时间不少于请求的超时值，以此校验超时实现。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 所有检查项通过返回 VMM_OK；存在失败项返回 VMM_ERR_FAIL
+ */
 static int mutex9_do_test(vmm_char_device_t *cdev)
 {
     uint64_t i, timeout, etimeout, tstamp;
@@ -137,6 +155,17 @@ static int mutex9_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 mutex9 测试
+ *
+ * @details 以当前优先级创建 1 个工作线程，执行测试后销毁。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 测试通过返回 VMM_OK；线程创建、绑定或测试失败时返回相应错误码
+ */
 static int mutex9_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int     i, ret = VMM_OK;
@@ -178,11 +207,23 @@ static struct white_box_test mutex9 = {
     .run  = mutex9_run,
 };
 
+/**
+ * @brief 注册 mutex9 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init mutex9_init(void)
 {
     return wboxtest_register("threads", &mutex9);
 }
 
+/**
+ * @brief 注销 mutex9 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit mutex9_exit(void)
 {
     wboxtest_unregister(&mutex9);

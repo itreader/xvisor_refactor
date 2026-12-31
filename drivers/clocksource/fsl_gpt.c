@@ -19,7 +19,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file gpt.c
+ * @file fsl_gpt.c
  * @author Jimmy Durand Wesolowski <jimmy.durand-wesolowski@openwide.fr>
  * @brief source file for GPT timer support, based on epit.c.
  */
@@ -72,12 +72,40 @@ struct gpt_clocksource {
     vmm_clocksource_t clock_src;
 };
 
+/**
+ * @brief 读取 Freescale GPT 的自由运行计数值
+ *
+ * @details 从 private 指向的 gpt_clocksource 结构取出寄存器基址，
+ *          读取偏移 GPTCNT(0x24) 的 32 位计数器。
+ *
+ * @param[in] cs 时钟源描述符，private 指向 struct gpt_clocksource
+ *
+ * @return 32 位计数器当前值
+ */
+
 static uint64_t gpt_clock_src_read(vmm_clocksource_t *cs)
 {
     struct gpt_clocksource *gcs = cs->private;
 
     return vmm_readl((uint32_t *)(gcs->base + GPTCNT));
 }
+
+/**
+ * @brief 初始化 Freescale GPT 时钟源
+ *
+ * @details 实现要点：
+ *          - 先从设备树读取时钟频率，再分配并清零私有结构；
+ *          - 映射第 0 个寄存器区域，先写 GPTIR=0 关闭全部中断；
+ *          - 若 GPTCR 中未选择时钟源，则先清 GPTCR_EN 停止计数，
+ *            改用 32768Hz 的 32K 时钟并同步回写设备树 clock-frequency 属性；
+ *          - 以节点名、rating 300、32 位掩码和计算出的 mult/shift 组装时钟源，
+ *            置 GPTCR_EN 使能计数后注册；
+ *          - 注册失败时解除映射并释放内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "freescale,gpt-timer"）
+ *
+ * @return VMM_OK 表示成功，否则为读取频率、映射或注册失败的错误码
+ */
 
 static int __init gpt_clocksource_init(vmm_device_tree_node_t *node)
 {

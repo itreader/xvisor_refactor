@@ -51,18 +51,21 @@
 #include <linux/netdevice.h>
 
 /**
- * alloc_etherdev_mqs - Allocates and sets up an Ethernet device
- * @sizeof_priv: Size of additional driver-private structure to be allocated
- *  for this Ethernet device
- * @txqs: The number of TX queues this device has.
- * @rxqs: The number of RX queues this device has.
+ * @brief 分配并初始化一个以太网设备，附带指定大小的私有数据区
  *
- * Fill in the fields of the device structure with Ethernet-generic
- * values. Basically does everything except registering the device.
+ * @details 当 @p txqs 与 @p rxqs 均不等于 1 时，提示本移植尚不支持多队列；
+ *          随后调用 alloc_etherdev 分配设备与私有区，分配失败返回 NULL，
+ *          成功则执行 ether_setup 填充以太网通用字段，并按 @c eth%d 规则
+ *          以静态计数器递增命名。
  *
- * Constructs a new net device, complete with a private data area of
- * size (sizeof_private).  A 32-byte (not bit) alignment is enforced for
- * this private data area.
+ * @param[in] sizeof_private 驱动私有数据区大小（字节）
+ * @param[in] txqs 发送队列数量，当前仅支持 1
+ * @param[in] rxqs 接收队列数量，当前仅支持 1
+ *
+ * @return 成功返回已初始化的网络设备指针，内存不足时返回 NULL
+ *
+ * @note 属代码现状，本批仅登记不改：多队列判定使用与逻辑，
+ *       仅当两个队列数都不为 1 时才告警。
  */
 
 struct net_device *alloc_etherdev_mqs(int sizeof_private, uint32_t txqs, uint32_t rxqs)

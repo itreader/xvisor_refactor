@@ -18,7 +18,7 @@
  *
  * @file vmm_clocksource.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 时钟源管理实现
+ * @brief 时钟源（Clock Source）管理实现
  */
 
 #include <arch_timer.h>
@@ -29,22 +29,23 @@
 #include <vmm_spinlocks.h>
 #include <vmm_stdio.h>
 
-/** Control structure for clocksource manager */
 /**
- * @brief 时钟源子系统控制结构，维护已注册的时钟源列表
+ * @brief 时钟源子系统控制结构
  */
 struct vmm_clocksource_ctrl {
-    vmm_spinlock_t                       lock; /**< 自旋锁 */
-    double_list_t                        clock_src_list; /**< 时钟源链表 */
-    const struct vmm_device_tree_nodeid *clock_src_matches; /**< 时钟源匹配计数 */
+    vmm_spinlock_t                       lock;              /**< 保护时钟源链表的自旋锁 */
+    double_list_t                        clock_src_list;    /**< 已注册时钟源的双向链表 */
+    const struct vmm_device_tree_nodeid *clock_src_matches; /**< 时钟源设备树的节点 ID 匹配表 */
 };
 
 static struct vmm_clocksource_ctrl csctrl;
 
 /**
- * @brief 获取时间计数器时钟源的频率
- * @param tc 时钟计数器指针
- * @return 成功返回时钟源频率(Hz)，失败返回0
+ * @brief          获取时间计数器所用时钟源的频率
+ *
+ * @param[in]      tc 时钟计数器指针
+ *
+ * @return         时钟源频率（Hz）；参数非法时返回 0
  */
 uint32_t vmm_timecounter_clocksource_frequency(vmm_timecounter_t *tc)
 {
@@ -53,12 +54,15 @@ uint32_t vmm_timecounter_clocksource_frequency(vmm_timecounter_t *tc)
 
 #if defined(CONFIG_PROFILE)
 /**
- * @brief 读取时间计数器当前值
- * @return 成功返回目标指针，失败返回NULL
- */
- * We need to have a special version of vmm_timecounter_read() for
- * profile where we do not modify the vmm_timecounter structure members.
- * Modifying them while profiling results in xvisor freezing.
+ * @brief          性能分析专用的时间计数器读取接口
+ *
+ * @param[in]      tc 时钟计数器指针
+ *
+ * @return         当前时间计数值（纳秒）；参数非法时返回 0
+ *
+ * @note           本函数不更新 tc 的 cycles_last 与 nsec 成员，
+ *                 避免性能分析期间修改结构体成员导致系统挂死，
+ *                 仅供性能分析场景使用
  */
 uint64_t __notrace vmm_timecounter_read_for_profile(vmm_timecounter_t *tc)
 {
@@ -79,9 +83,14 @@ uint64_t __notrace vmm_timecounter_read_for_profile(vmm_timecounter_t *tc)
 #endif
 
 /**
- * @brief 读取时间计数器当前值
- * @param tc 时钟计数器指针
- * @return 返回64位无符号整数值
+ * @brief          读取时间计数器当前值
+ *
+ * @param[in]      tc 时钟计数器指针
+ *
+ * @return         当前时间计数值（纳秒）；参数非法时返回 0
+ *
+ * @note           读取后会把 cycles_last 更新为本次硬件计数值，
+ *                 并累加 nsec
  */
 uint64_t vmm_timecounter_read(vmm_timecounter_t *tc)
 {
@@ -104,9 +113,13 @@ uint64_t vmm_timecounter_read(vmm_timecounter_t *tc)
 }
 
 /**
- * @brief 启动timecounter
- * @param tc 时钟计数器指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          启动时间计数器
+ *
+ * @param[in]      tc 时钟计数器指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数非法
+ *
+ * @note           仅当时钟源提供了 enable 回调时才会调用硬件
  */
 int vmm_timecounter_start(vmm_timecounter_t *tc)
 {
@@ -114,7 +127,7 @@ int vmm_timecounter_start(vmm_timecounter_t *tc)
         return VMM_ERR_FAIL;
     }
 
-    if (tc->cs->enable) {
+    if (tc->cs->enable != NULL) {
         tc->cs->enable(tc->cs);
     }
 
@@ -122,9 +135,13 @@ int vmm_timecounter_start(vmm_timecounter_t *tc)
 }
 
 /**
- * @brief 停止timecounter
- * @param tc 时钟计数器指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          停止时间计数器
+ *
+ * @param[in]      tc 时钟计数器指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数非法
+ *
+ * @note           仅当时钟源提供了 disable 回调时才会调用硬件
  */
 int vmm_timecounter_stop(vmm_timecounter_t *tc)
 {
@@ -132,7 +149,7 @@ int vmm_timecounter_stop(vmm_timecounter_t *tc)
         return VMM_ERR_FAIL;
     }
 
-    if (tc->cs->disable) {
+    if (tc->cs->disable != NULL) {
         tc->cs->disable(tc->cs);
     }
 
@@ -140,11 +157,13 @@ int vmm_timecounter_stop(vmm_timecounter_t *tc)
 }
 
 /**
- * @brief 初始化timecounter
- * @param tc 时钟计数器指针
- * @param cs 时钟源结构体指针
- * @param start_nsec 时间值（纳秒）
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化时间计数器
+ *
+ * @param[in]      tc         时钟计数器指针
+ * @param[in]      cs         关联的时钟源结构体指针
+ * @param[in]      start_nsec 初始时间值（纳秒）
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数非法
  */
 int vmm_timecounter_init(vmm_timecounter_t *tc, vmm_clocksource_t *cs, uint64_t start_nsec)
 {
@@ -160,9 +179,14 @@ int vmm_timecounter_init(vmm_timecounter_t *tc, vmm_clocksource_t *cs, uint64_t 
 }
 
 /**
- * @brief 注册时钟源
- * @param cs 时钟源结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          注册一个时钟源
+ *
+ * @param[in]      cs 待注册的时钟源结构体指针
+ *
+ * @return         VMM_OK 表示注册成功；VMM_ERR_FAIL 表示 cs 为空
+ *                 或同名时钟源已存在
+ *
+ * @note           以名称作为唯一性判断依据
  */
 int vmm_clocksource_register(vmm_clocksource_t *cs)
 {
@@ -201,9 +225,13 @@ int vmm_clocksource_register(vmm_clocksource_t *cs)
 }
 
 /**
- * @brief 注销时钟源
- * @param cs 时钟源结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          注销一个时钟源
+ *
+ * @param[in]      cs 待注销的时钟源结构体指针
+ *
+ * @return         VMM_OK 表示注销成功；VMM_ERR_FAIL 表示 cs 为空
+ *                 或时钟源链表为空；VMM_ERR_NOTAVAIL 表示该
+ *                 时钟源未注册
  */
 int vmm_clocksource_unregister(vmm_clocksource_t *cs)
 {
@@ -217,7 +245,7 @@ int vmm_clocksource_unregister(vmm_clocksource_t *cs)
 
     vmm_spin_lock_irq_save(&csctrl.lock, flags);
 
-    if (list_empty(&csctrl.clock_src_list)) {
+    if (list_empty(&csctrl.clock_src_list) != 0) {
         vmm_spin_unlock_irq_restore(&csctrl.lock, flags);
         return VMM_ERR_FAIL;
     }
@@ -245,18 +273,20 @@ int vmm_clocksource_unregister(vmm_clocksource_t *cs)
 }
 
 /**
- * @brief 获取最佳时钟源
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          获取评级最高的时钟源
+ *
+ * @return         评级最高的时钟源结构体指针；无已注册时钟源
+ *                 时返回 NULL
  */
 vmm_clocksource_t *vmm_clocksource_best(void)
 {
     int                rating = 0;
     irq_flags_t        flags;
-    vmm_clocksource_t *cs = NULL;
+    vmm_clocksource_t *cs      = NULL;
     vmm_clocksource_t *best_cs = NULL;
 
-    cs      = NULL;
-    best_cs = NULL;
+    cs                         = NULL;
+    best_cs                    = NULL;
 
     vmm_spin_lock_irq_save(&csctrl.lock, flags);
 
@@ -274,9 +304,12 @@ vmm_clocksource_t *vmm_clocksource_best(void)
 }
 
 /**
- * @brief 查找时钟源
- * @param name 目标对象的名称
- * @return 成功返回匹配的对象指针，未找到返回NULL
+ * @brief          按名称查找时钟源
+ *
+ * @param[in]      name 时钟源名称字符串
+ *
+ * @return         匹配的时钟源结构体指针；未找到或参数非法时
+ *                 返回 NULL
  */
 vmm_clocksource_t *vmm_clocksource_find(const char *name)
 {
@@ -311,9 +344,11 @@ vmm_clocksource_t *vmm_clocksource_find(const char *name)
 }
 
 /**
- * @brief 时钟源 获取
- * @param index 数组中的索引位置
- * @return 成功返回匹配的对象指针，未找到返回NULL
+ * @brief          按索引获取已注册的时钟源
+ *
+ * @param[in]      index 时钟源链表中的索引（从 0 开始）
+ *
+ * @return         时钟源结构体指针；索引越界时返回 NULL
  */
 vmm_clocksource_t *vmm_clocksource_get(int index)
 {
@@ -350,8 +385,9 @@ vmm_clocksource_t *vmm_clocksource_get(int index)
 }
 
 /**
- * @brief 获取时钟源的数量
- * @return 数量值
+ * @brief          获取已注册时钟源的数量
+ *
+ * @return         时钟源子系统中的时钟源数量
  */
 uint32_t vmm_clocksource_count(void)
 {
@@ -372,23 +408,28 @@ uint32_t vmm_clocksource_count(void)
 }
 
 /**
- * @brief 初始化架构相关的时钟源
- * @return 数量值
+ * @brief          架构特定的时钟源初始化（弱函数）
+ *
+ * @return         VMM_OK 表示成功；失败返回错误码
+ *
+ * @note           架构未提供实现时使用本默认弱函数，直接返回 VMM_OK
  */
 int __init __weak arch_clocksource_init(void)
 {
-    /* Default weak implementation in-case
-     * architecture does not provide one.
-     */
+    /* 默认弱实现：架构未提供时钟源初始化时使用 */
     return VMM_OK;
 }
 
 /**
- * @brief 查找时钟源节点ID表
- * @param node 设备树节点指针
- * @param match 匹配回调函数
- * @param data 用户自定义数据指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          设备树节点匹配回调：初始化匹配到的时钟源节点
+ *
+ * @param[in]      node  匹配到的设备树节点指针
+ * @param[in]      match 匹配的节点 ID 表项指针，其 data 字段为
+ *                       该节点的时钟源初始化回调
+ * @param[in]      data  用户数据指针（未使用）
+ *
+ * @note           仅当匹配表项提供了初始化回调时才执行初始化，
+ *                 并在详细模式下打印失败信息
  */
 static void __init clocksource_nidtable_found(vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid *match, void *data)
 {
@@ -412,31 +453,30 @@ static void __init clocksource_nidtable_found(vmm_device_tree_node_t *node, cons
 }
 
 /**
- * @brief 初始化时钟源
- * @return 编号值
+ * @brief          初始化时钟源子系统
+ *
+ * @return         VMM_OK 表示初始化成功；否则返回架构初始化错误码
  */
 int __init vmm_clocksource_init(void)
 {
     int rc;
 
-    /* Initialize clocksource list lock */
+    /* 初始化时钟源链表锁 */
     INIT_SPIN_LOCK(&csctrl.lock);
 
-    /* Initialize clocksource list */
+    /* 初始化时钟源链表 */
     INIT_LIST_HEAD(&csctrl.clock_src_list);
 
-    /* Determine clocksource matches from nodeid table */
+    /* 从节点 ID 表创建时钟源匹配表 */
     csctrl.clock_src_matches = vmm_device_tree_nidtable_create_matches("clocksource");
 
-    /* Initialize arch specific clocksources */
+    /* 初始化架构相关的时钟源 */
     if ((rc = arch_clocksource_init())) {
         return rc;
     }
 
-    /* Probe all device tree nodes matching
-     * clocksource nodeid table enteries.
-     */
-    if (csctrl.clock_src_matches) {
+    /* 探测所有匹配 "clocksource" 节点 ID 表的设备树节点 */
+    if (csctrl.clock_src_matches != NULL) {
         vmm_device_tree_iterate_matching(NULL, csctrl.clock_src_matches, clocksource_nidtable_found, NULL);
     }
 

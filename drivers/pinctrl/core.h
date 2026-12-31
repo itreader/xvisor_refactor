@@ -8,6 +8,29 @@
  *
  * License terms: GNU General Public License (GPL) version 2
  */
+
+/**
+ * @file core.h
+ * @author Linus Walleij (linus.walleij@linaro.org)
+ * @brief pinctrl 子系统的内部私有头：核心数据结构与跨文件内部接口
+ *
+ * @details 本头文件被 `drivers/pinctrl/` 下的 `core.c`、`pinmux.c`、`pinconf.c`、
+ *          `devicetree.c`、`pinctrl-utils.c` 及各具体控制器驱动共享，声明的内容
+ *          都不对外暴露。数据侧定义 pinctrl 的五级模型：`pinctrl_device`
+ *          （一个 pin controller 实例，内含引脚/分组/功能三棵基数树与一把互斥锁）、
+ *          `pinctrl`（某设备调用 `pinctrl_get()` 得到的句柄，带引用计数）、
+ *          `pinctrl_state`（设备的一种引脚状态，如 default、sleep）、
+ *          `pinctrl_setting`（状态里的单条 mux 或 config 设置，载荷由联合 `data`
+ *          承载）与 `pin_desc`（物理引脚描述符，记录 mux 占用计数、占用者名字与
+ *          最近一次生效的 mux 设置）；`pinctrl_maps` 则是映射表链表的载体。
+ *          分组与功能两组接口分别受 `CONFIG_GENERIC_PINCTRL_GROUPS` 与
+ *          `CONFIG_GENERIC_PINMUX_FUNCTIONS` 控制，函数侧只提供声明，实体在
+ *          `core.c`/`pinmux.c`；`pin_desc_get()` 与
+ *          `pinctrl_generic_remove_last_group()` 是本头文件内的 `static inline`。
+ *          宏 `for_each_maps` 展开成"外层遍历映射块 + 内层遍历块内条目"的双层
+ *          `for`，调用方必须自行保证两层各自的分号与花括号成对。
+ */
+
 #ifndef __PINCTRL_CORE_H__
 #define __PINCTRL_CORE_H__
 
@@ -20,27 +43,24 @@
 struct pinctrl_gpio_range;
 
 /**
- * pinctrl_device_t - pin control class device
- * @node: node to include this pin controller in the global pin controller list
- * @desc: the pin controller descriptor supplied when initializing this pin
- *  controller
- * @pin_desc_tree: each pin descriptor for this pin controller is stored in
- *  this radix tree
- * @pin_group_tree: optionally each pin group can be stored in this radix tree
- * @num_groups: optionally number of groups can be kept here
- * @pin_function_tree: optionally each function can be stored in this radix tree
- * @num_functions: optionally number of functions can be kept here
- * @gpio_ranges: a list of GPIO ranges that is handled by this pin controller,
- *  ranges are added to this list at runtime
- * @dev: the device entry for this pin controller
- * @owner: module providing the pin controller, used for refcounting
- * @driver_data: driver data for drivers registering to the pin controller
- *  subsystem
- * @p: result of pinctrl_get() for this device
- * @hog_default: default state for pins hogged by this device
- * @hog_sleep: sleep state for pins hogged by this device
- * @mutex: mutex taken on each pin controller specific action
- * @device_root: debugfs root for this device
+ * @brief pin controller 的类设备（每 pin controller 一份的核心状态）
+ *
+ * - node：把本 pin controller 挂进全局 pinctrl 设备链表的节点
+ * - desc：初始化本 pin controller 时由驱动提供的描述符
+ * - pin_desc_tree：本设备全部引脚描述符（struct pin_desc）存放于此基数树
+ * - pin_group_tree：（启用通用分组时）全部 pin 分组存放于此基数树
+ * - num_groups：（启用通用分组时）已注册分组个数
+ * - pin_function_tree：（启用通用功能时）全部功能存放于此基数树
+ * - num_functions：（启用通用功能时）已注册功能个数
+ * - gpio_ranges：本 pin controller 负责的 GPIO 范围链表，运行时追加
+ * - dev：本 pin controller 对应的 device 对象
+ * - owner：提供该 pin controller 的模块，用于引用计数
+ * - driver_data：注册进 pinctrl 子系统的驱动私有数据
+ * - p：本设备调用 pinctrl_get() 得到的句柄
+ * - hog_default：本设备占用（hog）引脚时使用的 default 状态
+ * - hog_sleep：本设备占用（hog）引脚时使用的 sleep 状态
+ * - mutex：执行任何与本 pin controller 相关的动作前都要持有的互斥锁
+ * - device_root：本设备在 debugfs 下的根目录
  */
 struct pinctrl_device {
     list_head_t            node;
@@ -70,14 +90,14 @@ struct pinctrl_device {
 // typedef struct pinctrl_device pinctrl_device_t;
 
 /**
- * struct pinctrl - per-device pin control state holder
- * @node: global list node
- * @dev: the device using this pin control handle
- * @states: a list of states for this device
- * @state: the current state
- * @dt_maps: the mapping table chunks dynamically parsed from device tree for
- *  this device, if any
- * @users: reference count
+ * @brief 每设备的 pinctrl 状态持有者（pinctrl_get() 的返回）
+ *
+ * - node：挂进全局 pinctrl 链表所用的节点
+ * - dev：使用本句柄的设备
+ * - states：本设备可用的 pinctrl 状态链表
+ * - state：当前生效的状态
+ * - dt_maps：本设备由设备树动态解析出来的映射块链表（可为空）
+ * - users：句柄引用计数（kref）
  */
 struct pinctrl {
     list_head_t           node;
@@ -89,10 +109,11 @@ struct pinctrl {
 };
 
 /**
- * struct pinctrl_state - a pinctrl state for a device
- * @node: list node for struct pinctrl's @states field
- * @name: the name of this state
- * @settings: a list of settings for this state
+ * @brief 设备的一个 pinctrl 状态
+ *
+ * - node：挂进 struct pinctrl 的 states 链表的节点
+ * - name：状态名，对应设备树里的 pinctrl-N 属性取值
+ * - settings：本状态包含的设置项链表
  */
 struct pinctrl_state {
     list_head_t node;
@@ -101,9 +122,10 @@ struct pinctrl_state {
 };
 
 /**
- * struct pinctrl_setting_mux - setting data for MAP_TYPE_MUX_GROUP
- * @group: the group selector to program
- * @func: the function selector to program
+ * @brief MAP_TYPE_MUX_GROUP 类型设置项的载荷
+ *
+ * - group：要写入硬件的分组序号
+ * - func：要写入硬件的功能序号
  */
 struct pinctrl_setting_mux {
     unsigned group;
@@ -111,12 +133,12 @@ struct pinctrl_setting_mux {
 };
 
 /**
- * struct pinctrl_setting_configs - setting data for MAP_TYPE_CONFIGS_*
- * @group_or_pin: the group selector or pin ID to program
- * @configs: a pointer to an array of config parameters/values to program into
- *  hardware. Each individual pin controller defines the format and meaning
- *  of config parameters.
- * @num_configs: the number of entries in array @configs
+ * @brief MAP_TYPE_CONFIGS_ 系列类型设置项的载荷*
+ *
+ * - group_or_pin：要配置的对象——分组序号或引脚编号
+ * - configs：指向待写入硬件的配置参数/取值数组；编码格式与含义由各
+ *  pin controller 自行定义
+ * - num_configs：configs 数组的元素个数
  */
 struct pinctrl_setting_configs {
     unsigned  group_or_pin;
@@ -125,13 +147,13 @@ struct pinctrl_setting_configs {
 };
 
 /**
- * struct pinctrl_setting - an individual mux or config setting
- * @node: list node for struct pinctrl_settings's @settings field
- * @type: the type of setting
- * @pctldev: pin control device handling to be programmed. Not used for
- *   PIN_MAP_TYPE_DUMMY_STATE.
- * @dev_name: the name of the device using this state
- * @data: Data specific to the setting type
+ * @brief 单个 mux 或 config 设置项
+ *
+ * - node：挂进 struct pinctrl_state 的 settings 链表的节点
+ * - type：设置项类型（取自 pinctrl_map_type）
+ * - pctldev：负责执行本设置项的 pin controller；DUMMY 状态不使用该字段
+ * - dev_name：使用本状态的设备名，用于跨设备查找 pctldev
+ * - data：随 type 变化的载荷联合，取 mux 或 configs
  */
 struct pinctrl_setting {
     list_head_t           node;
@@ -146,21 +168,19 @@ struct pinctrl_setting {
 };
 
 /**
- * struct pin_desc - pin descriptor for each physical pin in the arch
- * @pctldev: corresponding pin control device
- * @name: a name for the pin, e.g. the name of the pin/pad/finger on a
- *  datasheet or such
- * @dynamic_name: if the name of this pin was dynamically allocated
- * @drv_data: driver-defined per-pin data. pinctrl core does not touch this
- * @mux_usecount: If zero, the pin is not claimed, and @owner should be NULL.
- *  If non-zero, this pin is claimed by @owner. This field is an integer
- *  rather than a boolean, since pinctrl_get() might process multiple
- *  mapping table entries that refer to, and hence claim, the same group
- *  or pin, and each of these will increment the @usecount.
- * @mux_owner: The name of device that called pinctrl_get().
- * @mux_setting: The most recent selected mux setting for this pin, if any.
- * @gpio_owner: If pinctrl_gpio_request() was called for this pin, this is
- *  the name of the GPIO that "owns" this pin.
+ * @brief 每个物理引脚的描述符
+ *
+ * - pctldev：该引脚所属的 pin controller
+ * - name：引脚名，通常取自数据手册上的 pin/pad 名称
+ * - dynamic_name：name 是否为动态分配（释放时需要一并 free）
+ * - drv_data：驱动的每引脚私有数据，pinctrl 核心不读写
+ * - mux_usecount：为 0 表示引脚未被占用、owner 应为 NULL；非 0 表示已被
+ *  owner 所指设备占用。之所以用整数而非布尔，是因为 pinctrl_get() 可能展开
+ *  多条引用同一分组或引脚的映射条目，每命中一次都要让该计数加一
+ * - mux_owner：调用 pinctrl_get() 占用该引脚的设备名
+ * - mux_setting：该引脚最近一次生效的 mux 设置（若有）
+ * - gpio_owner：若该引脚被 pinctrl_gpio_request() 申请走，这里记录申请方
+ *  的 GPIO 名称
  */
 struct pin_desc {
     pinctrl_device_t *pctldev;
@@ -177,10 +197,11 @@ struct pin_desc {
 };
 
 /**
- * struct pinctrl_maps - a list item containing part of the mapping table
- * @node: mapping table list node
- * @maps: array of mapping table entries
- * @num_maps: the number of entries in @maps
+ * @brief 映射表链表的一项，承载一段映射表条目
+ *
+ * - node：挂进全局 pinctrl_maps 链表的节点
+ * - maps：本段映射表条目数组的首地址
+ * - num_maps：maps 数组的元素个数
  */
 struct pinctrl_maps {
     list_head_t               node;
@@ -191,11 +212,12 @@ struct pinctrl_maps {
 #ifdef CONFIG_GENERIC_PINCTRL_GROUPS
 
 /**
- * struct group_desc - generic pin group descriptor
- * @name: name of the pin group
- * @pins: array of pins that belong to the group
- * @num_pins: number of pins in the group
- * @data: pin controller driver specific data
+ * @brief 通用（generic）pin 分组描述符
+ *
+ * - name：分组名
+ * - pins：属于该分组的引脚编号数组
+ * - num_pins：分组内引脚个数
+ * - data：驱动私有数据，pinctrl 核心不使用
  */
 struct group_desc {
     const char *name;
@@ -216,6 +238,19 @@ int pinctrl_generic_add_group(pinctrl_device_t *pctldev, const char *name, int *
 
 int pinctrl_generic_remove_group(pinctrl_device_t *pctldev, uint32_t group_selector);
 
+/**
+ * @brief 移除最后注册的那个 pin 分组
+ *
+ * @details 供驱动在探测失败回退时使用：按 `num_groups - 1` 取序号转调
+ *          `pinctrl_generic_remove_group()`。若当前一个分组都没有，
+ *          `num_groups` 为 0，传给被调方的下标会下溢成极大值而由其判定失败。
+ *
+ * @param[in] pctldev 目标 pin controller 设备
+ * @return 透传 `pinctrl_generic_remove_group()` 的返回值
+ *
+ * @note 未判 `num_groups` 是否为 0，空表时传给被调方的下标是无符号回绕值。
+ *       属代码现状，本批仅登记不改。
+ */
 static inline int pinctrl_generic_remove_last_group(pinctrl_device_t *pctldev)
 {
     return pinctrl_generic_remove_group(pctldev, pctldev->num_groups - 1);
@@ -229,6 +264,17 @@ int               pin_get_from_name(pinctrl_device_t *pctldev, const char *name)
 const char       *pin_get_name(pinctrl_device_t *pctldev, const unsigned pin);
 int               pinctrl_get_group_selector(pinctrl_device_t *pctldev, const char *pin_group);
 
+/**
+ * @brief 按引脚编号取该 pin controller 的引脚描述符
+ *
+ * @details 直接在本设备的 `pin_desc_tree` 基数树里查 `pin`，是 pinctrl 内部
+ *          由编号定位 `struct pin_desc` 的唯一途径；调用方需已持有
+ *          `pctldev->mutex` 或保证引脚表在此期间不会变动。
+ *
+ * @param[in] pctldev 目标 pin controller 设备
+ * @param[in] pin     引脚在 pinctrl 中的编号
+ * @return 命中时返回该引脚的 `struct pin_desc`；编号未注册时返回 `NULL`
+ */
 static inline struct pin_desc *pin_desc_get(pinctrl_device_t *pctldev, uint32_t pin)
 {
     return radix_tree_lookup(&pctldev->pin_desc_tree, pin);

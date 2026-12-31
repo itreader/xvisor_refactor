@@ -1,6 +1,6 @@
 /**
- * @file
- * Sockets BSD-Like API module
+ * @file sockets.c
+ * @brief BSD 风格 socket API：在 netconn 之上实现套接字语义
  *
  */
 
@@ -175,16 +175,22 @@ static void lwip_getsockopt_internal(void *arg);
 static void lwip_setsockopt_internal(void *arg);
 
 /**
- * Initialize this module. This function has to be called before any other
- * functions in this module!
+ * @brief 初始化 socket 模块
+ *
+ * @details 当前为空实现：socket 表为静态数组，无需额外的初始化动作，
+ *          保留该函数仅为兼容 lwIP 的模块初始化接口。
  */
 void lwip_socket_init(void) {}
 
 /**
- * Map a externally used socket index to the internal socket representation.
+ * @brief 把外部 socket 索引转换为内部 lwip_sock 结构
  *
- * @param s externally used socket index
- * @return struct lwip_sock for the socket or NULL if not found
+ * @details 索引越界或对应槽位尚未绑定 netconn 时设置 errno 为 EBADF，
+ *          并返回 NULL。
+ *
+ * @param[in] s 外部 socket 索引
+ *
+ * @return 对应的 lwip_sock 指针，索引非法或槽位未激活时返回 NULL
  */
 static struct lwip_sock *get_socket(int s)
 {
@@ -208,10 +214,11 @@ static struct lwip_sock *get_socket(int s)
 }
 
 /**
- * Same as get_socket but doesn't set errno
+ * @brief 与 get_socket() 相同，但不会修改 errno
  *
- * @param s externally used socket index
- * @return struct lwip_sock for the socket or NULL if not found
+ * @param[in] s 外部 socket 索引
+ *
+ * @return 对应的 lwip_sock 指针，索引非法或槽位未激活时返回 NULL
  */
 static struct lwip_sock *tryget_socket(int s)
 {
@@ -227,12 +234,16 @@ static struct lwip_sock *tryget_socket(int s)
 }
 
 /**
- * Allocate a new socket for a given netconn.
+ * @brief 为 netconn 分配一个空闲的 socket 槽位
  *
- * @param newconn the netconn for which to allocate a socket
- * @param accepted 1 if socket has been created by accept(),
- *                 0 if socket has been created by socket()
- * @return the index of the new socket; -1 on error
+ * @details 在中断保护下遍历全局 socket 数组，找到空槽后绑定 netconn 并复位
+ *          残留数据、接收/错误事件与等待计数；sendevent 初值取决于类型：
+ *          非 TCP 直接可写，TCP 仅由 accept() 产生的连接才置为可写。
+ *
+ * @param[in] newconn 待绑定的 netconn
+ * @param[in] accepted 非零表示该 socket 由 accept() 创建
+ *
+ * @return 新 socket 的索引，没有空闲槽位时返回 -1
  */
 static int alloc_socket(struct netconn *newconn, int accepted)
 {
@@ -267,11 +278,16 @@ static int alloc_socket(struct netconn *newconn, int accepted)
     return -1;
 }
 
-/** Free a socket. The socket's netconn must have been
- * delete before!
+/**
+ * @brief 释放 socket 槽位并回收残留数据
  *
- * @param sock the socket to free
- * @param is_tcp != 0 for TCP sockets, used to free lastdata
+ * @details 先取出 lastdata 并清空相关字段，再在中断保护下把 conn 置 NULL，
+ *          最后按类型用 pbuf_free() 或 netbuf_delete() 释放残留数据。
+ *
+ * @param[in,out] sock 待释放的 socket
+ * @param[in] is_tcp 非零表示 TCP socket，残留数据是 pbuf
+ *
+ * @note conn 置 NULL 后槽位可能被其他任务立即复用，函数内不得再引用 sock。
  */
 static void free_socket(struct lwip_sock *sock, int is_tcp)
 {
@@ -298,10 +314,22 @@ static void free_socket(struct lwip_sock *sock, int is_tcp)
     }
 }
 
-/* Below this, the well-known socket functions are implemented.
- * Use google.com or opengroup.org to get a good description :-)
+/**
+ * @brief 从监听 socket 上接受一个新连接
  *
- * Exceptions are documented!
+ * @details 非阻塞且当前无待处理连接时返回 EWOULDBLOCK；接受成功后禁止新
+ *          连接的自动窗口更新，并在 addr 非空时把对端地址转换为
+ *          sockaddr_in 按 *addrlen 截断拷贝。
+ *
+ * @param[in] s 监听 socket 索引
+ * @param[out] addr 用于返回对端地址，可为 NULL
+ * @param[in,out] addrlen 入参为 addr 的容量，返回实际写入的长度
+ *
+ * @return 成功返回新 socket 索引；失败返回 -1；若 socket 不是 TCP 类型，
+ *         失败时返回正数 EOPNOTSUPP
+ *
+ * @note 非 TCP 失败路径返回正 errno 而不是 -1，与其余错误路径不一致，
+ *       属代码现状，本批仅登记不改。
  */
 
 int lwip_accept(int s, struct sockaddr *addr, socklen_t *addrlen)
@@ -405,6 +433,19 @@ int lwip_accept(int s, struct sockaddr *addr, socklen_t *addrlen)
     return newsock;
 }
 
+/**
+ * @brief 把 socket 绑定到本地 IP 地址与端口
+ *
+ * @details 校验地址长度等于 sockaddr_in、地址族为 AF_INET 且地址按 4 字节
+ *          对齐，然后把地址与端口转换为 lwIP 表示并调用 netconn_bind()。
+ *
+ * @param[in] s socket 索引
+ * @param[in] name 本地地址
+ * @param[in] namelen 地址长度
+ *
+ * @return 成功返回 0，失败返回 -1（错误码经 errno 返回）
+ */
+
 int lwip_bind(int s, const struct sockaddr *name, socklen_t namelen)
 {
     struct lwip_sock         *sock;
@@ -446,6 +487,17 @@ int lwip_bind(int s, const struct sockaddr *name, socklen_t namelen)
     return 0;
 }
 
+/**
+ * @brief 关闭 socket 并释放其 netconn 与槽位
+ *
+ * @details 按 netconn 类型确定残留数据是 pbuf 还是 netbuf，删除 netconn 后
+ *          释放 socket 槽位。TCP 的 pcb 可能仍处于等待关闭状态。
+ *
+ * @param[in] s socket 索引
+ *
+ * @return 成功返回 0，索引非法时返回 -1
+ */
+
 int lwip_close(int s)
 {
     struct lwip_sock *sock;
@@ -471,6 +523,19 @@ int lwip_close(int s)
     set_errno(0);
     return 0;
 }
+
+/**
+ * @brief 把 socket 连接到远端地址与端口
+ *
+ * @details 地址族为 AF_UNSPEC 时执行断开（仅对 UDP 有意义），否则校验地址
+ *          格式后调用 netconn_connect()。非阻塞连接可能返回 EINPROGRESS。
+ *
+ * @param[in] s socket 索引
+ * @param[in] name 远端地址，AF_UNSPEC 表示断开
+ * @param[in] namelen 地址长度
+ *
+ * @return 成功返回 0，失败返回 -1（错误码经 errno 返回）
+ */
 
 int lwip_connect(int s, const struct sockaddr *name, socklen_t namelen)
 {
@@ -520,12 +585,19 @@ int lwip_connect(int s, const struct sockaddr *name, socklen_t namelen)
 }
 
 /**
- * Set a socket into listen mode.
- * The socket may not have been used for another connection previously.
+ * @brief 把 socket 置为监听状态
  *
- * @param s the socket to set to listening mode
- * @param backlog (ATTENTION: needs TCP_LISTEN_BACKLOG=1)
- * @return 0 on success, non-zero on failure
+ * @details backlog 先被限制到 0..255 的范围，再交给
+ *          netconn_listen_with_backlog()。
+ *
+ * @param[in] s socket 索引
+ * @param[in] backlog 监听队列长度，仅在 TCP_LISTEN_BACKLOG=1 时生效
+ *
+ * @return 成功返回 0，失败返回 -1；非 TCP socket 失败时返回正数
+ *         EOPNOTSUPP
+ *
+ * @note 非 TCP 失败路径返回正 errno 而不是 -1，属代码现状，
+ *       本批仅登记不改。
  */
 int lwip_listen(int s, int backlog)
 {
@@ -560,6 +632,24 @@ int lwip_listen(int s, int backlog)
     sock_set_errno(sock, 0);
     return 0;
 }
+
+/**
+ * @brief 从 socket 接收数据，可选返回发送方地址
+ *
+ * @details 优先消费上次未读完的残留数据；TCP 会循环接收直到填满用户缓冲、
+ *          遇到 PSH 标志、没有更多接收事件或设置了 MSG_PEEK。MSG_DONTWAIT
+ *          或非阻塞且无数据时返回 EWOULDBLOCK；已收到部分数据则先返回该
+ *          部分。每消费一段数据都会调用 netconn_recved() 更新接收窗口。
+ *
+ * @param[in] s socket 索引
+ * @param[out] mem 接收缓冲区
+ * @param[in] len 接收缓冲区长度
+ * @param[in] flags MSG_DONTWAIT、MSG_PEEK 等标志
+ * @param[out] from 用于返回发送方地址，可为 NULL
+ * @param[in,out] fromlen 入参为 from 容量，返回实际写入长度
+ *
+ * @return 实际接收的字节数，0 表示对端已关闭，-1 表示出错
+ */
 
 int lwip_recvfrom(int s, void *mem, size_t len, int flags, struct sockaddr *from, socklen_t *fromlen)
 {
@@ -752,15 +842,55 @@ int lwip_recvfrom(int s, void *mem, size_t len, int flags, struct sockaddr *from
     return off;
 }
 
+/**
+ * @brief 从 socket 读取数据
+ *
+ * @details 等价于不带标志的 lwip_recvfrom()。
+ *
+ * @param[in] s socket 索引
+ * @param[out] mem 接收缓冲区
+ * @param[in] len 接收缓冲区长度
+ *
+ * @return 实际读取的字节数，0 表示对端已关闭，-1 表示出错
+ */
+
 int lwip_read(int s, void *mem, size_t len)
 {
     return lwip_recvfrom(s, mem, len, 0, NULL, NULL);
 }
 
+/**
+ * @brief 从 socket 接收数据，可指定标志
+ *
+ * @details 等价于不返回发送方地址的 lwip_recvfrom()。
+ *
+ * @param[in] s socket 索引
+ * @param[out] mem 接收缓冲区
+ * @param[in] len 接收缓冲区长度
+ * @param[in] flags MSG_DONTWAIT、MSG_PEEK 等标志
+ *
+ * @return 实际接收的字节数，0 表示对端已关闭，-1 表示出错
+ */
+
 int lwip_recv(int s, void *mem, size_t len, int flags)
 {
     return lwip_recvfrom(s, mem, len, flags, NULL, NULL);
 }
+
+/**
+ * @brief 在 socket 上发送数据
+ *
+ * @details TCP socket 通过 netconn_write_partly() 发送，固定使用
+ *          NETCONN_COPY 并按 MSG_MORE/MSG_DONTWAIT 映射额外标志；非 TCP
+ *          socket 转调 lwip_sendto()，未编译 UDP/RAW 时返回错误。
+ *
+ * @param[in] s socket 索引
+ * @param[in] data 待发送数据
+ * @param[in] size 数据长度
+ * @param[in] flags MSG_MORE、MSG_DONTWAIT 等标志
+ *
+ * @return 实际写入的字节数，失败返回 -1
+ */
 
 int lwip_send(int s, const void *data, size_t size, int flags)
 {
@@ -794,6 +924,27 @@ int lwip_send(int s, const void *data, size_t size, int flags)
     sock_set_errno(sock, err_to_errno(err));
     return (err == ERR_OK ? (int)written : -1);
 }
+
+/**
+ * @brief 向指定地址发送数据报
+ *
+ * @details TCP socket 直接转调 lwip_send()。UDP/RAW 在核心锁模式下现场
+ *          构造 pbuf 并调用 raw_sendto()/udp_sendto()；非锁定模式下用栈上
+ *          netbuf 引用或复制数据后经 netconn_send() 发送。to 为 NULL 时使用
+ *          已连接的对端地址。
+ *
+ * @param[in] s socket 索引
+ * @param[in] data 待发送数据
+ * @param[in] size 数据长度
+ * @param[in] flags 发送标志，仅 TCP 分支使用
+ * @param[in] to 目的地址，可为 NULL
+ * @param[in] tolen 目的地址长度
+ *
+ * @return 实际发送的字节数，失败返回 -1
+ *
+ * @note size 仅通过断言限制在 0xffff 以内，关闭断言时超长数据会被静默
+ *       截断，属代码现状，本批仅登记不改。
+ */
 
 int lwip_sendto(int s, const void *data, size_t size, int flags, const struct sockaddr *to, socklen_t tolen)
 {
@@ -964,6 +1115,22 @@ int lwip_sendto(int s, const void *data, size_t size, int flags, const struct so
     return (err == ERR_OK ? short_size : -1);
 }
 
+/**
+ * @brief 创建一个 socket
+ *
+ * @details 按 type 创建对应的 netconn：SOCK_RAW 使用 protocol，
+ *          SOCK_DGRAM 按 IPPROTO_UDPLITE 选择 UDPLITE 或 UDP，SOCK_STREAM
+ *          创建 TCP 并禁止自动窗口更新；随后分配 socket 槽位并回填索引。
+ *
+ * @param[in] domain 地址族，本实现未使用
+ * @param[in] type socket 类型：SOCK_RAW、SOCK_DGRAM 或 SOCK_STREAM
+ * @param[in] protocol 协议号，仅 RAW 与 UDPLITE 使用
+ *
+ * @return 新 socket 的索引，失败返回 -1
+ *
+ * @note domain 参数未做任何校验即被忽略，属代码现状，本批仅登记不改。
+ */
+
 int lwip_socket(int domain, int type, int protocol)
 {
     struct netconn *conn;
@@ -1020,26 +1187,39 @@ int lwip_socket(int domain, int type, int protocol)
     return i;
 }
 
+/**
+ * @brief 向 socket 写入数据
+ *
+ * @details 等价于不带标志的 lwip_send()。
+ *
+ * @param[in] s socket 索引
+ * @param[in] data 待发送数据
+ * @param[in] size 数据长度
+ *
+ * @return 实际写入的字节数，失败返回 -1
+ */
+
 int lwip_write(int s, const void *data, size_t size)
 {
     return lwip_send(s, data, size, 0);
 }
 
 /**
- * Go through the readset and writeset lists and see which socket of the sockets
- * set in the sets has events. On return, readset, writeset and exceptset have
- * the sockets enabled that had events.
+ * @brief 扫描三个 fd_set，统计当前已就绪的 socket
  *
- * exceptset is not used for now!!!
+ * @details 逐个检查 0..maxfdp1-1：可读条件为存在残留数据或 rcvevent>0，
+ *          可写条件为 sendevent 非零，异常条件为 errevent 非零；命中时把
+ *          索引起写入对应的输出集合。
  *
- * @param maxfdp1 the highest socket index in the sets
- * @param readset_in:    set of sockets to check for read events
- * @param writeset_in:   set of sockets to check for write events
- * @param exceptset_in:  set of sockets to check for error events
- * @param readset_out:   set of sockets that had read events
- * @param writeset_out:  set of sockets that had write events
- * @param exceptset_out: set os sockets that had error events
- * @return number of sockets that had events (read/write/exception) (>= 0)
+ * @param[in] maxfdp1 需要检查的最大 socket 索引加一
+ * @param[in] readset_in 待检查的可读集合，可为 NULL
+ * @param[in] writeset_in 待检查的可写集合，可为 NULL
+ * @param[in] exceptset_in 待检查的异常集合，可为 NULL
+ * @param[out] readset_out 就绪的可读集合
+ * @param[out] writeset_out 就绪的可写集合
+ * @param[out] exceptset_out 就绪的异常集合
+ *
+ * @return 就绪的 socket 数量
  */
 static int lwip_selscan(
     int maxfdp1, fd_set *readset_in, fd_set *writeset_in, fd_set *exceptset_in, fd_set *readset_out, fd_set *writeset_out, fd_set *exceptset_out)
@@ -1106,7 +1286,22 @@ static int lwip_selscan(
 }
 
 /**
- * Processing exceptset is not yet implemented.
+ * @brief 等待 socket 集合上的读、写或异常事件
+ *
+ * @details 先扫描一次；若无就绪事件且超时不为 0，则把栈上的
+ *          lwip_select_cb 挂入全局等待链表，用信号量等待 event_callback()
+ *          唤醒，超时或被唤醒后重新扫描。exceptset 目前尚未实现。
+ *
+ * @param[in] maxfdp1 需要检查的最大 socket 索引加一
+ * @param[in,out] readset 待检查的可读集合，返回时就绪项被保留
+ * @param[in,out] writeset 待检查的可写集合，返回时就绪项被保留
+ * @param[in,out] exceptset 待检查的异常集合，返回时就绪项被保留
+ * @param[in] timeout 超时时间，NULL 表示永久等待，{0,0} 表示立即返回
+ *
+ * @return 就绪的 socket 数量，0 表示超时，-1 表示信号量创建失败
+ *
+ * @note 超时按毫秒计算并四舍五入，计算结果为 0 时提升为 1ms，以免被当作
+ *       永久等待。
  */
 int lwip_select(int maxfdp1, fd_set *readset, fd_set *writeset, fd_set *exceptset, struct timeval *timeout)
 {
@@ -1270,8 +1465,19 @@ return_copy_fdsets:
 }
 
 /**
- * Callback registered in the netconn layer for each socket-netconn.
- * Processes recvevent (data available) and wakes up tasks waiting for select.
+ * @brief netconn 事件回调：更新 socket 事件计数并唤醒 select 等待者
+ *
+ * @details 按 evt 增减 rcvevent、置位/清除 sendevent、置位 errevent；仅当
+ *          该 socket 有 select 等待者时遍历全局等待链表，对关心的集合适时
+ *          唤醒一次。若 accept 后 socket 尚未建立（conn->socket<0），只对
+ *          接收事件做计数后返回。
+ *
+ * @param[in] conn 产生事件的 netconn
+ * @param[in] evt 事件类型
+ * @param[in] len 事件携带的数据长度，本函数未使用
+ *
+ * @note 遍历等待链表期间保持中断保护，并在每步后检查链表是否被修改，
+ *       若已修改则从头重新遍历。
  */
 static void event_callback(struct netconn *conn, enum netconn_evt evt, u16_t len)
 {
@@ -1408,8 +1614,19 @@ again:
 }
 
 /**
- * Unimplemented: Close one end of a full-duplex connection.
- * Currently, the full connection is closed.
+ * @brief 关闭 socket 的接收、发送或两个方向
+ *
+ * @details 校验 socket 必须为 TCP 类型，并把 how 转换为 shut_rx/shut_tx
+ *          后调用 netconn_shutdown()。
+ *
+ * @param[in] s socket 索引
+ * @param[in] how 关闭方式：SHUT_RD、SHUT_WR 或 SHUT_RDWR
+ *
+ * @return 成功返回 0，失败返回 -1；非 TCP 或未连接时返回正数
+ *         EOPNOTSUPP/ENOTCONN
+ *
+ * @note 失败路径返回正 errno 而不是 -1，与 POSIX 约定不一致，
+ *       属代码现状，本批仅登记不改。
  */
 int lwip_shutdown(int s, int how)
 {
@@ -1453,6 +1670,23 @@ int lwip_shutdown(int s, int how)
     return (err == ERR_OK ? 0 : -1);
 }
 
+/**
+ * @brief 获取 socket 的本地或对端地址并转换为 sockaddr_in
+ *
+ * @details 调用 netconn_getaddr() 取得地址与端口，填充 sockaddr_in 后按
+ *          *namelen 截断拷贝到 name。
+ *
+ * @param[in] s socket 索引
+ * @param[out] name 用于返回地址
+ * @param[in,out] namelen 入参为 name 容量，返回实际写入长度
+ * @param[in] local 非零获取本地地址，0 获取对端地址
+ *
+ * @return 成功返回 0，socket 非法时返回 -1
+ *
+ * @note 未检查 netconn_getaddr() 的返回值，失败时使用未初始化的 naddr
+ *       继续填充并拷贝，属代码现状，本批仅登记不改。
+ */
+
 static int lwip_getaddrname(int s, struct sockaddr *name, socklen_t *namelen, u8_t local)
 {
     struct lwip_sock  *sock;
@@ -1488,15 +1722,57 @@ static int lwip_getaddrname(int s, struct sockaddr *name, socklen_t *namelen, u8
     return 0;
 }
 
+/**
+ * @brief 获取已连接 socket 的对端地址
+ *
+ * @details 转调 lwip_getaddrname() 并指定查询对端地址。
+ *
+ * @param[in] s socket 索引
+ * @param[out] name 用于返回对端地址
+ * @param[in,out] namelen 入参为 name 容量，返回实际写入长度
+ *
+ * @return 成功返回 0，失败返回 -1
+ */
+
 int lwip_getpeername(int s, struct sockaddr *name, socklen_t *namelen)
 {
     return lwip_getaddrname(s, name, namelen, 0);
 }
 
+/**
+ * @brief 获取 socket 的本地地址
+ *
+ * @details 转调 lwip_getaddrname() 并指定查询本地地址。
+ *
+ * @param[in] s socket 索引
+ * @param[out] name 用于返回本地地址
+ * @param[in,out] namelen 入参为 name 容量，返回实际写入长度
+ *
+ * @return 成功返回 0，失败返回 -1
+ */
+
 int lwip_getsockname(int s, struct sockaddr *name, socklen_t *namelen)
 {
     return lwip_getaddrname(s, name, namelen, 1);
 }
+
+/**
+ * @brief 获取 socket 选项
+ *
+ * @details 先在应用上下文中校验 level、optname 与 optlen，再通过
+ *          tcpip_callback() 让 lwip_getsockopt_internal() 在 tcpip 线程中
+ *          读取实际值，并等待 netconn 的 op_completed 信号量。
+ *
+ * @param[in] s socket 索引
+ * @param[in] level 选项层次，如 SOL_SOCKET、IPPROTO_IP、IPPROTO_TCP
+ * @param[in] optname 选项名
+ * @param[out] optval 用于返回选项值
+ * @param[in,out] optlen 入参为 optval 容量，出参为实际长度
+ *
+ * @return 成功返回 0，失败返回 -1（错误码经 errno 返回）
+ *
+ * @note 参数校验与取值分处两个上下文，期间 socket 状态可能发生变化。
+ */
 
 int lwip_getsockopt(int s, int level, int optname, void *optval, socklen_t *optlen)
 {
@@ -1711,6 +1987,16 @@ int lwip_getsockopt(int s, int level, int optname, void *optval, socklen_t *optl
     sock_set_errno(sock, err);
     return err ? -1 : 0;
 }
+
+/**
+ * @brief 在 tcpip 线程中读取 socket 选项的实际值
+ *
+ * @details 按 level/optname 从 pcb 读取值写入 optval，其中 SO_ERROR 读取后
+ *          会把 socket 上记录的错误清零；处理完毕后 signal netconn 的
+ *          op_completed 信号量唤醒调用者。
+ *
+ * @param[in] arg 指向 lwip_setgetsockopt_data 的上下文
+ */
 
 static void lwip_getsockopt_internal(void *arg)
 {
@@ -1936,6 +2222,24 @@ static void lwip_getsockopt_internal(void *arg)
 
     sys_sem_signal(&sock->conn->op_completed);
 }
+
+/**
+ * @brief 设置 socket 选项
+ *
+ * @details 先校验 level、optname 与 optlen，再通过 tcpip_callback() 让
+ *          lwip_setsockopt_internal() 在 tcpip 线程中应用选项，并等待
+ *          netconn 的 op_completed 信号量。
+ *
+ * @param[in] s socket 索引
+ * @param[in] level 选项层次
+ * @param[in] optname 选项名
+ * @param[in] optval 选项值
+ * @param[in] optlen 选项值长度
+ *
+ * @return 成功返回 0，失败返回 -1（错误码经 errno 返回）
+ *
+ * @note 对非 TCP socket 传入 IPPROTO_TCP 选项时直接返回 0 而不报错。
+ */
 
 int lwip_setsockopt(int s, int level, int optname, const void *optval, socklen_t optlen)
 {
@@ -2167,6 +2471,16 @@ int lwip_setsockopt(int s, int level, int optname, const void *optval, socklen_t
     sock_set_errno(sock, err);
     return err ? -1 : 0;
 }
+
+/**
+ * @brief 在 tcpip 线程中应用 socket 选项
+ *
+ * @details 按 level/optname 修改 pcb 字段或标志；IGMP 加入/离开组播失败时
+ *          把 err 置为 EADDRNOTAVAIL；处理完毕后 signal netconn 的
+ *          op_completed 信号量唤醒调用者。
+ *
+ * @param[in] arg 指向 lwip_setgetsockopt_data 的上下文
+ */
 
 static void lwip_setsockopt_internal(void *arg)
 {
@@ -2404,6 +2718,22 @@ static void lwip_setsockopt_internal(void *arg)
     sys_sem_signal(&sock->conn->op_completed);
 }
 
+/**
+ * @brief 实现有限的 ioctl 命令
+ *
+ * @details 支持 FIONREAD 与 FIONBIO：前者把接收缓冲中可读的字节数（含上次
+ *          未读完的残留数据）写入 argp；后者根据 *argp 设置非阻塞标志。
+ *
+ * @param[in] s socket 索引
+ * @param[in] cmd ioctl 命令
+ * @param[in,out] argp FIONREAD 时为输出位置，FIONBIO 时为输入值
+ *
+ * @return 成功返回 0，失败返回 -1（ENOSYS 表示命令未实现）
+ *
+ * @note FIONREAD 以 u16_t 写入 argp，而 BSD 语义要求写入 int，调用者按
+ *       int 读取会得到高位不确定的值，属代码现状，本批仅登记不改。
+ */
+
 int lwip_ioctl(int s, long cmd, void *argp)
 {
     struct lwip_sock *sock = get_socket(s);
@@ -2472,9 +2802,18 @@ int lwip_ioctl(int s, long cmd, void *argp)
     } /* switch (cmd) */
 }
 
-/** A minimal implementation of fcntl.
- * Currently only the commands F_GETFL and F_SETFL are implemented.
- * Only the flag O_NONBLOCK is implemented.
+/**
+ * @brief 最小实现的 fcntl
+ *
+ * @details 仅支持 F_GETFL 与 F_SETFL，且只识别 O_NONBLOCK 标志：F_GETFL
+ *          返回当前非阻塞状态，F_SETFL 在 val 只含 O_NONBLOCK 时应用设置。
+ *
+ * @param[in] s socket 索引
+ * @param[in] cmd 命令：F_GETFL 或 F_SETFL
+ * @param[in] val F_SETFL 时的新标志值
+ *
+ * @return F_GETFL 返回 O_NONBLOCK 或 0；F_SETFL 成功返回 0；
+ *         其他命令或参数非法返回 -1
  */
 int lwip_fcntl(int s, int cmd, int val)
 {

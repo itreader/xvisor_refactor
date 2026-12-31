@@ -22,7 +22,7 @@
  *
  * @file sram.c
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief Generic on-chip SRAM allocation driver
+ * @brief 通用片上 SRAM 分配驱动
  */
 #include <drv/clk.h>
 #include <libs/genalloc.h>
@@ -47,6 +47,24 @@ struct sram_dev {
     struct gen_pool *pool;
     struct clk      *clk;
 };
+
+/**
+ * @brief 探测并初始化片上 SRAM 分配器
+ *
+ * @details 读取设备树中的物理基址与长度，映射寄存器后创建 SRAM 设备
+ *          实例，按需获取并使能时钟，创建颗粒度为 4 KiB 的内存池并把
+ *          该区间加入池中。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 成功返回 0，解析设备树、映射或创建内存池失败返回相应错误码
+ *
+ * @note 错误路径存在三处问题：基址/映射失败时 @c sram 仍为 NULL 就
+ *       解引用 @c sram->pool；内存池创建失败后未跳转错误处理，继续以
+ *       空指针调用 gen_pool_add_virt()；用 vmm_free() 释放
+ *       vmm_devm_zalloc() 分配的设备托管内存，与分配器不匹配。
+ *       属代码现状，本批仅登记不改。
+ */
 
 static int sram_probe(vmm_device_t *dev)
 {
@@ -142,6 +160,16 @@ err_out:
     return ret;
 }
 
+/**
+ * @brief 卸载片上 SRAM 设备
+ *
+ * @details 若仍有未归还的 SRAM 则打印告警，随后销毁内存池并关闭时钟。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 恒返回 0
+ */
+
 static int sram_remove(vmm_device_t *dev)
 {
     struct sram_dev *sram = vmm_device_driver_get_data(dev);
@@ -168,10 +196,20 @@ static vmm_driver_t sram_driver                             = {
                                 .remove      = sram_remove,
 };
 
+/**
+ * @brief 模块初始化：注册片上 SRAM 驱动
+ *
+ * @return 驱动注册结果
+ */
+
 static int __init sram_init(void)
 {
     return vmm_device_driver_register_driver(&sram_driver);
 }
+
+/**
+ * @brief 模块退出：注销片上 SRAM 驱动
+ */
 
 static void __exit sram_exit(void)
 {

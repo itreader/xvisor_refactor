@@ -162,6 +162,11 @@ struct acpi_hpet {
     struct acpi_timer_blocks tmr_blocks[NR_HPET_TIMER_BLOCKS];
 } __packed;
 
+/**
+ * @brief 初始化并解析宿主 ACPI 表（实现见 acpi.c）
+ *
+ * @return 解析成功返回 VMM_OK；未找到 RSDP 或表解析失败返回 VMM_ERR_FAIL
+ */
 int acpi_init(void);
 
 #endif /* __ACPI_H__ */

@@ -24,6 +24,8 @@
 #ifndef __BRD_DEFTERM_H
 #define __BRD_DEFTERM_H
 
+#include <arch_types.h>
+
 #define SERIAL_CONSOLE_NAME     "serial"
 #define VGA_CONSOLE_NAME        "vga"
 #define FB_CONSOLE_NAME         "fb"

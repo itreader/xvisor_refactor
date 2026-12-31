@@ -1,3 +1,12 @@
+/**
+ * @file linux/gpio/driver.h
+ * @brief GPIO 控制器驱动侧接口（`struct gpio_chip` 及 gpiolib 助手）
+ *
+ * 定义 `gpio_chip` 回调表、方向/有效性与标志位枚举，声明控制器注册、
+ * 描述符申请与 IRQ 复用锁定等 gpiolib 入口；`CONFIG_GPIOLIB` 关闭时
+ * 这些入口退化为返回 `ERR_PTR`/NULL 的桩。
+ */
+
 #ifndef __LINUX_GPIO_DRIVER_H
 #define __LINUX_GPIO_DRIVER_H
 
@@ -205,6 +214,14 @@ void              gpiochip_free_own_desc(struct gpio_desc *desc);
 
 #else  /* CONFIG_GPIOLIB */
 
+/**
+ * @brief 由 GPIO 描述符反查其所属的 GPIO 控制器
+ *
+ * 实现在 gpiolib 中，直接返回描述符内保存的 chip 指针。
+ *
+ * @param[in] desc GPIO 描述符
+ * @return 对应的 `struct gpio_chip *`；`CONFIG_GPIOLIB` 关闭时返回 `ERR_PTR(-ENODEV)`
+ */
 static inline struct gpio_chip *gpiod_to_chip(const struct gpio_desc *desc)
 {
     /* GPIO can never have been requested */

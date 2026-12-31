@@ -60,6 +60,12 @@ enum psci_function {
 
 static uint32_t psci_function_id[PSCI_FN_MAX];
 
+/**
+ * @brief 将 PSCI 固件返回值转换为 Xvisor 错误码
+ *
+ * @param errno PSCI 返回值（PSCI_RET_* 常量）
+ * @return 对应的 Xvisor 错误码；未知返回值转换为 VMM_ERR_FAIL
+ */
 static int psci_to_xvisor_errno(long errno)
 {
     switch (errno) {
@@ -80,6 +86,15 @@ static int psci_to_xvisor_errno(long errno)
     };
 }
 
+/**
+ * @brief 通过 SMC 指令直接调用 PSCI 固件函数（不做可用性检查与错误码转换）
+ *
+ * @param func PSCI 功能号
+ * @param arg0 第一个参数
+ * @param arg1 第二个参数
+ * @param arg2 第三个参数
+ * @return 固件返回的原始 PSCI 返回值（未经转换）
+ */
 static int __noinline invoke_psci_fn_smc_raw(uint64_t func, uint64_t arg0, uint64_t arg1, uint64_t arg2)
 {
     long ret;
@@ -110,6 +125,15 @@ static int __noinline invoke_psci_fn_smc_raw(uint64_t func, uint64_t arg0, uint6
     return ret;
 }
 
+/**
+ * @brief 通过 SMC 指令调用 PSCI 固件函数（带可用性与错误码转换）
+ *
+ * @param func PSCI 功能号
+ * @param arg0 第一个参数
+ * @param arg1 第二个参数
+ * @param arg2 第三个参数
+ * @return PSCI 可用时返回转换后的 Xvisor 错误码；不可用时返回 VMM_ERR_NOSYS
+ */
 static int __noinline invoke_psci_fn_smc(uint64_t func, uint64_t arg0, uint64_t arg1, uint64_t arg2)
 {
     long ret;
@@ -123,31 +147,69 @@ static int __noinline invoke_psci_fn_smc(uint64_t func, uint64_t arg0, uint64_t 
     return psci_to_xvisor_errno(ret);
 }
 
+/**
+ * @brief 请求固件挂起当前 CPU（CPU_SUSPEND）
+ *
+ * @param power_state 电源状态掩码与要求
+ * @param entry_point 唤醒后的入口地址
+ * @return 转换后的 PSCI 调用结果错误码
+ */
 int psci_cpu_suspend(uint64_t power_state, uint64_t entry_point)
 {
     return invoke_psci_fn_smc(psci_function_id[PSCI_FN_CPU_SUSPEND], power_state, entry_point, 0);
 }
 
+/**
+ * @brief 请求固件关闭当前 CPU（CPU_OFF）
+ *
+ * @param power_state 电源状态参数（PSCI 0.1 需要，0.2 起忽略）
+ * @return 转换后的 PSCI 调用结果错误码
+ */
 int psci_cpu_off(uint64_t power_state)
 {
     return invoke_psci_fn_smc(psci_function_id[PSCI_FN_CPU_OFF], power_state, 0, 0);
 }
 
+/**
+ * @brief 请求固件启动指定 CPU（CPU_ON）
+ *
+ * @param cpuid 目标 CPU 标识
+ * @param entry_point 目标 CPU 启动入口地址
+ * @return 转换后的 PSCI 调用结果错误码
+ */
 int psci_cpu_on(uint64_t cpuid, uint64_t entry_point)
 {
     return invoke_psci_fn_smc(psci_function_id[PSCI_FN_CPU_ON], cpuid, entry_point, 0);
 }
 
+/**
+ * @brief 请求固件将当前调用迁移到指定 CPU（MIGRATE）
+ *
+ * @param cpuid 目标 CPU 标识
+ * @return 转换后的 PSCI 调用结果错误码
+ */
 int psci_migrate(uint64_t cpuid)
 {
     return invoke_psci_fn_smc(psci_function_id[PSCI_FN_MIGRATE], cpuid, 0, 0);
 }
 
+/**
+ * @brief 读取固件上报的 PSCI 版本（PSCI_VERSION）
+ *
+ * @return PSCI 版本号（高 16 位为主版本号，低 16 位为次版本号）
+ */
 uint32_t psci_get_version(void)
 {
     return invoke_psci_fn_smc_raw(PSCI_0_2_FN_PSCI_VERSION, 0, 0, 0);
 }
 
+/**
+ * @brief 填充 PSCI 0.2 的功能号表
+ *
+ * @details 把 CPU_SUSPEND、CPU_ON、MIGRATE 转换为本平台约定的原生调用号
+ *          （PSCI_FN_NATIVE，SMC 或 HVC），CPU_OFF 则直接使用标准的
+ *          PSCI_0_2_FN_CPU_OFF，供 psci_cpu_* 系列函数间接调用固件。
+ */
 static void psci_0_2_set_functions(void)
 {
     psci_function_id[PSCI_FN_CPU_SUSPEND] = PSCI_FN_NATIVE(0_2, CPU_SUSPEND);
@@ -156,16 +218,32 @@ static void psci_0_2_set_functions(void)
     psci_function_id[PSCI_FN_MIGRATE]     = PSCI_FN_NATIVE(0_2, MIGRATE);
 }
 
+/**
+ * @brief PSCI 0.2 系统复位处理器（注册为系统复位回调）
+ *
+ * @return 转换后的 PSCI SYSTEM_RESET 调用结果错误码
+ */
 static int psci_0_2_sys_reset(void)
 {
     return invoke_psci_fn_smc(PSCI_0_2_FN_SYSTEM_RESET, 0, 0, 0);
 }
 
+/**
+ * @brief PSCI 0.2 系统关机处理器（注册为系统关机回调）
+ *
+ * @return 转换后的 PSCI SYSTEM_OFF 调用结果错误码
+ */
 static int psci_0_2_sys_poweroff(void)
 {
     return invoke_psci_fn_smc(PSCI_0_2_FN_SYSTEM_OFF, 0, 0, 0);
 }
 
+/**
+ * @brief PSCI 0.2 初始化：检测版本、填充功能号表并注册复位/关机回调
+ *
+ * @param psci PSCI 设备树节点（当前未读取其属性，未使用）
+ * @return 成功返回 VMM_OK；检测到大版本不为 0.2（冲突版本）时返回 VMM_ERR_INVALID
+ */
 static int psci_0_2_init(vmm_device_tree_node_t *psci)
 {
     uint32_t ver = psci_get_version();
@@ -185,6 +263,12 @@ static int psci_0_2_init(vmm_device_tree_node_t *psci)
     return VMM_OK;
 }
 
+/**
+ * @brief PSCI 0.1 初始化：从设备树节点读取各功能号并填充功能号表
+ *
+ * @param psci PSCI 设备树节点，提供 cpu_on/cpu_suspend/cpu_off/migrate 属性
+ * @return 成功返回 VMM_OK；任一属性缺失时返回 VMM_ERR_NOSYS
+ */
 static int psci_0_1_init(vmm_device_tree_node_t *psci)
 {
     int rc;
@@ -232,11 +316,21 @@ static struct vmm_device_tree_nodeid psci_matches[] = {
     {/* end of list */},
 };
 
+/**
+ * @brief 查询 PSCI 是否可用
+ *
+ * @return 可用返回 TRUE，否则返回 FALSE
+ */
 bool psci_available(void)
 {
     return psci_avail;
 }
 
+/**
+ * @brief PSCI 初始化入口：匹配设备树节点、校验 method 为 smc 并按版本初始化
+ *
+ * 初始化成功后置位 psci_avail；任何一步失败则保持不可用并释放节点引用。
+ */
 void __init psci_init(void)
 {
     int                                  rc;

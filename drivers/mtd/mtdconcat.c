@@ -58,9 +58,23 @@ struct mtd_concat {
  */
 #define CONCAT(x)                            ((struct mtd_concat *)(x))
 
-/*
- * MTD methods which look up the relevant subdevice, translate the
- * effective address and pass through to the subdevice.
+/**
+ * @brief 拼接设备的读回调：跨子设备分段读取
+ *
+ * @details 按顺序遍历子设备，把全局偏移 from 换算成各子设备内偏移；单次读取
+ *          长度取 len 与子设备剩余空间的较小值，读满后推进 buf 并把 from 归零。
+ *          对子设备返回的错误区分处理：不可纠正 ECC 错误累加 failed 并保留错误
+ *          码，可纠正位翻转累加 corrected 但只在尚无错误时记录，其它错误立即
+ *          返回。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] from 全局读取偏移
+ * @param[in] len 读取字节数
+ * @param[out] retlen 各子设备实际读取字节数之和
+ * @param[out] buf 接收缓冲区
+ *
+ * @return 0 或位翻转错误码表示完成；子设备的其它错误原样返回；
+ *         请求范围超出设备总容量时返回 -EINVAL
  */
 
 static int concat_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, uint8_t *buf)
@@ -121,6 +135,21 @@ static int concat_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *re
     return -EINVAL;
 }
 
+/**
+ * @brief 拼接设备的写回调：跨子设备分段写入
+ *
+ * @details 逐个定位包含当前偏移的子设备，按子设备剩余空间切分长度后调用
+ *          mtd_write；任一子设备出错立即中断并返回该错误，全部写完后返回 0。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] to 全局写入偏移
+ * @param[in] len 写入字节数
+ * @param[out] retlen 实际写入字节数之和
+ * @param[in] buf 待写入数据
+ *
+ * @return 0 表示全部写完；子设备错误码表示失败；-EINVAL 表示范围越界
+ */
+
 static int concat_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const uint8_t *buf)
 {
     struct mtd_concat *concat = CONCAT(mtd);
@@ -166,6 +195,21 @@ static int concat_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *ret
 
 #if 0
 static int
+/**
+ * @brief 拼接设备的分段向量写回调（当前未编译）
+ *
+ * @details 该函数位于 \#if 0 块中，仅作为参考实现保留：先统计所有 iovec 的
+ *          总长度并按 write_size 校验对齐，再复制 iovec 数组，按子设备边界
+ *          截断当前 iovec 后调用 mtd_writev，最后修正剩余 iovec 的基址与长度。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] vecs 待写入的 iovec 数组
+ * @param[in] count iovec 个数
+ * @param[in] to 全局写入偏移
+ * @param[out] retlen 实际写入字节数
+ *
+ * @return 0 表示成功；-EINVAL 表示对齐或范围非法；-ENOMEM 表示复制失败
+ */
 concat_writev(struct mtd_info *mtd, const struct kvec *vecs,
               uint64_t count, loff_t to, size_t * retlen)
 {
@@ -246,6 +290,23 @@ concat_writev(struct mtd_info *mtd, const struct kvec *vecs,
 }
 #endif
 
+/**
+ * @brief 拼接设备的 OOB 读回调
+ *
+ * @details 复制一份 mtd_oob_ops 逐子设备推进：按子设备剩余空间截断数据长度，
+ *          调用 mtd_read_oob 后累加数据与 OOB 的实际长度，并按 ECC 错误类型
+ *          更新统计；随后按剩余数据/OOB 长度调整下一次的缓冲区指针。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] from 全局读取偏移
+ * @param[in,out] ops OOB 操作参数，返回时更新 retlen 与 oob_ret_len
+ *
+ * @return 0 或位翻转错误码表示完成；其它子设备错误原样返回；越界返回 -EINVAL
+ *
+ * @note 属代码现状，本批仅登记不改：推进 oob_buffer 时用的是累计值
+ *       ops->oob_ret_len 而非本次的 devops.oob_ret_len，多子设备时会越界推进。
+ */
+
 static int concat_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops)
 {
     struct mtd_concat *concat = CONCAT(mtd);
@@ -314,6 +375,24 @@ static int concat_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops
     return -EINVAL;
 }
 
+/**
+ * @brief 拼接设备的 OOB 写回调
+ *
+ * @details 先检查超级设备是否可写，再复制一份 mtd_oob_ops 逐子设备推进，按
+ *          子设备剩余空间截断长度后调用 mtd_write_oob，出错立即返回；成功后
+ *          更新累计长度并调整缓冲区指针。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] to 全局写入偏移
+ * @param[in,out] ops OOB 操作参数，返回时更新 retlen 与 oob_ret_len
+ *
+ * @return 0 表示写完；-EROFS 表示设备不可写；子设备错误原样返回；
+ *         越界返回 -EINVAL
+ *
+ * @note 属代码现状，本批仅登记不改：累加数据长度时误用了 devops.oob_ret_len，
+ *       导致 ops->retlen 始终无法反映已写数据量。
+ */
+
 static int concat_write_oob(struct mtd_info *mtd, loff_t to, struct mtd_oob_ops *ops)
 {
     struct mtd_concat *concat = CONCAT(mtd);
@@ -372,11 +451,33 @@ static int concat_write_oob(struct mtd_info *mtd, loff_t to, struct mtd_oob_ops 
     return -EINVAL;
 }
 
+/**
+ * @brief 擦除完成回调，唤醒等待中的执行上下文
+ *
+ * @details 直接唤醒当前 vcpu 的等待队列。erase_info 的 private 字段虽在
+ *          concat_dev_erase 中被填为栈上等待队列，但这里并未使用它。
+ *
+ * @param[in] instr 擦除请求，未被使用
+ */
+
 static void concat_erase_callback(struct erase_info *instr)
 {
     /* wake_up((wait_queue_head_t *) instr->private); */
     vmm_waitqueue_wake(vmm_scheduler_current_vcpu());
 }
+
+/**
+ * @brief 在单个子设备上执行一次同步擦除
+ *
+ * @details 在栈上初始化等待队列，把回调设为 concat_erase_callback、private 设为
+ *          该等待队列；调用 mtd_erase 后若擦除尚未达 DONE/FAILED 状态则睡眠等待
+ *          回调唤醒，最后把 FAILED 转换成 -EIO。
+ *
+ * @param[in] mtd 目标子设备
+ * @param[in,out] erase 擦除请求，addr/len 由调用者填好，state/fail_addr 被写回
+ *
+ * @return 0 表示擦除成功；-EIO 表示擦除失败；mtd_erase 的错误原样返回
+ */
 
 static int concat_dev_erase(struct mtd_info *mtd, struct erase_info *erase)
 {
@@ -423,6 +524,22 @@ static int concat_dev_erase(struct mtd_info *mtd, struct erase_info *erase)
     return err;
 }
 
+/**
+ * @brief 拼接设备的擦除回调：跨子设备分段擦除
+ *
+ * @details 先做对齐检查：擦除块大小统一时按 erase_size 检查 addr 与 len；存在
+ *          可变擦除区时，分别定位起始和结束地址所在的擦除区并检查各自的对齐。
+ *          检查通过后复制一份 erase_info，定位起始子设备并换算偏移，逐子设备
+ *          截断长度调用 concat_dev_erase；失败时把子设备内的 fail_addr 加上累计
+ *          偏移回填给调用者。最后把状态写回 instr 并在成功时调用其回调。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in,out] instr 擦除请求，state/fail_addr 会被更新
+ *
+ * @return 0 表示成功；-EINVAL 表示未按擦除块对齐；-ENOMEM 表示复制请求失败；
+ *         其余为子设备擦除错误
+ */
+
 static int concat_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
     struct mtd_concat *concat = CONCAT(mtd);
@@ -453,8 +570,8 @@ static int concat_erase(struct mtd_info *mtd, struct erase_info *instr)
         /*
          * Find the erase region where the to-be-erased area begins:
          */
-        for (i = 0; i < concat->mtd.num_erase_regions && instr->addr >= erase_regions[i].offset; i++)
-            ;
+        for (i = 0; i < concat->mtd.num_erase_regions && instr->addr >= erase_regions[i].offset; i++) {
+        }
 
         --i;
 
@@ -470,8 +587,8 @@ static int concat_erase(struct mtd_info *mtd, struct erase_info *instr)
         /*
          * now find the erase region where the to-be-erased area ends:
          */
-        for (; i < concat->mtd.num_erase_regions && (instr->addr + instr->len) >= erase_regions[i].offset; ++i)
-            ;
+        for (; i < concat->mtd.num_erase_regions && (instr->addr + instr->len) >= erase_regions[i].offset; ++i) {
+        }
 
         --i;
 
@@ -565,6 +682,19 @@ static int concat_erase(struct mtd_info *mtd, struct erase_info *instr)
     return 0;
 }
 
+/**
+ * @brief 拼接设备的加锁回调：按子设备分段加锁
+ *
+ * @details 逐个定位包含当前偏移的子设备，按剩余空间切分长度后调用 mtd_lock，
+ *          出错即中断。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] ofs 加锁区域起始偏移
+ * @param[in] len 加锁区域长度
+ *
+ * @return 0 表示成功；子设备错误码表示失败；-EINVAL 表示范围越界
+ */
+
 static int concat_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
     struct mtd_concat *concat = CONCAT(mtd);
@@ -604,6 +734,18 @@ static int concat_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 
     return err;
 }
+
+/**
+ * @brief 拼接设备的解锁回调：按子设备分段解锁
+ *
+ * @details 与 concat_lock 对称，逐子设备切分范围后调用 mtd_unlock。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] ofs 解锁区域起始偏移
+ * @param[in] len 解锁区域长度
+ *
+ * @return 0 表示成功；子设备错误码表示失败；-EINVAL 表示范围越界
+ */
 
 static int concat_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
@@ -645,6 +787,12 @@ static int concat_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
     return err;
 }
 
+/**
+ * @brief 对拼接设备的所有子设备执行 sync
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ */
+
 static void concat_sync(struct mtd_info *mtd)
 {
     struct mtd_concat *concat = CONCAT(mtd);
@@ -655,6 +803,16 @@ static void concat_sync(struct mtd_info *mtd)
         mtd_sync(subdev);
     }
 }
+
+/**
+ * @brief 依次挂起所有子设备
+ *
+ * @details 按顺序调用 mtd_suspend，遇到第一个失败即停止并返回该错误码。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ *
+ * @return 0 表示全部挂起成功；否则为第一个失败子设备的错误码
+ */
 
 static int concat_suspend(struct mtd_info *mtd)
 {
@@ -672,6 +830,12 @@ static int concat_suspend(struct mtd_info *mtd)
     return rc;
 }
 
+/**
+ * @brief 依次恢复所有子设备
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ */
+
 static void concat_resume(struct mtd_info *mtd)
 {
     struct mtd_concat *concat = CONCAT(mtd);
@@ -682,6 +846,18 @@ static void concat_resume(struct mtd_info *mtd)
         mtd_resume(subdev);
     }
 }
+
+/**
+ * @brief 判断拼接设备上指定偏移是否位于坏块
+ *
+ * @details 若第一个子设备不支持坏块，直接返回 0；否则定位包含 ofs 的子设备，
+ *          把偏移换算为其内部偏移后调用 mtd_block_isbad。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] ofs 全局偏移
+ *
+ * @return 非 0 表示坏块；0 表示好块或设备不支持坏块
+ */
 
 static int concat_block_isbad(struct mtd_info *mtd, loff_t ofs)
 {
@@ -706,6 +882,18 @@ static int concat_block_isbad(struct mtd_info *mtd, loff_t ofs)
 
     return res;
 }
+
+/**
+ * @brief 把拼接设备上指定偏移所在块标记为坏块
+ *
+ * @details 定位包含 ofs 的子设备并换算偏移，调用 mtd_block_markbad；成功后把
+ *          超级设备的 ecc_status.badblocks 计数加一。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] ofs 全局偏移
+ *
+ * @return 0 表示标记成功；-EINVAL 表示偏移越界；其余为子设备错误码
+ */
 
 static int concat_block_markbad(struct mtd_info *mtd, loff_t ofs)
 {
@@ -734,8 +922,17 @@ static int concat_block_markbad(struct mtd_info *mtd, loff_t ofs)
 
 #if 0
 /**
- * try to support NOMMU mmaps on concatenated devices
- * - we don't support subdev spanning as we can't guarantee it'll work
+ * @brief 拼接设备的未映射区域查询（当前未编译）
+ *
+ * @details 该函数位于 \#if 0 块中：定位包含 offset 的子设备后转发
+ *          mtd_get_unmapped_area，不支持跨子设备映射。
+ *
+ * @param[in] mtd 拼接后的虚拟 MTD 设备
+ * @param[in] len 映射长度
+ * @param[in] offset 全局偏移
+ * @param[in] flags 映射标志
+ *
+ * @return 子设备返回的地址；找不到对应子设备时返回 -ENOSYS
  */
 static uint64_t concat_get_unmapped_area(struct mtd_info *mtd,
         uint64_t len,
@@ -760,11 +957,23 @@ static uint64_t concat_get_unmapped_area(struct mtd_info *mtd,
 }
 #endif
 
-/*
- * This function constructs a virtual MTD device by concatenating
- * num_devs MTD devices. A pointer to the new device object is
- * stored to *new_dev upon success. This function does _not_
- * register any devices: this is the caller's responsibility.
+/**
+ * @brief 把多个 MTD 设备拼接成一个虚拟 MTD 设备
+ *
+ * @details 一次性分配 mtd_concat 结构与子设备指针数组，继承第一个子设备的
+ *          类型、标志、擦除与写粒度、OOB 布局，并把可写属性对所有子设备取并；
+ *          逐个校验类型、标志（仅 MTD_WRITEABLE 可不同）、写粒度、子页位移、
+ *          OOB 大小与 OOB 回调是否一致，累计总容量与坏块计数。随后挂接读、写、
+ *          擦除、锁、同步、挂起等转发回调，并统计各子设备擦除块大小的变化点：
+ *          全部一致时使用统一擦除大小，否则分配并填写可变擦除区描述表。
+ *
+ * @param[in] subdev 待拼接的子设备数组
+ * @param[in] num_devs 子设备个数，必须大于 0
+ * @param[in] name 新设备名称，仅保存指针，调用者需保证其生命周期
+ *
+ * @return 成功返回新建的 mtd_info 指针；内存分配失败或子设备不兼容时返回 NULL
+ *
+ * @note 本函数只构造设备，不负责注册；失败时不会释放各子设备。
  */
 struct mtd_info *mtd_concat_create(
     struct mtd_info *subdev[], /* subdevices to concatenate */
@@ -1046,8 +1255,13 @@ struct mtd_info *mtd_concat_create(
     return &concat->mtd;
 }
 
-/*
- * This function destroys an MTD object obtained from concat_mtd_devs()
+/**
+ * @brief 销毁由 mtd_concat_create 创建的拼接设备
+ *
+ * @details 存在可变擦除区时先释放 erase_regions 表，再释放 mtd_concat 结构；
+ *          不触碰各子设备。
+ *
+ * @param[in] mtd 拼接设备的 mtd_info，由 mtd_concat_create 返回
  */
 
 void mtd_concat_destroy(struct mtd_info *mtd)

@@ -63,16 +63,20 @@ static const struct frame_buffer_cmap default_4_colors  = {.len = 4, .red = red4
 static const struct frame_buffer_cmap default_16_colors = {.len = 16, .red = red16, .green = green16, .blue = blue16};
 
 /**
- *  Allocate a colormap
- *  @cmap: frame buffer colormap structure
- *  @len: length of @cmap
- *  @transp: boolean, 1 if there is transparency, 0 otherwise
+ * @brief 为帧缓冲分配并初始化一张调色板
  *
- *  Allocates memory for a colormap @cmap.  @len is the
- *  number of entries in the palette.
+ * @details 当 @p cmap 现有长度与 @p len 不同时，先释放旧内存，再分别为
+ *          red/green/blue（以及按需的 transp）分配 @p len 个 16 位表项；
+ *          分配失败则释放已分配的部分并返回错误。成功分配后用
+ *          @c fb_default_cmap 给出的默认调色板内容初始化。@p len 为 0 时
+ *          仅释放并返回成功。@p cmap 长度已等于 @p len 时不会重新分配，
+ *          只重设起点并重新拷贝默认颜色。
  *
- *  Returns negative errno on error, or zero on success.
+ * @param[in,out] cmap 待分配的调色板结构，@c len 字段用于判断是否需重建
+ * @param[in] len 调色板表项个数
+ * @param[in] transp 非 0 表示同时分配透明度数组，0 表示不分配
  *
+ * @return 0 表示成功，负值为 VMM 错误码（内存不足或默认色拷贝失败）
  */
 
 int fb_alloc_cmap(struct frame_buffer_cmap *cmap, int len, int transp)
@@ -134,12 +138,15 @@ fail:
 VMM_ERR_XPORT_SYMBOL(fb_alloc_cmap);
 
 /**
- *      Deallocate a colormap
- *      @cmap: frame buffer colormap structure
+ * @brief 释放调色板占用的内存
  *
- *      Deallocates a colormap that was previously allocated with
- *      fb_alloc_cmap().
+ * @details 逐个释放 red/green/blue/transp 四个数组（NULL 则跳过），并把
+ *          指针全部置 NULL、长度清零，使结构回到未分配状态。长度为 0
+ *          时直接返回，可安全地对同一结构重复调用。
  *
+ * @param[in,out] cmap 待释放的调色板结构
+ *
+ * @return 无
  */
 
 void fb_dealloc_cmap(struct frame_buffer_cmap *cmap)
@@ -171,11 +178,17 @@ void fb_dealloc_cmap(struct frame_buffer_cmap *cmap)
 VMM_ERR_XPORT_SYMBOL(fb_dealloc_cmap);
 
 /**
- *  Copy a colormap
- *  @from: frame buffer colormap structure
- *  @to: frame buffer colormap structure
+ * @brief 按各自起始索引把一张调色板的内容拷贝到另一张
  *
- *  Copy contents of colormap from @from to @to.
+ * @details 先由 @c start 的差值算出让源、目标对齐的偏移，取两者可用
+ *          表项的较小值作为拷贝长度，再按 16 位为单位分别拷贝
+ *          red/green/blue；仅当源与目标都带透明度数组时才拷贝 transp。
+ *          计算出的可拷贝长度为非正数时不做任何写入并返回错误。
+ *
+ * @param[in] from 源调色板
+ * @param[in,out] to 目标调色板，其 @c start/@c len 决定写入窗口
+ *
+ * @return 0 表示成功，@c VMM_ERR_INVALID 表示两者区间没有重叠可拷贝
  */
 
 int fb_copy_cmap(const struct frame_buffer_cmap *from, struct frame_buffer_cmap *to)
@@ -215,14 +228,18 @@ int fb_copy_cmap(const struct frame_buffer_cmap *from, struct frame_buffer_cmap 
 VMM_ERR_XPORT_SYMBOL(fb_copy_cmap);
 
 /**
- *  Set the colormap
- *  @cmap: frame buffer colormap structure
- *  @info: frame buffer info structure
+ * @brief 把一张调色板写入硬件并同步到帧缓冲信息
  *
- *  Sets the colormap @cmap for a screen of device @info.
+ * @details 起始索引为负、且驱动既未提供 @c fb_setcolreg 也未提供
+ *          @c fb_setcmap 时直接返回错误。驱动提供 @c fb_setcmap 时整体
+ *          交给它处理；否则逐项调用 @c fb_setcolreg，遇到第一次失败即
+ *          停止循环（返回值被忽略，仍以 @c rc 为准）。成功后调用
+ *          @c fb_copy_cmap 把内容同步到 @c info->cmap，作为软件侧副本。
  *
- *  Returns negative errno on error, or zero on success.
+ * @param[in] cmap 待下发的调色板
+ * @param[in,out] info 目标帧缓冲信息，成功时其 @c cmap 被更新
  *
+ * @return 0 表示成功，@c VMM_ERR_INVALID 表示参数或驱动能力无效
  */
 
 int fb_set_cmap(struct frame_buffer_cmap *cmap, struct frame_buffer_info *info)
@@ -269,14 +286,15 @@ int fb_set_cmap(struct frame_buffer_cmap *cmap, struct frame_buffer_info *info)
 VMM_ERR_XPORT_SYMBOL(fb_set_cmap);
 
 /**
- *  Get default colormap
- *  @len: size of palette for a depth
+ * @brief 取得给定表项规模对应的默认调色板
  *
- *  Gets the default colormap for a specific screen depth.  @len
- *  is the size of the palette for a particular screen depth.
+ * @details 按 @p len 落入的区间返回内置的 2/4/8/16 色默认调色板，区间
+ *          判定使用“小于等于”上界，因此大于 16 的 @p len 也返回 16 色
+ *          调色板，调用者拷贝时由 @c fb_copy_cmap 按实际长度截断。
  *
- *  Returns pointer to a frame buffer colormap structure.
+ * @param[in] len 期望的调色板表项个数
  *
+ * @return 指向只读默认调色板结构的常量指针
  */
 
 const struct frame_buffer_cmap *fb_default_cmap(int len)
@@ -299,7 +317,13 @@ const struct frame_buffer_cmap *fb_default_cmap(int len)
 VMM_ERR_XPORT_SYMBOL(fb_default_cmap);
 
 /**
- *  Invert all defaults colormaps
+ * @brief 就地反转所有内置默认调色板的颜色值
+ *
+ * @details 对 2/4/8/16 色默认调色板的 red/green/blue 数组逐项按位取反，
+ *          用于反色显示模式。修改的是文件内静态数组，因此会持续影响
+ *          之后所有通过 @c fb_default_cmap 获取默认调色板的调用者。
+ *
+ * @return 无
  */
 
 void fb_invert_cmaps(void)

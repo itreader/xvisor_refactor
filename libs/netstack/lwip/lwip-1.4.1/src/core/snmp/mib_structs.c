@@ -1,6 +1,9 @@
 /**
- * @file
- * MIB tree access/construction functions.
+ * @file mib_structs.c
+ * @brief MIB 树的访问与构造函数（RFC1213 对象树的通用支撑）
+ *
+ * 提供 ifIndex 与 netif、OID 与 IPv4 地址之间的转换，索引链表的增删查，
+ * 以及 MIB 树的查找（get）与展开（getnext）操作。
  */
 
 /*
@@ -59,7 +62,12 @@ static u8_t       node_stack_cnt;
 static struct nse node_stack[NODE_STACK_SIZE];
 
 /**
- * Pushes nse struct onto stack.
+ * @brief 把节点栈条目压入全局节点栈
+ *
+ * @details 用于 getnext 展开树时记录每一层的“右兄弟”信息，便于回溯。
+ *          栈满时只触发断言，不写入。
+ *
+ * @param[in] node 待压栈的节点栈条目（右子指针、标识、层级）
  */
 static void push_node(struct nse *node)
 {
@@ -73,7 +81,12 @@ static void push_node(struct nse *node)
 }
 
 /**
- * Pops nse struct from stack.
+ * @brief 从全局节点栈弹出一个节点栈条目
+ *
+ * @details 栈空时保持 *node 不变（仅打印调试信息），否则把栈顶内容复制出去
+ *          并递减栈计数。
+ *
+ * @param[out] node 返回弹出的节点栈条目
  */
 static void pop_node(struct nse *node)
 {
@@ -86,9 +99,13 @@ static void pop_node(struct nse *node)
 }
 
 /**
- * Conversion from ifIndex to lwIP netif
- * @param ifindex is a s32_t object sub-identifier
- * @param netif points to returned netif struct pointer
+ * @brief 把 MIB 的 ifIndex 转换为 lwIP 的 netif 指针
+ *
+ * @details ifIndex 从 1 开始，因此按 ifindex-1 步遍历 netif_list；索引超出
+ *          接口数量时返回 NULL。
+ *
+ * @param[in]  ifindex MIB-II 接口索引（1 起）
+ * @param[out] netif   返回对应的网络接口，未找到时为 NULL
  */
 void snmp_ifindextonetif(s32_t ifindex, struct netif **netif)
 {
@@ -107,9 +124,13 @@ void snmp_ifindextonetif(s32_t ifindex, struct netif **netif)
 }
 
 /**
- * Conversion from lwIP netif to ifIndex
- * @param netif points to a netif struct
- * @param ifidx points to s32_t object sub-identifier
+ * @brief 把 lwIP 网络接口转换为 MIB 的 ifIndex
+ *
+ * @details 在 netif_list 中顺序查找，位置从 0 计数并加 1，即得到 1 起的索引；
+ *          若 netif 不在链表中，则返回链表长度加 1。
+ *
+ * @param[in]  netif 网络接口指针
+ * @param[out] ifidx 返回对应的 MIB-II 接口索引（1 起）
  */
 void snmp_netiftoifindex(struct netif *netif, s32_t *ifidx)
 {
@@ -127,9 +148,12 @@ void snmp_netiftoifindex(struct netif *netif, s32_t *ifidx)
 }
 
 /**
- * Conversion from oid to lwIP ip_addr
- * @param ident points to s32_t ident[4] input
- * @param ip points to output struct
+ * @brief 把 OID 的 4 个子标识转换为 IPv4 地址
+ *
+ * @details 直接把 ident[0..3] 作为四个字节交给 IP4_ADDR 组装。
+ *
+ * @param[in]  ident 指向 4 个 OID 子标识（按网络字节序解释的四个字节）
+ * @param[out] ip    返回转换后的 IPv4 地址
  */
 void snmp_oidtoip(s32_t *ident, ip_addr_t *ip)
 {
@@ -137,9 +161,12 @@ void snmp_oidtoip(s32_t *ident, ip_addr_t *ip)
 }
 
 /**
- * Conversion from lwIP ip_addr to oid
- * @param ip points to input struct
- * @param ident points to s32_t ident[4] output
+ * @brief 把 IPv4 地址拆分为 OID 的 4 个子标识
+ *
+ * @details 依次取地址的四个字节写入 ident[0..3]，供构造表索引使用。
+ *
+ * @param[in]  ip    待拆分的 IPv4 地址
+ * @param[out] ident 返回 4 个 OID 子标识
  */
 void snmp_iptooid(ip_addr_t *ip, s32_t *ident)
 {
@@ -149,6 +176,16 @@ void snmp_iptooid(ip_addr_t *ip, s32_t *ident)
     ident[3] = ip4_addr4(ip);
 }
 
+/**
+ * @brief 从内存池分配并初始化一个 MIB 链表节点
+ *
+ * @details 节点取自 MEMP_SNMP_NODE 内存池，prev/next/nptr 置 NULL，
+ *          objid 设为给定的子标识。
+ *
+ * @param[in] id 该节点对应的对象子标识
+ *
+ * @return 初始化好的链表节点；内存池耗尽时返回 NULL
+ */
 struct mib_list_node *snmp_mib_ln_alloc(s32_t id)
 {
     struct mib_list_node *ln;
@@ -165,11 +202,24 @@ struct mib_list_node *snmp_mib_ln_alloc(s32_t id)
     return ln;
 }
 
+/**
+ * @brief 把 MIB 链表节点归还到内存池
+ *
+ * @param[in] ln 待释放的链表节点（来自 snmp_mib_ln_alloc()）
+ */
 void snmp_mib_ln_free(struct mib_list_node *ln)
 {
     memp_free(MEMP_SNMP_NODE, ln);
 }
 
+/**
+ * @brief 从内存池分配并初始化一个 MIB 链表根节点
+ *
+ * @details 根节点取自 MEMP_SNMP_ROOTNODE 内存池，回调全部指向 noleafs_*，
+ *          节点类型为 MIB_NODE_LR，maxlength、head、tail、count 均清零。
+ *
+ * @return 初始化好的链表根节点；内存池耗尽时返回 NULL
+ */
 struct mib_list_rootnode *snmp_mib_lrn_alloc(void)
 {
     struct mib_list_rootnode *lrn;
@@ -191,21 +241,28 @@ struct mib_list_rootnode *snmp_mib_lrn_alloc(void)
     return lrn;
 }
 
+/**
+ * @brief 把 MIB 链表根节点归还到内存池
+ *
+ * @param[in] lrn 待释放的链表根节点（来自 snmp_mib_lrn_alloc()）
+ */
 void snmp_mib_lrn_free(struct mib_list_rootnode *lrn)
 {
     memp_free(MEMP_SNMP_ROOTNODE, lrn);
 }
 
 /**
- * Inserts node in idx list in a sorted
- * (ascending order) fashion and
- * allocates the node if needed.
+ * @brief 按子标识升序把节点插入索引链表，必要时分配新节点
  *
- * @param rn points to the root node
- * @param objid is the object sub identifier
- * @param insn points to a pointer to the inserted node
- *   used for constructing the tree.
- * @return -1 if failed, 1 if inserted, 2 if present.
+ * @details 空链表时插入首节点；否则从头遍历，遇到相同 objid 直接返回既有节点，
+ *          遇到更大的 objid 时在当前位置之前插入，遍历到尾部则追加到尾部。
+ *          插入成功后 rn->count 加 1。
+ *
+ * @param[in,out] rn    索引链表的根节点
+ * @param[in]     objid 待插入的对象子标识
+ * @param[out]    insn  返回命中的节点（新插入或已存在），可用于继续构造子树
+ *
+ * @return -1 内存分配失败；1 新节点已插入；2 相同子标识的节点已存在
  */
 s8_t snmp_mib_node_insert(struct mib_list_rootnode *rn, s32_t objid, struct mib_list_node **insn)
 {
@@ -303,13 +360,16 @@ s8_t snmp_mib_node_insert(struct mib_list_rootnode *rn, s32_t objid, struct mib_
 }
 
 /**
- * Finds node in idx list and returns deletion mark.
+ * @brief 在索引链表中查找子标识并给出可删除性标记
  *
- * @param rn points to the root node
- * @param objid  is the object sub identifier
- * @param fn returns pointer to found node
- * @return 0 if not found, 1 if deletable,
- *   2 can't delete (2 or more children), 3 not a list_node
+ * @details 命中叶子节点（nptr 为 NULL）或子节点少于等于 1 个的列表根节点时
+ *          认为可删除；子节点多于 1 个时不可删除，以免破坏其它索引分支。
+ *
+ * @param[in]  rn    索引链表的根节点
+ * @param[in]  objid 待查找的对象子标识
+ * @param[out] fn    返回找到的节点，未找到时为 NULL
+ *
+ * @return 0 未找到；1 可删除；2 不可删除（子节点多于 1 个）；3 命中的不是链表节点
  */
 s8_t snmp_mib_node_find(struct mib_list_rootnode *rn, s32_t objid, struct mib_list_node **fn)
 {
@@ -352,12 +412,15 @@ s8_t snmp_mib_node_find(struct mib_list_rootnode *rn, s32_t objid, struct mib_li
 }
 
 /**
- * Removes node from idx list
- * if it has a single child left.
+ * @brief 从索引链表中摘除一个节点并释放其内存
  *
- * @param rn points to the root node
- * @param n points to the node to delete
- * @return the nptr to be freed by caller
+ * @details 按节点位于表头、表尾或中间三种情况修正双向链表指针，递减 rn->count，
+ *          释放节点本身；链表清空时把 head 和 tail 复位为 NULL。
+ *
+ * @param[in,out] rn 索引链表的根节点
+ * @param[in]     n  待删除的节点
+ *
+ * @return 被删节点原先挂接的子节点指针，由调用者负责释放；无子节点时为 NULL
  */
 struct mib_list_rootnode *snmp_mib_node_delete(struct mib_list_rootnode *rn, struct mib_list_node *n)
 {
@@ -402,13 +465,20 @@ struct mib_list_rootnode *snmp_mib_node_delete(struct mib_list_rootnode *rn, str
 }
 
 /**
- * Searches tree for the supplied (scalar?) object identifier.
+ * @brief 在 MIB 树中按对象标识符查找对象实例
  *
- * @param node points to the root of the tree ('.internet')
- * @param ident_len the length of the supplied object identifier
- * @param ident points to the array of sub identifiers
- * @param np points to the found object instance (return)
- * @return pointer to the requested parent (!) node if success, NULL otherwise
+ * @details 按节点类型分派：数组节点（MIB_NODE_AR/MIB_NODE_RA）按 objid 表线性
+ *          匹配，链表根节点（MIB_NODE_LR）遍历链表，外部节点（MIB_NODE_EX）
+ *          借助 level_length/ident_cmp 逐层比较，标量节点（MIB_NODE_SC）要求
+ *          剩余标识恰为单个 0。匹配到叶子时把剩余标识写入 np 并返回其父节点，
+ *          供后续 get_object_def() 解析实例。
+ *
+ * @param[in]  node      树根（通常为 internet 节点）
+ * @param[in]  ident_len 待查找标识的子标识个数
+ * @param[in]  ident     指向子标识数组
+ * @param[out] np        返回未消费的实例标识（长度与指针）
+ *
+ * @return 命中对象所属的父节点（标量/表项/外部节点）；未找到返回 NULL
  */
 struct mib_node *snmp_search_tree(struct mib_node *node, u8_t ident_len, s32_t *ident, struct snmp_name_ptr *np)
 {
@@ -565,7 +635,14 @@ struct mib_node *snmp_search_tree(struct mib_node *node, u8_t ident_len, s32_t *
 }
 
 /**
- * Test table for presence of at least one table entry.
+ * @brief 判断一个表节点当前是否为空
+ *
+ * @details 链表根节点看 count 与 head；数组节点看 maxlength 与 nptr；
+ *          外部节点看 tree_levels。其它类型或 NULL 一律视为非空。
+ *
+ * @param[in] node 待判断的 MIB 节点
+ *
+ * @return 1 表示表为空（getnext 应跳过），0 表示非空
  */
 static u8_t empty_table(struct mib_node *node)
 {
@@ -603,7 +680,20 @@ static u8_t empty_table(struct mib_node *node)
 }
 
 /**
- * Tree expansion.
+ * @brief 在 MIB 树中查找给定 OID 之后的下一个对象（getnext 展开）
+ *
+ * @details 从树根开始按字典序向下展开：数组节点找第一个不小于输入子标识的项，
+ *          链表节点找第一个不小于输入子标识的节点，外部节点用 ident_cmp 比较；
+ *          标量节点在输入标识耗尽时补上实例号 0。非叶分支把右兄弟信息压入
+ *          node_stack，走到叶子后若还需要下一个对象则回溯取右兄弟；空表会被
+ *          empty_table() 跳过。展开出的完整 OID 写入 oidret。
+ *
+ * @param[in]  node      树根（通常为 internet 节点）
+ * @param[in]  ident_len 输入标识的子标识个数
+ * @param[in]  ident     指向输入子标识数组，ident_len 为 0 时可为 NULL
+ * @param[out] oidret    返回展开得到的下一个对象标识符
+ *
+ * @return 命中叶子所属的节点（供调用者取对象定义与值）；树已到末尾返回 NULL
  */
 struct mib_node *snmp_expand_tree(struct mib_node *node, u8_t ident_len, s32_t *ident, struct snmp_obj_id *oidret)
 {
@@ -968,11 +1058,14 @@ struct mib_node *snmp_expand_tree(struct mib_node *node, u8_t ident_len, s32_t *
 }
 
 /**
- * Test object identifier for the iso.org.dod.internet prefix.
+ * @brief 判断对象标识符是否以 iso.org.dod.internet（1.3.6.1）开头
  *
- * @param ident_len the length of the supplied object identifier
- * @param ident points to the array of sub identifiers
- * @return 1 if it matches, 0 otherwise
+ * @details 要求至少 4 个子标识且前四个依次为 1、3、6、1。
+ *
+ * @param[in] ident_len 子标识个数
+ * @param[in] ident     指向子标识数组
+ *
+ * @return 1 前缀匹配；0 不匹配
  */
 u8_t snmp_iso_prefix_tst(u8_t ident_len, s32_t *ident)
 {
@@ -984,15 +1077,17 @@ u8_t snmp_iso_prefix_tst(u8_t ident_len, s32_t *ident)
 }
 
 /**
- * Expands object identifier to the iso.org.dod.internet
- * prefix for use in getnext operation.
+ * @brief 为 getnext 操作把对象标识符补全为 iso.org.dod.internet 前缀
  *
- * @param ident_len the length of the supplied object identifier
- * @param ident points to the array of sub identifiers
- * @param oidret points to returned expanded object identifier
- * @return 1 if it matches, 0 otherwise
+ * @details 逐位比较输入子标识与 1.3.6.1：输入项不大于对应前缀项时复制前缀并
+ *          继续，一旦出现更大的项即判定不匹配；输入耗尽后把剩余前缀位补齐，
+ *          并把补全后的长度写入 oidret->len。
  *
- * @note ident_len 0 is allowed, expanding to the first known object id!!
+ * @param[in]  ident_len 输入子标识个数（允许为 0，表示展开到第一个已知对象）
+ * @param[in]  ident     指向输入子标识数组
+ * @param[out] oidret    返回补全后的对象标识符
+ *
+ * @return 1 补全成功；0 输入标识已超出该前缀，不能补全
  */
 u8_t snmp_iso_prefix_expand(u8_t ident_len, s32_t *ident, struct snmp_obj_id *oidret)
 {

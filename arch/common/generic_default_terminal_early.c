@@ -28,15 +28,19 @@
 #include <vmm_host_io.h>
 #include <vmm_types.h>
 
+/* 早期终端寄存器所在的页对齐缓冲区（非函数，Doxygen 会误解析，故用普通注释） */
 uint8_t      __aligned(VMM_PAGE_SIZE) default_terminal_early_base[VMM_PAGE_SIZE];
+/* 早期终端寄存器基址在缓冲区内的起始指针 */
 static void *early_base = &default_terminal_early_base[CONFIG_ARCH_GENERIC_DEFTERM_EARLY_BASE_PA & VMM_PAGE_MASK];
 
 #if defined(CONFIG_ARCH_GENERIC_DEFTERM_EARLY_SBI)
 
 #include <cpu_sbi.h>
 
-/*
- * SBI based single character TX.
+/**
+ * @brief 早期终端字符输出（通过 SBI 控制台）
+ *
+ * @param ch 待输出的字符
  */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
@@ -47,31 +51,39 @@ void __init arch_default_terminal_early_putc(uint8_t ch)
 
 #include <drv/serial/pl011.h>
 
-/*
- * PL011 single character TX.
+/**
+ * @brief 早期终端字符输出（PL011 串口）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 等待发送 FIFO 非满后写入数据寄存器，并等待发送器空闲。
  */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
-    while (vmm_readl(early_base + UART_PL011_FR) & UART_PL011_FR_TXFF)
-        ;
+    while (vmm_readl(early_base + UART_PL011_FR) & UART_PL011_FR_TXFF) {
+    }
 
     vmm_writeb(ch, early_base + UART_PL011_DR);
 
-    while (vmm_readl(early_base + UART_PL011_FR) & UART_PL011_FR_BUSY)
-        ;
+    while (vmm_readl(early_base + UART_PL011_FR) & UART_PL011_FR_BUSY) {
+    }
 }
 
 #elif defined(CONFIG_ARCH_GENERIC_DEFTERM_EARLY_UART8250_8BIT)
 
 #include <drv/serial/8250-uart.h>
 
-/*
- * 8250/16550 (8-bit 1-byte aligned registers) single character TX.
+/**
+ * @brief 早期终端字符输出（8250/16550，8 位寄存器、1 字节对齐）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 等待发送保持寄存器空闲（THRE）后按字节写入发送数据寄存器。
  */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
-    while (!(vmm_readb(early_base + UART_LSR_OFFSET) & UART_LSR_THRE))
-        ;
+    while (!(vmm_readb(early_base + UART_LSR_OFFSET) & UART_LSR_THRE)) {
+    }
 
     vmm_writeb(ch, early_base + UART_THR_OFFSET);
 }
@@ -80,13 +92,17 @@ void __init arch_default_terminal_early_putc(uint8_t ch)
 
 #include <drv/serial/8250-uart.h>
 
-/*
- * 8250/16550 (8-bit 4-byte aligned registers) single character TX.
+/**
+ * @brief 早期终端字符输出（8250/16550，8 位寄存器、4 字节对齐）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 寄存器偏移按 4 字节对齐左移 2 位访问。
  */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
-    while (!(vmm_readb(early_base + (UART_LSR_OFFSET << 2)) & UART_LSR_THRE))
-        ;
+    while (!(vmm_readb(early_base + (UART_LSR_OFFSET << 2)) & UART_LSR_THRE)) {
+    }
 
     vmm_writeb(ch, early_base + (UART_THR_OFFSET << 2));
 }
@@ -95,13 +111,17 @@ void __init arch_default_terminal_early_putc(uint8_t ch)
 
 #include <drv/serial/8250-uart.h>
 
-/*
- * 8250/16550 (32-bit 4-byte aligned registers) single character TX.
+/**
+ * @brief 早期终端字符输出（8250/16550，32 位寄存器、4 字节对齐）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 寄存器偏移按 4 字节对齐左移 2 位访问，数据按 32 位写入。
  */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
-    while (!(vmm_readl(early_base + (UART_LSR_OFFSET << 2)) & UART_LSR_THRE))
-        ;
+    while (!(vmm_readl(early_base + (UART_LSR_OFFSET << 2)) & UART_LSR_THRE)) {
+    }
 
     vmm_writel(ch, early_base + (UART_THR_OFFSET << 2));
 }
@@ -110,18 +130,25 @@ void __init arch_default_terminal_early_putc(uint8_t ch)
 
 #include <drv/serial/imx-uart.h>
 
+/**
+ * @brief 早期终端字符输出（i.MX 串口）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 等待发送 FIFO 非满后写入发送数据寄存器，再等待发送 FIFO 空。
+ */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
     /* Wait until FIFO is full */
-    while (vmm_readl(early_base + IMX21_UTS) & UTS_TXFULL)
-        ;
+    while (vmm_readl(early_base + IMX21_UTS) & UTS_TXFULL) {
+    }
 
     /* Send the character */
     vmm_writel(ch, early_base + URTX0);
 
     /* Wait until FIFO is empty */
-    while (!(vmm_readl(early_base + IMX21_UTS) & UTS_TXEMPTY))
-        ;
+    while (!(vmm_readl(early_base + IMX21_UTS) & UTS_TXEMPTY)) {
+    }
 }
 
 #elif defined(CONFIG_ARCH_GENERIC_DEFTERM_EARLY_SCIF) || defined(CONFIG_ARCH_GENERIC_DEFTERM_EARLY_SCIFA)
@@ -136,13 +163,21 @@ void __init arch_default_terminal_early_putc(uint8_t ch)
 
 #include <drv/serial/scif.h>
 
+/**
+ * @brief 早期终端字符输出（Renesas SCIF/SCIFA 串口）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 等待发送结束（TEND）后写入发送 FIFO 数据寄存器，并清除
+ *          TEND、TDFE 状态标志。
+ */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
     uint16_t scfsr;
 
     /* Wait until FIFO is not empty */
-    while (!(vmm_readw(early_base + SCIF_SCFSR) & SCFSR_TEND))
-        ;
+    while (!(vmm_readw(early_base + SCIF_SCFSR) & SCFSR_TEND)) {
+    }
 
     /* Send the character */
     vmm_writeb(ch, early_base + SCIF_SCFTDR);
@@ -157,14 +192,21 @@ void __init arch_default_terminal_early_putc(uint8_t ch)
 
 #include <drv/serial/bcm283x_mu.h>
 
+/**
+ * @brief 早期终端字符输出（BCM283x 迷你串口）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 等待发送 FIFO 空后按字节写入 IO 寄存器。
+ */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
     void *io  = early_base + BCM283X_MU_IO;
     void *lsr = early_base + BCM283X_MU_LSR;
 
     /* Wait until FIFO is not empty */
-    while (!(vmm_readw(lsr) & BCM283X_MU_LSR_TX_EMPTY))
-        ;
+    while (!(vmm_readw(lsr) & BCM283X_MU_LSR_TX_EMPTY)) {
+    }
 
     /* Send the character */
     vmm_writeb(ch, io);
@@ -174,20 +216,58 @@ void __init arch_default_terminal_early_putc(uint8_t ch)
 
 #include <drv/serial/zynq-uart.h>
 
+/**
+ * @brief 早期终端字符输出（Zynq 串口）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 等待发送 FIFO 空后向发送/接收 FIFO 寄存器写入一个字节。
+ */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
     struct uart_zynq *reg = (struct uart_zynq *)early_base;
 
     /* Wait until FIFO is not empty */
-    while (!(vmm_readw(&reg->channel_sts) & ZYNQ_UART_SR_TXEMPTY))
-        ;
+    while (!(vmm_readw(&reg->channel_sts) & ZYNQ_UART_SR_TXEMPTY)) {
+    }
 
     /* Send the character */
     vmm_writeb(ch, (void *)&reg->tx_rx_fifo);
 }
 
+#elif defined(CONFIG_ARCH_GENERIC_DEFTERM_EARLY_XLNX_UARTLITE)
+
+#include <drv/serial/xlnx-uartlite.h>
+
+/**
+ * @brief 早期终端字符输出（Xilinx UARTLite）
+ *
+ * @param ch 待输出的字符
+ *
+ * @details 等待发送 FIFO 非满后向发送 FIFO 寄存器写入一个字符。
+ */
+void __init arch_default_terminal_early_putc(uint8_t ch)
+{
+    struct xlnx_uartlite *reg = (struct xlnx_uartlite *)early_base;
+
+    /* Wait until FIFO is not full */
+    while (vmm_readl(&reg->stat_reg) & UARTLITE_STAT_TX_FIFO_FULL) {
+    }
+
+    /* Send the character */
+    vmm_writel(ch, (void *)&reg->tx_fifo);
+}
+
 #else
 
+/**
+ * @brief 早期终端字符输出（未配置具体串口时的空实现）
+ *
+ * @details 未选择任何早期终端串口驱动时直接丢弃输出字符，仅引用 early_base
+ *          以避免未使用变量告警。
+ *
+ * @param[in] ch 待输出的字符（未使用）
+ */
 void __init arch_default_terminal_early_putc(uint8_t ch)
 {
     (void)early_base;

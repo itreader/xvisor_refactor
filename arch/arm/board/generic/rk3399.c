@@ -38,6 +38,15 @@
  * Initialization functions
  */
 
+/**
+ * @brief RK3399 板级 early 阶段初始化
+ *
+ * @param node 与该板级匹配的设备树节点（未使用）
+ *
+ * @return 始终返回 VMM_OK
+ *
+ * @details RK3399 无 early 阶段操作。
+ */
 static int __init rk3399_early_init(vmm_device_tree_node_t *node)
 {
     int rc = VMM_OK;
@@ -45,6 +54,15 @@ static int __init rk3399_early_init(vmm_device_tree_node_t *node)
     return rc;
 }
 
+/**
+ * @brief RK3399 板级 final 阶段初始化
+ *
+ * @param node 与该板级匹配的设备树节点（未使用）
+ *
+ * @return 始终返回 VMM_OK
+ *
+ * @details 关闭设备树中未被任何驱动使用的时钟。
+ */
 static int __init rk3399_final_init(vmm_device_tree_node_t *node)
 {
     /* Turn off unused clocks */

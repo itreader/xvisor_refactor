@@ -31,6 +31,16 @@
 #include <vmm_stdio.h>
 #include <vmm_vcpu_irq.h>
 
+/**
+ * @brief 报告不可预测的 ARM 指令并挂起虚拟 CPU
+ *
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @param inst 触发不可预测行为的指令编码
+ * @param reason 不可预测原因说明字符串
+ *
+ * @details 打印指令编码与原因后调用 cpu_vcpu_halt 挂起该虚拟 CPU。
+ */
 void arm_unpredictable(arch_regs_t *regs, vmm_vcpu_t *vcpu, uint32_t inst, const char *reason)
 {
     vmm_printf("Unprecidable Instruction 0x%08x\n", inst);
@@ -38,6 +48,14 @@ void arm_unpredictable(arch_regs_t *regs, vmm_vcpu_t *vcpu, uint32_t inst, const
     cpu_vcpu_halt(vcpu, regs);
 }
 
+/**
+ * @brief 对立即数按指定有效位宽做符号扩展
+ *
+ * @param imm 待符号扩展的立即数
+ * @param len 立即数的有效位宽
+ * @param bits 结果保留的位宽
+ * @return 返回符号扩展并截断到 bits 位后的值
+ */
 uint32_t arm_sign_extend(uint32_t imm, uint32_t len, uint32_t bits)
 {
     if (imm & (1 << (len - 1))) {
@@ -47,6 +65,16 @@ uint32_t arm_sign_extend(uint32_t imm, uint32_t len, uint32_t bits)
     return imm & ((1 << bits) - 1);
 }
 
+/**
+ * @brief 根据条件码与 CPSR 标志位判定条件是否满足
+ *
+ * @param cond 指令的 4 位条件码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @return 条件满足返回 TRUE，否则返回 FALSE
+ *
+ * @details 条件码 0xE 恒为真；其它条件依据 Z/C/N/V 标志位计算，
+ *          并在 cond 最低位为 1 且非 0xF 时取反。
+ */
 bool arm_condition_check(uint32_t cond, arch_regs_t *regs)
 {
     bool ret = FALSE;
@@ -111,6 +139,16 @@ bool arm_condition_check(uint32_t cond, arch_regs_t *regs)
     return ret;
 }
 
+/**
+ * @brief 解码桶形移位器的立即数移位类型与移位量
+ *
+ * @param type 移位类型编码（0~3）
+ * @param imm5 5 位立即数移位量
+ * @param shift_t 输出参数，写入解析得到的移位类型
+ * @return 返回实际移位量；type 非法时返回 0
+ *
+ * @details LSR/ASR 的 imm5 为 0 时移位量取 32，RRX 类型移位量取 1。
+ */
 uint32_t arm_decode_imm_shift(uint32_t type, uint32_t imm5, uint32_t *shift_t)
 {
     switch (type) {
@@ -147,6 +185,16 @@ uint32_t arm_decode_imm_shift(uint32_t type, uint32_t imm5, uint32_t *shift_t)
     return 0;
 }
 
+/**
+ * @brief 按指定移位类型对值进行移位并计算进位
+ *
+ * @param val 待移位的值
+ * @param shift_t 移位类型（LSL/LSR/ASR/ROR/RRX）
+ * @param shift_n 移位位数，为 0 时不改变 val
+ * @param cin 进位输入
+ * @param cout 输出参数，非空时写入移位后的进位
+ * @return 返回移位后的值
+ */
 uint32_t arm_shift_c(uint32_t val, uint32_t shift_t, uint32_t shift_n, uint32_t cin, uint32_t *cout)
 {
     uint64_t rval;
@@ -189,6 +237,8 @@ uint32_t arm_shift_c(uint32_t val, uint32_t shift_t, uint32_t shift_n, uint32_t 
                 carry = val & 0x1;
                 val   = (cin << 31) | (val >> 1);
                 break;
+            default:
+                break;
         };
     }
 
@@ -199,6 +249,16 @@ uint32_t arm_shift_c(uint32_t val, uint32_t shift_t, uint32_t shift_n, uint32_t 
     return val;
 }
 
+/**
+ * @brief 带进位加法并计算无符号进位与有符号溢出
+ *
+ * @param x 加数
+ * @param y 被加数
+ * @param cin 进位输入
+ * @param cout 输出参数，非空时写入无符号进位
+ * @param oout 输出参数，非空时写入有符号溢出
+ * @return 返回 x + y + cin 的无符号和
+ */
 uint32_t arm_add_with_carry(uint32_t x, uint32_t y, uint32_t cin, uint32_t *cout, uint32_t *oout)
 {
     uint32_t uresult = x + y + cin;
@@ -224,7 +284,14 @@ uint32_t arm_add_with_carry(uint32_t x, uint32_t y, uint32_t cin, uint32_t *cout
     return uresult;
 }
 
-/** Emulate 'ldrh (immediate)' instruction */
+/**
+ * @brief 模拟 'ldrh（立即数偏移）' 半字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrh_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -277,7 +344,14 @@ static int arm_inst_ldrh_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrh (literal)' instruction */
+/**
+ * @brief 模拟 'ldrh（字面量偏移）' 半字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrh_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -314,7 +388,14 @@ static int arm_inst_ldrh_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrh (register)' instruction */
+/**
+ * @brief 模拟 'ldrh（寄存器偏移）' 半字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrh_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -373,7 +454,14 @@ static int arm_inst_ldrh_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrht' intruction */
+/**
+ * @brief 模拟 'ldrht' 非特权半字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrht(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -426,7 +514,14 @@ static int arm_inst_ldrht(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrex' instruction */
+/**
+ * @brief 模拟 'ldrex' 独占加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrex(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -455,7 +550,16 @@ static int arm_inst_ldrex(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strex' instruction */
+/**
+ * @brief 模拟 'strex' 独占存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ *
+ * @details 编码中 Rd 复用 Rt 字段、Rt 复用 Rm 字段。
+ */
 static int arm_inst_strex(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -493,7 +597,14 @@ static int arm_inst_strex(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strh (immediate)' instruction */
+/**
+ * @brief 模拟 'strh（立即数偏移）' 半字存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_strh_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -544,7 +655,14 @@ static int arm_inst_strh_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strh (register)' instruction */
+/**
+ * @brief 模拟 'strh（寄存器偏移）' 半字存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_strh_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -601,7 +719,14 @@ static int arm_inst_strh_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strht' intruction */
+/**
+ * @brief 模拟 'strht' 非特权半字存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_strht(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -653,7 +778,14 @@ static int arm_inst_strht(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrsh (immediate)' instruction */
+/**
+ * @brief 模拟 'ldrsh（立即数偏移）' 有符号半字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrsh_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -706,7 +838,14 @@ static int arm_inst_ldrsh_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrsh (literal)' instruction */
+/**
+ * @brief 模拟 'ldrsh（字面量偏移）' 有符号半字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrsh_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -743,7 +882,14 @@ static int arm_inst_ldrsh_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrsh (register)' instruction */
+/**
+ * @brief 模拟 'ldrsh（寄存器偏移）' 有符号半字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrsh_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -802,7 +948,14 @@ static int arm_inst_ldrsh_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrsht' intruction */
+/**
+ * @brief 模拟 'ldrsht' 非特权有符号半字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrsht(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -855,7 +1008,14 @@ static int arm_inst_ldrsht(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrsb (immediate)' instruction */
+/**
+ * @brief 模拟 'ldrsb（立即数偏移）' 有符号字节加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrsb_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -908,7 +1068,14 @@ static int arm_inst_ldrsb_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrsb (literal)' instruction */
+/**
+ * @brief 模拟 'ldrsb（字面量偏移）' 有符号字节加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrsb_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -945,7 +1112,14 @@ static int arm_inst_ldrsb_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrsb (register)' instruction */
+/**
+ * @brief 模拟 'ldrsb（寄存器偏移）' 有符号字节加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrsb_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1004,7 +1178,14 @@ static int arm_inst_ldrsb_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrsbt' intruction */
+/**
+ * @brief 模拟 'ldrsbt' 非特权有符号字节加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrsbt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1057,7 +1238,16 @@ static int arm_inst_ldrsbt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrd (immediate)' instruction */
+/**
+ * @brief 模拟 'ldrd（立即数偏移）' 双字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ *
+ * @details 连续读取两个 4 字节字并写入 Rt 与 Rt + 1。
+ */
 static int arm_inst_ldrd_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1126,7 +1316,14 @@ static int arm_inst_ldrd_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrd (literal)' instruction */
+/**
+ * @brief 模拟 'ldrd（字面量偏移）' 双字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrd_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1175,7 +1372,14 @@ static int arm_inst_ldrd_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrd (register)' instruction */
+/**
+ * @brief 模拟 'ldrd（寄存器偏移）' 双字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrd_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1243,7 +1447,14 @@ static int arm_inst_ldrd_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strd (immediate)' instruction */
+/**
+ * @brief 模拟 'strd（立即数偏移）' 双字存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_strd_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1309,7 +1520,15 @@ static int arm_inst_strd_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strd (register)' instruction */
+/**
+ * @brief 模拟 'strd（寄存器偏移）' 双字存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL；Rt 为奇数时
+ *         判定为未定义指令并返回 VMM_OK
+ */
 static int arm_inst_strd_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1374,7 +1593,14 @@ static int arm_inst_strd_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'movw (immediate)' instruction */
+/**
+ * @brief 模拟 'movw（16 位立即数）' 数据传送指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL
+ */
 static int arm_inst_movw_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t cond, Rd, imm4, imm12;
@@ -1403,7 +1629,14 @@ static int arm_inst_movw_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate data processing instructions */
+/**
+ * @brief 分派数据处理与附加 load/store、同步原语类指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 返回被分派指令模拟函数的结果；未匹配到时返回 VMM_ERR_FAIL
+ */
 static int arm_instgrp_dataproc(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t op, op1, Rn, op2;
@@ -1693,7 +1926,14 @@ static int arm_instgrp_dataproc(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vc
     return VMM_ERR_FAIL;
 }
 
-/** Emulate 'str (immediate)' instruction */
+/**
+ * @brief 模拟 'str（立即数偏移）' 字存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_str_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t          data;
@@ -1738,7 +1978,14 @@ static int arm_inst_str_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'str (register)' instruction */
+/**
+ * @brief 模拟 'str（寄存器偏移）' 字存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_str_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1795,7 +2042,14 @@ static int arm_inst_str_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strt' intruction */
+/**
+ * @brief 模拟 'strt' 非特权字存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_strt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1851,7 +2105,14 @@ static int arm_inst_strt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strb (immediate)' instruction */
+/**
+ * @brief 模拟 'strb（立即数偏移）' 字节存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_strb_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1906,7 +2167,14 @@ static int arm_inst_strb_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strb (register)' instruction */
+/**
+ * @brief 模拟 'strb（寄存器偏移）' 字节存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_strb_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -1964,7 +2232,14 @@ static int arm_inst_strb_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'strbt' intruction */
+/**
+ * @brief 模拟 'strbt' 非特权字节存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_strbt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -2020,7 +2295,14 @@ static int arm_inst_strbt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldr (immediate)' instruction */
+/**
+ * @brief 模拟 'ldr（立即数偏移）' 字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldr_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t          data;
@@ -2067,7 +2349,14 @@ static int arm_inst_ldr_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldr (literal)' instruction */
+/**
+ * @brief 模拟 'ldr（字面量偏移）' 字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldr_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -2097,7 +2386,14 @@ static int arm_inst_ldr_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldr (register)' instruction */
+/**
+ * @brief 模拟 'ldr（寄存器偏移）' 字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldr_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -2156,7 +2452,14 @@ static int arm_inst_ldr_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrt' intruction */
+/**
+ * @brief 模拟 'ldrt' 非特权字加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -2213,7 +2516,14 @@ static int arm_inst_ldrt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrb (immediate)' instruction */
+/**
+ * @brief 模拟 'ldrb（立即数偏移）' 字节加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrb_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -2270,7 +2580,14 @@ static int arm_inst_ldrb_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrb (literal)' instruction */
+/**
+ * @brief 模拟 'ldrb（字面量偏移）' 字节加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrb_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -2306,7 +2623,14 @@ static int arm_inst_ldrb_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrb (register)' instruction */
+/**
+ * @brief 模拟 'ldrb（寄存器偏移）' 字节加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrb_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -2366,7 +2690,14 @@ static int arm_inst_ldrb_r(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldrbt' intruction */
+/**
+ * @brief 模拟 'ldrbt' 非特权字节加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldrbt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int      rc;
@@ -2423,7 +2754,14 @@ static int arm_inst_ldrbt(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate load/store instructions */
+/**
+ * @brief 分派字与无符号字节的 load/store 指令组
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 返回被分派指令模拟函数的结果；未匹配到时返回 VMM_ERR_FAIL
+ */
 static int arm_instgrp_ldrstr(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t op1, rn;
@@ -2576,14 +2914,28 @@ static int arm_instgrp_ldrstr(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu
     return VMM_ERR_FAIL;
 }
 
-/** Emulate media instructions */
+/**
+ * @brief 分派媒体（乘加与 SIMD 算术）指令组
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 该指令组尚未实现，始终返回 VMM_ERR_FAIL
+ */
 static int arm_instgrp_media(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     arm_unpredictable(regs, vcpu, inst, __func__);
     return VMM_ERR_FAIL;
 }
 
-/** Emulate Block load (LDMIA, LDMDA, LDMIB, LDMDB) instructions */
+/**
+ * @brief 模拟块加载（LDMIA、LDMDA、LDMIB、LDMDB）指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_ldm(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t cond, wback, Rn, op, reg_list, rc;
@@ -2676,7 +3028,14 @@ static int arm_inst_ldm(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate Block store (STMIA, STMDA, STMIB, STMDB) instructions */
+/**
+ * @brief 模拟块存储（STMIA、STMDA、STMIB、STMDB）指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码
+ */
 static int arm_inst_stm(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t cond, wback, Rn, op, reg_list, rc;
@@ -2766,7 +3125,15 @@ static int arm_inst_stm(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate branch, branch with link, and block transfer instructions */
+/**
+ * @brief 分派分支、带链接分支与块数据传输指令组
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 返回被分派块传输函数的结果；分支与 PUSH/POP 尚未实现，
+ *         对应场景返回 VMM_ERR_FAIL
+ */
 static int arm_instgrp_brblk(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t op, Rn, reg_list;
@@ -2811,7 +3178,15 @@ static int arm_instgrp_brblk(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_ERR_FAIL;
 }
 
-/** Emulate 'stc/stc2' instruction */
+/**
+ * @brief 模拟 'stc/stc2' 协处理器存储指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码；
+ *         协处理器不接受该指令时触发未定义指令异常并返回 VMM_OK
+ */
 static int arm_inst_stcx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int                     rc;
@@ -2876,7 +3251,15 @@ static int arm_inst_stcx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldc_i/ldc2_i' instruction */
+/**
+ * @brief 模拟 'ldc/ldc2（立即数偏移）' 协处理器加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码；
+ *         协处理器不接受该指令时触发未定义指令异常并返回 VMM_OK
+ */
 static int arm_inst_ldcx_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int                     rc;
@@ -2942,7 +3325,15 @@ static int arm_inst_ldcx_i(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'ldc_l/ldc2_l' instruction */
+/**
+ * @brief 模拟 'ldc/ldc2（字面量偏移）' 协处理器加载指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL，内存访问失败时返回底层错误码；
+ *         协处理器不接受该指令时触发未定义指令异常并返回 VMM_OK
+ */
 static int arm_inst_ldcx_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     int                     rc;
@@ -3001,7 +3392,15 @@ static int arm_inst_ldcx_l(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'mcrr/mcrr2' instruction */
+/**
+ * @brief 模拟 'mcrr/mcrr2' 双寄存器写入协处理器指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL；协处理器无 write2 回调
+ *         或不接受时触发未定义指令异常并返回 VMM_OK
+ */
 static int arm_inst_mcrrx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t                cond, Rt2, Rt, coproc, opc1, CRm;
@@ -3039,7 +3438,15 @@ static int arm_inst_mcrrx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'mrrc/mrrc2' instruction */
+/**
+ * @brief 模拟 'mrrc/mrrc2' 从协处理器读取双寄存器指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK，指令不可预测时返回 VMM_ERR_FAIL；协处理器无 read2 回调
+ *         或不接受时触发未定义指令异常并返回 VMM_OK
+ */
 static int arm_inst_mrrcx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t                cond, Rt2, Rt, coproc, opc1, CRm;
@@ -3080,7 +3487,15 @@ static int arm_inst_mrrcx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'cdp/cdp2' instruction */
+/**
+ * @brief 模拟 'cdp/cdp2' 协处理器数据处理指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK；协处理器无 data_process 回调或不接受时
+ *         触发未定义指令异常并返回 VMM_OK
+ */
 static int arm_inst_cdpx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t                cond, opc1, opc2, coproc, CRd, CRn, CRm;
@@ -3110,7 +3525,15 @@ static int arm_inst_cdpx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'mcr/mcr2' instruction */
+/**
+ * @brief 模拟 'mcr/mcr2' 从 ARM 核心寄存器写入协处理器指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK；协处理器无 write 回调或不接受时
+ *         触发未定义指令异常并返回 VMM_OK
+ */
 static int arm_inst_mcrx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t                cond, opc1, opc2, coproc, Rt, CRn, CRm;
@@ -3143,7 +3566,15 @@ static int arm_inst_mcrx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'mrc/mrc2' instruction */
+/**
+ * @brief 模拟 'mrc/mrc2' 从协处理器读取到 ARM 核心寄存器指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 成功返回 VMM_OK；协处理器无 read 回调或不接受时
+ *         触发未定义指令异常并返回 VMM_OK
+ */
 static int arm_inst_mrcx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t                cond, opc1, opc2, coproc, Rt, CRn, CRm;
@@ -3183,7 +3614,14 @@ static int arm_inst_mrcx(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
-/** Emulate 'svc' instruction */
+/**
+ * @brief 模拟 'svc' 特权呼叫指令
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 当前不做任何处理，仅前进 PC 并返回 VMM_OK
+ */
 static int arm_inst_svc(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     /* For now don't do anything for SVC instructions */
@@ -3191,6 +3629,14 @@ static int arm_inst_svc(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
     return VMM_OK;
 }
 
+/**
+ * @brief 分派特权呼叫与协处理器指令组
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 返回被分派协处理器/SVC 函数的结果；未匹配到时返回 VMM_ERR_FAIL
+ */
 static int arm_instgrp_coproc(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t op1, rn, cpro;
@@ -3461,6 +3907,14 @@ static int arm_instgrp_coproc(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 分派无条件执行指令组
+ *
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param vcpu 目标虚拟 CPU
+ * @return 预加载指令按 NOP 处理并返回 VMM_OK，其余返回 VMM_ERR_FAIL
+ */
 static int arm_instgrp_uncond(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu)
 {
     uint32_t op1;
@@ -3493,6 +3947,15 @@ static int arm_instgrp_uncond(uint32_t inst, arch_regs_t *regs, vmm_vcpu_t *vcpu
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief ARM 指令模拟入口，按条件码与顶层操作字段分发指令组
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param inst 当前待模拟的 ARM 指令编码
+ * @return 返回相应指令组的模拟结果；vcpu 为空或非普通模式、指令不可预测时
+ *         返回 VMM_ERR_FAIL
+ */
 int emulate_arm_inst(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t inst)
 {
     uint32_t cond, op1, op;

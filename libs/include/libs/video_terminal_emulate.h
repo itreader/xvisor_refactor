@@ -18,7 +18,7 @@
  *
  * @file video_terminal_emulate.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief Video terminal emulation library interface
+ * @brief 视频终端模拟库接口。
  */
 
 #ifndef __VIDEO_TERMINAL_EMULATE_H_
@@ -137,11 +137,29 @@ struct video_terminal_emulate {
     vmm_completion_t in_done;
 };
 
+/**
+ * @brief 获取视频终端实例使用的帧缓冲信息
+ *
+ * @details 对空实例做保护，v 为 NULL 时返回 NULL。
+ *
+ * @param[in] v 视频终端模拟实例
+ *
+ * @return 帧缓冲信息指针；v 为 NULL 时返回 NULL
+ */
 static inline struct frame_buffer_info *video_terminal_emulate_fbinfo(struct video_terminal_emulate *v)
 {
     return (v) ? v->info : NULL;
 }
 
+/**
+ * @brief 获取视频终端实例的字符设备
+ *
+ * @details 对空实例做保护，v 为 NULL 时返回 NULL。
+ *
+ * @param[in] v 视频终端模拟实例
+ *
+ * @return 字符设备指针；v 为 NULL 时返回 NULL
+ */
 static inline vmm_char_device_t *video_terminal_emulate_char_device(struct video_terminal_emulate *v)
 {
     return (v) ? &v->cdev : NULL;

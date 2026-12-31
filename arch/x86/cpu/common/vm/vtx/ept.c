@@ -63,11 +63,32 @@ typedef struct ept_trace {
 
 static ept_trace_t ept_trace;
 
+/**
+ * @brief 初始化 EPT 映射追踪环形缓冲区
+ *
+ * @details 全零清空 ept_trace（含环形缓冲、写索引与回绕计数），仅在 TRACE_EPT
+ *          打开时编译。
+ */
 static void init_ept_trace(void)
 {
     memset(&ept_trace, 0, sizeof(ept_trace));
 }
 
+/**
+ * @brief 记录一次 EPT 映射建立过程的跟踪点
+ *
+ * @param[in] gphys   客户机物理地址
+ * @param[in] hphys   宿主机物理地址
+ * @param[in] pml4    PML4 层索引
+ * @param[in] pdpt    PDPT 层索引
+ * @param[in] pde     PD 层索引
+ * @param[in] pt      PT 层索引
+ * @param[in] size    本次映射的页大小
+ * @param[in] pg_prot EPT 条目保护属性位
+ *
+ * @note 写入 ept_trace 环形缓冲区，索引到达 MAX_EPT_TRACE_ENTRIES 后
+ *       回绕并累加 wraps 计数
+ */
 static void add_ept_trace_point(
     uint64_t gphys, uint64_t hphys, uint32_t pml4, uint32_t pdpt, uint32_t pde, uint32_t pt, uint32_t size, uint32_t pg_prot)
 {
@@ -90,35 +111,86 @@ static void add_ept_trace_point(
     }
 }
 #else
+
+/**
+ * @brief 初始化 EPT 映射追踪缓冲区（关闭 TRACE_EPT 时的空实现）
+ */
 static void init_ept_trace(void) {}
 
+/**
+ * @brief 记录 EPT 映射跟踪点（关闭 TRACE_EPT 时的空实现）
+ *
+ * @param[in] gphys 客户机物理地址（未使用）
+ * @param[in] hphys 宿主机物理地址（未使用）
+ * @param[in] pml4 PML4 层索引（未使用）
+ * @param[in] pdpt PDPT 层索引（未使用）
+ * @param[in] pde PD 层索引（未使用）
+ * @param[in] pg_prot EPT 条目保护属性（未使用）
+ */
 static void add_ept_trace_point(uint64_t gphys, uint64_t hphys, uint32_t pml4, uint32_t pdpt, uint32_t pde, uint32_t pg_prot) {}
 #endif /* EPT Trace */
 
+/**
+ * @brief 计算客户机物理地址在 EPT 页表中的 PML4 层索引
+ *
+ * @param[in] gphys 客户机物理地址
+ *
+ * @return 返回 gphys 的 bit39-47，即 PML4 表索引（0-511）
+ */
 static inline uint32_t ept_pml4_index(physical_addr_t gphys)
 {
     gphys &= PHYS_ADDR_BIT_MASK;
     return ((gphys >> 39) & 0x1fful);
 }
 
+/**
+ * @brief 计算客户机物理地址在 EPT 页表中的 PDPT 层索引
+ *
+ * @param[in] gphys 客户机物理地址
+ *
+ * @return 返回 gphys 的 bit30-38，即 PDPT 表索引（0-511）
+ */
 static inline uint32_t ept_pdpt_index(physical_addr_t gphys)
 {
     gphys &= PHYS_ADDR_BIT_MASK;
     return ((gphys >> 30) & 0x1fful);
 }
 
+/**
+ * @brief 计算客户机物理地址在 EPT 页表中的 PD 层索引
+ *
+ * @param[in] gphys 客户机物理地址
+ *
+ * @return 返回 gphys 的 bit21-29，即 PD 表索引（0-511）
+ */
 static inline uint32_t ept_pd_index(physical_addr_t gphys)
 {
     gphys &= PHYS_ADDR_BIT_MASK;
     return ((gphys >> 21) & 0x1fful);
 }
 
+/**
+ * @brief 计算客户机物理地址在 EPT 页表中的 PT 层索引
+ *
+ * @param[in] gphys 客户机物理地址
+ *
+ * @return 返回 gphys 的 bit12-20，即 PT 表索引（0-511）
+ */
 static inline uint32_t ept_pt_index(physical_addr_t gphys)
 {
     gphys &= PHYS_ADDR_BIT_MASK;
     return ((gphys >> 12) & 0x1fful);
 }
 
+/**
+ * @brief 执行 INVEPT 指令使扩展页表（EPT）缓存失效
+ *
+ * @param[in] type 失效类型，INVEPT_SINGLE_CONTEXT 或 INVEPT_ALL_CONTEXT
+ * @param[in] desc INVEPT 描述符，携带 EPTP 等上下文信息
+ *
+ * @note CPU 不支持 INVEPT，或所请求的失效类型不被硬件支持时，
+ *       仅打印调试日志，不做软件回退
+ */
 static inline void invalidate_ept(int type, struct invept_desc *desc)
 {
     /* Specifically not using exception table here.
@@ -149,6 +221,14 @@ enum ept_level {
     EPT_LEVEL_PML4E,
 };
 
+/**
+ * @brief 解码指定层级的 EPT 条目，取出下级表物理基址与属性位
+ *
+ * @param[in]  level   EPT 条目所处层级（PML4E/PDPTE/PDE/PTE）
+ * @param[in]  entry   指向待解码 EPT 条目的指针
+ * @param[out] paddr   输出下级页表或页面的物理地址（基址字段已左移 12 位）
+ * @param[out] pg_prot 输出条目中 EPT_PROT_MASK 之外的属性位
+ */
 static void decode_ept_entry(enum ept_level level, void *entry, physical_addr_t *paddr, uint32_t *pg_prot)
 {
     ept_pml4e_t *pml4e;
@@ -180,9 +260,28 @@ static void decode_ept_entry(enum ept_level level, void *entry, physical_addr_t 
             *paddr   = (pte->pe.phys << 12);
             *pg_prot = (pte->val & ~EPT_PROT_MASK);
             break;
+        default:
+            break;
     }
 }
 
+/**
+ * @brief 在客户机扩展页表（EPT）中建立或更新 gphys 到 hphys 的映射
+ *
+ * @param[in] context vCPU 硬件上下文，提供 EPT 根表（n_cr3）与页表内存池
+ * @param[in] gphys   客户机物理地址（映射起始）
+ * @param[in] hphys   宿主机物理地址（映射目标）
+ * @param[in] pg_size 映射页大小（4KB/2MB/1GB）
+ * @param[in] pg_prot EPT 条目保护属性位
+ *
+ * @return 成功或映射无需变化返回 VMM_OK（0）；页表内存耗尽返回
+ *         VMM_ERR_NOMEM；下级表物理地址无法映射返回 VMM_ERR_NOENT；
+ *         同一路径已存在不同目标或不同大小的驻留映射返回 VMM_ERR_BUSY
+ *
+ * @note 逐级译码 PML4E/PDPTE/PDE/PTE，缺失的表页按需分配；1G 映射
+ *       写入 PDPTE 并置大页标志；映射新建或保护位变化后以单上下文
+ *       方式执行 INVEPT 使 EPT 失效
+ */
 int ept_create_pte_map(struct vcpu_hw_context *context, physical_addr_t gphys, physical_addr_t hphys, size_t pg_size, uint32_t pg_prot)
 {
     uint32_t           pml4_index = ept_pml4_index(gphys);
@@ -458,6 +557,17 @@ _done:
     return rc;
 }
 
+/**
+ * @brief 为 vCPU 分配 EPT 根表（PML4）并初始化 EPTP
+ *
+ * @param[in] context vCPU 硬件上下文，成功后写入 eptp 与 n_cr3
+ *
+ * @return 成功返回 VMM_OK；根表页分配失败返回 VMM_ERR_NOMEM
+ *
+ * @note EPTP 内存类型按 vmx_ept_vpid_cap 在 UC/WB 间选择（默认 WB），
+ *       页表层级固定为 4 级；随后将复位向量 0xF000 建为无读写执行
+ *       权限的映射，使客户机首次执行即缺页，以便按需映射 BIOS
+ */
 int setup_ept(struct vcpu_hw_context *context)
 {
     physical_addr_t pml4_phys;

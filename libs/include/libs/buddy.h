@@ -35,20 +35,20 @@
 
 /** Representation of buddy allocator instance */
 struct buddy_allocator {
-    void                 *hk_area;
-    uint64_t              hk_area_size;
-    vmm_spinlock_t        hk_free_lock;
-    uint64_t              hk_total_count;
-    uint64_t              hk_free_count;
-    double_list_t         hk_free_list;
-    uint64_t              mem_start;
-    uint64_t              mem_size;
-    uint64_t              min_bin;
-    uint64_t              max_bin;
-    vmm_spinlock_t        alloc_lock;
+    void            *hk_area;
+    uint64_t         hk_area_size;
+    vmm_spinlock_t   hk_free_lock;
+    uint64_t         hk_total_count;
+    uint64_t         hk_free_count;
+    double_list_t    hk_free_list;
+    uint64_t         mem_start;
+    uint64_t         mem_size;
+    uint64_t         min_bin;
+    uint64_t         max_bin;
+    vmm_spinlock_t   alloc_lock;
     red_black_root_t alloc;
-    vmm_spinlock_t        bins_lock[BUDDY_MAX_SUPPORTED_BIN];
-    double_list_t         bins[BUDDY_MAX_SUPPORTED_BIN];
+    vmm_spinlock_t   bins_lock[BUDDY_MAX_SUPPORTED_BIN];
+    double_list_t    bins[BUDDY_MAX_SUPPORTED_BIN];
 };
 
 /* Estimate bin number for given size */

@@ -41,8 +41,8 @@
 #define MODULE_EXIT      vmm_virtio_core_exit
 
 /*
- * virtio_mutex protects entire virtio subsystem and is taken every time
- * virtio device or emulator is registered or unregistered.
+ * virtio_mutex 保护整个 VirtIO 子系统，每次注册或注销
+ * VirtIO 设备/模拟器时都要获取。
  */
 
 static DEFINE_MUTEX(virtio_mutex);
@@ -51,11 +51,15 @@ static LIST_HEAD(virtio_dev_list);
 
 static LIST_HEAD(virtio_emu_list);
 
-/* ========== VirtIO queue implementations ========== */
-
+/**
+ * @brief 获取 VirtIO 队列所属的客户机
+ *
+ * @param vq VirtIO 队列
+ * @return 客户机指针，vq 为 NULL 时返回 NULL
+ */
 struct vmm_guest *vmm_virtio_queue_guest(struct vmm_virtio_queue *vq)
 {
-    return (vq) ? vq->guest : NULL; /**< NULL成员 */
+    return (vq) ? vq->guest : NULL;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtio_queue_guest);
@@ -164,7 +168,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtio_queue_max_desc);
  * @brief 获取VirtIO队列的desc
  * @param vq VirtIO队列指针
  * @param indx 索引值
-* @param desc MSI描述符结构体指针
+ * @param desc MSI描述符结构体指针
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_virtio_queue_get_desc(struct vmm_virtio_queue *vq, uint16_t indx, struct vmm_vring_desc *desc)
@@ -254,9 +258,9 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtio_queue_available);
 bool vmm_virtio_queue_should_signal(struct vmm_virtio_queue *vq)
 {
     uint32_t        ret;
-    uint16_t old_idx;
-    uint16_t new_idx;
-    uint16_t event_idx;
+    uint16_t        old_idx;
+    uint16_t        new_idx;
+    uint16_t        event_idx;
     physical_addr_t used_pa;
     physical_addr_t avail_pa;
 
@@ -282,7 +286,7 @@ bool vmm_virtio_queue_should_signal(struct vmm_virtio_queue *vq)
         return FALSE;
     }
 
-    if (vmm_vring_need_event(event_idx, new_idx, old_idx)) {
+    if (vmm_vring_need_event(event_idx, new_idx, old_idx) != 0) {
         vq->last_used_signalled = new_idx;
         return TRUE;
     }
@@ -328,8 +332,8 @@ void vmm_virtio_queue_set_used_elem(struct vmm_virtio_queue *vq, uint32_t head, 
     uint32_t                   ret;
     uint16_t                   used_idx;
     struct vmm_vring_used_elem used_elem;
-    physical_addr_t used_idx_pa;
-    physical_addr_t used_elem_pa;
+    physical_addr_t            used_idx_pa;
+    physical_addr_t            used_elem_pa;
 
     if (!vq || !vq->guest) {
         return;
@@ -407,57 +411,65 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtio_queue_cleanup);
 
 /**
  * @brief 设置VirtIO队列
+ * @param vq VirtIO队列指针
+ * @param guest 客户机结构体指针
+ * @param guest_pfn 队列所在客户机内存区域的起始页帧号
+ * @param guest_page_size 客户机页大小
+ * @param desc_count 虚拟环形队列的描述符数量
+ * @param align 虚拟环形队列各区域的对齐大小
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_virtio_queue_setup(
     struct vmm_virtio_queue *vq, struct vmm_guest *guest, physical_addr_t guest_pfn, physical_size_t guest_page_size, uint32_t desc_count,
     uint32_t align)
 {
-    int             rc = VMM_OK; /**< VMM_OK成员 */
-    uint32_t        reg_flags; /**< reg_flags成员 */
-    physical_addr_t guest_physical_addr, hphys_addr; /**< 主机物理地址 */
-    physical_size_t gphys_size, avail_size; /**< avail_size成员 */
+    int             rc = VMM_OK;
+    uint32_t        reg_flags;
+    physical_addr_t guest_physical_addr;
+    physical_addr_t hphys_addr; /**< 主机物理地址 */
+    physical_size_t gphys_size;
+    physical_size_t avail_size;
 
     if (!vq || !guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     if ((rc = vmm_virtio_queue_cleanup(vq))) {
-        vmm_printf("%s: cleanup failed\n", __func__); /**< __func__)成员 */
-        return rc; /**< rc */
+        vmm_printf("%s: cleanup failed\n", __func__);
+        return rc;
     }
 
-    guest_physical_addr = guest_pfn * guest_page_size; /**< guest_page_size成员 */
-    gphys_size          = vmm_vring_size(desc_count, align); /**< align)成员 */
+    guest_physical_addr = guest_pfn * guest_page_size;
+    gphys_size          = vmm_vring_size(desc_count, align);
 
     if ((rc = vmm_guest_physical_map(guest, guest_physical_addr, gphys_size, &hphys_addr, &avail_size, &reg_flags))) {
-        vmm_printf("%s: vmm_guest_physical_map() failed\n", __func__); /**< __func__)成员 */
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        vmm_printf("%s: vmm_guest_physical_map() failed\n", __func__);
+        return VMM_ERR_FAIL;
     }
 
     if (!(reg_flags & VMM_REGION_IS_RAM)) {
-        vmm_printf("%s: region is not backed by RAM\n", __func__); /**< __func__)成员 */
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        vmm_printf("%s: region is not backed by RAM\n", __func__);
+        return VMM_ERR_INVALID;
     }
 
     if (avail_size < gphys_size) {
-        vmm_printf("%s: available size less than required size\n", __func__); /**< __func__)成员 */
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        vmm_printf("%s: available size less than required size\n", __func__);
+        return VMM_ERR_INVALID;
     }
 
-    vmm_vring_init(&vq->vring, desc_count, NULL, guest_physical_addr, align); /**< align)成员 */
+    vmm_vring_init(&vq->vring, desc_count, NULL, guest_physical_addr, align);
 
     vq->guest           = guest; /**< 客户机 */
-    vq->desc_count      = desc_count; /**< desc_count成员 */
-    vq->align           = align; /**< align成员 */
-    vq->guest_pfn       = guest_pfn; /**< guest_pfn成员 */
-    vq->guest_page_size = guest_page_size; /**< guest_page_size成员 */
+    vq->desc_count      = desc_count;
+    vq->align           = align;
+    vq->guest_pfn       = guest_pfn;
+    vq->guest_page_size = guest_page_size;
 
     vq->guest_addr      = guest_physical_addr; /**< 客户机物理地址 */
-    vq->host_addr       = hphys_addr; /**< 主机物理地址 */
-    vq->total_size      = gphys_size; /**< gphys_size成员 */
+    vq->host_addr       = hphys_addr;          /**< 主机物理地址 */
+    vq->total_size      = gphys_size;
 
-    return VMM_OK; /**< VMM_OK成员 */
+    return VMM_OK;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtio_queue_setup);
@@ -488,7 +500,7 @@ static unsigned next_desc(struct vmm_virtio_queue *vq, struct vmm_vring_desc *de
 
     rc   = vmm_virtio_queue_get_desc(vq, next, desc);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: failed to get descriptor next=%d error=%d\n", __func__, next, rc);
         return max;
     }
@@ -498,60 +510,68 @@ static unsigned next_desc(struct vmm_virtio_queue *vq, struct vmm_vring_desc *de
 
 /**
  * @brief 获取VirtIO队列的头部IO向量
+ * @param vq VirtIO队列指针
+ * @param head 描述符链的头部索引
+ * @param iov 输出的IO向量（分片）数组
+ * @param ret_iov_cnt 输出参数，返回IO向量个数，可为NULL
+ * @param ret_total_len 输出参数，返回分片总长度，可为NULL
+ * @param ret_head 输出参数，成功时回填链头索引，可为NULL
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_virtio_queue_get_head_iovec(
     struct vmm_virtio_queue *vq, uint16_t head, struct vmm_virtio_iovec *iov, uint32_t *ret_iov_cnt, uint32_t *ret_total_len, uint16_t *ret_head)
 {
-    int                   i, rc = VMM_OK; /**< VMM_OK成员 */
-    uint16_t              idx, max; /**< 最大值 */
+    int                   i;
+    int                   rc = VMM_OK;
+    uint16_t              idx;
+    uint16_t              max;  /**< 最大值 */
     struct vmm_vring_desc desc; /**< 描述 */
 
     if (!vq || !vq->guest || !iov) {
-        goto fail; /**< fail成员 */
+        goto fail;
     }
 
     idx = head; /**< 链表头 */
 
-    if (ret_iov_cnt) {
+    if (ret_iov_cnt != NULL) {
         *ret_iov_cnt = 0;
     }
 
-    if (ret_total_len) {
+    if (ret_total_len != NULL) {
         *ret_total_len = 0;
     }
 
-    if (ret_head) {
+    if (ret_head != NULL) {
         *ret_head = 0;
     }
 
-    max = vmm_virtio_queue_max_desc(vq); /**< vmm_virtio_queue_max_desc(vq)成员 */
+    max = vmm_virtio_queue_max_desc(vq);
 
-    rc  = vmm_virtio_queue_get_desc(vq, idx, &desc); /**< &desc)成员 */
+    rc  = vmm_virtio_queue_get_desc(vq, idx, &desc);
 
-    if (rc) {
-        vmm_printf("%s: failed to get descriptor idx=%d error=%d\n", __func__, idx, rc); /**< rc)成员 */
-        goto fail; /**< fail成员 */
+    if (rc != 0) {
+        vmm_printf("%s: failed to get descriptor idx=%d error=%d\n", __func__, idx, rc);
+        goto fail;
     }
 
     if (desc.flags & VMM_VRING_DESC_F_INDIRECT) {
 #if 0
         max = desc[idx].len / sizeof(struct vring_desc); /**< 描述 */
         desc = guest_flat_to_host(kvm, desc[idx].addr); /**< 描述 */
-        idx = 0; /**< 0 */
+        idx = 0;
 #endif
-        vmm_printf("%s: indirect descriptor not supported idx=%d\n", __func__, idx); /**< idx)成员 */
-        rc = VMM_ERR_NOTSUPP; /**< VMM_ERR_NOTSUPP成员 */
-        goto fail; /**< fail成员 */
+        vmm_printf("%s: indirect descriptor not supported idx=%d\n", __func__, idx);
+        rc = VMM_ERR_NOTSUPP;
+        goto fail;
     }
 
-    i = 0; /**< 0 */
+    i = 0;
 
     do {
-        iov[i].addr = desc.addr; /**< iov成员 */
-        iov[i].len  = desc.len; /**< iov成员 */
+        iov[i].addr = desc.addr;
+        iov[i].len  = desc.len;
 
-        if (ret_total_len) {
+        if (ret_total_len != NULL) {
             *ret_total_len += desc.len;
         }
 
@@ -562,45 +582,50 @@ int vmm_virtio_queue_get_head_iovec(
         }
 
         i++;
-    } while ((idx = next_desc(vq, &desc, idx, max)) != max); /**< max)成员 */
+    } while ((idx = next_desc(vq, &desc, idx, max)) != max);
 
-    if (ret_iov_cnt) {
+    if (ret_iov_cnt != NULL) {
         *ret_iov_cnt = i;
     }
 
     vmm_virtio_queue_set_avail_event(vq);
 
-    if (ret_head) {
+    if (ret_head != NULL) {
         *ret_head = head;
     }
 
-    return VMM_OK; /**< VMM_OK成员 */
+    return VMM_OK;
 
 fail:
 
-    if (ret_iov_cnt) {
+    if (ret_iov_cnt != NULL) {
         *ret_iov_cnt = 0;
     }
 
-    if (ret_total_len) {
+    if (ret_total_len != NULL) {
         *ret_total_len = 0;
     }
 
-    return rc; /**< rc */
+    return rc;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtio_queue_get_head_iovec);
 
 /**
  * @brief 获取VirtIO队列的iovec
+ * @param vq VirtIO队列指针
+ * @param iov 输出的IO向量（分片）数组
+ * @param ret_iov_cnt 输出参数，返回IO向量个数，可为NULL
+ * @param ret_total_len 输出参数，返回分片总长度，可为NULL
+ * @param ret_head 输出参数，返回弹出的可用链头索引，可为NULL
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_virtio_queue_get_iovec(
     struct vmm_virtio_queue *vq, struct vmm_virtio_iovec *iov, uint32_t *ret_iov_cnt, uint32_t *ret_total_len, uint16_t *ret_head)
 {
-    uint16_t head = vmm_virtio_queue_pop(vq); /**< vmm_virtio_queue_pop(vq)成员 */
+    uint16_t head = vmm_virtio_queue_pop(vq);
 
-    return vmm_virtio_queue_get_head_iovec(vq, head, iov, ret_iov_cnt, ret_total_len, ret_head); /**< ret_head)成员 */
+    return vmm_virtio_queue_get_head_iovec(vq, head, iov, ret_iov_cnt, ret_total_len, ret_head);
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtio_queue_get_iovec);
@@ -616,7 +641,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtio_queue_get_iovec);
  */
 uint32_t vmm_virtio_iovec_to_buf_read(struct vmm_virtio_device *dev, struct vmm_virtio_iovec *iov, uint32_t iov_cnt, void *buf, uint32_t buf_len)
 {
-    uint32_t i = 0;
+    uint32_t i   = 0;
     uint32_t pos = 0;
     uint32_t len = 0;
 
@@ -648,7 +673,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtio_iovec_to_buf_read);
  */
 uint32_t vmm_virtio_buf_to_iovec_write(struct vmm_virtio_device *dev, struct vmm_virtio_iovec *iov, uint32_t iov_cnt, void *buf, uint32_t buf_len)
 {
-    uint32_t i = 0;
+    uint32_t i   = 0;
     uint32_t pos = 0;
     uint32_t len = 0;
 
@@ -677,7 +702,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtio_buf_to_iovec_write);
  */
 void vmm_virtio_iovec_fill_zeros(struct vmm_virtio_device *dev, struct vmm_virtio_iovec *iov, uint32_t iov_cnt)
 {
-    uint32_t i = 0;
+    uint32_t i   = 0;
     uint32_t pos = 0;
     uint32_t len = 0;
     uint8_t  zeros[16];
@@ -787,7 +812,7 @@ static int __virtio_config_write_emulator(struct vmm_virtio_device *dev, uint32_
  */
 static bool __virtio_match_device(const struct vmm_virtio_device_id *ids, struct vmm_virtio_device *dev)
 {
-    while (ids->type) {
+    while (ids->type != 0U) {
         if (ids->type == dev->id.type) {
             return TRUE;
         }
@@ -829,7 +854,7 @@ static int __virtio_find_emulator(struct vmm_virtio_device *dev)
     struct vmm_virtio_emulator *emu;
 
     if (!dev || dev->emu) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     list_for_each_entry(emu, &virtio_emu_list, node)
@@ -964,7 +989,7 @@ int vmm_virtio_register_emulator(struct vmm_virtio_emulator *emu)
     struct vmm_virtio_emulator *vemu;
 
     if (!emu) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     vemu  = NULL;

@@ -1,3 +1,8 @@
+/**
+ * @file generic.h
+ * @brief 按操作数宽度分派的通用非对齐访问宏
+ */
+
 #ifndef __UNALIGNED_GENERIC_H
 #define __UNALIGNED_GENERIC_H
 

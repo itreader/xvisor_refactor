@@ -29,11 +29,13 @@
 #include <vmm_scheduler.h>
 
 /**
- * @brief 执行字符设备的ioctl操作
- * @param cdev 字符设备指针
- * @param cmd ioctl命令
- * @param arg ioctl参数
- * @return 成功返回0，否则返回错误码
+ * @brief          执行字符设备的 ioctl 操作
+ *
+ * @param[in]      cdev 字符设备指针
+ * @param[in]      cmd  ioctl 命令
+ * @param[in,out]  arg  ioctl 参数（含义由具体命令决定）
+ *
+ * @return         底层 ioctl 回调的返回值；回调不存在时返回 VMM_ERR_FAIL
  */
 int vmm_char_device_doioctl(vmm_char_device_t *cdev, int cmd, void *arg)
 {
@@ -45,13 +47,17 @@ int vmm_char_device_doioctl(vmm_char_device_t *cdev, int cmd, void *arg)
 }
 
 /**
- * @brief 从字符设备读取数据
- * @param cdev 字符设备指针
- * @param dest 目标缓冲区
- * @param len 要读取的字节数
- * @param off 偏移量指针
- * @param block 是否阻塞读取
- * @return 实际读取的字节数
+ * @brief          从字符设备读取数据
+ *
+ * @param[in]      cdev  字符设备指针
+ * @param[out]     dest  接收数据的缓冲区
+ * @param[in]      len   要读取的字节数
+ * @param[in,out]  off   读写偏移量指针
+ * @param[in]      block 为 true 时阻塞读取直到读满 len 字节，否则最多读一次
+ *
+ * @return         实际读取的字节数
+ *
+ * @note           阻塞模式下等待过程中允许睡眠（仅限孤儿上下文）
  */
 uint32_t vmm_char_device_doread(vmm_char_device_t *cdev, uint8_t *dest, size_t len, off_t *off, bool block)
 {
@@ -77,13 +83,17 @@ uint32_t vmm_char_device_doread(vmm_char_device_t *cdev, uint8_t *dest, size_t l
 }
 
 /**
- * @brief 向字符设备写入数据
- * @param cdev 字符设备指针
- * @param src 源缓冲区
- * @param len 要写入的字节数
- * @param off 偏移量指针
- * @param block 是否阻塞写入
- * @return 实际写入的字节数
+ * @brief          向字符设备写入数据
+ *
+ * @param[in]      cdev  字符设备指针
+ * @param[in]      src   待写入数据的缓冲区
+ * @param[in]      len   要写入的字节数
+ * @param[in,out]  off   读写偏移量指针
+ * @param[in]      block 为 true 时阻塞写入直到写满 len 字节，否则最多写一次
+ *
+ * @return         实际写入的字节数
+ *
+ * @note           阻塞模式下等待过程中允许睡眠（仅限孤儿上下文）
  */
 uint32_t vmm_char_device_dowrite(vmm_char_device_t *cdev, uint8_t *src, size_t len, off_t *off, bool block)
 {
@@ -113,9 +123,12 @@ static vmm_class_t char_device_class = {
 };
 
 /**
- * @brief 注册字符设备
- * @param cdev 要注册的字符设备指针
- * @return 成功返回0，否则返回错误码
+ * @brief          注册字符设备
+ *
+ * @param[in]      cdev 要注册的字符设备指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数或回调缺失；
+ *                 VMM_ERR_OVERFLOW 表示设备名过长；其它为错误码
  */
 int vmm_char_device_register(vmm_char_device_t *cdev)
 {
@@ -136,9 +149,11 @@ int vmm_char_device_register(vmm_char_device_t *cdev)
 }
 
 /**
- * @brief 注销字符设备
- * @param cdev 要注销的字符设备指针
- * @return 成功返回0，否则返回错误码
+ * @brief          注销字符设备
+ *
+ * @param[in]      cdev 要注销的字符设备指针
+ *
+ * @return         VMM_OK 表示成功；其它为错误码
  */
 int vmm_char_device_unregister(vmm_char_device_t *cdev)
 {
@@ -150,9 +165,11 @@ int vmm_char_device_unregister(vmm_char_device_t *cdev)
 }
 
 /**
- * @brief 根据名称查找字符设备
- * @param name 设备名称
- * @return 找到的字符设备指针，未找到返回NULL
+ * @brief          根据名称查找字符设备
+ *
+ * @param[in]      name 设备名称
+ *
+ * @return         找到的字符设备指针；未找到返回 NULL
  */
 vmm_char_device_t *vmm_char_device_find(const char *name)
 {
@@ -168,18 +185,20 @@ vmm_char_device_t *vmm_char_device_find(const char *name)
 }
 
 /**
- * @brief 字符设备遍历上下文，保存迭代回调和用户数据
+ * @brief   字符设备迭代上下文，保存迭代回调及用户数据
  */
 struct char_device_iterate_priv {
-    void *data; /**< 数据 */
-    int (*fn)(vmm_char_device_t *dev, void *data); /**< 函数指针 */
+    void *data;                                    /**< 用户私有数据 */
+    int (*fn)(vmm_char_device_t *dev, void *data); /**< 字符设备迭代回调 */
 };
 
 /**
- * @brief 字符设备迭代回调函数
- * @param dev 设备指针
- * @param data 私有数据
- * @return 迭代结果
+ * @brief          字符设备类设备迭代回调
+ *
+ * @param[in]      dev  设备指针
+ * @param[in]      data 迭代上下文（struct char_device_iterate_priv）
+ *
+ * @return         用户迭代回调的返回值
  */
 static int char_device_iterate(vmm_device_t *dev, void *data)
 {
@@ -190,11 +209,13 @@ static int char_device_iterate(vmm_device_t *dev, void *data)
 }
 
 /**
- * @brief 迭代所有字符设备
- * @param start 起始设备指针，可为NULL
- * @param data 传递给回调函数的数据
- * @param fn 回调函数
- * @return 成功返回0，否则返回错误码
+ * @brief          迭代所有字符设备
+ *
+ * @param[in]      start 起始字符设备指针（从其之后开始迭代）；为 NULL 表示从头开始
+ * @param[in]      data  传递给回调函数的用户数据
+ * @param[in]      fn    对每个字符设备调用的迭代回调
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_INVALID 表示回调 fn 为空；其它为错误码
  */
 int vmm_char_device_iterate(vmm_char_device_t *start, void *data, int (*fn)(vmm_char_device_t *dev, void *data))
 {
@@ -202,7 +223,7 @@ int vmm_char_device_iterate(vmm_char_device_t *start, void *data, int (*fn)(vmm_
     struct char_device_iterate_priv p;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     p.data = data;
@@ -212,8 +233,9 @@ int vmm_char_device_iterate(vmm_char_device_t *start, void *data, int (*fn)(vmm_
 }
 
 /**
- * @brief 获取字符设备的数量
- * @return 字符设备数量
+ * @brief          获取字符设备的数量
+ *
+ * @return         已注册的字符设备数量
  */
 uint32_t vmm_char_device_count(void)
 {
@@ -221,8 +243,9 @@ uint32_t vmm_char_device_count(void)
 }
 
 /**
- * @brief 初始化字符设备框架
- * @return 成功返回0，否则返回错误码
+ * @brief          初始化字符设备框架（注册字符设备类）
+ *
+ * @return         VMM_OK 表示成功；其它为错误码
  */
 int __init vmm_char_device_init(void)
 {

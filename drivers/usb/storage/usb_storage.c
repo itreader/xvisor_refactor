@@ -128,6 +128,17 @@ struct usb_storage {
 static vmm_spinlock_t us_disk_bmap_lock;
 static DECLARE_BITMAP(us_disk_bmap, US_MAX_DISKS);
 
+/**
+ * @brief 从全局位图中分配一个可用的 SCSI 磁盘编号
+ *
+ * @details us_disk_bmap 中置位的比特表示“可用”，因此顺序扫描第一个置位的
+ *      比特，将其清零并返回下标。位图操作在 us_disk_bmap_lock 的中断安全
+ *      保护下完成。
+ *
+ * @return 成功返回 0..US_MAX_DISKS-1 的磁盘编号；无空闲编号时返回
+ *      VMM_ERR_NOTAVAIL。
+ */
+
 static int usb_storage_alloc_disk_num(void)
 {
     int         i, disk_num = VMM_ERR_NOTAVAIL;
@@ -148,6 +159,15 @@ static int usb_storage_alloc_disk_num(void)
     return disk_num;
 }
 
+/**
+ * @brief 归还一个 SCSI 磁盘编号
+ *
+ * @details 先把编号置回 us_disk_bmap 的对应比特（置位表示可用），操作在
+ *      us_disk_bmap_lock 保护下完成。编号越界时静默返回，不做任何处理。
+ *
+ * @param[in] disk_num 要归还的磁盘编号，负值或超出 US_MAX_DISKS 时被忽略。
+ */
+
 static void usb_storage_free_disk_num(int disk_num)
 {
     irq_flags_t flags;
@@ -160,6 +180,23 @@ static void usb_storage_free_disk_num(int disk_num)
     bitmap_setbit(us_disk_bmap, disk_num);
     vmm_spin_unlock_irq_restore(&us_disk_bmap_lock, flags);
 }
+
+/**
+ * @brief 执行 USB 大容量存储 BBB 协议的复位恢复流程
+ *
+ * @details 按规范 5.3.4 的顺序完成三步：先以类请求 US_BBB_RESET 通知设备
+ *      Bulk-Only Mass Storage Reset，等待 150ms 后清除 Bulk-In 端点的 HALT，
+ *      再等待 150ms 后清除 Bulk-Out 端点的 HALT，每步之间都留出较长恢复时间。
+ *      任一步失败立即返回其错误码，后续步骤不再执行。
+ *
+ * @param[in] tr SCSI 传输层描述，本函数不使用。
+ * @param[in] private 指向 struct usb_storage 的私有数据。
+ *
+ * @return VMM_OK 表示三步复位全部成功；否则为失败步骤的错误码。
+ *
+ * @note 属代码现状，本批仅登记不改：复位失败时没有按协议建议对设备做端口
+ *      复位（port reset），仅把错误上抛给调用者。
+ */
 
 static int usb_storage_BBB_reset(struct scsi_transport *tr, void *private)
 {
@@ -214,9 +251,19 @@ static int usb_storage_BBB_reset(struct scsi_transport *tr, void *private)
     return VMM_OK;
 }
 
-/*
- * Set up the command for a BBB device. Note that the actual SCSI
- * command is copied into cbw.CBWCDB.
+/**
+ * @brief 组装并发送 BBB 协议的 Command Block Wrapper
+ *
+ * @details 校验 SCSI 命令长度不超过 16 字节后，在栈上填充 31 字节 CBW：
+ *      签名 CBWSIGNATURE、自增的 dCBWTag、数据长度、由命令方向位推导的
+ *      bCBWFlags（读为 IN、写为 OUT）、LUN 与命令长度，并拷贝命令本身。随后
+ *      通过 Bulk-Out 管道同步发送。
+ *
+ * @param[in] srb 待下发的 SCSI 请求，提供 cmd/cmdlen/lun/datalen/data。
+ * @param[in,out] us 存储实例，发送成功后其 CBWTag 自增。
+ *
+ * @return VMM_OK 表示 CBW 发送成功；命令过长返回 VMM_ERR_INVALID；否则为
+ *      usb_bulk_msg() 的错误码。
  */
 static int usb_storage_BBB_comdat(struct scsi_request *srb, struct usb_storage *us)
 {
@@ -245,13 +292,43 @@ static int usb_storage_BBB_comdat(struct scsi_request *srb, struct usb_storage *
     return usb_bulk_msg(us->dev, pipe, &cbw, UMASS_BBB_CBW_SIZE, &actlen, USB_CNTL_TIMEOUT * 5);
 }
 
-/* clear a stall on an endpoint - special for BBB devices */
+/**
+ * @brief 清除 BBB 设备指定端点的 STALL 状态
+ *
+ * @details 以标准请求 USB_REQ_CLEAR_FEATURE、接收者 USB_RECIP_ENDPOINT、特性值
+ *      0（ENDPOINT_HALT）向端点 endpt 发送控制传输。
+ *
+ * @param[in] us 存储实例，用其 usb_device 构造默认管道。
+ * @param[in] endpt 目标端点地址（含方向位）。
+ *
+ * @return VMM_OK 表示清除成功；否则为 usb_control_msg() 的错误码。
+ */
 static int usb_storage_BBB_clear_endpt_stall(struct usb_storage *us, uint8_t endpt)
 {
     /* ENDPOINT_HALT = 0, so set value to 0 */
     return usb_control_msg(
         us->dev, usb_sndctrlpipe(us->dev, 0), USB_REQ_CLEAR_FEATURE, USB_RECIP_ENDPOINT, 0, endpt, NULL, 0, NULL, USB_CNTL_TIMEOUT * 5);
 }
+
+/**
+ * @brief 以 BBB 协议完成一次 SCSI 命令的完整传输
+ *
+ * @details 分三个阶段：命令阶段发送 CBW，失败则做复位恢复；数据阶段在
+ *      datalen 非 0 时按命令方向选 Bulk-In/Out 传输，出现 STALL 时先清端点
+ *      HALT 再继续状态阶段，其他错误则复位并返回；状态阶段读取 13 字节 CSW，
+ *      STALL 时清 HALT 并最多重试一次。最后校验 CSW 签名、回显的 tag（等于
+ *      CBWTag-1）、状态值不超过 CSWSTATUS_PHASE、实际长度不超过请求长度；
+ *      PHASE 错误、传输异常或命令失败时分别返回 VMM_ERR_IO。
+ *
+ * @param[in] srb SCSI 请求，提供命令、数据缓冲、长度与 LUN。
+ * @param[in] tr SCSI 传输层描述，复位时回传。
+ * @param[in] private 指向 struct usb_storage 的私有数据。
+ *
+ * @return VMM_OK 表示命令成功完成；否则返回 VMM_ERR_IO 或底层 USB 传输错误。
+ *
+ * @note CSWSTATUS_FAILED 表示命令本身被设备拒绝，此时只返回 VMM_ERR_IO 而
+ *      不触发复位恢复，这是有意的处理差异。
+ */
 
 static int usb_storage_BBB_transport(struct scsi_request *srb, struct scsi_transport *tr, void *private)
 {
@@ -350,6 +427,18 @@ again:
     return VMM_OK;
 }
 
+/**
+ * @brief 修正特定 USB 存储设备的厂商与产品名
+ *
+ * @details 针对 VID 0x0424、PID 0x223a 的 SMSC Flash Controller，把 SCSI 信息
+ *      中的 vendor 改写为 "SMSC"、product 改写为 "Flash Controller"，其他设备
+ *      不做修改。字符串按目标缓冲区大小截断拷贝。
+ *
+ * @param[in,out] info 待修正的 SCSI 设备信息。
+ * @param[in] tr SCSI 传输层描述，本函数不使用。
+ * @param[in] private 指向 struct usb_storage 的私有数据。
+ */
+
 static void usb_storage_info_fixup(struct scsi_info *info, struct scsi_transport *tr, void *private)
 {
     struct usb_storage *us = private;
@@ -359,6 +448,20 @@ static void usb_storage_info_fixup(struct scsi_info *info, struct scsi_transport
         strncpy(info->product, "Flash Controller", sizeof(info->product));
     }
 }
+
+/**
+ * @brief 通过类请求查询设备的 LUN 数量
+ *
+ * @details 向接口 ifnum 发送 US_BBB_GET_MAX_LUN 类请求（IN，1 字节），设备返回
+ *      的是最大 LUN 索引；读取成功且 len 大于 0 时写入 *max_luns。
+ *
+ * @param[in] dev 目标 USB 设备。
+ * @param[in] ifnum 接口号。
+ * @param[out] max_luns 输出最大 LUN 索引，可为 NULL。
+ *
+ * @return VMM_OK 表示查询成功；否则为 usb_control_msg() 的错误码（设备不支持
+ *      该请求时通常返回 STALL 对应的错误）。
+ */
 
 static int usb_storage_max_luns(struct usb_device *dev, int ifnum, unsigned char *max_luns)
 {
@@ -379,6 +482,25 @@ static int usb_storage_max_luns(struct usb_device *dev, int ifnum, unsigned char
 
     return VMM_OK;
 }
+
+/**
+ * @brief USB 大容量存储驱动的接口探测回调
+ *
+ * @details 依次查询最大 LUN、按 alt 0 设置接口、分配存储实例并 usb_ref_device()
+ *      固定设备；随后遍历接口端点，记录 Bulk-In、Bulk-Out（必需）与可选的
+ *      中断端点及其中断管道参数，CBI 协议缺少中断端点即失败；把 LUN 数限制在
+ *      US_MAX_LUNS 内，为每个 LUN 分配磁盘编号并 scsi_create_disk() 创建
+ *      "usbdiskN" 磁盘，最后把实例挂到接口数据上。
+ *
+ * @param[in] intf 被探测的 USB 接口。
+ * @param[in] id 匹配到的设备 ID，driver_info 指向该接口使用的 scsi_transport。
+ *
+ * @return VMM_OK 表示探测成功；否则返回失败步骤的错误码，且已创建的磁盘、
+ *      设备引用与实例内存均已回滚。
+ *
+ * @note 属代码现状，本批仅登记不改：GET_MAX_LUN 请求失败会直接导致整个 probe
+ *      失败，因此不支持该请求的单 LUN 设备无法被本驱动识别。
+ */
 
 static int usb_storage_probe(struct usb_interface *intf, const struct usb_device_id *id)
 {
@@ -513,6 +635,17 @@ fail:
     return rc;
 }
 
+/**
+ * @brief USB 大容量存储驱动的接口断开回调
+ *
+ * @details 先清空接口私有数据，再遍历所有 LUN：归还原磁盘编号、销毁对应
+ *      scsi_disk；然后 usb_dref_device() 释放 probe 时取得的设备引用，最后
+ *      释放存储实例。
+ *
+ * @param[in] intf 正在断开的 USB 接口，其私有数据必须是 probe 成功时挂上的
+ *      struct usb_storage。
+ */
+
 static void usb_storage_disconnect(struct usb_interface *intf)
 {
     uint32_t            lun;
@@ -567,12 +700,29 @@ static struct usb_driver usb_storage_driver = {
     .disconnect = usb_storage_disconnect,
 };
 
+/**
+ * @brief USB 存储驱动模块初始化
+ *
+ * @details 初始化磁盘编号位图的自旋锁，把位图全部置位表示所有编号可用，然后
+ *      向 USB 核心注册 usb_storage 驱动（id_table 覆盖 BBB 协议的 SCSI、UFI、
+ *      8070 三类子类）。
+ *
+ * @return usb_register() 的返回值，VMM_OK 表示注册成功。
+ */
+
 static int __init usb_storage_init(void)
 {
     INIT_SPIN_LOCK(&us_disk_bmap_lock);
     bitmap_fill(us_disk_bmap, US_MAX_DISKS);
     return usb_register(&usb_storage_driver);
 }
+
+/**
+ * @brief USB 存储驱动模块卸载
+ *
+ * @details 从 USB 核心注销 usb_storage 驱动，之后不再有新的接口被 probe；
+ *      已连接的接口会由 USB 核心依次触发 disconnect 释放。
+ */
 
 static void __exit usb_storage_exit(void)
 {

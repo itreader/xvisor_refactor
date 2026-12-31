@@ -1,9 +1,12 @@
 /**
- * @file
- * Management Information Base II (RFC1213) objects and functions.
+ * @file mib2.c
+ * @brief 管理信息库 II（RFC1213）对象与访问函数
  *
- * @note the object identifiers for this MIB-2 and private MIB tree
- * must be kept in sorted ascending order. This to ensure correct getnext operation.
+ * 定义 MIB-II 各组的节点树、统计计数器，以及供代理查询/设置的
+ * get_object_def/get_value/set_test/set_value 回调。
+ *
+ * @note MIB-2 与私有 MIB 树的 OID 必须保持升序排列，否则 getnext 操作
+ *       会得到错误的结果。
  */
 
 /*
@@ -450,11 +453,14 @@ static u32_t snmpinpkts = 0, snmpoutpkts = 0, snmpinbadversions = 0, snmpinbadco
 
 /* prototypes of the following functions are in lwip/src/include/lwip/snmp.h */
 /**
- * Copy octet string.
+ * @brief 拷贝八位组串的 n 个字节
  *
- * @param dst points to destination
- * @param src points to source
- * @param n number of octets to copy.
+ * @details 只做定长字节复制，不追加结束符，也不检查目标缓冲区大小，
+ *          调用者需保证 dst 至少有 n 字节空间。
+ *
+ * @param[out] dst 目标缓冲区
+ * @param[in]  src 源字符串
+ * @param[in]  n   要拷贝的字节数
  */
 static void ocstrncpy(u8_t *dst, u8_t *src, u16_t n)
 {
@@ -467,11 +473,14 @@ static void ocstrncpy(u8_t *dst, u8_t *src, u16_t n)
 }
 
 /**
- * Copy object identifier (s32_t) array.
+ * @brief 拷贝对象标识符的 n 个子标识
  *
- * @param dst points to destination
- * @param src points to source
- * @param n number of sub identifiers to copy.
+ * @details 以 s32_t 为单位逐项复制，不做长度检查，调用者需保证 dst 可容纳
+ *          n 个元素。
+ *
+ * @param[out] dst 目标子标识数组
+ * @param[in]  src 源子标识数组
+ * @param[in]  n   要拷贝的子标识个数
  */
 void objectidncpy(s32_t *dst, s32_t *src, u8_t n)
 {
@@ -484,10 +493,14 @@ void objectidncpy(s32_t *dst, s32_t *src, u8_t n)
 }
 
 /**
- * Initializes sysDescr pointers.
+ * @brief 设置 sysDescr 的字符串指针与长度指针
  *
- * @param str if non-NULL then copy str pointer
- * @param len points to string length, excluding zero terminator
+ * @details 指向 mib-2.system.sysDescr(.1.3.6.1.2.1.1.1) 的实际存储，通常位于
+ *          lwIP 之外的非易失内存；str 为 NULL 时保持默认值 "lwIP" 不变。
+ *          函数名沿用原实现的拼写 sysdesr。
+ *
+ * @param[in] str 新的字符串地址，NULL 表示不修改
+ * @param[in] len 指向字符串长度的指针（不含结束符），str 非 NULL 时必须有效
  */
 void snmp_set_sysdesr(u8_t *str, u8_t *len)
 {
@@ -497,15 +510,26 @@ void snmp_set_sysdesr(u8_t *str, u8_t *len)
     }
 }
 
+/**
+ * @brief 取出内部 sysObjectID 的地址
+ *
+ * @details 返回的是文件内静态对象 sysobjid 的指针，即
+ *          mib-2.system.sysObjectID(.1.3.6.1.2.1.1.2) 的当前取值。
+ *
+ * @param[out] oid 返回指向 sysObjectID 的指针
+ */
 void snmp_get_sysobjid_ptr(struct snmp_obj_id **oid)
 {
     *oid = &sysobjid;
 }
 
 /**
- * Initializes sysObjectID value.
+ * @brief 覆盖 sysObjectID 的取值
  *
- * @param oid points to stuct snmp_obj_id to copy
+ * @details 用调用者给出的对象标识符整体替换内部 sysobjid（含长度和子标识
+ *          数组），一般用于把 sysObjectID 设置为厂商自己的企业 OID。
+ *
+ * @param[in] oid 新的对象标识符
  */
 void snmp_set_sysobjid(struct snmp_obj_id *oid)
 {
@@ -513,19 +537,37 @@ void snmp_set_sysobjid(struct snmp_obj_id *oid)
 }
 
 /**
- * Must be called at regular 10 msec interval from a timer interrupt
- * or signal handler depending on your runtime environment.
+ * @brief 把 sysUpTime 递增一个计时单位
+ *
+ * @details sysUpTime 以 10ms 为单位，调用者需按 10ms 周期调用本函数（可在
+ *          定时器中断或信号处理中调用）；取值时 snmp_get_sysuptime() 会先用
+ *          SNMP_GET_SYSUPTIME 宏刷新该值。
  */
 void snmp_inc_sysuptime(void)
 {
     sysuptime++;
 }
 
+/**
+ * @brief 按给定增量累加 sysUpTime
+ *
+ * @details 适用于一次性补上若干计时单位的场景，value 的单位同样是 10ms。
+ *
+ * @param[in] value 要累加的 10ms 计时单位数
+ */
 void snmp_add_sysuptime(u32_t value)
 {
     sysuptime += value;
 }
 
+/**
+ * @brief 读取 sysUpTime 的当前值
+ *
+ * @details 先执行 SNMP_GET_SYSUPTIME 宏刷新内部计数（默认取 sys_now()/10，
+ *          即毫秒转 10ms 单位），再把结果写入 *value。
+ *
+ * @param[out] value 返回 sysUpTime（10ms 单位，对应 TimeTicks）
+ */
 void snmp_get_sysuptime(u32_t *value)
 {
     SNMP_GET_SYSUPTIME(sysuptime);
@@ -533,11 +575,14 @@ void snmp_get_sysuptime(u32_t *value)
 }
 
 /**
- * Initializes sysContact pointers,
- * e.g. ptrs to non-volatile memory external to lwIP.
+ * @brief 设置 sysContact 的字符串指针与长度指针
  *
- * @param ocstr if non-NULL then copy str pointer
- * @param ocstrlen points to string length, excluding zero terminator
+ * @details 指向 mib-2.system.sysContact(.1.3.6.1.2.1.1.4) 的实际存储，便于把
+ *          该可写对象重定向到非易失内存；ocstr 为 NULL 时保持默认空串，
+ *          此时该对象仍为只读（set_test 会拒绝写入）。
+ *
+ * @param[in] ocstr    新的字符串地址，NULL 表示不修改
+ * @param[in] ocstrlen 指向字符串长度的指针（不含结束符）
  */
 void snmp_set_syscontact(u8_t *ocstr, u8_t *ocstrlen)
 {
@@ -548,11 +593,13 @@ void snmp_set_syscontact(u8_t *ocstr, u8_t *ocstrlen)
 }
 
 /**
- * Initializes sysName pointers,
- * e.g. ptrs to non-volatile memory external to lwIP.
+ * @brief 设置 sysName 的字符串指针与长度指针
  *
- * @param ocstr if non-NULL then copy str pointer
- * @param ocstrlen points to string length, excluding zero terminator
+ * @details 对应 mib-2.system.sysName(.1.3.6.1.2.1.1.5)，默认值为 "FQDN-unk"；
+ *          ocstr 为 NULL 时保持默认缓冲区，此时该对象不可写。
+ *
+ * @param[in] ocstr    新的字符串地址，NULL 表示不修改
+ * @param[in] ocstrlen 指向字符串长度的指针（不含结束符）
  */
 void snmp_set_sysname(u8_t *ocstr, u8_t *ocstrlen)
 {
@@ -563,11 +610,13 @@ void snmp_set_sysname(u8_t *ocstr, u8_t *ocstrlen)
 }
 
 /**
- * Initializes sysLocation pointers,
- * e.g. ptrs to non-volatile memory external to lwIP.
+ * @brief 设置 sysLocation 的字符串指针与长度指针
  *
- * @param ocstr if non-NULL then copy str pointer
- * @param ocstrlen points to string length, excluding zero terminator
+ * @details 对应 mib-2.system.sysLocation(.1.3.6.1.2.1.1.6)，默认值为空串；
+ *          ocstr 为 NULL 时保持默认缓冲区，此时该对象不可写。
+ *
+ * @param[in] ocstr    新的字符串地址，NULL 表示不修改
+ * @param[in] ocstrlen 指向字符串长度的指针（不含结束符）
  */
 void snmp_set_syslocation(u8_t *ocstr, u8_t *ocstrlen)
 {
@@ -577,46 +626,119 @@ void snmp_set_syslocation(u8_t *ocstr, u8_t *ocstrlen)
     }
 }
 
+/**
+ * @brief 累加接口的 ifInOctets 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.2.2.1.10，把接收字节数累加到
+ *          netif->ifinoctets，由 ifentry_get_value() 读出。
+ *
+ * @param[in,out] ni    目标网络接口
+ * @param[in]     value 本次新增的字节数
+ */
 void snmp_add_ifinoctets(struct netif *ni, u32_t value)
 {
     ni->ifinoctets += value;
 }
 
+/**
+ * @brief 递增接口的 ifInUcastPkts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.2.2.1.11，累加 netif->ifinucastpkts，
+ *          统计收到的单播报文数。
+ *
+ * @param[in,out] ni 目标网络接口
+ */
 void snmp_inc_ifinucastpkts(struct netif *ni)
 {
     (ni->ifinucastpkts)++;
 }
 
+/**
+ * @brief 递增接口的 ifInNUcastPkts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.2.2.1.12，累加 netif->ifinnucastpkts，
+ *          统计收到的非单播（广播/多播）报文数。
+ *
+ * @param[in,out] ni 目标网络接口
+ */
 void snmp_inc_ifinnucastpkts(struct netif *ni)
 {
     (ni->ifinnucastpkts)++;
 }
 
+/**
+ * @brief 递增接口的 ifInDiscards 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.2.2.1.13，累加 netif->ifindiscards，
+ *          统计因资源不足等原因被丢弃的入方向报文。
+ *
+ * @param[in,out] ni 目标网络接口
+ */
 void snmp_inc_ifindiscards(struct netif *ni)
 {
     (ni->ifindiscards)++;
 }
 
+/**
+ * @brief 累加接口的 ifOutOctets 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.2.2.1.16，把发送字节数累加到
+ *          netif->ifoutoctets，由 ifentry_get_value() 读出。
+ *
+ * @param[in,out] ni    目标网络接口
+ * @param[in]     value 本次新增的字节数
+ */
 void snmp_add_ifoutoctets(struct netif *ni, u32_t value)
 {
     ni->ifoutoctets += value;
 }
 
+/**
+ * @brief 递增接口的 ifOutUcastPkts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.2.2.1.17，累加 netif->ifoutucastpkts，
+ *          统计发出的单播报文数。
+ *
+ * @param[in,out] ni 目标网络接口
+ */
 void snmp_inc_ifoutucastpkts(struct netif *ni)
 {
     (ni->ifoutucastpkts)++;
 }
 
+/**
+ * @brief 递增接口的 ifOutNUcastPkts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.2.2.1.18，累加 netif->ifoutnucastpkts，
+ *          统计发出的非单播（广播/多播）报文数。
+ *
+ * @param[in,out] ni 目标网络接口
+ */
 void snmp_inc_ifoutnucastpkts(struct netif *ni)
 {
     (ni->ifoutnucastpkts)++;
 }
 
+/**
+ * @brief 递增接口的 ifOutDiscards 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.2.2.1.19，累加 netif->ifoutdiscards，
+ *          统计因资源不足等原因被丢弃的出方向报文。
+ *
+ * @param[in,out] ni 目标网络接口
+ */
 void snmp_inc_ifoutdiscards(struct netif *ni)
 {
     (ni->ifoutdiscards)++;
 }
 
+/**
+ * @brief 把新接口追加到 ifTable 的索引链表
+ *
+ * @details 以 iflist_root.count+1 作为新的 ifIndex 调用 snmp_mib_node_insert()，
+ *          插入成功后把 iftable.maxlength 置 1，使 ifTable 可以被 getnext
+ *          遍历。该函数通常由 netif_add() 调用。
+ */
 void snmp_inc_iflist(void)
 {
     struct mib_list_node *if_node = NULL;
@@ -626,6 +748,12 @@ void snmp_inc_iflist(void)
     iftable.maxlength = 1;
 }
 
+/**
+ * @brief 从 ifTable 的索引链表中删除最后一个接口
+ *
+ * @details 删除 iflist_root 的尾节点；当链表清空时把 iftable.maxlength 置 0，
+ *          避免 getnext 继续遍历空表。该函数通常由 netif_remove() 调用。
+ */
 void snmp_dec_iflist(void)
 {
     snmp_mib_node_delete(&iflist_root, iflist_root.tail);
@@ -637,8 +765,17 @@ void snmp_dec_iflist(void)
 }
 
 /**
- * Inserts ARP table indexes (.xIfIndex.xNetAddress)
- * into arp table index trees (both atTable and ipNetToMediaTable).
+ * @brief 把 ARP 表项索引插入 atTable 与 ipNetToMediaTable 的索引树
+ *
+ * @details 索引由 5 段组成：ifIndex 加上 IPv4 地址的 4 个字节。函数对
+ *          arptree_root（.1.3.6.1.2.1.3）和 ipntomtree_root（.1.3.6.1.2.1.4.22）
+ *          两棵树分别执行插入，缺失的中间层通过 snmp_mib_lrn_alloc() 分配
+ *          链表根节点；当插到第 4 级节点时挂上 atentry_get_object_def/
+ *          atentry_get_value 或 ip_ntomentry_get_object_def/ip_ntomentry_get_value
+ *          回调，set 回调统一为 noleafs_*。最后把两张表的 maxlength 置 1。
+ *
+ * @param[in] ni 表项所属的网络接口
+ * @param[in] ip 表项对应的 IPv4 地址
  */
 void snmp_insert_arpidx_tree(struct netif *ni, ip_addr_t *ip)
 {
@@ -698,8 +835,15 @@ void snmp_insert_arpidx_tree(struct netif *ni, ip_addr_t *ip)
 }
 
 /**
- * Removes ARP table indexes (.xIfIndex.xNetAddress)
- * from arp table index trees.
+ * @brief 从 atTable 与 ipNetToMediaTable 的索引树中删除 ARP 表项索引
+ *
+ * @details 对两棵索引树分别自顶向下查找，把可删除的节点记录到 del_rn/del_n：
+ *          命中多个子节点的层（fc==2）会取消此前的删除标记，命中的子标识
+ *          不存在（fc==0）则放弃该树。标记完成后逆序删除节点，并释放因此
+ *          变成孤儿的子链表根节点。最后在表为空时把 maxlength 置 0。
+ *
+ * @param[in] ni 表项所属的网络接口
+ * @param[in] ip 表项对应的 IPv4 地址
  */
 void snmp_delete_arpidx_tree(struct netif *ni, ip_addr_t *ip)
 {
@@ -769,94 +913,185 @@ void snmp_delete_arpidx_tree(struct netif *ni, ip_addr_t *ip)
     }
 }
 
+/**
+ * @brief 递增 MIB-II ipInReceives 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.3，累计 IP 层收到的数据报总数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipinreceives(void)
 {
     ipinreceives++;
 }
 
+/**
+ * @brief 递增 MIB-II ipInHdrErrors 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.4，累计首部错误（校验和、版本、长度等）而丢弃的数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipinhdrerrors(void)
 {
     ipinhdrerrors++;
 }
 
+/**
+ * @brief 递增 MIB-II ipInAddrErrors 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.5，累计因目的地址非法而丢弃的数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipinaddrerrors(void)
 {
     ipinaddrerrors++;
 }
 
+/**
+ * @brief 递增 MIB-II ipForwDatagrams 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.6，累计成功转发的数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipforwdatagrams(void)
 {
     ipforwdatagrams++;
 }
 
+/**
+ * @brief 递增 MIB-II ipInUnknownProtos 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.7，累计因上层协议未知而丢弃的数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipinunknownprotos(void)
 {
     ipinunknownprotos++;
 }
 
+/**
+ * @brief 递增 MIB-II ipInDiscards 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.8，累计因资源不足等原因丢弃的入方向数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipindiscards(void)
 {
     ipindiscards++;
 }
 
+/**
+ * @brief 递增 MIB-II ipInDelivers 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.9，累计成功递交给上层协议的数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipindelivers(void)
 {
     ipindelivers++;
 }
 
+/**
+ * @brief 递增 MIB-II ipOutRequests 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.10，累计本机 IP 层收到的发送请求数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipoutrequests(void)
 {
     ipoutrequests++;
 }
 
+/**
+ * @brief 递增 MIB-II ipOutDiscards 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.11，累计因资源不足等原因丢弃的出方向数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipoutdiscards(void)
 {
     ipoutdiscards++;
 }
 
+/**
+ * @brief 递增 MIB-II ipOutNoRoutes 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.12，累计因找不到路由而丢弃的出方向数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipoutnoroutes(void)
 {
     ipoutnoroutes++;
 }
 
+/**
+ * @brief 递增 MIB-II ipReasmReqds 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.14，累计需要重组的 IP 分片数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipreasmreqds(void)
 {
     ipreasmreqds++;
 }
 
+/**
+ * @brief 递增 MIB-II ipReasmOKs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.15，累计重组成功的数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipreasmoks(void)
 {
     ipreasmoks++;
 }
 
+/**
+ * @brief 递增 MIB-II ipReasmFails 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.16，累计重组失败次数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipreasmfails(void)
 {
     ipreasmfails++;
 }
 
+/**
+ * @brief 递增 MIB-II ipFragOKs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.17，累计分片成功的数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipfragoks(void)
 {
     ipfragoks++;
 }
 
+/**
+ * @brief 递增 MIB-II ipFragFails 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.18，累计需要分片但分片失败（如置位 DF）的数据报数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipfragfails(void)
 {
     ipfragfails++;
 }
 
+/**
+ * @brief 递增 MIB-II ipFragCreates 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.19，累计产生的 IP 分片数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_ipfragcreates(void)
 {
     ipfragcreates++;
 }
 
+/**
+ * @brief 递增 MIB-II ipRoutingDiscards 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.4.23，累计被丢弃的无效路由表项数；该计数值由 ip_get_value() 读出后装入响应。
+ */
 void snmp_inc_iproutingdiscards(void)
 {
     iproutingdiscards++;
 }
 
 /**
- * Inserts ipAddrTable indexes (.ipAdEntAddr)
- * into index tree.
+ * @brief 把接口地址索引插入 ipAddrTable 的索引树
+ *
+ * @details 索引为接口 IPv4 地址的 4 个字节（.1.3.6.1.2.1.4.20）；逐级插入到
+ *          ipaddrtree_root，缺失的中间层分配链表根节点，插到第 3 级节点时挂上
+ *          ip_addrentry_get_object_def/ip_addrentry_get_value 回调，set 回调为
+ *          noleafs_*。最后把 ipaddrtable.maxlength 置 1。
+ *
+ * @param[in] ni 提供 ip_addr 的网络接口
  */
 void snmp_insert_ipaddridx_tree(struct netif *ni)
 {
@@ -905,8 +1140,13 @@ void snmp_insert_ipaddridx_tree(struct netif *ni)
 }
 
 /**
- * Removes ipAddrTable indexes (.ipAdEntAddr)
- * from index tree.
+ * @brief 从 ipAddrTable 的索引树中删除接口地址索引
+ *
+ * @details 自顶向下按地址的 4 个字节查找并标记可删除节点；遇到仍有多个子节点
+ *          的层时清空删除标记，遇到不存在的子标识则放弃。随后逆序删除已标记
+ *          的节点并释放孤儿子树，表空时把 ipaddrtable.maxlength 置 0。
+ *
+ * @param[in] ni 提供 ip_addr 的网络接口
  */
 void snmp_delete_ipaddridx_tree(struct netif *ni)
 {
@@ -966,14 +1206,17 @@ void snmp_delete_ipaddridx_tree(struct netif *ni)
 }
 
 /**
- * Inserts ipRouteTable indexes (.ipRouteDest)
- * into index tree.
+ * @brief 把路由索引插入 ipRouteTable 的索引树
  *
- * @param dflt non-zero for the default rte, zero for network rte
- * @param ni points to network interface for this rte
+ * @details dflt 非 0 时索引为目的地址 0.0.0.0（默认路由）；否则用接口地址与
+ *          掩码相与得到网络地址，若结果为 0.0.0.0 则视为默认路由保留而不插入。
+ *          索引为 4 个字节（.1.3.6.1.2.1.4.21），逐级插入 iprtetree_root，
+ *          缺失的中间层分配链表根节点，第 3 级挂上
+ *          ip_rteentry_get_object_def/ip_rteentry_get_value 回调；最后把
+ *          iprtetable.maxlength 置 1。
  *
- * @todo record sysuptime for _this_ route when it is installed
- *   (needed for ipRouteAge) in the netif.
+ * @param[in] dflt 非 0 表示默认路由，0 表示按接口网络地址生成的路由
+ * @param[in] ni   该路由对应的网络接口
  */
 void snmp_insert_iprteidx_tree(u8_t dflt, struct netif *ni)
 {
@@ -1039,12 +1282,15 @@ void snmp_insert_iprteidx_tree(u8_t dflt, struct netif *ni)
 }
 
 /**
- * Removes ipRouteTable indexes (.ipRouteDest)
- * from index tree.
+ * @brief 从 ipRouteTable 的索引树中删除路由索引
  *
- * @param dflt non-zero for the default rte, zero for network rte
- * @param ni points to network interface for this rte or NULL
- *   for default route to be removed.
+ * @details 与插入时一致地计算目的地址（默认路由为 0.0.0.0，否则为接口网络
+ *          地址，0.0.0.0 网络不处理），自顶向下查找并标记可删除节点，遇到
+ *          多子节点层清空标记、遇到不存在的子标识则放弃；随后逆序删除并释放
+ *          孤儿子树，表空时把 iprtetable.maxlength 置 0。
+ *
+ * @param[in] dflt 非 0 表示默认路由，0 表示按接口网络地址生成的路由
+ * @param[in] ni   该路由对应的网络接口
  */
 void snmp_delete_iprteidx_tree(u8_t dflt, struct netif *ni)
 {
@@ -1120,204 +1366,406 @@ void snmp_delete_iprteidx_tree(u8_t dflt, struct netif *ni)
     }
 }
 
+/**
+ * @brief 递增 MIB-II icmpInMsgs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.1，累计收到的 ICMP 报文总数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinmsgs(void)
 {
     icmpinmsgs++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInErrors 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.2，累计收到的错误 ICMP 报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinerrors(void)
 {
     icmpinerrors++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInDestUnreachs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.3，累计收到的目的不可达报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpindestunreachs(void)
 {
     icmpindestunreachs++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInTimeExcds 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.4，累计收到的超时报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpintimeexcds(void)
 {
     icmpintimeexcds++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInParmProbs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.5，累计收到的参数问题报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinparmprobs(void)
 {
     icmpinparmprobs++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInSrcQuenchs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.6，累计收到的源抑制报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinsrcquenchs(void)
 {
     icmpinsrcquenchs++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInRedirects 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.7，累计收到的重定向报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinredirects(void)
 {
     icmpinredirects++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInEchos 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.8，累计收到的回显请求（Echo Request）数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinechos(void)
 {
     icmpinechos++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInEchoReps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.9，累计收到的回显应答（Echo Reply）数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinechoreps(void)
 {
     icmpinechoreps++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInTimestamps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.10，累计收到的时间戳请求数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpintimestamps(void)
 {
     icmpintimestamps++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInTimestampReps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.11，累计收到的时间戳应答数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpintimestampreps(void)
 {
     icmpintimestampreps++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInAddrMasks 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.12，累计收到的地址掩码请求数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinaddrmasks(void)
 {
     icmpinaddrmasks++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpInAddrMaskReps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.13，累计收到的地址掩码应答数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpinaddrmaskreps(void)
 {
     icmpinaddrmaskreps++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutMsgs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.14，累计尝试发送的 ICMP 报文总数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutmsgs(void)
 {
     icmpoutmsgs++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutErrors 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.15，累计因 ICMP 层问题而未能发出的报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpouterrors(void)
 {
     icmpouterrors++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutDestUnreachs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.16，累计发出的目的不可达报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutdestunreachs(void)
 {
     icmpoutdestunreachs++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutTimeExcds 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.17，累计发出的超时报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpouttimeexcds(void)
 {
     icmpouttimeexcds++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutParmProbs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.18，累计发出的参数问题报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutparmprobs(void)
 {
     icmpoutparmprobs++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutSrcQuenchs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.19，累计发出的源抑制报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutsrcquenchs(void)
 {
     icmpoutsrcquenchs++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutRedirects 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.20，累计发出的重定向报文数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutredirects(void)
 {
     icmpoutredirects++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutEchos 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.21，累计发出的回显请求数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutechos(void)
 {
     icmpoutechos++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutEchoReps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.22，累计发出的回显应答数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutechoreps(void)
 {
     icmpoutechoreps++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutTimestamps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.23，累计发出的时间戳请求数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpouttimestamps(void)
 {
     icmpouttimestamps++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutTimestampReps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.24，累计发出的时间戳应答数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpouttimestampreps(void)
 {
     icmpouttimestampreps++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutAddrMasks 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.25，累计发出的地址掩码请求数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutaddrmasks(void)
 {
     icmpoutaddrmasks++;
 }
 
+/**
+ * @brief 递增 MIB-II icmpOutAddrMaskReps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.5.26，累计发出的地址掩码应答数；该计数值由 icmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_icmpoutaddrmaskreps(void)
 {
     icmpoutaddrmaskreps++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpActiveOpens 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.5，累计由本机主动发起的 TCP 连接数；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcpactiveopens(void)
 {
     tcpactiveopens++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpPassiveOpens 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.6，累计由对端发起、本机被动建立的 TCP 连接数；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcppassiveopens(void)
 {
     tcppassiveopens++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpAttemptFails 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.7，累计连接尝试失败次数；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcpattemptfails(void)
 {
     tcpattemptfails++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpEstabResets 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.8，累计已建立连接被复位（RST）的次数；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcpestabresets(void)
 {
     tcpestabresets++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpInSegs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.10，累计收到的 TCP 报文段数；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcpinsegs(void)
 {
     tcpinsegs++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpOutSegs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.11，累计发出的 TCP 报文段数（不含重传）；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcpoutsegs(void)
 {
     tcpoutsegs++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpRetransSegs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.12，累计重传的 TCP 报文段数；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcpretranssegs(void)
 {
     tcpretranssegs++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpInErrs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.14，累计收到的错误 TCP 报文段数；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcpinerrs(void)
 {
     tcpinerrs++;
 }
 
+/**
+ * @brief 递增 MIB-II tcpOutRsts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.6.15，累计发出的 RST 报文段数；该计数值由 tcp_get_value() 读出后装入响应。
+ */
 void snmp_inc_tcpoutrsts(void)
 {
     tcpoutrsts++;
 }
 
+/**
+ * @brief 递增 MIB-II udpInDatagrams 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.7.1，累计递交给 UDP 用户的报文总数；该计数值由 udp_get_value() 读出后装入响应。
+ */
 void snmp_inc_udpindatagrams(void)
 {
     udpindatagrams++;
 }
 
+/**
+ * @brief 递增 MIB-II udpNoPorts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.7.2，累计目的端口无监听者而丢弃的报文数；该计数值由 udp_get_value() 读出后装入响应。
+ */
 void snmp_inc_udpnoports(void)
 {
     udpnoports++;
 }
 
+/**
+ * @brief 递增 MIB-II udpInErrors 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.7.3，累计因格式或校验错误而丢弃的 UDP 报文数；该计数值由 udp_get_value() 读出后装入响应。
+ */
 void snmp_inc_udpinerrors(void)
 {
     udpinerrors++;
 }
 
+/**
+ * @brief 递增 MIB-II udpOutDatagrams 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.7.4，累计发出的 UDP 报文数；该计数值由 udp_get_value() 读出后装入响应。
+ */
 void snmp_inc_udpoutdatagrams(void)
 {
     udpoutdatagrams++;
 }
 
 /**
- * Inserts udpTable indexes (.udpLocalAddress.udpLocalPort)
- * into index tree.
+ * @brief 把 UDP 控制块索引插入 udpTable 的索引树
+ *
+ * @details 索引为 5 段：本地地址的 4 个字节加上本地端口
+ *          （.1.3.6.1.2.1.7.5）；逐级插入 udp_root，缺失的中间层分配链表根
+ *          节点，插到第 4 级节点时挂上 udpentry_get_object_def/
+ *          udpentry_get_value 回调，set 回调为 noleafs_*。最后把
+ *          udptable.maxlength 置 1。
+ *
+ * @param[in] pcb 要登记的 UDP 控制块
  */
 void snmp_insert_udpidx_tree(struct udp_pcb *pcb)
 {
@@ -1363,8 +1811,15 @@ void snmp_insert_udpidx_tree(struct udp_pcb *pcb)
 }
 
 /**
- * Removes udpTable indexes (.udpLocalAddress.udpLocalPort)
- * from index tree.
+ * @brief 从 udpTable 的索引树中删除 UDP 控制块索引
+ *
+ * @details 先遍历 udp_pcbs 统计与 pcb 本地地址和端口都相同的绑定数：只有
+ *          唯一绑定时才真正删除索引，避免端口复用或临时输出 pcb 让仍在使用的
+ *          表项提前消失。删除时自顶向下标记，遇到多子节点层清空标记、遇到
+ *          不存在的子标识则放弃；随后逆序删除并释放孤儿子树，表空时把
+ *          udptable.maxlength 置 0。
+ *
+ * @param[in] pcb 要注销的 UDP 控制块
  */
 void snmp_delete_udpidx_tree(struct udp_pcb *pcb)
 {
@@ -1441,146 +1896,304 @@ void snmp_delete_udpidx_tree(struct udp_pcb *pcb)
     }
 }
 
+/**
+ * @brief 递增 MIB-II snmpInPkts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.1，累计从传输层收到的 SNMP 报文数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinpkts(void)
 {
     snmpinpkts++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutPkts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.2，累计发往传输层的 SNMP 报文数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpoutpkts(void)
 {
     snmpoutpkts++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInBadVersions 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.3，累计版本号不受支持的 SNMP 报文数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinbadversions(void)
 {
     snmpinbadversions++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInBadCommunityNames 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.4，累计使用了未知 community 的报文数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinbadcommunitynames(void)
 {
     snmpinbadcommunitynames++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInBadCommunityUses 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.5，累计 community 不允许该操作的报文数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinbadcommunityuses(void)
 {
     snmpinbadcommunityuses++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInASNParseErrs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.6，累计 ASN.1 或 BER 解析失败的报文数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinasnparseerrs(void)
 {
     snmpinasnparseerrs++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInTooBigs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.8，累计收到的 error-status 为 tooBig 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpintoobigs(void)
 {
     snmpintoobigs++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInNoSuchNames 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.9，累计收到的 error-status 为 noSuchName 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinnosuchnames(void)
 {
     snmpinnosuchnames++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInBadValues 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.10，累计收到的 error-status 为 badValue 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinbadvalues(void)
 {
     snmpinbadvalues++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInReadOnlys 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.11，累计收到的 error-status 为 readOnly 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinreadonlys(void)
 {
     snmpinreadonlys++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInGenErrs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.12，累计收到的 error-status 为 genErr 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpingenerrs(void)
 {
     snmpingenerrs++;
 }
 
+/**
+ * @brief 累加 MIB-II snmpInTotalReqVars 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.13，把入参 value 累加到该计数器，累计请求 PDU 中有效变量绑定（varbind）的个数；
+ *          该计数值由 snmp_get_value() 读出后装入响应。
+ *
+ * @param[in] value 本次新增的计数增量
+ */
 void snmp_add_snmpintotalreqvars(u8_t value)
 {
     snmpintotalreqvars += value;
 }
 
+/**
+ * @brief 累加 MIB-II snmpInTotalSetVars 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.14，把入参 value 累加到该计数器，累计 SET 请求中变量绑定的个数；
+ *          该计数值由 snmp_get_value() 读出后装入响应。
+ *
+ * @param[in] value 本次新增的计数增量
+ */
 void snmp_add_snmpintotalsetvars(u8_t value)
 {
     snmpintotalsetvars += value;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInGetRequests 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.15，累计收到的 GetRequest PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpingetrequests(void)
 {
     snmpingetrequests++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInGetNexts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.16，累计收到的 GetNextRequest PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpingetnexts(void)
 {
     snmpingetnexts++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInSetRequests 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.17，累计收到的 SetRequest PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpinsetrequests(void)
 {
     snmpinsetrequests++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInGetResponses 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.18，累计收到的 GetResponse PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpingetresponses(void)
 {
     snmpingetresponses++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpInTraps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.19，累计收到的 Trap PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpintraps(void)
 {
     snmpintraps++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutTooBigs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.20，累计发出的 error-status 为 tooBig 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpouttoobigs(void)
 {
     snmpouttoobigs++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutNoSuchNames 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.21，累计发出的 error-status 为 noSuchName 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpoutnosuchnames(void)
 {
     snmpoutnosuchnames++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutBadValues 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.22，累计发出的 error-status 为 badValue 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpoutbadvalues(void)
 {
     snmpoutbadvalues++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutGenErrs 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.24，累计发出的 error-status 为 genErr 的 PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpoutgenerrs(void)
 {
     snmpoutgenerrs++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutGetRequests 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.25，累计发出的 GetRequest PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpoutgetrequests(void)
 {
     snmpoutgetrequests++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutGetNexts 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.26，累计发出的 GetNextRequest PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpoutgetnexts(void)
 {
     snmpoutgetnexts++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutSetRequests 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.27，累计发出的 SetRequest PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpoutsetrequests(void)
 {
     snmpoutsetrequests++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutGetResponses 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.28，累计发出的 GetResponse PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpoutgetresponses(void)
 {
     snmpoutgetresponses++;
 }
 
+/**
+ * @brief 递增 MIB-II snmpOutTraps 计数器
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.29，累计发出的 Trap PDU 数；该计数值由 snmp_get_value() 读出后装入响应。
+ */
 void snmp_inc_snmpouttraps(void)
 {
     snmpouttraps++;
 }
 
+/**
+ * @brief 取出 mib-2.snmp 组的对象标识符地址
+ *
+ * @details 返回静态 snmpgrp_id（.1.3.6.1.2.1.11），通用 trap 的 enterprise 字段
+ *          使用该 OID（RFC1215）。
+ *
+ * @param[out] oid 返回指向 snmp 组 OID 的指针
+ */
 void snmp_get_snmpgrpid_ptr(struct snmp_obj_id **oid)
 {
     *oid = &snmpgrp_id;
 }
 
+/**
+ * @brief 设置 snmpEnableAuthenTraps 的存储指针
+ *
+ * @details 对应 OID .1.3.6.1.2.1.11.30；把该可写对象重定向到调用者提供的
+ *          存储（一般是可写的非易失内存）。value 为 NULL 时保持原有指针，
+ *          此时该对象只接受与默认值相同的写入。
+ *
+ * @param[in] value 新的取值存储地址，NULL 表示不修改
+ */
 void snmp_set_snmpenableauthentraps(u8_t *value)
 {
     if (value != NULL) {
@@ -1588,11 +2201,30 @@ void snmp_set_snmpenableauthentraps(u8_t *value)
     }
 }
 
+/**
+ * @brief 读取 snmpEnableAuthenTraps 的当前值
+ *
+ * @details 直接从 snmpenableauthentraps_ptr 指向的存储取值：1 表示启用
+ *          认证失败 trap，2 表示禁用。snmp_authfail_trap() 依赖该值决定是否
+ *          发送 trap。
+ *
+ * @param[out] value 返回当前取值（1 启用，2 禁用）
+ */
 void snmp_get_snmpenableauthentraps(u8_t *value)
 {
     *value = *snmpenableauthentraps_ptr;
 }
 
+/**
+ * @brief 空叶节点的对象定义回调（占位实现）
+ *
+ * @details 不解析任何标识，直接把 od->instance 置为 MIB_OBJECT_NONE，
+ *          表示该节点下没有可访问对象；用于表索引中间层和不可写节点。
+ *
+ * @param[in]  ident_len 子标识个数（未使用）
+ * @param[in]  ident     子标识数组（未使用）
+ * @param[out] od        返回的对象定义，instance 被置为 MIB_OBJECT_NONE
+ */
 void noleafs_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     LWIP_UNUSED_ARG(ident_len);
@@ -1600,6 +2232,15 @@ void noleafs_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
     od->instance = MIB_OBJECT_NONE;
 }
 
+/**
+ * @brief 空叶节点的取值回调（占位实现）
+ *
+ * @details 不做任何事，参数全部忽略；此类节点不会真正被取值。
+ *
+ * @param[in] od    对象定义（未使用）
+ * @param[in] len   值缓冲区长度（未使用）
+ * @param[in] value 值缓冲区（未使用）
+ */
 void noleafs_get_value(struct obj_def *od, u16_t len, void *value)
 {
     LWIP_UNUSED_ARG(od);
@@ -1607,6 +2248,17 @@ void noleafs_get_value(struct obj_def *od, u16_t len, void *value)
     LWIP_UNUSED_ARG(value);
 }
 
+/**
+ * @brief 空叶节点的写测试回调（占位实现）
+ *
+ * @details 始终返回 0，表示这些对象不可写，SET 请求会被拒绝。
+ *
+ * @param[in] od    对象定义（未使用）
+ * @param[in] len   值长度（未使用）
+ * @param[in] value 待写入的值（未使用）
+ *
+ * @return 恒为 0（不可写）
+ */
 u8_t noleafs_set_test(struct obj_def *od, u16_t len, void *value)
 {
     LWIP_UNUSED_ARG(od);
@@ -1616,6 +2268,15 @@ u8_t noleafs_set_test(struct obj_def *od, u16_t len, void *value)
     return 0;
 }
 
+/**
+ * @brief 空叶节点的写值回调（占位实现）
+ *
+ * @details 不做任何事；由于 noleafs_set_test() 恒返回 0，本函数不会被调用。
+ *
+ * @param[in] od    对象定义（未使用）
+ * @param[in] len   值长度（未使用）
+ * @param[in] value 待写入的值（未使用）
+ */
 void noleafs_set_value(struct obj_def *od, u16_t len, void *value)
 {
     LWIP_UNUSED_ARG(od);
@@ -1624,11 +2285,18 @@ void noleafs_set_value(struct obj_def *od, u16_t len, void *value)
 }
 
 /**
- * Returns systems object definitions.
+ * @brief 返回 mib-2.system 组标量对象的定义
  *
- * @param ident_len the address length (2)
- * @param ident points to objectname.0 (object id trailer)
- * @param od points to object definition.
+ * @details 把 ident 回退到对象名并补上实例深度，要求 ident_len 为 2（即
+ *          objectname.0 形式）；随后按子标识选择对象：sysDescr(1)、
+ *          sysObjectID(2)、sysUpTime(3)、sysServices(7) 只读，sysContact(4)、
+ *          sysName(5)、sysLocation(6) 可读写，并填写对应的 ASN.1 类型与值长度
+ *          （字符串取当前长度指针的值，OID 取 sysobjid.len*4）。其它子标识
+ *          或无实例号时把 instance 置为 MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含实例号）
+ * @param[in]  ident     指向 objectname.0 的子标识数组
+ * @param[out] od        返回的对象定义
  */
 static void system_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
@@ -1708,12 +2376,17 @@ static void system_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *
 }
 
 /**
- * Returns system object value.
+ * @brief 读取 mib-2.system 组标量对象的值
  *
- * @param ident_len the address length (2)
- * @param ident points to objectname.0 (object id trailer)
- * @param len return value space (in bytes)
- * @param value points to (varbind) space to copy value into.
+ * @details 依据 od->id_inst_ptr[0] 分派：sysDescr/sysContact/sysName/
+ *          sysLocation 通过 ocstrncpy() 从各自指针拷贝 len 个字节；
+ *          sysObjectID 通过 objectidncpy() 拷贝 sysobjid.id 的
+ *          len/sizeof(s32_t) 个子标识；sysUpTime 调用 snmp_get_sysuptime() 刷新
+ *          并输出；sysServices 输出常量 sysservices（由 SNMP_SYSSERVICES 决定）。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in]  len   值缓冲区可用长度（字节）
+ * @param[out] value 返回值缓冲区
  */
 static void system_get_value(struct obj_def *od, u16_t len, void *value)
 {
@@ -1753,9 +2426,25 @@ static void system_get_value(struct obj_def *od, u16_t len, void *value)
             s32_t *sint_ptr = (s32_t *)value;
             *sint_ptr       = sysservices;
         } break;
+        default:
+            break;
     };
 }
 
+/**
+ * @brief 检查 mib-2.system 组对象是否允许写入
+ *
+ * @details 仅 sysContact(4)、sysName(5)、sysLocation(6) 可写，且要求对应
+ *          指针已由 snmp_set_syscontact()/snmp_set_sysname()/
+ *          snmp_set_syslocation() 重定向到默认缓冲区之外的可写存储，同时长度
+ *          不得超过 255 字节。其它列或条件不满足时返回 0。
+ *
+ * @param[in] od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in] len   待写入值的长度
+ * @param[in] value 待写入的值（未使用）
+ *
+ * @return 1 允许写入；0 拒绝写入
+ */
 static u8_t system_set_test(struct obj_def *od, u16_t len, void *value)
 {
     u8_t id, set_ok;
@@ -1786,11 +2475,24 @@ static u8_t system_set_test(struct obj_def *od, u16_t len, void *value)
             }
 
             break;
+        default:
+            break;
     };
 
     return set_ok;
 }
 
+/**
+ * @brief 写入 mib-2.system 组中可写的字符串对象
+ *
+ * @details 依据 od->id_inst_ptr[0] 分派到 sysContact(4)、sysName(5) 或
+ *          sysLocation(6)：把 value 中的 len 个字节拷贝到对应缓冲区，并更新
+ *          对应的长度变量。调用前必须已通过 system_set_test() 的检查。
+ *
+ * @param[in] od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in] len   待写入值的长度（断言不超过 255）
+ * @param[in] value 待写入的值
+ */
 static void system_set_value(struct obj_def *od, u16_t len, void *value)
 {
     u8_t id;
@@ -1814,15 +2516,21 @@ static void system_set_value(struct obj_def *od, u16_t len, void *value)
             ocstrncpy(syslocation_ptr, (u8_t *)value, len);
             *syslocation_len_ptr = (u8_t)len;
             break;
+        default:
+            break;
     };
 }
 
 /**
- * Returns interfaces.ifnumber object definition.
+ * @brief 返回 mib-2.interfaces 组标量 ifNumber 的对象定义
  *
- * @param ident_len the address length (2)
- * @param ident points to objectname.index
- * @param od points to object definition.
+ * @details 回退到对象名并补上实例深度，要求 ident_len 为 2（ifNumber.0）；
+ *          满足时把对象定义为只读的 INTEGER 标量，值长度 sizeof(s32_t)，
+ *          否则 instance 置为 MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含实例号）
+ * @param[in]  ident     指向 objectname.index 的子标识数组
+ * @param[out] od        返回的对象定义
  */
 static void interfaces_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
@@ -1845,12 +2553,14 @@ static void interfaces_get_object_def(u8_t ident_len, s32_t *ident, struct obj_d
 }
 
 /**
- * Returns interfaces.ifnumber object value.
+ * @brief 读取 ifNumber（当前接口数量）
  *
- * @param ident_len the address length (2)
- * @param ident points to objectname.0 (object id trailer)
- * @param len return value space (in bytes)
- * @param value points to (varbind) space to copy value into.
+ * @details 当实例标识为 1 时，把 iflist_root.count（ifTable 已登记的接口数）
+ *          写入 value；len 未使用。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr[0] 为实例号）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区，写入 s32_t 形式的接口数量
  */
 static void interfaces_get_value(struct obj_def *od, u16_t len, void *value)
 {
@@ -1863,11 +2573,20 @@ static void interfaces_get_value(struct obj_def *od, u16_t len, void *value)
 }
 
 /**
- * Returns ifentry object definitions.
+ * @brief 返回 mib-2.interfaces.ifTable.ifEntry 各列的对象定义
  *
- * @param ident_len the address length (2)
- * @param ident points to objectname.index
- * @param od points to object definition.
+ * @details 回退到对象名并补上实例深度，要求 ident_len 为 2（列号.ifIndex）；
+ *          按列号填写对象类型：ifIndex/ifType/ifMtu/ifOperStatus 为只读
+ *          INTEGER；ifDescr 为只读 OCTET STRING，长度暂定 2（即 netif->name
+ *          的长度）；ifSpeed/ifOutQLen 为只读 Gauge；ifPhysAddress 为只读
+ *          OCTET STRING，长度取自对应 netif 的 hwaddr_len；ifAdminStatus 为
+ *          可读写 INTEGER；ifLastChange 为 TimeTicks；10-20 列（各类收发
+ *          计数）为 Counter；ifSpecific 为 OID，值为 zeroDotZero。其它列号
+ *          或无实例号时 instance 置为 MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含 ifIndex）
+ * @param[in]  ident     指向 列号.ifIndex 的子标识数组
+ * @param[out] od        返回的对象定义
  */
 static void ifentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
@@ -1974,12 +2693,22 @@ static void ifentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def 
 }
 
 /**
- * Returns ifentry object value.
+ * @brief 读取 ifEntry 指定列的值
  *
- * @param ident_len the address length (2)
- * @param ident points to objectname.0 (object id trailer)
- * @param len return value space (in bytes)
- * @param value points to (varbind) space to copy value into.
+ * @details 先用 snmp_ifindextonetif() 把 od->id_inst_ptr[1]（ifIndex）换成
+ *          netif，再按列号取值：ifIndex 回写索引；ifDescr 拷贝 netif->name；
+ *          ifType/ifMtu/ifSpeed 分别取 link_type/mtu/link_speed；
+ *          ifPhysAddress 拷贝 hwaddr；ifAdminStatus 在 up 且 link up 时为 1、
+ *          up 但 link down 时为 7（lowerLayerDown）、down 时为 2；
+ *          ifOperStatus 在 up 时为 1、否则为 2；ifLastChange 取 netif->ts；
+ *          10-13、16-19 列取 ifinoctets/ifinucastpkts/ifinnucastpkts/
+ *          ifindiscards/ifoutoctets/ifoutucastpkts/ifoutnucastpkts/
+ *          ifoutdiscards；ifInErrors、ifInUnknownProtos、ifOutErrors、
+ *          ifOutQLen 尚无实现，固定返回 0；ifSpecific 返回 ifspecific（0.0）。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr[0] 为列号，[1] 为 ifIndex）
+ * @param[in]  len   值缓冲区可用长度（字节）
+ * @param[out] value 返回值缓冲区
  */
 static void ifentry_get_value(struct obj_def *od, u16_t len, void *value)
 {
@@ -2131,10 +2860,25 @@ static void ifentry_get_value(struct obj_def *od, u16_t len, void *value)
         case 22: /* ifSpecific */
             objectidncpy((s32_t *)value, (s32_t *)ifspecific.id, (u8_t)(len / sizeof(s32_t)));
             break;
+        default:
+            break;
     };
 }
 
 #if !SNMP_SAFE_REQUESTS
+
+/**
+ * @brief 检查 ifEntry 指定列是否允许写入
+ *
+ * @details 仅 ifAdminStatus(7) 可写，且取值必须为 1（up）或 2（down）；
+ *          其它列或其它取值返回 0。仅在 SNMP_SAFE_REQUESTS 关闭时编译。
+ *
+ * @param[in] od    对象定义（id_inst_ptr[0] 为列号，[1] 为 ifIndex）
+ * @param[in] len   值长度（未使用）
+ * @param[in] value 待写入的值，按 s32_t 解释
+ *
+ * @return 1 允许写入；0 拒绝写入
+ */
 static u8_t ifentry_set_test(struct obj_def *od, u16_t len, void *value)
 {
     struct netif *netif;
@@ -2154,11 +2898,23 @@ static u8_t ifentry_set_test(struct obj_def *od, u16_t len, void *value)
                 set_ok = 1;
             }
         } break;
+        default:
+            break;
     }
 
     return set_ok;
 }
 
+/**
+ * @brief 写入 ifEntry 的 ifAdminStatus，改变接口管理状态
+ *
+ * @details 取值为 1 时调用 netif_set_up()，为 2 时调用 netif_set_down()，
+ *          其它值不做处理。仅在 SNMP_SAFE_REQUESTS 关闭时编译。
+ *
+ * @param[in] od    对象定义（id_inst_ptr[0] 为列号，[1] 为 ifIndex）
+ * @param[in] len   值长度（未使用）
+ * @param[in] value 待写入的值，按 s32_t 解释
+ */
 static void ifentry_set_value(struct obj_def *od, u16_t len, void *value)
 {
     struct netif *netif;
@@ -2179,16 +2935,24 @@ static void ifentry_set_value(struct obj_def *od, u16_t len, void *value)
                 netif_set_down(netif);
             }
         } break;
+        default:
+            break;
     }
 }
 #endif /* SNMP_SAFE_REQUESTS */
 
 /**
- * Returns atentry object definitions.
+ * @brief 返回 mib-2.at.atTable.atEntry 各列的对象定义
  *
- * @param ident_len the address length (6)
- * @param ident points to objectname.atifindex.atnetaddress
- * @param od points to object definition.
+ * @details 回退到对象名并补上 5 层索引深度，要求 ident_len 为 6
+ *          （列号.atIfIndex.atNetAddress）。atIfIndex(1) 为可读写 INTEGER；
+ *          atPhysAddress(2) 为可读写 OCTET STRING，长度暂定 6（MAC 地址）；
+ *          atNetAddress(3) 为可读写 IpAddress，长度 4。其它列号或索引不完整
+ *          时 instance 置为 MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含 5 段表索引）
+ * @param[in]  ident     指向 列号.atifindex.atnetaddress 的子标识数组
+ * @param[out] od        返回的对象定义
  */
 static void atentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
@@ -2233,6 +2997,19 @@ static void atentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def 
     }
 }
 
+/**
+ * @brief 读取 atEntry 指定列的值（来自 ARP 表）
+ *
+ * @details 由索引中的 ifIndex 找到 netif、由 4 段地址还原 IPv4 地址，再用
+ *          etharp_find_addr() 在 ARP 表中查找对应表项：找到后 atIfIndex 回写
+ *          索引，atPhysAddress 返回表项中的 MAC 地址，atNetAddress 返回表项中
+ *          的 IP 地址。未找到表项时不写入任何内容。未启用 LWIP_ARP 时函数体
+ *          为空。
+ *
+ * @param[in]  od    对象定义（[0] 列号，[1] ifIndex，[2..5] IP 地址）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区
+ */
 static void atentry_get_value(struct obj_def *od, u16_t len, void *value)
 {
 #if LWIP_ARP
@@ -2275,12 +3052,27 @@ static void atentry_get_value(struct obj_def *od, u16_t len, void *value)
 
                 *dst           = *ipaddr_ret;
             } break;
+            default:
+                break;
         }
     }
 
 #endif /* LWIP_ARP */
 }
 
+/**
+ * @brief 返回 mib-2.ip 组各标量对象的定义
+ *
+ * @details 回退到对象名并补上实例深度，要求 ident_len 为 2（列号.0）。
+ *          ipForwarding(1) 与 ipDefaultTTL(2) 为可读写 INTEGER；
+ *          ipReasmTimeout(13) 为只读 INTEGER；3-12、14-19、23 为只读 Counter
+ *          （各类收发、重组与分片统计）；其余列号或无实例号时 instance 置为
+ *          MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含实例号）
+ * @param[in]  ident     指向 列号.0 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void ip_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     u8_t id;
@@ -2347,6 +3139,19 @@ static void ip_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
     }
 }
 
+/**
+ * @brief 读取 mib-2.ip 组各标量对象的值
+ *
+ * @details ipForwarding(1) 在 IP_FORWARD 打开时返回 1（forwarding），否则返回
+ *          2（not-forwarding）；ipDefaultTTL(2) 返回 IP_DEFAULT_TTL；
+ *          ipReasmTimeout(13) 在 IP_REASSEMBLY 打开时返回 IP_REASS_MAXAGE，
+ *          否则返回 0；其余计数列返回对应的静态计数器（ipinreceives、
+ *          ipinhdrerrors、……、iproutingdiscards）。len 未使用。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区
+ */
 static void ip_get_value(struct obj_def *od, u16_t len, void *value)
 {
     u8_t id;
@@ -2491,14 +3296,18 @@ static void ip_get_value(struct obj_def *od, u16_t len, void *value)
 }
 
 /**
- * Test ip object value before setting.
+ * @brief 在写入前校验 mib-2.ip 组对象的值
  *
- * @param od is the object definition
- * @param len return value space (in bytes)
- * @param value points to (varbind) space to copy value from.
+ * @details lwIP 中 ipForwarding 与 ipDefaultTTL 都是硬编码值，因此仅当写入值
+ *          与当前硬编码配置一致时才允许：ipForwarding 在 IP_FORWARD 打开时
+ *          必须为 1、关闭时必须为 2；ipDefaultTTL 必须等于 IP_DEFAULT_TTL。
+ *          值不一致即返回 0（响应 badValue），实际上不会改变任何配置。
  *
- * @note we allow set if the value matches the hardwired value,
- *   otherwise return badvalue.
+ * @param[in] od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in] len   值长度（未使用）
+ * @param[in] value 待写入的值，按 s32_t 解释
+ *
+ * @return 1 允许写入（值未变化）；0 拒绝写入
  */
 static u8_t ip_set_test(struct obj_def *od, u16_t len, void *value)
 {
@@ -2538,6 +3347,19 @@ static u8_t ip_set_test(struct obj_def *od, u16_t len, void *value)
     return set_ok;
 }
 
+/**
+ * @brief 返回 ipAddrTable.ipAddrEntry 各列的对象定义
+ *
+ * @details 回退到对象名并补上 4 层索引深度，要求 ident_len 为 5
+ *          （列号.ipAdEntAddr）。ipAdEntAddr(1) 与 ipAdEntNetMask(3) 为只读
+ *          IpAddress，长度 4；ipAdEntIfIndex(2)、ipAdEntBcastAddr(4)、
+ *          ipAdEntReasmMaxSize(5) 为只读 INTEGER。其它列号或索引不完整时
+ *          instance 置为 MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含 4 段地址索引）
+ * @param[in]  ident     指向 列号.ipAdEntAddr 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void ip_addrentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     /* return to object name, adding index depth (4) */
@@ -2582,6 +3404,21 @@ static void ip_addrentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj
     }
 }
 
+/**
+ * @brief 读取 ipAddrEntry 指定列的值
+ *
+ * @details 由索引还原 IPv4 地址，在 netif_list 中查找 ip_addr 与之相等的接口：
+ *          找到后 ipAdEntAddr 返回接口地址，ipAdEntIfIndex 返回接口序号 +1，
+ *          ipAdEntNetMask 返回接口掩码，ipAdEntBcastAddr 固定返回
+ *          IPADDR_BROADCAST & 1（lwIP 的 netif 中没有可依赖的广播地址），
+ *          ipAdEntReasmMaxSize 在 IP_REASSEMBLY 打开时按
+ *          IP_HLEN + (IP_REASS_MAX_PBUFS/2)*(PBUF_POOL_BUFSIZE-PBUF_LINK_HLEN-IP_HLEN)
+ *          估算，否则返回 0。未找到接口时不写入任何内容。
+ *
+ * @param[in]  od    对象定义（[0] 列号，[1..4] IP 地址）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区
+ */
 static void ip_addrentry_get_value(struct obj_def *od, u16_t len, void *value)
 {
     u8_t          id;
@@ -2650,9 +3487,18 @@ static void ip_addrentry_get_value(struct obj_def *od, u16_t len, void *value)
 }
 
 /**
- * @note
- * lwIP IP routing is currently using the network addresses in netif_list.
- * if no suitable network IP is found in netif_list, the default_netif is used.
+ * @brief 返回 ipRouteTable.ipRouteEntry 各列的对象定义
+ *
+ * @details 回退到对象名并补上 4 层索引深度，要求 ident_len 为 5
+ *          （列号.ipRouteDest）。ipRouteDest(1)、ipRouteNextHop(7)、
+ *          ipRouteMask(11) 为可读写 IpAddress；ipRouteIfIndex(2)、
+ *          ipRouteMetric1-4(3-6)、ipRouteType(8)、ipRouteAge(10)、
+ *          ipRouteMetric5(12) 为可读写 INTEGER；ipRouteProto(9) 为只读
+ *          INTEGER；ipRouteInfo(13) 为只读 OID，值为 zeroDotZero。
+ *
+ * @param[in]  ident_len 子标识个数（含 4 段目的地址索引）
+ * @param[in]  ident     指向 列号.ipRouteDest 的子标识数组
+ * @param[out] od        返回的对象定义
  */
 static void ip_rteentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
@@ -2719,6 +3565,26 @@ static void ip_rteentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_
     }
 }
 
+/**
+ * @brief 读取 ipRouteEntry 指定列的值
+ *
+ * @details 由索引还原目的地址：目的地址为 0.0.0.0 时使用 netif_default
+ *          （lwIP 的默认路由），否则在 netif_list 中按网络地址匹配接口。
+ *          找到接口后：ipRouteDest 对默认路由返回 0.0.0.0、其它返回接口的
+ *          网络地址；ipRouteIfIndex 返回接口序号；ipRouteMetric1 默认路由为 1、
+ *          其它为 0；ipRouteMetric2-4 与 5 未使用，固定返回 -1；
+ *          ipRouteNextHop 默认路由返回网关、其它返回接口地址；ipRouteType
+ *          默认路由为 4（indirect）、其它为 3（direct）；ipRouteProto 固定为
+ *          2（local）；ipRouteAge 暂固定为 0；ipRouteMask 默认路由为 0.0.0.0、
+ *          其它返回接口掩码；ipRouteInfo 返回 zeroDotZero。
+ *
+ * @param[in]  od    对象定义（[0] 列号，[1..4] 目的地址）
+ * @param[in]  len   值缓冲区长度（用于计算 OID 拷贝个数）
+ * @param[out] value 返回值缓冲区
+ *
+ * @note lwIP 的 IP 路由实际使用 netif_list 中的网络地址，找不到时退回
+ *       netif_default，因此本表只反映接口级路由。
+ */
 static void ip_rteentry_get_value(struct obj_def *od, u16_t len, void *value)
 {
     struct netif *netif;
@@ -2846,10 +3712,25 @@ static void ip_rteentry_get_value(struct obj_def *od, u16_t len, void *value)
             case 13: /* ipRouteInfo */
                 objectidncpy((s32_t *)value, (s32_t *)iprouteinfo.id, (u8_t)(len / sizeof(s32_t)));
                 break;
+            default:
+                break;
         }
     }
 }
 
+/**
+ * @brief 返回 ipNetToMediaTable.ipNetToMediaEntry 各列的对象定义
+ *
+ * @details 回退到对象名并补上 5 层索引深度，要求 ident_len 为 6
+ *          （列号.ipNetToMediaIfIndex.ipNetToMediaNetAddress）。
+ *          ipNetToMediaIfIndex(1) 与 ipNetToMediaType(4) 为可读写 INTEGER；
+ *          ipNetToMediaPhysAddress(2) 为可读写 OCTET STRING，长度暂定 6；
+ *          ipNetToMediaNetAddress(3) 为可读写 IpAddress，长度 4。
+ *
+ * @param[in]  ident_len 子标识个数（含 5 段表索引）
+ * @param[in]  ident     指向 列号.ifIndex.地址 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void ip_ntomentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     /* return to object name, adding index depth (5) */
@@ -2899,6 +3780,19 @@ static void ip_ntomentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj
     }
 }
 
+/**
+ * @brief 读取 ipNetToMediaEntry 指定列的值（来自 ARP 表）
+ *
+ * @details 由索引找到 netif 并还原 IPv4 地址，用 etharp_find_addr() 查询
+ *          ARP 表：命中后 ipNetToMediaIfIndex 回写索引，
+ *          ipNetToMediaPhysAddress 返回 MAC 地址，ipNetToMediaNetAddress 返回
+ *          IP 地址，ipNetToMediaType 固定返回 3（dynamic）。未命中时不写入。
+ *          未启用 LWIP_ARP 时函数体为空。
+ *
+ * @param[in]  od    对象定义（[0] 列号，[1] ifIndex，[2..5] IP 地址）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区
+ */
 static void ip_ntomentry_get_value(struct obj_def *od, u16_t len, void *value)
 {
 #if LWIP_ARP
@@ -2948,12 +3842,26 @@ static void ip_ntomentry_get_value(struct obj_def *od, u16_t len, void *value)
                 /* dynamic (?) */
                 *sint_ptr       = 3;
             } break;
+            default:
+                break;
         }
     }
 
 #endif /* LWIP_ARP */
 }
 
+/**
+ * @brief 返回 mib-2.icmp 组标量对象的定义
+ *
+ * @details 回退到对象名并补上实例深度，要求 ident_len 为 2 且列号在 1..26
+ *          之间（icmpInMsgs 到 icmpOutAddrMaskReps）；满足时统一定义为只读
+ *          Counter 标量，值长度 sizeof(u32_t)，否则 instance 置为
+ *          MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含实例号）
+ * @param[in]  ident     指向 列号.0 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void icmp_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     /* return to object name, adding index depth (1) */
@@ -2974,6 +3882,17 @@ static void icmp_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od
     }
 }
 
+/**
+ * @brief 读取 mib-2.icmp 组各计数器
+ *
+ * @details 按列号 1..26 把对应的入方向/出方向 ICMP 统计量（icmpinmsgs、
+ *          icmpinerrors、……、icmpoutaddrmaskreps）写入 value，列号与对象的
+ *          对应关系与 icmp_ids[] 一致；未知列号不写入。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区，写入 u32_t 计数
+ */
 static void icmp_get_value(struct obj_def *od, u16_t len, void *value)
 {
     u32_t *uint_ptr = (u32_t *)value;
@@ -3087,11 +4006,25 @@ static void icmp_get_value(struct obj_def *od, u16_t len, void *value)
         case 26: /* icmpOutAddrMaskReps */
             *uint_ptr = icmpoutaddrmaskreps;
             break;
+        default:
+            break;
     }
 }
 
 #if LWIP_TCP
-/** @todo tcp grp */
+/**
+ * @brief 返回 mib-2.tcp 组各标量对象的定义
+ *
+ * @details 回退到对象名并补上实例深度，要求 ident_len 为 2（列号.0）。
+ *          tcpRtoAlgorithm(1)、tcpRtoMin(2)、tcpRtoMax(3)、tcpMaxConn(4) 为
+ *          只读 INTEGER；5-8、10-12、14、15 为只读 Counter；tcpCurrEstab(9)
+ *          为只读 Gauge（对象实例类型写成 MIB_OBJECT_TAB）。其它列号或无
+ *          实例号时 instance 置为 MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含实例号）
+ * @param[in]  ident     指向 列号.0 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void tcp_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     u8_t id;
@@ -3152,6 +4085,19 @@ static void tcp_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
     }
 }
 
+/**
+ * @brief 读取 mib-2.tcp 组各标量对象的值
+ *
+ * @details tcpRtoAlgorithm 固定返回 4（vanj）；tcpRtoMin 与 tcpRtoMax 尚无
+ *          实际计算，分别返回估计值 1000 与 60000；tcpMaxConn 返回
+ *          MEMP_NUM_TCP_PCB；tcpCurrEstab 遍历 tcp_active_pcbs，统计处于
+ *          ESTABLISHED 或 CLOSE_WAIT 状态的连接数；其余列返回对应的静态
+ *          计数器（tcpactiveopens、……、tcpoutrsts）。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区
+ */
 static void tcp_get_value(struct obj_def *od, u16_t len, void *value)
 {
     u32_t *uint_ptr = (u32_t *)value;
@@ -3234,9 +4180,25 @@ static void tcp_get_value(struct obj_def *od, u16_t len, void *value)
         case 15: /* tcpOutRsts */
             *uint_ptr = tcpoutrsts;
             break;
+        default:
+            break;
     }
 }
 #ifdef THIS_SEEMS_UNUSED
+
+/**
+ * @brief 返回 tcpConnTable.tcpConnEntry 各列的对象定义（当前未启用）
+ *
+ * @details 回退到对象名并补上 10 层索引深度，要求 ident_len 为 11；
+ *          tcpConnState(1) 为可读写 INTEGER，tcpConnLocalAddress(2) 与
+ *          tcpConnRemAddress(4) 为只读 IpAddress，tcpConnLocalPort(3) 与
+ *          tcpConnRemPort(5) 为只读 INTEGER。该函数被 THIS_SEEMS_UNUSED 包裹，
+ *          当前不参与编译。
+ *
+ * @param[in]  ident_len 子标识个数（含 10 段连接索引）
+ * @param[in]  ident     指向 列号.连接四元组 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void tcpconnentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     /* return to object name, adding index depth (10) */
@@ -3287,6 +4249,17 @@ static void tcpconnentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj
     }
 }
 
+/**
+ * @brief 读取 tcpConnEntry 指定列的值（占位实现，当前未启用）
+ *
+ * @details 仅从索引中解析出本地/远端地址与端口（lip、lport、rip、rport），
+ *          尚未实现 PCB 匹配，因此不会向 value 写入任何内容。
+ *          该函数被 THIS_SEEMS_UNUSED 包裹，当前不参与编译。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr 为 10 段连接索引）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区（未写入）
+ */
 static void tcpconnentry_get_value(struct obj_def *od, u16_t len, void *value)
 {
     ip_addr_t lip, rip;
@@ -3304,6 +4277,18 @@ static void tcpconnentry_get_value(struct obj_def *od, u16_t len, void *value)
 #endif /* if 0 */
 #endif
 
+/**
+ * @brief 返回 mib-2.udp 组标量对象的定义
+ *
+ * @details 回退到对象名并补上实例深度，要求 ident_len 为 2 且列号在 1..5
+ *          之间；满足时统一定义为只读 Counter 标量，值长度 sizeof(u32_t)
+ *          （udpTable(5) 由表节点自行处理），否则 instance 置为
+ *          MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含实例号）
+ * @param[in]  ident     指向 列号.0 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void udp_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     /* return to object name, adding index depth (1) */
@@ -3324,6 +4309,16 @@ static void udp_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
     }
 }
 
+/**
+ * @brief 读取 mib-2.udp 组的四个计数器
+ *
+ * @details 列号 1..4 分别返回 udpindatagrams、udpnoports、udpinerrors、
+ *          udpoutdatagrams；udpTable(5) 不在此处理，未知列号不写入。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区，写入 u32_t 计数
+ */
 static void udp_get_value(struct obj_def *od, u16_t len, void *value)
 {
     u32_t *uint_ptr = (u32_t *)value;
@@ -3349,9 +4344,23 @@ static void udp_get_value(struct obj_def *od, u16_t len, void *value)
         case 4: /* udpOutDatagrams */
             *uint_ptr = udpoutdatagrams;
             break;
+        default:
+            break;
     }
 }
 
+/**
+ * @brief 返回 udpTable.udpEntry 各列的对象定义
+ *
+ * @details 回退到对象名并补上 5 层索引深度，要求 ident_len 为 6
+ *          （列号.udpLocalAddress.udpLocalPort）。udpLocalAddress(1) 为只读
+ *          IpAddress，长度 4；udpLocalPort(2) 为只读 INTEGER。其它列号或索引
+ *          不完整时 instance 置为 MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含 5 段表索引）
+ * @param[in]  ident     指向 列号.本地地址.本地端口 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void udpentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     /* return to object name, adding index depth (5) */
@@ -3388,6 +4397,17 @@ static void udpentry_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def
     }
 }
 
+/**
+ * @brief 读取 udpEntry 指定列的值
+ *
+ * @details 由索引还原本地地址与本地端口，在 udp_pcbs 链表中查找两者都匹配的
+ *          pcb：找到后 udpLocalAddress 返回 pcb->local_ip，udpLocalPort 返回
+ *          pcb->local_port。未找到对应 pcb 时不写入任何内容。
+ *
+ * @param[in]  od    对象定义（[0] 列号，[1..4] 本地地址，[5] 本地端口）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区
+ */
 static void udpentry_get_value(struct obj_def *od, u16_t len, void *value)
 {
     u8_t            id;
@@ -3422,10 +4442,24 @@ static void udpentry_get_value(struct obj_def *od, u16_t len, void *value)
                 s32_t *sint_ptr = (s32_t *)value;
                 *sint_ptr       = pcb->local_port;
             } break;
+            default:
+                break;
         }
     }
 }
 
+/**
+ * @brief 返回 mib-2.snmp 组各对象的定义
+ *
+ * @details 回退到对象名并补上实例深度，要求 ident_len 为 2（列号.0）。
+ *          除 snmpEnableAuthenTraps(30) 以外的已实现列（1-6、8-22、24-29）
+ *          均为只读 Counter；snmpEnableAuthenTraps(30) 为可读写 INTEGER。
+ *          其它列号或无实例号时 instance 置为 MIB_OBJECT_NONE。
+ *
+ * @param[in]  ident_len 子标识个数（含实例号）
+ * @param[in]  ident     指向 列号.0 的子标识数组
+ * @param[out] od        返回的对象定义
+ */
 static void snmp_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od)
 {
     /* return to object name, adding index depth (1) */
@@ -3493,6 +4527,18 @@ static void snmp_get_object_def(u8_t ident_len, s32_t *ident, struct obj_def *od
     }
 }
 
+/**
+ * @brief 读取 mib-2.snmp 组各对象的值
+ *
+ * @details 按列号 1-6、8-22、24-29 返回对应的 SNMP 收发与错误统计计数器
+ *          （snmpinpkts、snmpoutpkts、……、snmpouttraps）；列号 30 返回
+ *          snmpenableauthentraps_ptr 指向的当前值（1 启用、2 禁用）。未知列号
+ *          不写入。
+ *
+ * @param[in]  od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in]  len   值缓冲区长度（未使用）
+ * @param[out] value 返回值缓冲区
+ */
 static void snmp_get_value(struct obj_def *od, u16_t len, void *value)
 {
     u32_t *uint_ptr = (u32_t *)value;
@@ -3614,15 +4660,23 @@ static void snmp_get_value(struct obj_def *od, u16_t len, void *value)
         case 30: /* snmpEnableAuthenTraps */
             *uint_ptr = *snmpenableauthentraps_ptr;
             break;
+        default:
+            break;
     };
 }
 
 /**
- * Test snmp object value before setting.
+ * @brief 在写入前校验 snmpEnableAuthenTraps 的新值
  *
- * @param od is the object definition
- * @param len return value space (in bytes)
- * @param value points to (varbind) space to copy value from.
+ * @details 仅列号 30 可写：若存储指针已被 snmp_set_snmpenableauthentraps()
+ *          重定向到可写内存，则接受 1（enabled）或 2（disabled）；
+ *          若仍指向常量默认值，则只接受与默认值相同的写入（默认 2）。
+ *
+ * @param[in] od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in] len   值长度（未使用）
+ * @param[in] value 待写入的值，按 s32_t 解释
+ *
+ * @return 1 允许写入；0 拒绝写入
  */
 static u8_t snmp_set_test(struct obj_def *od, u16_t len, void *value)
 {
@@ -3653,6 +4707,20 @@ static u8_t snmp_set_test(struct obj_def *od, u16_t len, void *value)
     return set_ok;
 }
 
+/**
+ * @brief 写入 snmpEnableAuthenTraps 的新值
+ *
+ * @details 列号为 30 时，把 value 的首字节写入 snmpenableauthentraps_ptr
+ *          指向的存储，从而改变认证失败 trap 的开关。
+ *
+ * @param[in] od    对象定义（id_inst_ptr[0] 为列号）
+ * @param[in] len   值长度（未使用）
+ * @param[in] value 待写入的值
+ *
+ * @note 本函数按 u8_t 读取 value，而 snmp_set_test() 按 s32_t 校验，二者宽度
+ *       不一致；在小端序下恰好都取最低字节，但语义上并不严谨，
+ *       属代码现状，本批仅登记不改。
+ */
 static void snmp_set_value(struct obj_def *od, u16_t len, void *value)
 {
     u8_t id;

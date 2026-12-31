@@ -18,7 +18,7 @@
  *
  * @file irq.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
- * @brief PCI IRQ  fail handing code.
+ * @brief PCI 中断丢失的报告与处理建议
  *
  * All the work under drivers/pci/ is a derived work from Linux's
  * PCI Framework. The following is the commit ID from which it has
@@ -38,6 +38,18 @@
 #include <linux/kernel.h>
 #include <linux/pci.h>
 
+/**
+ * @brief 记录一次中断路由异常并触发告警
+ *
+ * @details 取设备父节点作为桥，打印父子标识与原因，最后触发一次 WARN，
+ *          便于把潜在的错误路由与驱动自身问题区分开。
+ *
+ * @param[in] pdev   报告中断丢失的设备
+ * @param[in] reason 人类可读的原因说明
+ *
+ * @note 设备没有父节点时，to_pci_dev 会返回 NULL，随后打印父设备名会
+ *       解引用空指针。属代码现状，本批仅登记不改。
+ */
 static void pci_note_irq_problem(struct pci_dev *pdev, const char *reason)
 {
     struct pci_dev *parent = to_pci_dev(pdev->dev.parent);
@@ -49,16 +61,17 @@ static void pci_note_irq_problem(struct pci_dev *pdev, const char *reason)
 }
 
 /**
- * pci_lost_interrupt - reports a lost PCI interrupt
- * @pdev:   device whose interrupt is lost
+ * @brief 按中断模式给出“中断丢失”的排查建议
  *
- * The primary function of this routine is to report a lost interrupt
- * in a standard way which users can recognise (instead of blaming the
- * driver).
+ * @details 若设备启用了 MSI-X 或 MSI，记录路由异常并分别建议关闭对应的
+ *          中断模式；否则记录一条无法定位原因的信息。返回值只作为建议，
+ *          调用方可以不采纳。
  *
- * Returns:
- *  a suggestion for fixing it (although the driver is not required to
- * act on this).
+ * @param[in] pdev 丢失中断的设备
+ * @return 建议的处理方式枚举
+ *
+ * @note ACPI 误路由分支整体位于零恒假预处理块内，因此永远不会返回
+ *       关闭 ACPI 的建议。属代码现状，本批仅登记不改。
  */
 enum pci_lost_interrupt_reason pci_lost_interrupt(struct pci_dev *pdev)
 {

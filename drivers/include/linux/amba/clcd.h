@@ -180,6 +180,18 @@ struct clcd_fb {
     bool                     clock_enabled;
 };
 
+/**
+ * @brief 把帧缓冲变行模式翻译成 PLICLCD 寄存器值
+ *
+ * 依次合成 TIM0（水平时序，xres 按 16 像素为单位换算）、TIM1（垂直时序）、
+ * TIM2（每行像素时钟数，按 TFT/STN 彩色/STN 单色 8 位或 4 位分档换算）、
+ * TIM3（沿用面板固定值）与 CNTL：按灰度、BGR/RGB、`bits_per_pixel` 选择
+ * `LCDBPP*` 位宽，16 位下 0x110 部件或 green 长度 5 走 5551、6 走 565、
+ * 其他走 444；32 位实际编程为 24 位。面板与板级能力位都存在时才允许改 BGR。
+ *
+ * @param[in]  fb   帧缓冲设备（含面板与板级描述）
+ * @param[out] regs 输出寄存器集合，调用方负责随后写硬件
+ */
 static inline void clcdfb_decode(struct clcd_fb *fb, struct clcd_regs *regs)
 {
     struct frame_buffer_var_screeninfo *var = &fb->fb.var;
@@ -281,12 +293,26 @@ static inline void clcdfb_decode(struct clcd_fb *fb, struct clcd_regs *regs)
         case 32:
             val |= CNTL_LCDBPP24;
             break;
+        default:
+            break;
     }
 
     regs->cntl     = val;
     regs->pixclock = var->pixclock;
 }
 
+/**
+ * @brief 校验并对齐请求的显示时序
+ *
+ * 先把水平分辨率向上对齐到 16、垂直分辨率对齐到 2（同时写入 virtual 值），
+ * 再检查前后肩、同步脉冲宽度与最大尺寸限制；灰度模式与隔行模式必须与当前
+ * 面板一致；若面板声明固定时序，则逐项与当前设置比对，任何差异都拒绝。
+ * 全部通过时把 `nonstd` 清零并返回 0，且 `var` 已被就地修改。
+ *
+ * @param[in]  fb  帧缓冲设备，提供面板固定时序与当前变行模式
+ * @param[in,out] var 待校验的时序参数，成功时对齐结果写回
+ * @return 成功返回 0，参数不合法返回 `-EINVAL`
+ */
 static inline int clcdfb_check(struct clcd_fb *fb, struct frame_buffer_var_screeninfo *var)
 {
     var->xres_virtual = var->xres = (var->xres + 15) & ~15;

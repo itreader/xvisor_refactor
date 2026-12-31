@@ -18,7 +18,14 @@
  *
  * @file scatterlist.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Scatterlist handling helpers.
+ * @brief 分散/聚集列表（scatterlist）辅助函数
+ *
+ * @details scatterlist 用“页地址 + 页内偏移 + 长度”描述一段物理不连续的
+ *          缓冲区；page_link 低 2 位复用为“链式指针”和“最后一项”标记，
+ *          因此多段 SG 数组可以首尾相连。struct sg_table 用 nents 记录
+ *          有效表项数、orig_nents 记录整表原始表项数；映射迭代器
+ *          sg_mapping_iter 则把 SG 表逐段映射成 CPU 可访问的连续区间，
+ *          供拷贝、DMA 同步等场景使用。
  *
  * The source has been largely adapted from linux-xxx/lib/scatterlist.c
  *
@@ -36,15 +43,16 @@
 #include <vmm_stdio.h>
 
 /**
- * sg_next - return the next scatterlist entry in a list
- * @sg:     The current sg entry
+ * @brief 返回 SG 表中的下一个表项
  *
- * Description:
- *   Usually the next entry will be @sg@ + 1, but if this sg element is part
- *   of a chained scatterlist, it could jump to the start of a new
- *   scatterlist array.
+ * @details 通常下一个表项就是 sg + 1；若下一项的 page_link 带链式标记
+ *          （sg_is_chain），说明当前数组已结束，需跳到另一段 SG 数组的
+ *          起始项。当前项带“最后一项”标记时返回 NULL。
  *
- **/
+ * @param[in] sg 当前表项
+ *
+ * @return 下一个表项；当前已是最后一项时返回 NULL
+ */
 struct scatterlist *sg_next(struct scatterlist *sg)
 {
 #ifdef CONFIG_DEBUG_SG
@@ -65,19 +73,17 @@ struct scatterlist *sg_next(struct scatterlist *sg)
 }
 
 /**
- * sg_last - return the last scatterlist entry in a list
- * @sgl:    First entry in the scatterlist
- * @nents:  Number of entries in the scatterlist
+ * @brief 返回从 sgl 开始的 SG 表的最后一项
  *
- * Description:
- *   Should only be used casually, it (currently) scans the entire list
- *   to get the last entry.
+ * @details 不定义 ARCH_HAS_SG_CHAIN 时直接按数组下标取 sgl[nents - 1]；
+ *          否则用 for_each_sg 逐项遍历到末尾。开销为 O(nents)，只适合
+ *          偶尔使用。
  *
- *   Note that the @sgl@ pointer passed in need not be the first one,
- *   the important bit is that @nents@ denotes the number of entries that
- *   exist from @sgl@.
+ * @param[in] sgl   起始表项，不要求是整张表的第一项
+ * @param[in] nents 从 sgl 起的表项个数，必须大于 0
  *
- **/
+ * @return 最后一个表项
+ */
 struct scatterlist *sg_last(struct scatterlist *sgl, uint32_t nents)
 {
 #ifndef ARCH_HAS_SG_CHAIN
@@ -97,15 +103,19 @@ struct scatterlist *sg_last(struct scatterlist *sgl, uint32_t nents)
 }
 
 /**
- * sg_init_table - Initialize SG table
- * @sgl:       The SG table
- * @nents:     Number of entries in table
+ * @brief 初始化一张 SG 表
  *
- * Notes:
- *   If this is part of a chained sg table, sg_mark_end() should be
- *   used only on the last table part.
+ * @details 把 nents 个表项全部清零，开启 CONFIG_DEBUG_SG 时逐项填写
+ *          sg_magic 魔数，最后给最后一项打上“结束”标记。若表是多段
+ *          链式结构的一部分，只能对整张表的最后一段调用本函数。
  *
- **/
+ * @param[out] sgl   表项数组
+ * @param[in]  nents 表项个数，必须大于 0
+ *
+ * @note nents 为 0 时会对 sgl[-1] 调用 sg_mark_end，越界写内存；
+ *       __sg_alloc_table 在 nents 为 0 时也会走到这里。
+ *       属代码现状，本批仅登记不改。
+ */
 void sg_init_table(struct scatterlist *sgl, uint32_t nents)
 {
     memset(sgl, 0, sizeof(*sgl) * nents);
@@ -122,44 +132,60 @@ void sg_init_table(struct scatterlist *sgl, uint32_t nents)
 }
 
 /**
- * sg_init_one - Initialize a single entry sg list
- * @sg:      SG entry
- * @buf:     Virtual address for IO
- * @buflen:  IO length
+ * @brief 用一段缓冲区初始化只有一个表项的 SG 表
  *
- **/
+ * @details 先把 sg 初始化为单表项表并打结束标记，再让该表项指向
+ *          [buf, buf + buflen)。
+ *
+ * @param[out] sg     待初始化的表项
+ * @param[in]  buf    数据缓冲区虚拟地址
+ * @param[in]  buflen 数据字节数
+ */
 void sg_init_one(struct scatterlist *sg, const void *buf, uint32_t buflen)
 {
     sg_init_table(sg, 1);
     sg_set_buf(sg, buf, buflen);
 }
 
-/*
- * The default behaviour of sg_alloc_table() is to use vmm_malloc/vmm_free
- * helpers.
+/**
+ * @brief SG 表的默认分配器
+ *
+ * @details 用 vmm_malloc 申请 nents 个表项，不负责清零。
+ *
+ * @param[in] nents 需要分配的表项个数
+ *
+ * @return 成功返回表项数组；内存不足返回 NULL
  */
 static struct scatterlist *sg_kmalloc(uint32_t nents)
 {
     return vmm_malloc(nents * sizeof(struct scatterlist));
 }
 
+/**
+ * @brief SG 表的默认释放器
+ *
+ * @details 交还 vmm_malloc 分配的表项数组。
+ *
+ * @param[in] sg    待释放的表项数组
+ * @param[in] nents 表项个数（本实现未使用）
+ */
 static void sg_kfree(struct scatterlist *sg, uint32_t nents)
 {
     vmm_free(sg);
 }
 
 /**
- * __sg_free_table - Free a previously mapped sg table
- * @table:  The sg table header to use
- * @max_ents:   The maximum number of entries per single scatterlist
- * @free_fn:    Free function
+ * @brief 释放链式 SG 表占用的所有分段
  *
- *  Description:
- *    Free an sg table previously allocated and setup with
- *    __sg_alloc_table().  The @max_ents value must be identical to
- *    that previously used with __sg_alloc_table().
+ * @details 从 table->sgl 开始，每次按 max_ents 个表项为一段：段内最后一
+ *          项若为链式指针则取出下一段地址，同时该末项不计入有效表项数，
+ *          然后调用 free_fn 释放本段，直到 orig_nents 归零。最后把
+ *          table->sgl 置 NULL。
  *
- **/
+ * @param[in,out] table    待释放的 SG 表头
+ * @param[in]     max_ents 分配时每段的最大表项数，必须与分配时一致
+ * @param[in]     free_fn  分段释放函数
+ */
 void __sg_free_table(struct sg_table *table, uint32_t max_ents, sg_free_fn *free_fn)
 {
     struct scatterlist *sgl, *next;
@@ -198,33 +224,35 @@ void __sg_free_table(struct sg_table *table, uint32_t max_ents, sg_free_fn *free
 }
 
 /**
- * sg_free_table - Free a previously allocated sg table
- * @table:  The mapped sg table header
+ * @brief 释放由 sg_alloc_table 分配的 SG 表
  *
- **/
+ * @details 以 SG_MAX_SINGLE_ALLOC 和默认释放器 sg_kfree 转调
+ *          __sg_free_table。
+ *
+ * @param[in,out] table 待释放的 SG 表头
+ */
 void sg_free_table(struct sg_table *table)
 {
     __sg_free_table(table, SG_MAX_SINGLE_ALLOC, sg_kfree);
 }
 
 /**
- * __sg_alloc_table - Allocate and initialize an sg table with given allocator
- * @table:  The sg table header to use
- * @nents:  Number of entries in sg list
- * @max_ents:   The maximum number of entries the allocator returns per call
- * @alloc_fn:   Allocator to use
+ * @brief 用指定分配器创建链式 SG 表
  *
- * Description:
- *   This function returns a @table @nents long. The allocator is
- *   defined to return scatterlist chunks of maximum size @max_ents.
- *   Thus if @nents is bigger than @max_ents, the scatterlists will be
- *   chained in units of @max_ents.
+ * @details 每段最多 max_ents 个表项，段内最后一项留作指向下一段的链式
+ *          指针（因此实际可存 max_ents - 1 个数据项），最后一段用
+ *          sg_mark_end 标记结束。table->nents 与 orig_nents 记录已建立的
+ *          数据项总数。任一段分配失败时，若已有前一段，则把其末项从
+ *          计数中剔除（该末项没有用于链接），随后返回错误。
  *
- * Notes:
- *   If this function returns non-0 (eg failure), the caller must call
- *   __sg_free_table() to cleanup any leftover allocations.
+ * @param[out] table    待填充的 SG 表头
+ * @param[in]  nents    需要的数据项总数
+ * @param[in]  max_ents 每段最大表项数
+ * @param[in]  alloc_fn 分段分配函数
  *
- **/
+ * @return 成功返回 0；分配失败返回 VMM_ERR_NOMEM，此时调用者需用
+ *         __sg_free_table 清理已分配的分段
+ */
 int __sg_alloc_table(struct sg_table *table, uint32_t nents, uint32_t max_ents, sg_alloc_fn *alloc_fn)
 {
     struct scatterlist *sg, *prv;
@@ -294,15 +322,16 @@ int __sg_alloc_table(struct sg_table *table, uint32_t nents, uint32_t max_ents, 
 }
 
 /**
- * sg_alloc_table - Allocate and initialize an sg table
- * @table:  The sg table header to use
- * @nents:  Number of entries in sg list
+ * @brief 分配并初始化 SG 表
  *
- *  Description:
- *    Allocate and initialize an sg table. If @nents@ is larger than
- *    SG_MAX_SINGLE_ALLOC a chained sg table will be setup.
+ * @details 数据项超过 SG_MAX_SINGLE_ALLOC 时自动建立链式多段表；失败
+ *          时会顺手调用 __sg_free_table 回收已分配的分段。
  *
- **/
+ * @param[out] table 待填充的 SG 表头
+ * @param[in]  nents 需要的数据项个数
+ *
+ * @return 成功返回 0；内存不足返回 VMM_ERR_NOMEM
+ */
 int sg_alloc_table(struct sg_table *table, uint32_t nents)
 {
     int ret;
@@ -317,16 +346,16 @@ int sg_alloc_table(struct sg_table *table, uint32_t nents)
 }
 
 /**
- * sg_miter_start - start mapping iteration over a sg list
- * @miter: sg mapping iter to be started
- * @sgl: sg list to iterate over
- * @nents: number of sg entries
+ * @brief 初始化 SG 映射迭代器
  *
- * Description:
- *   Starts mapping iterator @miter.
+ * @details 清零迭代器，记录起始表项与表项数，并保存方向标志；flags 必须
+ *          至少包含 SG_MITER_TO_SG 或 SG_MITER_FROM_SG 之一，否则触发
+ *          告警。迭代器每次把表项中的一段映射为一段连续的虚拟地址。
  *
- * Context:
- *   Don't care.
+ * @param[out] miter 迭代器
+ * @param[in]  sgl   SG 表起始项
+ * @param[in]  nents 表项个数
+ * @param[in]  flags SG_MITER_* 标志组合
  */
 void sg_miter_start(struct sg_mapping_iter *miter, struct scatterlist *sgl, uint32_t nents, uint32_t flags)
 {
@@ -340,22 +369,16 @@ void sg_miter_start(struct sg_mapping_iter *miter, struct scatterlist *sgl, uint
 }
 
 /**
- * sg_miter_next - proceed mapping iterator to the next mapping
- * @miter: sg mapping iter to proceed
+ * @brief 让迭代器前进到下一段可访问的连续区间
  *
- * Description:
- *   Proceeds @miter@ to the next mapping.  @miter@ should have been
- *   started using sg_miter_start().  On successful return,
- *   @miter@->page, @miter@->addr and @miter@->length point to the
- *   current mapping.
+ * @details 先结束上一次映射（回写已消费字节与 cache 刷新），若当前表项
+ *          剩余长度为 0 则沿 sg_next 找到下一个非空表项。然后计算该表项
+ *          在当前页内的偏移，返回长度为“表项剩余长度”与“到页尾的距离”
+ *          中的较小值，并给出段起始虚拟地址与所属页。
  *
- * Context:
- *   IRQ disabled if SG_MITER_ATOMIC.  IRQ must stay disabled till
- *   @miter@ is stopped.  May sleep if !SG_MITER_ATOMIC.
+ * @param[in,out] miter 迭代器
  *
- * Returns:
- *   true if @miter contains the next mapping.  false if end of sg
- *   list is reached.
+ * @return 还有可映射区间返回 true；已遍历完所有表项返回 false
  */
 bool sg_miter_next(struct sg_mapping_iter *miter)
 {
@@ -393,17 +416,14 @@ bool sg_miter_next(struct sg_mapping_iter *miter)
 }
 
 /**
- * sg_miter_stop - stop mapping iteration
- * @miter: sg mapping iter to be stopped
+ * @brief 结束当前映射，释放本次迭代占用的资源
  *
- * Description:
- *   Stops mapping iterator @miter.  @miter should have been started
- *   started using sg_miter_start().  A stopped iteration can be
- *   resumed by calling sg_miter_next() on it.  This is useful when
- *   resources (kmap) need to be released during iteration.
+ * @details 把已消费字节数累加到表项内偏移；方向为 SG_MITER_TO_SG 时
+ *          刷新数据所在页的 cache；原子模式下检查中断确实处于关闭状态。
+ *          之后清空 page/addr/length/consumed，迭代器可以再次调用
+ *          sg_miter_next 继续。
  *
- * Context:
- *   IRQ disabled if the SG_MITER_ATOMIC is set.  Don't care otherwise.
+ * @param[in,out] miter 迭代器
  */
 void sg_miter_stop(struct sg_mapping_iter *miter)
 {
@@ -429,17 +449,23 @@ void sg_miter_stop(struct sg_mapping_iter *miter)
 }
 
 /**
- * sg_copy_buffer - Copy data between a linear buffer and an SG list
- * @sgl:         The SG list
- * @nents:       Number of SG entries
- * @buf:         Where to copy from
- * @buflen:      The number of bytes to copy
- * @to_buffer:       transfer direction (non zero == from an sg list to a
- *           buffer, 0 == from a buffer to an sg list
+ * @brief 在线性缓冲区与 SG 表之间拷贝数据
  *
- * Returns the number of copied bytes.
+ * @details 以原子模式启动映射迭代器，逐段调用 sg_miter_next，每段拷贝
+ *          “段长度”与“剩余待拷字节数”的较小值，直到缓冲区写满或 SG 表
+ *          遍历完；整个拷贝过程关闭中断。
  *
- **/
+ * @param[in]  sgl       SG 表起始项
+ * @param[in]  nents     表项个数
+ * @param[in,out] buf    线性缓冲区
+ * @param[in]  buflen    缓冲区字节数，即最多拷贝的字节数
+ * @param[in]  to_buffer 非 0 表示从 SG 表拷到 buf，0 表示从 buf 拷到 SG 表
+ *
+ * @return 实际拷贝的字节数
+ *
+ * @note 偏移量 offset 用 uint32_t 记录，而 buflen 是 size_t：单次拷贝
+ *       超过 4GB 时 offset 会回绕并重复写入错误位置。属代码现状，本批仅登记不改。
+ */
 static size_t sg_copy_buffer(struct scatterlist *sgl, uint32_t nents, void *buf, size_t buflen, int to_buffer)
 {
     uint32_t               offset = 0;
@@ -478,30 +504,36 @@ static size_t sg_copy_buffer(struct scatterlist *sgl, uint32_t nents, void *buf,
 }
 
 /**
- * sg_copy_from_buffer - Copy from a linear buffer to an SG list
- * @sgl:         The SG list
- * @nents:       Number of SG entries
- * @buf:         Where to copy from
- * @buflen:      The number of bytes to copy
+ * @brief 把线性缓冲区的数据拷贝到 SG 表
  *
- * Returns the number of copied bytes.
+ * @details 以 to_buffer = 0 调用 sg_copy_buffer，数据从 buf 流向 SG 表
+ *          各表项。
  *
- **/
+ * @param[in] sgl    SG 表起始项
+ * @param[in] nents  表项个数
+ * @param[in] buf    源缓冲区
+ * @param[in] buflen 最多拷贝的字节数
+ *
+ * @return 实际拷贝的字节数
+ */
 size_t sg_copy_from_buffer(struct scatterlist *sgl, uint32_t nents, void *buf, size_t buflen)
 {
     return sg_copy_buffer(sgl, nents, buf, buflen, 0);
 }
 
 /**
- * sg_copy_to_buffer - Copy from an SG list to a linear buffer
- * @sgl:         The SG list
- * @nents:       Number of SG entries
- * @buf:         Where to copy to
- * @buflen:      The number of bytes to copy
+ * @brief 把 SG 表中的数据拷贝到线性缓冲区
  *
- * Returns the number of copied bytes.
+ * @details 以 to_buffer = 1 调用 sg_copy_buffer，数据从 SG 表各表项流向
+ *          buf。
  *
- **/
+ * @param[in]  sgl    SG 表起始项
+ * @param[in]  nents  表项个数
+ * @param[out] buf    目标缓冲区
+ * @param[in]  buflen 最多拷贝的字节数
+ *
+ * @return 实际拷贝的字节数
+ */
 size_t sg_copy_to_buffer(struct scatterlist *sgl, uint32_t nents, void *buf, size_t buflen)
 {
     return sg_copy_buffer(sgl, nents, buf, buflen, 1);

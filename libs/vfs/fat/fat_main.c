@@ -18,12 +18,12 @@
  *
  * @file fat_main.c
  * @author Anup Patel. (anup@brainfault.org)
- * @brief FAT filesystem driver
+ * @brief FAT 文件系统驱动
  *
- * FAT (or File Allocation Table) filesystem is a well-known filesystem.
- * It is widely used in pluggable devices such as USB Pen driver, MMC/SD cards.
+ * FAT（File Allocation Table，文件分配表）是一种广为人知的文件系统，
+ * 广泛用于 U 盘、MMC/SD 卡等可插拔存储设备。
  *
- * For more info, visit http://en.wikipedia.org/wiki/File_Allocation_Table
+ * 更多信息参见 http://en.wikipedia.org/wiki/File_Allocation_Table
  */
 
 #include <libs/mathlib.h>
@@ -43,8 +43,19 @@
 #define MODULE_INIT      fatfs_init
 #define MODULE_EXIT      fatfs_exit
 
-/*
- * Mount point operations
+/**
+ * @brief 挂载 FAT 文件系统
+ *
+ * @details 分配控制结构并初始化 FAT 元数据；随后初始化根节点并手工填充
+ *          根目录项（FAT32 使用 first_root_cluster，FAT12/16 使用固定根
+ *          区），设置根 vnode 的类型、权限、时间与大小，最后保存控制结构。
+ *
+ * @param[in] m 挂载点
+ * @param[in] dev 设备名（未使用）
+ * @param[in] flags 挂载标志（未使用）
+ *
+ * @return VMM_OK 表示成功；内存不足返回 VMM_ERR_NOMEM；其余为 FAT 控制
+ *         结构或根节点初始化的错误码
  */
 
 static int fatfs_mount(struct mount *m, const char *dev, uint32_t flags)
@@ -112,6 +123,16 @@ fail:
     return rc;
 }
 
+/**
+ * @brief 卸载 FAT 文件系统
+ *
+ * @details 释放 FAT 控制结构的位图等资源并释放控制结构本身。
+ *
+ * @param[in] m 挂载点
+ *
+ * @return m_data 为空返回 VMM_ERR_FAIL；否则为控制结构退出的返回值
+ */
+
 static int fatfs_unmount(struct mount *m)
 {
     int              rc;
@@ -128,6 +149,14 @@ static int fatfs_unmount(struct mount *m)
     return rc;
 }
 
+/**
+ * @brief 同步挂载点的 FAT 元数据
+ *
+ * @param[in] m 挂载点
+ *
+ * @return m_data 为空返回 VMM_ERR_FAIL；否则为 FAT 控制结构同步的错误码
+ */
+
 static int fatfs_msync(struct mount *m)
 {
     fatfs_control_t *ctrl = m->m_data;
@@ -138,6 +167,19 @@ static int fatfs_msync(struct mount *m)
 
     return fatfs_control_sync(ctrl);
 }
+
+/**
+ * @brief 为新 vnode 分配并初始化 FAT 节点
+ *
+ * @details 分配节点内存并以挂载点的控制结构初始化，然后把节点挂到
+ *          v->v_data 上。
+ *
+ * @param[in] m 挂载点
+ * @param[in,out] v 目标 vnode
+ *
+ * @return VMM_OK 表示成功；内存不足返回 VMM_ERR_NOMEM；否则为节点初始化
+ *         的错误码
+ */
 
 static int fatfs_vget(struct mount *m, struct vnode *v)
 {
@@ -158,6 +200,15 @@ static int fatfs_vget(struct mount *m, struct vnode *v)
     return rc;
 }
 
+/**
+ * @brief 释放 vnode 关联的 FAT 节点
+ *
+ * @param[in] m 挂载点（未使用）
+ * @param[in,out] v 目标 vnode
+ *
+ * @return v_data 为空返回 VMM_ERR_FAIL；否则为节点退出的返回值
+ */
+
 static int fatfs_vput(struct mount *m, struct vnode *v)
 {
     int                rc;
@@ -174,8 +225,17 @@ static int fatfs_vput(struct mount *m, struct vnode *v)
     return rc;
 }
 
-/*
- * Vnode operations
+/**
+ * @brief 读取文件内容
+ *
+ * @details 按文件大小把读取范围截断到文件末尾，再委托节点读取。
+ *
+ * @param[in] v 文件 vnode
+ * @param[in] off 文件内偏移
+ * @param[out] buf 接收缓冲区
+ * @param[in] len 期望读取的字节数
+ *
+ * @return 实际读取的字节数；偏移超出文件末尾时返回 0
  */
 
 static size_t fatfs_read(struct vnode *v, loff_t off, void *buf, size_t len)
@@ -194,6 +254,19 @@ static size_t fatfs_read(struct vnode *v, loff_t off, void *buf, size_t len)
     return fatfs_node_read(node, (uint32_t)off, len, buf);
 }
 
+/**
+ * @brief 写入文件内容
+ *
+ * @details 委托节点写入，并根据节点的目录项刷新 vnode 的大小与修改时间。
+ *
+ * @param[in,out] v 文件 vnode
+ * @param[in] off 文件内偏移
+ * @param[in] buf 待写入数据
+ * @param[in] len 期望写入的字节数
+ *
+ * @return 实际写入的字节数
+ */
+
 static size_t fatfs_write(struct vnode *v, loff_t off, void *buf, size_t len)
 {
     uint32_t           wlen;
@@ -209,6 +282,18 @@ static size_t fatfs_write(struct vnode *v, loff_t off, void *buf, size_t len)
 
     return wlen;
 }
+
+/**
+ * @brief 截断文件到指定长度
+ *
+ * @details 仅允许把文件缩小到 off；完成后刷新 vnode 的大小与修改时间。
+ *
+ * @param[in,out] v 文件 vnode
+ * @param[in] off 保留的字节数，必须小于当前文件大小
+ *
+ * @return VMM_OK 表示成功；off 不小于当前大小时返回 VMM_ERR_INVALID；
+ *         其余为节点截断的错误码
+ */
 
 static int fatfs_truncate(struct vnode *v, loff_t off)
 {
@@ -234,6 +319,14 @@ static int fatfs_truncate(struct vnode *v, loff_t off)
     return VMM_OK;
 }
 
+/**
+ * @brief 同步 vnode 的缓存数据与目录项
+ *
+ * @param[in,out] v 目标 vnode
+ *
+ * @return v_data 为空返回 VMM_ERR_FAIL；否则为节点同步的错误码
+ */
+
 static int fatfs_sync(struct vnode *v)
 {
     struct fatfs_node *node = v->v_data;
@@ -245,12 +338,36 @@ static int fatfs_sync(struct vnode *v)
     return fatfs_node_sync(node);
 }
 
+/**
+ * @brief 读取目录项
+ *
+ * @param[in,out] dv 目录 vnode
+ * @param[in] off 目录内偏移
+ * @param[out] d 输出的目录项
+ *
+ * @return VMM_OK 表示成功；其余为节点读取目录项的错误码
+ */
+
 static int fatfs_readdir(struct vnode *dv, loff_t off, struct dirent *d)
 {
     struct fatfs_node *dnode = dv->v_data;
 
     return fatfs_node_read_dirent(dnode, off, d);
 }
+
+/**
+ * @brief 在目录中查找名称并填充子 vnode
+ *
+ * @details 在父目录中定位目录项，保存目录项及其位置到子节点，计算首簇
+ *          号，然后根据目录项属性设置 vnode 的类型、权限（只读项去掉写
+ *          权限）、创建/访问/修改时间和文件大小。
+ *
+ * @param[in,out] dv 目录 vnode
+ * @param[in] name 待查找的文件名
+ * @param[out] v 命中的子 vnode
+ *
+ * @return VMM_OK 表示成功；否则为目录项查找的错误码
+ */
 
 static int fatfs_lookup(struct vnode *dv, const char *name, struct vnode *v)
 {
@@ -310,6 +427,20 @@ static int fatfs_lookup(struct vnode *dv, const char *name, struct vnode *v)
     return VMM_OK;
 }
 
+/**
+ * @brief 在目录中创建普通文件
+ *
+ * @details 先确认名称不存在，再按当前时间与权限构造目录项（无写权限时
+ *          置只读属性），最后写入目录。
+ *
+ * @param[in,out] dv 父目录 vnode
+ * @param[in] name 新文件名
+ * @param[in] mode 创建模式
+ *
+ * @return VMM_OK 表示成功；同名项已存在返回 VMM_ERR_EXIST；其余为查找或
+ *         写入目录项的错误码
+ */
+
 static int fatfs_create(struct vnode *dv, const char *name, uint32_t mode)
 {
     int                        rc;
@@ -368,6 +499,22 @@ static int fatfs_create(struct vnode *dv, const char *name, uint32_t mode)
     return VMM_OK;
 }
 
+/**
+ * @brief 删除普通文件
+ *
+ * @details 在父目录中定位目录项，校验其首簇与 vnode 记录一致后删除目录项。
+ *
+ * @param[in,out] dv 父目录 vnode
+ * @param[in] v 待删除文件的 vnode
+ * @param[in] name 文件名
+ *
+ * @return VMM_OK 表示成功；查找失败或首簇不一致返回错误码；其余为删除
+ *         目录项的错误码
+ *
+ * @note 删除时只移除目录项，未释放文件占用的簇链，会造成磁盘空间泄漏。
+ *       属代码现状，本批仅登记不改。
+ */
+
 static int fatfs_remove(struct vnode *dv, struct vnode *v, const char *name)
 {
     int                        rc;
@@ -403,6 +550,22 @@ static int fatfs_remove(struct vnode *dv, struct vnode *v, const char *name)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 重命名或移动文件
+ *
+ * @details 先确认目标名称不存在，再在源目录中定位并删除源目录项，最后把
+ *          该目录项写入目标目录。
+ *
+ * @param[in,out] sv 源目录 vnode
+ * @param[in] sname 源文件名
+ * @param[in] v 源文件 vnode（未使用）
+ * @param[in,out] dv 目标目录 vnode
+ * @param[in] dname 目标文件名
+ *
+ * @return VMM_OK 表示成功；目标已存在返回 VMM_ERR_EXIST；其余为查找、
+ *         删除或新增目录项的错误码
+ */
 
 static int fatfs_rename(struct vnode *sv, const char *sname, struct vnode *v, struct vnode *dv, const char *dname)
 {
@@ -442,6 +605,20 @@ static int fatfs_rename(struct vnode *sv, const char *sname, struct vnode *v, st
 
     return VMM_OK;
 }
+
+/**
+ * @brief 在目录中创建子目录
+ *
+ * @details 先确认名称不存在，再按当前时间与权限构造带子目录属性的目录项，
+ *          最后写入目录。
+ *
+ * @param[in,out] dv 父目录 vnode
+ * @param[in] name 新目录名
+ * @param[in] mode 创建模式
+ *
+ * @return VMM_OK 表示成功；同名项已存在返回 VMM_ERR_EXIST；其余为查找或
+ *         写入目录项的错误码
+ */
 
 static int fatfs_mkdir(struct vnode *dv, const char *name, uint32_t mode)
 {
@@ -501,6 +678,20 @@ static int fatfs_mkdir(struct vnode *dv, const char *name, uint32_t mode)
     return VMM_OK;
 }
 
+/**
+ * @brief 删除子目录
+ *
+ * @details 在父目录中定位目录项，校验首簇一致后先释放该目录的簇链，再
+ *          删除目录项。
+ *
+ * @param[in,out] dv 父目录 vnode
+ * @param[in] v 待删除目录的 vnode
+ * @param[in] name 目录名
+ *
+ * @return VMM_OK 表示成功；查找失败或首簇不一致返回错误码；其余为释放
+ *         簇链或删除目录项的错误码
+ */
+
 static int fatfs_rmdir(struct vnode *dv, struct vnode *v, const char *name)
 {
     int                        rc;
@@ -542,6 +733,21 @@ static int fatfs_rmdir(struct vnode *dv, struct vnode *v, const char *name)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 修改文件或目录的权限
+ *
+ * @details 依据 vnode 类型与 mode 的写权限位重新生成目录项属性，更新访问
+ *          日期并把父目录项标记为脏，同时刷新 vnode 的权限位。
+ *
+ * @param[in,out] v 目标 vnode
+ * @param[in] mode 新的权限模式
+ *
+ * @return 始终返回 VMM_OK
+ *
+ * @note 更新访问日期时把“日”同时写入了月份和年份字段
+ *       （laccess_date_month/year = day）。属代码现状，本批仅登记不改。
+ */
 
 static int fatfs_chmod(struct vnode *v, uint32_t mode)
 {
@@ -604,10 +810,22 @@ static struct filesystem fatfs = {
     .chmod    = fatfs_chmod,
 };
 
+/**
+ * @brief FAT 文件系统驱动初始化
+ *
+ * @return 注册 FAT 文件系统的返回值
+ */
+
 static int __init fatfs_init(void)
 {
     return vfs_filesystem_register(&fatfs);
 }
+
+/**
+ * @brief FAT 文件系统驱动退出清理
+ *
+ * @details 注销 FAT 文件系统。
+ */
 
 static void __exit fatfs_exit(void)
 {

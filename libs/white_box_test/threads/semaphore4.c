@@ -18,7 +18,7 @@
  *
  * @file semaphore4.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief semaphore4 test implementation
+ * @brief 信号量非持有者释放测试（semaphore4）
  *
  * This test exercises the fact that semaphore acquired by one thread
  * can be released by another thread because semaphore does not honour
@@ -54,6 +54,15 @@ static vmm_thread_t *workers[NUM_THREADS];
 static DEFINE_SEMAPHORE(s1, 3, 3);
 static int shared_data[NUM_THREADS];
 
+/**
+ * @brief semaphore4 工作线程入口
+ *
+ * @details 对 s1 连续 down 三次后置位 shared_data[thread_id] 并无限 msleep，用于验证信号量不检查释放者身份。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return down 失败时返回错误码；成功后不返回
+ */
 static int semaphore4_worker_thread_main(void *data)
 {
     int rc;
@@ -69,13 +78,22 @@ static int semaphore4_worker_thread_main(void *data)
 
     shared_data[thread_id] = 1;
 
-    while (1) {
+    for (;;) {
         vmm_msleep(SLEEP_MSECS);
     }
 
     return 0;
 }
 
+/**
+ * @brief 执行 semaphore4 测试主体
+ *
+ * @details 启动 worker0 占满 s1 的 3 个计数，确认共享标志已置位且可用计数为 0；随后由主线程（并非持有者）连续 up 三次，要求每次都成功并把计数恢复到 3，证明信号量允许跨线程释放。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 所有检查项通过返回 VMM_OK；存在失败项返回 VMM_ERR_FAIL
+ */
 static int semaphore4_do_test(vmm_char_device_t *cdev)
 {
     int i, rc, failures = 0;
@@ -128,6 +146,17 @@ static int semaphore4_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 semaphore4 测试
+ *
+ * @details 以当前优先级创建 1 个工作线程并绑定到 test_hcpu，执行测试后销毁。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 测试通过返回 VMM_OK；线程创建、绑定或测试失败时返回相应错误码
+ */
 static int semaphore4_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                  i, ret = VMM_OK;
@@ -172,11 +201,23 @@ static struct white_box_test semaphore4 = {
     .run  = semaphore4_run,
 };
 
+/**
+ * @brief 注册 semaphore4 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init semaphore4_init(void)
 {
     return wboxtest_register("threads", &semaphore4);
 }
 
+/**
+ * @brief 注销 semaphore4 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit semaphore4_exit(void)
 {
     wboxtest_unregister(&semaphore4);

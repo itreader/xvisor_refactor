@@ -37,8 +37,8 @@
  */
 struct vmm_device_tree_ctrl {
     vmm_device_tree_node_t                *root; /**< 根节点 */
-    uint32_t                               nidtable_count; /**< nidtable_count成员 */
-    struct vmm_device_tree_nidtable_entry *nidtbl; /**< nidtbl成员 */
+    uint32_t                               nidtable_count;
+    struct vmm_device_tree_nidtable_entry *nidtbl;
 };
 
 static struct vmm_device_tree_ctrl dtree_ctrl;
@@ -60,6 +60,9 @@ bool vmm_device_tree_isliteral(uint32_t attrtype)
         case VMM_DEVICE_TREE_ATTRTYPE_PHYSADDR:
         case VMM_DEVICE_TREE_ATTRTYPE_PHYSSIZE:
             ret = TRUE;
+            break;
+
+        default:
             break;
     };
 
@@ -98,6 +101,9 @@ uint32_t vmm_device_tree_literal_size(uint32_t attrtype)
 
         case VMM_DEVICE_TREE_ATTRTYPE_PHYSSIZE:
             ret = sizeof(physical_size_t);
+            break;
+
+        default:
             break;
     };
 
@@ -193,6 +199,7 @@ uint32_t vmm_device_tree_estimate_attrtype(const char *name)
         ret = VMM_DEVICE_TREE_ATTRTYPE_UINT32;
     } else if (!strcmp(name, VMM_DEVICE_TREE_VCPU_POWEROFF_ATTR_NAME)) {
         ret = VMM_DEVICE_TREE_ATTRTYPE_UINT32;
+    } else {
     }
 
     return ret;
@@ -207,8 +214,8 @@ uint32_t vmm_device_tree_estimate_attrtype(const char *name)
 static int device_tree_node_is_compatible(const vmm_device_tree_node_t *node, const char *compat)
 {
     const char *cp;
-    int cplen;
-    int l;
+    int         cplen;
+    int         l;
 
     cp    = vmm_device_tree_attrval(node, VMM_DEVICE_TREE_COMPATIBLE_ATTR_NAME);
     cplen = vmm_device_tree_attrlen(node, VMM_DEVICE_TREE_COMPATIBLE_ATTR_NAME);
@@ -241,7 +248,7 @@ const void *vmm_device_tree_attrval(const vmm_device_tree_node_t *node, const ch
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     vmm_device_tree_for_each_attr(attr, node)
@@ -265,7 +272,7 @@ uint32_t vmm_device_tree_attrlen(const vmm_device_tree_node_t *node, const char 
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     vmm_device_tree_for_each_attr(attr, node)
@@ -300,27 +307,35 @@ bool vmm_device_tree_have_attr(const vmm_device_tree_node_t *node)
     return ret;
 }
 
+/**
+ * @brief 获取设备树节点的下一个属性
+ *
+ * @param node 设备树节点
+ * @param current 当前属性，NULL 表示从头开始
+ * @return 下一个属性指针，遍历结束返回 NULL
+ */
 struct vmm_device_tree_attr *vmm_device_tree_next_attr(const vmm_device_tree_node_t *node, struct vmm_device_tree_attr *current)
 {
     irq_flags_t                  flags; /**< 标志位 */
-    struct vmm_device_tree_attr *ret = NULL; /**< NULL成员 */
-    vmm_device_tree_node_t      *np  = (vmm_device_tree_node_t *)node; /**< )node成员 */
+    struct vmm_device_tree_attr *ret = NULL;
+    vmm_device_tree_node_t      *np  = (vmm_device_tree_node_t *)node;
 
     if (!np) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vmm_read_lock_irq_save_lite(&np->attr_lock, flags); /**< flags)成员 */
+    vmm_read_lock_irq_save_lite(&np->attr_lock, flags);
 
     if (!current) {
         if (!list_empty(&np->attr_list)) {
-            ret = list_first_entry(&np->attr_list, struct vmm_device_tree_attr, head); /**< head)成员 */
+            ret = list_first_entry(&np->attr_list, struct vmm_device_tree_attr, head);
         }
     } else if (!list_is_last(&current->head, &np->attr_list)) {
-        ret = list_first_entry(&current->head, struct vmm_device_tree_attr, head); /**< head)成员 */
+        ret = list_first_entry(&current->head, struct vmm_device_tree_attr, head);
+    } else {
     }
 
-    vmm_read_unlock_irq_restore_lite(&np->attr_lock, flags); /**< flags)成员 */
+    vmm_read_unlock_irq_restore_lite(&np->attr_lock, flags);
 
     return ret; /**< 返回值 */
 }
@@ -337,15 +352,15 @@ struct vmm_device_tree_attr *vmm_device_tree_next_attr(const vmm_device_tree_nod
  */
 int vmm_device_tree_setattr(vmm_device_tree_node_t *node, const char *name, void *value, uint32_t type, uint32_t len, bool value_is_be)
 {
-    uint32_t i;
-    uint32_t size;
-    uint32_t cnt;
+    uint32_t                     i;
+    uint32_t                     size;
+    uint32_t                     cnt;
     bool                         found;
     irq_flags_t                  flags;
     struct vmm_device_tree_attr *attr;
 
     if (!node || !name || (len && !value) || (VMM_DEVICE_TREE_MAX_ATTRTYPE <= type)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     found = FALSE;
@@ -369,7 +384,7 @@ int vmm_device_tree_setattr(vmm_device_tree_node_t *node, const char *name, void
         attr->type = type;
         strncpy(attr->name, name, sizeof(attr->name));
 
-        if (attr->len) {
+        if (attr->len != 0U) {
             attr->value = vmm_malloc(attr->len);
 
             if (!attr->value) {
@@ -389,7 +404,7 @@ int vmm_device_tree_setattr(vmm_device_tree_node_t *node, const char *name, void
         attr->type = type;
 
         if (attr->len != len) {
-            if (attr->len) {
+            if (attr->len != 0U) {
                 vmm_free(attr->value);
                 attr->value = NULL;
                 attr->len   = 0;
@@ -397,7 +412,7 @@ int vmm_device_tree_setattr(vmm_device_tree_node_t *node, const char *name, void
 
             attr->len = len;
 
-            if (attr->len) {
+            if (attr->len != 0U) {
                 attr->value = vmm_malloc(attr->len);
 
                 if (!attr->value) {
@@ -409,7 +424,7 @@ int vmm_device_tree_setattr(vmm_device_tree_node_t *node, const char *name, void
             }
         }
 
-        if (attr->len) {
+        if (attr->len != 0U) {
             memcpy(attr->value, value, attr->len);
         }
     }
@@ -491,22 +506,29 @@ int vmm_device_tree_setattr(vmm_device_tree_node_t *node, const char *name, void
     return VMM_OK;
 }
 
+/**
+ * @brief 按名称查找设备树节点的属性
+ *
+ * @param node 设备树节点
+ * @param name 属性名称
+ * @return 属性指针，未找到返回 NULL
+ */
 struct vmm_device_tree_attr *vmm_device_tree_getattr(const vmm_device_tree_node_t *node, const char *name)
 {
-    struct vmm_device_tree_attr *attr; /**< attr成员 */
+    struct vmm_device_tree_attr *attr;
 
     if (!node || !name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     vmm_device_tree_for_each_attr(attr, node)
     {
         if (strcmp(attr->name, name) == 0) {
-            return attr; /**< attr成员 */
+            return attr;
         }
     }
 
-    return NULL; /**< NULL成员 */
+    return NULL;
 }
 
 /**
@@ -521,7 +543,7 @@ int vmm_device_tree_delattr(vmm_device_tree_node_t *node, const char *name)
     struct vmm_device_tree_attr *attr;
 
     if (!node || !name) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     attr = vmm_device_tree_getattr(node, name);
@@ -530,7 +552,7 @@ int vmm_device_tree_delattr(vmm_device_tree_node_t *node, const char *name)
         return VMM_ERR_FAIL;
     }
 
-    if (attr->value) {
+    if (attr->value != NULL) {
         vmm_free(attr->value);
     }
 
@@ -558,7 +580,7 @@ int vmm_device_tree_read_u8_atindex(const vmm_device_tree_node_t *node, const ch
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib || !out || (index < 0)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     attr = vmm_device_tree_getattr(node, attrib);
@@ -594,13 +616,13 @@ int vmm_device_tree_read_u8_atindex(const vmm_device_tree_node_t *node, const ch
  */
 int vmm_device_tree_read_u8_array(const vmm_device_tree_node_t *node, const char *attrib, uint8_t *out, size_t size)
 {
-    uint32_t i;
-    uint32_t asz;
+    uint32_t                     i;
+    uint32_t                     asz;
     const uint8_t               *aval;
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib || !out || !size) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     attr = vmm_device_tree_getattr(node, attrib);
@@ -639,14 +661,14 @@ int vmm_device_tree_read_u8_array(const vmm_device_tree_node_t *node, const char
 int vmm_device_tree_read_u16_atindex(const vmm_device_tree_node_t *node, const char *attrib, uint16_t *out, int index)
 {
     bool                         found;
-    uint32_t i;
-    uint32_t s;
-    uint32_t asz;
+    uint32_t                     i;
+    uint32_t                     s;
+    uint32_t                     asz;
     const void                  *aval;
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib || !out || (index < 0)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     attr = vmm_device_tree_getattr(node, attrib);
@@ -665,7 +687,7 @@ int vmm_device_tree_read_u16_atindex(const vmm_device_tree_node_t *node, const c
     found = FALSE;
     asz   = vmm_device_tree_attrlen(node, attrib);
 
-    while (asz) {
+    while (asz != 0U) {
         s = (asz < sizeof(uint16_t)) ? asz : sizeof(uint16_t);
 
         if (i == index) {
@@ -709,14 +731,14 @@ int vmm_device_tree_read_u16_atindex(const vmm_device_tree_node_t *node, const c
  */
 int vmm_device_tree_read_u16_array(const vmm_device_tree_node_t *node, const char *attrib, uint16_t *out, size_t size)
 {
-    uint32_t i;
-    uint32_t s;
-    uint32_t asz;
+    uint32_t                     i;
+    uint32_t                     s;
+    uint32_t                     asz;
     const void                  *aval;
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib || !out || (size <= 0)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     attr = vmm_device_tree_getattr(node, attrib);
@@ -775,14 +797,14 @@ int vmm_device_tree_read_u16_array(const vmm_device_tree_node_t *node, const cha
 int vmm_device_tree_read_u32_atindex(const vmm_device_tree_node_t *node, const char *attrib, uint32_t *out, int index)
 {
     bool                         found;
-    uint32_t i;
-    uint32_t s;
-    uint32_t asz;
+    uint32_t                     i;
+    uint32_t                     s;
+    uint32_t                     asz;
     const void                  *aval;
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib || !out || (index < 0)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     attr = vmm_device_tree_getattr(node, attrib);
@@ -801,7 +823,7 @@ int vmm_device_tree_read_u32_atindex(const vmm_device_tree_node_t *node, const c
     found = FALSE;
     asz   = vmm_device_tree_attrlen(node, attrib);
 
-    while (asz) {
+    while (asz != 0U) {
         s = (asz < sizeof(uint32_t)) ? asz : sizeof(uint32_t);
 
         if (i == index) {
@@ -849,14 +871,14 @@ int vmm_device_tree_read_u32_atindex(const vmm_device_tree_node_t *node, const c
  */
 int vmm_device_tree_read_u32_array(const vmm_device_tree_node_t *node, const char *attrib, uint32_t *out, size_t size)
 {
-    uint32_t i;
-    uint32_t s;
-    uint32_t asz;
+    uint32_t                     i;
+    uint32_t                     s;
+    uint32_t                     asz;
     const void                  *aval;
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib || !out || (size <= 0)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     attr = vmm_device_tree_getattr(node, attrib);
@@ -919,14 +941,14 @@ int vmm_device_tree_read_u32_array(const vmm_device_tree_node_t *node, const cha
 int vmm_device_tree_read_u64_atindex(const vmm_device_tree_node_t *node, const char *attrib, uint64_t *out, int index)
 {
     bool                         found;
-    uint32_t i;
-    uint32_t s;
-    uint32_t asz;
+    uint32_t                     i;
+    uint32_t                     s;
+    uint32_t                     asz;
     const void                  *aval;
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib || !out || (index < 0)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     attr = vmm_device_tree_getattr(node, attrib);
@@ -945,7 +967,7 @@ int vmm_device_tree_read_u64_atindex(const vmm_device_tree_node_t *node, const c
     found = FALSE;
     asz   = vmm_device_tree_attrlen(node, attrib);
 
-    while (asz) {
+    while (asz != 0U) {
         s = (asz < sizeof(uint64_t)) ? asz : sizeof(uint64_t);
 
         if (i == index) {
@@ -997,14 +1019,14 @@ int vmm_device_tree_read_u64_atindex(const vmm_device_tree_node_t *node, const c
  */
 int vmm_device_tree_read_u64_array(const vmm_device_tree_node_t *node, const char *attrib, uint64_t *out, size_t size)
 {
-    uint32_t i;
-    uint32_t s;
-    uint32_t asz;
+    uint32_t                     i;
+    uint32_t                     s;
+    uint32_t                     asz;
     const void                  *aval;
     struct vmm_device_tree_attr *attr;
 
     if (!node || !attrib || !out || (size <= 0)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     attr = vmm_device_tree_getattr(node, attrib);
@@ -1074,6 +1096,7 @@ int vmm_device_tree_read_physaddr_atindex(const vmm_device_tree_node_t *node, co
         return vmm_device_tree_read_u32_atindex(node, attrib, (uint32_t *)out, index);
     } else if (sizeof(physical_addr_t) == sizeof(uint64_t)) {
         return vmm_device_tree_read_u64_atindex(node, attrib, (uint64_t *)out, index);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1093,6 +1116,7 @@ int vmm_device_tree_read_physaddr_array(const vmm_device_tree_node_t *node, cons
         return vmm_device_tree_read_u32_array(node, attrib, (uint32_t *)out, size);
     } else if (sizeof(physical_addr_t) == sizeof(uint64_t)) {
         return vmm_device_tree_read_u64_array(node, attrib, (uint64_t *)out, size);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1112,6 +1136,7 @@ int vmm_device_tree_read_physsize_atindex(const vmm_device_tree_node_t *node, co
         return vmm_device_tree_read_u32_atindex(node, attrib, (uint32_t *)out, index);
     } else if (sizeof(physical_size_t) == sizeof(uint64_t)) {
         return vmm_device_tree_read_u64_atindex(node, attrib, (uint64_t *)out, index);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1131,6 +1156,7 @@ int vmm_device_tree_read_physsize_array(const vmm_device_tree_node_t *node, cons
         return vmm_device_tree_read_u32_array(node, attrib, (uint32_t *)out, size);
     } else if (sizeof(physical_size_t) == sizeof(uint64_t)) {
         return vmm_device_tree_read_u64_array(node, attrib, (uint64_t *)out, size);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1150,6 +1176,7 @@ int vmm_device_tree_read_virtaddr_atindex(const vmm_device_tree_node_t *node, co
         return vmm_device_tree_read_u32_atindex(node, attrib, (uint32_t *)out, index);
     } else if (sizeof(virtual_addr_t) == sizeof(uint64_t)) {
         return vmm_device_tree_read_u64_atindex(node, attrib, (uint64_t *)out, index);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1169,6 +1196,7 @@ int vmm_device_tree_read_virtaddr_array(const vmm_device_tree_node_t *node, cons
         return vmm_device_tree_read_u32_array(node, attrib, (uint32_t *)out, size);
     } else if (sizeof(virtual_addr_t) == sizeof(uint64_t)) {
         return vmm_device_tree_read_u64_array(node, attrib, (uint64_t *)out, size);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1188,6 +1216,7 @@ int vmm_device_tree_read_virtsize_atindex(const vmm_device_tree_node_t *node, co
         return vmm_device_tree_read_u32_atindex(node, attrib, (uint32_t *)out, index);
     } else if (sizeof(virtual_size_t) == sizeof(uint64_t)) {
         return vmm_device_tree_read_u64_atindex(node, attrib, (uint64_t *)out, index);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1207,6 +1236,7 @@ int vmm_device_tree_read_virtsize_array(const vmm_device_tree_node_t *node, cons
         return vmm_device_tree_read_u32_array(node, attrib, (uint32_t *)out, size);
     } else if (sizeof(virtual_size_t) == sizeof(uint64_t)) {
         return vmm_device_tree_read_u64_array(node, attrib, (uint64_t *)out, size);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1249,12 +1279,12 @@ int vmm_device_tree_match_string(vmm_device_tree_node_t *node, const char *attri
 {
     int                          i;
     size_t                       l;
-    const char *p = NULL;
-    const char *end = NULL;
+    const char                  *p    = NULL;
+    const char                  *end  = NULL;
     struct vmm_device_tree_attr *attr = vmm_device_tree_getattr(node, attrib);
 
     if (!attr) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     if (!attr->value) {
@@ -1289,12 +1319,12 @@ int vmm_device_tree_count_strings(vmm_device_tree_node_t *node, const char *attr
 {
     int                          i = 0;
     const char                  *p;
-    size_t l = 0;
-    size_t total = 0;
-    struct vmm_device_tree_attr *attr = vmm_device_tree_getattr(node, attrib);
+    size_t                       l     = 0;
+    size_t                       total = 0;
+    struct vmm_device_tree_attr *attr  = vmm_device_tree_getattr(node, attrib);
 
     if (!attr) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     if (!attr->value) {
@@ -1326,12 +1356,12 @@ int vmm_device_tree_string_index(vmm_device_tree_node_t *node, const char *attri
 {
     int                          i;
     size_t                       l;
-    const char *p = NULL;
-    const char *end = NULL;
+    const char                  *p    = NULL;
+    const char                  *end  = NULL;
     struct vmm_device_tree_attr *attr = vmm_device_tree_getattr(node, attrib);
 
     if (!attr || !out) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     if (!attr->value) {
@@ -1400,7 +1430,7 @@ const uint32_t *vmm_device_tree_next_u32(struct vmm_device_tree_attr *attr, cons
 const char *vmm_device_tree_next_string(struct vmm_device_tree_attr *attr, const char *cur)
 {
     const char *first = NULL;
-    const char *last = NULL;
+    const char *last  = NULL;
 
     if (!attr || !attr->value) {
         return NULL;
@@ -1414,6 +1444,7 @@ const char *vmm_device_tree_next_string(struct vmm_device_tree_attr *attr, const
     } else if ((first <= cur) && (cur < last)) {
         cur = cur + strlen(cur) + 1;
         return (cur < last) ? cur : NULL;
+    } else {
     }
 
     return NULL;
@@ -1435,10 +1466,10 @@ static int recursive_getpath(char **out, size_t *out_len, const vmm_device_tree_
         return VMM_ERR_INVALID;
     }
 
-    if (node->parent) {
+    if (node->parent != NULL) {
         rc = recursive_getpath(out, out_len, node->parent);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
 
@@ -1487,7 +1518,7 @@ int vmm_device_tree_getpath(char *out, size_t out_len, const vmm_device_tree_nod
 
     rc     = recursive_getpath(&out_ptr, &out_ptr_len, node);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -1509,8 +1540,8 @@ vmm_device_tree_node_t *vmm_device_tree_getchild(vmm_device_tree_node_t *node, c
 {
     uint32_t                len;
     bool                    found;
-    vmm_device_tree_node_t *np = NULL;
-    vmm_device_tree_node_t *tp = NULL;
+    vmm_device_tree_node_t *np    = NULL;
+    vmm_device_tree_node_t *tp    = NULL;
     vmm_device_tree_node_t *child = NULL;
 
     if (!path || !node) {
@@ -1523,7 +1554,7 @@ vmm_device_tree_node_t *vmm_device_tree_getchild(vmm_device_tree_node_t *node, c
 
     np = node;
 
-    while (*path) {
+    while ((*path) != 0) {
         found = FALSE;
         vmm_device_tree_for_each_child(child, np)
         {
@@ -1533,7 +1564,7 @@ vmm_device_tree_node_t *vmm_device_tree_getchild(vmm_device_tree_node_t *node, c
                 found = TRUE;
                 path += len;
 
-                if (*path) {
+                if ((*path) != 0) {
                     if (*path != VMM_DEVICE_TREE_PATH_SEPARATOR && *(path + 1) != '\0') {
                         path -= len;
                         continue;
@@ -1559,7 +1590,7 @@ vmm_device_tree_node_t *vmm_device_tree_getchild(vmm_device_tree_node_t *node, c
         np = child;
     };
 
-    if (np) {
+    if (np != NULL) {
         vmm_device_tree_ref_node(np);
     }
 
@@ -1594,7 +1625,7 @@ vmm_device_tree_node_t *vmm_device_tree_getnode(const char *path)
 
     path += strlen(node->name);
 
-    if (*path) {
+    if ((*path) != 0) {
         if (*path != VMM_DEVICE_TREE_PATH_SEPARATOR && *(path + 1) != '\0') {
             return NULL;
         }
@@ -1626,19 +1657,19 @@ const struct vmm_device_tree_nodeid *vmm_device_tree_match_node(const struct vmm
     while (matches->name[0] || matches->type[0] || matches->compatible[0]) {
         int match = 1;
 
-        if (matches->name[0]) {
+        if (matches->name[0] != 0U) {
             match &= !strcmp(matches->name, node->name);
         }
 
-        if (matches->type[0]) {
+        if (matches->type[0] != 0U) {
             match &= type && !strcmp(matches->type, type);
         }
 
-        if (matches->compatible[0]) {
+        if (matches->compatible[0] != 0U) {
             match &= device_tree_node_is_compatible(node, matches->compatible);
         }
 
-        if (match) {
+        if (match != 0) {
             return matches;
         }
 
@@ -1657,7 +1688,7 @@ const struct vmm_device_tree_nodeid *vmm_device_tree_match_node(const struct vmm
 vmm_device_tree_node_t *vmm_device_tree_find_matching(vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid *matches)
 {
     vmm_device_tree_node_t *child = NULL;
-    vmm_device_tree_node_t *ret = NULL;
+    vmm_device_tree_node_t *ret   = NULL;
 
     if (!matches) {
         return NULL;
@@ -1667,7 +1698,7 @@ vmm_device_tree_node_t *vmm_device_tree_find_matching(vmm_device_tree_node_t *no
         node = dtree_ctrl.root;
     }
 
-    if (vmm_device_tree_match_node(matches, node)) {
+    if (vmm_device_tree_match_node(matches, node) != NULL) {
         vmm_device_tree_ref_node(node);
         return node;
     }
@@ -1676,7 +1707,7 @@ vmm_device_tree_node_t *vmm_device_tree_find_matching(vmm_device_tree_node_t *no
     {
         ret = vmm_device_tree_find_matching(child, matches);
 
-        if (ret) {
+        if (ret != NULL) {
             vmm_device_tree_dref_node(child);
             return ret;
         }
@@ -1687,6 +1718,10 @@ vmm_device_tree_node_t *vmm_device_tree_find_matching(vmm_device_tree_node_t *no
 
 /**
  * @brief 递归遍历设备树，查找所有匹配指定节点ID表的节点
+ * @param node 起始设备树节点，为空时从根节点开始遍历
+ * @param matches 节点ID匹配表
+ * @param found 匹配到节点时调用的回调函数
+ * @param found_data 传递给回调函数的用户数据
  */
 void vmm_device_tree_iterate_matching(
     vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid                                         *matches,
@@ -1707,7 +1742,7 @@ void vmm_device_tree_iterate_matching(
 
     mid = vmm_device_tree_match_node(matches, node);
 
-    if (mid) {
+    if (mid != NULL) {
         found(node, mid, found_data);
     }
 
@@ -1731,12 +1766,12 @@ vmm_device_tree_node_t *vmm_device_tree_find_compatible(vmm_device_tree_node_t *
     struct vmm_device_tree_nodeid id[2];
 
     if (!compatible) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     memset(id, 0, sizeof(id));
 
-    if (device_type) {
+    if (device_type != NULL) {
         if (strlcpy(id[0].type, device_type, sizeof(id[0].type)) >= sizeof(id[0].type)) {
             return NULL;
         }
@@ -1760,7 +1795,7 @@ bool vmm_device_tree_is_compatible(const vmm_device_tree_node_t *node, const cha
     struct vmm_device_tree_nodeid id[2];
 
     if (!node || !compatible) {
-        return FALSE; /**< FALSE成员 */
+        return FALSE;
     }
 
     memset(id, 0, sizeof(id));
@@ -1783,7 +1818,7 @@ static vmm_device_tree_node_t *recursive_find_node_by_phandle(vmm_device_tree_no
     int                     rc;
     uint32_t                phnd;
     vmm_device_tree_node_t *child = NULL;
-    vmm_device_tree_node_t *ret = NULL;
+    vmm_device_tree_node_t *ret   = NULL;
 
     if (!node) {
         return NULL;
@@ -1801,7 +1836,7 @@ static vmm_device_tree_node_t *recursive_find_node_by_phandle(vmm_device_tree_no
     {
         ret = recursive_find_node_by_phandle(child, phandle);
 
-        if (ret) {
+        if (ret != NULL) {
             vmm_device_tree_dref_node(child);
             break;
         }
@@ -1809,7 +1844,7 @@ static vmm_device_tree_node_t *recursive_find_node_by_phandle(vmm_device_tree_no
 
 done:
 
-    if (ret) {
+    if (ret != NULL) {
         vmm_device_tree_ref_node(ret);
     }
 
@@ -1832,31 +1867,42 @@ vmm_device_tree_node_t *vmm_device_tree_find_node_by_phandle(uint32_t phandle)
 
 /**
  * @brief 解析设备树节点中phandle列表属性及其参数
+ * @param np 持有phandle列表属性的设备树节点
+ * @param list_name phandle列表属性名称
+ * @param cells_name 描述参数个数的#*-cells属性名称，可为NULL
+ * @param cell_count 固定参数个数（当cells_name为NULL时使用）
+ * @param index 需要解析的列表条目索引
+ * @param out 输出解析得到的节点及参数，可为NULL
  * @return 查找结果，失败返回错误码
  */
 static int device_tree_parse_phandle_with_args(
     const vmm_device_tree_node_t *np, const char *list_name, const char *cells_name, int cell_count, int index,
     struct vmm_device_tree_phandle_args *out)
 {
-    uint32_t                count = 0, phandle; /**< phandle成员 */
-    int                     rc = 0, size, cur_index = 0; /**< 0 */
-    const uint32_t         *list, *list_end, *cells_val; /**< cells_val成员 */
-    vmm_device_tree_node_t *node = NULL; /**< NULL成员 */
+    uint32_t                count = 0;
+    uint32_t                phandle;
+    int                     rc = 0;
+    int                     size;
+    int                     cur_index = 0;
+    const uint32_t         *list;
+    const uint32_t         *list_end;
+    const uint32_t         *cells_val;
+    vmm_device_tree_node_t *node = NULL;
 
     /* Retrieve the phandle list property */
-    list                         = vmm_device_tree_attrval(np, list_name); /**< list_name)成员 */
+    list                         = vmm_device_tree_attrval(np, list_name);
 
     if (!list) {
-        return VMM_ERR_NOENT; /**< VMM_ERR_NOENT成员 */
+        return VMM_ERR_NOENT;
     }
 
-    size     = vmm_device_tree_attrlen(np, list_name); /**< list_name)成员 */
+    size     = vmm_device_tree_attrlen(np, list_name);
     list_end = list + size / sizeof(*list); /**< 链表 */
 
     /* Loop over the phandles until all the requested entry is found */
     while (list < list_end) {
-        rc      = VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
-        count   = 0; /**< 0 */
+        rc      = VMM_ERR_INVALID;
+        count   = 0;
 
         /*
          * If phandle is 0, then it is an empty entry with no
@@ -1865,7 +1911,7 @@ static int device_tree_parse_phandle_with_args(
         phandle = vmm_be32_to_cpu(*list); /**< 链表 */
         list++;
 
-        if (phandle) {
+        if (phandle != 0U) {
             /*
              * Find the provider node and parse the #*-cells
              * property to determine the argument length.
@@ -1876,28 +1922,28 @@ static int device_tree_parse_phandle_with_args(
              * below.
              */
             if (cells_name || cur_index == index) {
-                node = vmm_device_tree_find_node_by_phandle(phandle); /**< vmm_device_tree_find_node_by_phandle(phandle)成员 */
+                node = vmm_device_tree_find_node_by_phandle(phandle);
 
                 if (!node) {
-                    vmm_printf("%s: phandle not found\n", np->name); /**< np->name)成员 */
+                    vmm_printf("%s: phandle not found\n", np->name);
                     goto err; /**< 错误码 */
                 }
             }
 
-            if (cells_name) {
-                cells_val = vmm_device_tree_attrval(node, cells_name); /**< cells_name)成员 */
+            if (cells_name != NULL) {
+                cells_val = vmm_device_tree_attrval(node, cells_name);
 
                 if (!cells_val) {
                     vmm_printf(
                         "%s: could not get "
-                        "%s for %s\n", /**< %s\n"成员 */
-                        np->name, cells_name, node->name); /**< node->name)成员 */
+                        "%s for %s\n",
+                        np->name, cells_name, node->name);
                     goto err; /**< 错误码 */
                 }
 
-                count = vmm_be32_to_cpu(*cells_val); /**< cells_val成员 */
+                count = vmm_be32_to_cpu(*cells_val);
             } else {
-                count = cell_count; /**< cell_count成员 */
+                count = cell_count;
             }
 
             /*
@@ -1905,7 +1951,7 @@ static int device_tree_parse_phandle_with_args(
              * remaining property data length
              */
             if (list + count > list_end) {
-                vmm_printf("%s: args longer than attribute\n", np->name); /**< np->name)成员 */
+                vmm_printf("%s: args longer than attribute\n", np->name);
                 goto err; /**< 错误码 */
             }
         }
@@ -1916,23 +1962,23 @@ static int device_tree_parse_phandle_with_args(
          * index matches, then fill the out_args structure and return,
          * or return VMM_ERR_NOENT for an empty entry.
          */
-        rc = VMM_ERR_NOENT; /**< VMM_ERR_NOENT成员 */
+        rc = VMM_ERR_NOENT;
 
         if (cur_index == index) {
             if (!phandle) {
                 goto err; /**< 错误码 */
             }
 
-            if (out) {
-                int i; /**< i */
+            if (out != NULL) {
+                int i;
 
                 if (WARN_ON(count > VMM_MAX_PHANDLE_ARGS)) {
-                    count = VMM_MAX_PHANDLE_ARGS; /**< VMM_MAX_PHANDLE_ARGS成员 */
+                    count = VMM_MAX_PHANDLE_ARGS;
                 }
 
                 vmm_device_tree_ref_node(node);
-                out->np         = node; /**< 节点 */
-                out->args_count = count; /**< 计数 */
+                out->np         = node;                    /**< 节点 */
+                out->args_count = count;                   /**< 计数 */
 
                 for (i = 0; i < count; i++) {
                     out->args[i] = vmm_be32_to_cpu(*list); /**< 链表 */
@@ -1941,10 +1987,10 @@ static int device_tree_parse_phandle_with_args(
             }
 
             /* Found it! return success */
-            return VMM_OK; /**< VMM_OK成员 */
+            return VMM_OK;
         }
 
-        node = NULL; /**< NULL成员 */
+        node = NULL;
         list += count; /**< 计数 */
         cur_index++;
     }
@@ -1955,9 +2001,9 @@ static int device_tree_parse_phandle_with_args(
      * VMM_ERR_INVAL : parsing error on data
      * [1..n]  : Number of phandle (count mode; when index = -1)
      */
-    rc = index < 0 ? cur_index : VMM_ERR_NOENT; /**< VMM_ERR_NOENT成员 */
+    rc = index < 0 ? cur_index : VMM_ERR_NOENT;
 err:
-    return rc; /**< rc */
+    return rc;
 }
 
 /**
@@ -1972,10 +2018,10 @@ vmm_device_tree_node_t *vmm_device_tree_parse_phandle(const vmm_device_tree_node
     struct vmm_device_tree_phandle_args args;
 
     if (index < 0) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    if (device_tree_parse_phandle_with_args(node, phandle_name, NULL, 0, index, &args)) {
+    if (device_tree_parse_phandle_with_args(node, phandle_name, NULL, 0, index, &args) != 0) {
         return NULL;
     }
 
@@ -1984,6 +2030,11 @@ vmm_device_tree_node_t *vmm_device_tree_parse_phandle(const vmm_device_tree_node
 
 /**
  * @brief 解析设备树节点中phandle列表属性及其参数
+ * @param node 持有phandle列表属性的设备树节点
+ * @param list_name phandle列表属性名称
+ * @param cells_name 描述参数个数的#*-cells属性名称
+ * @param index 需要解析的列表条目索引，必须为非负值
+ * @param out 输出解析得到的节点及参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_device_tree_parse_phandle_with_args(
@@ -1998,6 +2049,11 @@ int vmm_device_tree_parse_phandle_with_args(
 
 /**
  * @brief 解析设备树节点中phandle列表属性及固定数量参数
+ * @param node 持有phandle列表属性的设备树节点
+ * @param list_name phandle列表属性名称
+ * @param cells_count 每个条目的固定参数个数
+ * @param index 需要解析的列表条目索引，必须为非负值
+ * @param out 输出解析得到的节点及参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_device_tree_parse_phandle_with_fixed_args(
@@ -2046,13 +2102,13 @@ static void __device_tree_node_free(struct xref *ref)
 {
     int                          rc;
     irq_flags_t                  flags;
-    struct vmm_device_tree_attr *attr = NULL;
+    struct vmm_device_tree_attr *attr      = NULL;
     struct vmm_device_tree_attr *attr_next = NULL;
     vmm_device_tree_node_t      *parent;
     vmm_device_tree_node_t      *node = container_of(ref, vmm_device_tree_node_t, ref_count);
 
     if (dtree_ctrl.root == node) {
-        dtree_ctrl.root = NULL; /**< NULL成员 */
+        dtree_ctrl.root = NULL;
     }
 
     vmm_read_lock_irq_save_lite(&node->attr_lock, flags);
@@ -2071,7 +2127,7 @@ static void __device_tree_node_free(struct xref *ref)
     }
     vmm_read_unlock_irq_restore_lite(&node->attr_lock, flags);
 
-    if (node->parent) {
+    if (node->parent != NULL) {
         parent = node->parent;
         vmm_write_lock_irq_save_lite(&parent->child_lock, flags);
         list_del(&node->head);
@@ -2089,7 +2145,7 @@ static void __device_tree_node_free(struct xref *ref)
  */
 void vmm_device_tree_dref_node(vmm_device_tree_node_t *node)
 {
-    if (node) {
+    if (node != NULL) {
         xref_put(&node->ref_count, __device_tree_node_free);
     }
 }
@@ -2140,15 +2196,16 @@ vmm_device_tree_node_t *vmm_device_tree_next_child(const vmm_device_tree_node_t 
         }
     } else if ((current->parent == np) && !list_is_last(&current->head, &np->child_list)) {
         ret = list_first_entry(&current->head, vmm_device_tree_node_t, head);
+    } else {
     }
 
-    if (ret) {
+    if (ret != NULL) {
         vmm_device_tree_ref_node(ret);
     }
 
     vmm_read_unlock_irq_restore_lite(&np->child_lock, flags);
 
-    if (current) {
+    if (current != NULL) {
         vmm_device_tree_dref_node(current);
     }
 
@@ -2163,7 +2220,7 @@ vmm_device_tree_node_t *vmm_device_tree_next_child(const vmm_device_tree_node_t 
  */
 vmm_device_tree_node_t *vmm_device_tree_get_child_by_name(vmm_device_tree_node_t *node, const char *name)
 {
-    vmm_device_tree_node_t *ret = NULL;
+    vmm_device_tree_node_t *ret   = NULL;
     vmm_device_tree_node_t *child = NULL;
 
     vmm_device_tree_for_each_child(child, node)
@@ -2196,7 +2253,7 @@ vmm_device_tree_node_t *vmm_device_tree_addnode(vmm_device_tree_node_t *parent, 
         parent = dtree_ctrl.root;
     }
 
-    if (parent) {
+    if (parent != NULL) {
         vmm_device_tree_for_each_child(node, parent)
         {
             if (strcmp(node->name, name) == 0) {
@@ -2223,7 +2280,7 @@ vmm_device_tree_node_t *vmm_device_tree_addnode(vmm_device_tree_node_t *parent, 
     node->system_data = NULL;
     node->private     = NULL;
 
-    if (parent) {
+    if (parent != NULL) {
         vmm_device_tree_ref_node(parent);
         node->parent = parent;
         vmm_write_lock_irq_save_lite(&parent->child_lock, flags);
@@ -2317,7 +2374,7 @@ int vmm_device_tree_delnode(vmm_device_tree_node_t *node)
 {
     int                     rc;
     irq_flags_t             flags;
-    vmm_device_tree_node_t *child = NULL;
+    vmm_device_tree_node_t *child      = NULL;
     vmm_device_tree_node_t *child_next = NULL;
 
     if (!node) {
@@ -2444,7 +2501,7 @@ int vmm_device_tree_alias_get_id(vmm_device_tree_node_t *node, const char *stem)
         len = end - start;
 
         /* Compare stem to alias attribute name */
-        if (strncmp(stem, start, len)) {
+        if (strncmp(stem, start, len) != 0) {
             continue;
         }
 
@@ -2468,13 +2525,19 @@ uint32_t vmm_device_tree_nidtable_count(void)
     return dtree_ctrl.nidtable_count;
 }
 
+/**
+ * @brief 获取指定索引的设备树节点 ID 表项
+ *
+ * @param index 表项索引
+ * @return 表项指针，索引越界返回 NULL
+ */
 struct vmm_device_tree_nidtable_entry *vmm_device_tree_nidtable_get(int index)
 {
     if ((index < 0) || (dtree_ctrl.nidtable_count <= index)) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return &dtree_ctrl.nidtbl[index]; /**< nidtbl成员 */
+    return &dtree_ctrl.nidtbl[index];
 }
 
 /**
@@ -2499,11 +2562,11 @@ static bool device_tree_compare_nid_for_matches(const char *subsys, struct vmm_d
  */
 const struct vmm_device_tree_nodeid *vmm_device_tree_nidtable_create_matches(const char *subsys)
 {
-    uint32_t i;
-    uint32_t idx;
-    uint32_t count;
-    struct vmm_device_tree_nodeid *nodeid = NULL;
-    struct vmm_device_tree_nodeid *matches = NULL;
+    uint32_t                               i;
+    uint32_t                               idx;
+    uint32_t                               count;
+    struct vmm_device_tree_nodeid         *nodeid  = NULL;
+    struct vmm_device_tree_nodeid         *matches = NULL;
     struct vmm_device_tree_nidtable_entry *nide;
 
     /* Count number of enteries to be put in matches table */
@@ -2536,8 +2599,8 @@ const struct vmm_device_tree_nodeid *vmm_device_tree_nidtable_create_matches(con
             break;
         }
 
-        nide = &dtree_ctrl.nidtbl[i];
-        nodeid  = &nide->nodeid;
+        nide   = &dtree_ctrl.nidtbl[i];
+        nodeid = &nide->nodeid;
 
         if (device_tree_compare_nid_for_matches(subsys, nide)) {
             memcpy(&matches[idx], nodeid, sizeof(*nodeid));
@@ -2554,7 +2617,7 @@ const struct vmm_device_tree_nodeid *vmm_device_tree_nidtable_create_matches(con
  */
 void vmm_device_tree_nidtable_destroy_matches(const struct vmm_device_tree_nodeid *matches)
 {
-    if (matches) {
+    if (matches != NULL) {
         vmm_free((void *)matches);
     }
 }
@@ -2567,10 +2630,10 @@ int __init vmm_device_tree_init(void)
 {
     int                                    rc;
     uint32_t                               nidtable_cnt;
-    virtual_addr_t ca;
-    virtual_addr_t nidtable_va;
+    virtual_addr_t                         ca;
+    virtual_addr_t                         nidtable_va;
     virtual_size_t                         nidtable_sz;
-    struct vmm_device_tree_nidtable_entry *nide = NULL;
+    struct vmm_device_tree_nidtable_entry *nide  = NULL;
     struct vmm_device_tree_nidtable_entry *tnide = NULL;
 
     /* Reset the control structure */
@@ -2579,7 +2642,7 @@ int __init vmm_device_tree_init(void)
     /* Populate Board Specific Device Tree */
     rc = arch_device_tree_populate(&dtree_ctrl.root);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 

@@ -41,8 +41,8 @@
  * @brief 虚拟SPI控制结构（内部），管理SPI总线的运行时状态
  */
 struct vmm_vspi_ctrl {
-    vmm_mutex_t   vsh_list_lock; /**< vsh_list_lock成员 */
-    double_list_t vsh_list; /**< vsh_list成员 */
+    vmm_mutex_t   vsh_list_lock;
+    double_list_t vsh_list;
 };
 
 static struct vmm_vspi_ctrl vsctrl;
@@ -85,6 +85,10 @@ VMM_ERR_XPORT_SYMBOL(vmm_vspislave_get_chip_select);
 
 /**
  * @brief 创建vspislave
+ * @param edev SPI从机对应的模拟设备指针，其父节点须为SPI主机
+ * @param chip_select 片选号，必须小于主机的片选总数且未被占用
+ * @param xfer 从机数据收发回调，参数为（从机指针、长度、数据缓冲区）
+ * @param private 传递给xfer回调的从机私有数据指针
  * @return 成功返回新创建的节点指针，失败返回NULL
  */
 vmm_virtual_spi_slave_t *vmm_vspislave_create(
@@ -109,7 +113,7 @@ vmm_virtual_spi_slave_t *vmm_vspislave_create(
 
     vmm_mutex_lock(&vsh->slaves_lock);
 
-    if (vsh->slaves[chip_select]) {
+    if (vsh->slaves[chip_select] != NULL) {
         vmm_mutex_unlock(&vsh->slaves_lock);
         return NULL;
     }
@@ -207,7 +211,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vspihost_xfer_data)
  */
 void vmm_vspihost_schedule_xfer(vmm_virtual_spi_host_t *vsh)
 {
-    if (vsh) {
+    if (vsh != NULL) {
         vmm_completion_complete(&vsh->xfer_avail);
     }
 }
@@ -242,7 +246,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vspihost_get_chip_select_count);
  * @brief 遍历虚拟SPI主机从设备
  * @param vsh 虚拟串口句柄
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vspihost_iterate_slaves(vmm_virtual_spi_host_t *vsh, void *data, int (*fn)(vmm_virtual_spi_host_t *, vmm_virtual_spi_slave_t *, void *))
@@ -279,10 +283,10 @@ static int vspihost_xfer_worker(void *udata)
         return VMM_ERR_FAIL;
     }
 
-    while (1) {
+    for (;;) {
         vmm_completion_wait(&vsh->xfer_avail);
 
-        if (vsh->xfer) {
+        if (vsh->xfer != NULL) {
             vsh->xfer(vsh, vsh->private);
         }
     }
@@ -292,6 +296,11 @@ static int vspihost_xfer_worker(void *udata)
 
 /**
  * @brief 创建vspihost
+ * @param name_prefix 主机名称前缀，与实际设备节点名拼接生成主机全名
+ * @param edev SPI主机对应的模拟设备指针，同一设备不允许重复创建主机
+ * @param xfer 主机侧传输工作回调，由传输工作线程调用
+ * @param chip_select_count 主机支持的片选数量，用于分配从机槽位数组
+ * @param private 主机私有数据指针，传递给xfer回调
  * @return 成功返回新创建的节点指针，失败返回NULL
  */
 vmm_virtual_spi_host_t *vmm_vspihost_create(
@@ -366,7 +375,7 @@ vmm_virtual_spi_host_t *vmm_vspihost_create(
 
     rc           = vmm_threads_start(vsh->xfer_worker);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_free(vsh->slaves);
         vmm_threads_destroy(vsh->xfer_worker);
         vmm_free(vsh);
@@ -401,7 +410,7 @@ int vmm_vspihost_destroy(vmm_virtual_spi_host_t *vsh)
 
     vmm_mutex_lock(&vsctrl.vsh_list_lock);
 
-    if (list_empty(&vsctrl.vsh_list)) {
+    if (list_empty(&vsctrl.vsh_list) != 0) {
         vmm_mutex_unlock(&vsctrl.vsh_list_lock);
         return VMM_ERR_FAIL;
     }
@@ -478,7 +487,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vspihost_find);
  * @brief 遍历虚拟SPI主机实例
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vspihost_iterate(vmm_virtual_spi_host_t *start, void *data, int (*fn)(vmm_virtual_spi_host_t *vsh, void *data))
@@ -505,7 +514,7 @@ int vmm_vspihost_iterate(vmm_virtual_spi_host_t *start, void *data, int (*fn)(vm
 
         rc = fn(vsh, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }

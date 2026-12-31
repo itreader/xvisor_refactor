@@ -52,7 +52,30 @@ struct icst_vco {
     unsigned char  s;
 };
 
+/**
+ * @brief 由 VCO 分频设置计算 ICST 时钟发生器的输出频率
+ *
+ * @param p 芯片相关的 ICST 参数表（参考频率、VCO 上下限、分频范围与查表数组）
+ * @param vco 待换算的 VCO 分频设置（v、r、s 三个寄存器字段，按值传递）
+ *
+ * @return 输出频率，单位 Hz，即 ref * 2 * (v + 8) / ((r + 2) * s2div[s])
+ */
 uint64_t        icst_hz(const struct icst_params *p, struct icst_vco vco);
+
+/**
+ * @brief 由期望输出频率反求最接近的 VCO 分频设置
+ *
+ * @param p 芯片相关的 ICST 参数表（参考频率、VCO 上下限、分频范围与查表数组）
+ * @param freq 期望的输出频率，单位 Hz
+ *
+ * @return 使实际频率与期望频率误差最小的 vco 设置；若没有任何输出分频
+ *         能让 VCO 落在允许范围内，则返回默认值 { .s = 1, .v = vd_max,
+ *         .r = rd_max }
+ *
+ * @details 先用 idx2s/s2div 查表找到使 VCO 频率落在 (vco_min, vco_max]
+ *          区间的输出分频，再在 [rd_min, rd_max] 内遍历 r，按
+ *          vd = (f + fref_div/2) / fref_div 求出最接近的 v/r 组合。
+ */
 struct icst_vco icst_hz_to_vco(const struct icst_params *p, uint64_t freq);
 
 /*

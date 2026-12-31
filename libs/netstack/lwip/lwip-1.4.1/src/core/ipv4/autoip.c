@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file autoip.c
+ * @brief AutoIP 自动链路本地地址配置（符合 RFC 3927）。
+ *
  * AutoIP Automatic LinkLocal IP Configuration
  *
  */
@@ -119,11 +121,14 @@ static err_t autoip_bind(struct netif *netif);
 /* start sending probes for llipaddr */
 static void autoip_start_probing(struct netif *netif);
 
-/** Set a statically allocated struct autoip to work with.
- * Using this prevents autoip_start to allocate it using mem_malloc.
+/**
+ * @brief 为网络接口绑定一个由调用者静态分配的 struct autoip。
  *
- * @param netif the netif for which to set the struct autoip
- * @param dhcp (uninitialised) dhcp struct allocated by the application
+ * @details 先清零该结构（状态即为 AUTOIP_STATE_OFF），再挂到 netif->autoip 上。
+ *          这样做可以避免 autoip_start() 使用 mem_malloc() 动态分配。
+ *
+ * @param[in] netif  要绑定 AutoIP 结构的网络接口
+ * @param[in] autoip 由应用分配、尚未初始化的 struct autoip
  */
 void autoip_set_struct(struct netif *netif, struct autoip *autoip)
 {
@@ -137,9 +142,13 @@ void autoip_set_struct(struct netif *netif, struct autoip *autoip)
     netif->autoip = autoip;
 }
 
-/** Restart AutoIP client and check the next address (conflict detected)
+/**
+ * @brief 检测到地址冲突后重启 AutoIP 并尝试下一个候选地址。
  *
- * @param netif The netif under AutoIP control
+ * @details 把 tried_llipaddr 加 1（使 autoip_create_addr() 生成新地址）后调用
+ *          autoip_start() 重新开始探测。
+ *
+ * @param[in] netif 处于 AutoIP 控制下的网络接口
  */
 static void autoip_restart(struct netif *netif)
 {
@@ -148,7 +157,17 @@ static void autoip_restart(struct netif *netif)
 }
 
 /**
- * Handle a IP address conflict after an ARP conflict detection
+ * @brief 处理已绑定地址后检测到的 ARP 冲突（RFC 3927 第 2.5 节）。
+ *
+ * @details 代码中 defend 恒为 1，即总是先防御：若距上次冲突的时间
+ *          （lastconflict）仍大于 0，说明处于 DEFEND_INTERVAL 内再次冲突，必须
+ *          退让并调用 autoip_restart() 更换地址；否则发送 ARP Announce 声明
+ *          地址所有权，并把 lastconflict 置为 DEFEND_INTERVAL 对应的 tick 数。
+ *
+ * @param[in] netif 发生地址冲突的网络接口
+ *
+ * @note defend 被硬编码为 1，冲突时总是先防御再退让，函数内注释所称的
+ *       “判断防御还是退让”并未真正实现。属代码现状，本批仅登记不改。
  */
 static void autoip_handle_arp_conflict(struct netif *netif)
 {
@@ -179,10 +198,15 @@ static void autoip_handle_arp_conflict(struct netif *netif)
 }
 
 /**
- * Create an IP-Address out of range 169.254.1.0 to 169.254.254.255
+ * @brief 在 169.254.1.0 ~ 169.254.254.255 范围内生成一个候选链路本地地址。
  *
- * @param netif network interface on which create the IP-Address
- * @param ipaddr ip address to initialize
+ * @details 由 LWIP_AUTOIP_CREATE_SEED_ADDR() 与 tried_llipaddr 得到种子，仅保留
+ *          低 16 位并或上 169.254.0.0 网段；若落在保留的 169.254.0.x 或
+ *          169.254.255.x 区间，则平移 254*256 个地址回到合法范围，最后以网络
+ *          字节序写入 ipaddr。
+ *
+ * @param[in]  netif  用于生成地址（读取 MAC 地址与已尝试次数）的网络接口
+ * @param[out] ipaddr 生成的候选地址
  */
 static void autoip_create_addr(struct netif *netif, ip_addr_t *ipaddr)
 {
@@ -213,9 +237,14 @@ static void autoip_create_addr(struct netif *netif, ip_addr_t *ipaddr)
 }
 
 /**
- * Sends an ARP probe from a network interface
+ * @brief 发送一个 ARP 探测报文，检查候选地址是否已被占用。
  *
- * @param netif network interface used to send the probe
+ * @details 以全 0 源 IP、全 0 目的 MAC、候选地址作为目标地址构造 ARP 请求，
+ *          交由 etharp_raw() 从本接口发出。
+ *
+ * @param[in] netif 发送探测报文的网络接口
+ *
+ * @return etharp_raw() 的返回值，成功为 ERR_OK
  */
 static err_t autoip_arp_probe(struct netif *netif)
 {
@@ -225,9 +254,14 @@ static err_t autoip_arp_probe(struct netif *netif)
 }
 
 /**
- * Sends an ARP announce from a network interface
+ * @brief 发送一个 ARP 通告（声明）报文。
  *
- * @param netif network interface used to send the announce
+ * @details 以本接口 MAC 与链路本地地址同时作为源和 ARP 目标地址、全 0 目的
+ *          MAC 构造 ARP 请求，用于向网段声明该地址已被本机占用。
+ *
+ * @param[in] netif 发送通告报文的网络接口
+ *
+ * @return etharp_raw() 的返回值，成功为 ERR_OK
  */
 static err_t autoip_arp_announce(struct netif *netif)
 {
@@ -237,9 +271,15 @@ static err_t autoip_arp_announce(struct netif *netif)
 }
 
 /**
- * Configure interface for use with current LL IP-Address
+ * @brief 把当前链路本地地址正式配置到接口上并启用接口。
  *
- * @param netif network interface to configure with current LL IP-Address
+ * @details 将 netif 的 IP 地址设为 llipaddr、掩码设为 255.255.0.0、网关清零，
+ *          并调用 netif_set_up() 启用接口（此动作会触发一次免费 ARP，相当于
+ *          第一次通告）。
+ *
+ * @param[in] netif 要配置的网络接口
+ *
+ * @return 固定返回 ERR_OK
  */
 static err_t autoip_bind(struct netif *netif)
 {
@@ -265,9 +305,16 @@ static err_t autoip_bind(struct netif *netif)
 }
 
 /**
- * Start AutoIP client
+ * @brief 启动 AutoIP 客户端，开始为新地址进行探测。
  *
- * @param netif network interface on which start the AutoIP client
+ * @details 若接口已启用则先关闭，并把 IP 地址、掩码、网关清零，保证 ARP 报文
+ *          构造正确。若尚未绑定 struct autoip，则用 mem_malloc() 分配并清零后
+ *          挂到接口上，分配失败返回 ERR_MEM；已绑定时复位状态、计时、已发送
+ *          次数与冲突记录。随后生成候选地址并进入 PROBING 状态。
+ *
+ * @param[in] netif 要启动 AutoIP 的网络接口
+ *
+ * @return 成功返回 ERR_OK；分配 struct autoip 失败返回 ERR_MEM
  */
 err_t autoip_start(struct netif *netif)
 {
@@ -317,6 +364,16 @@ err_t autoip_start(struct netif *netif)
     return result;
 }
 
+/**
+ * @brief 进入 PROBING 状态并设置首个探测前的随机等待时间。
+ *
+ * @details 把状态置为 AUTOIP_STATE_PROBING、已发送次数清零，并在
+ *          0 ~ PROBE_WAIT 秒之间取随机等待时间（RFC 3927 第 2.2.1 节）。若
+ *          此前冲突次数已超过 MAX_CONFLICTS，则把等待时间改为
+ *          RATE_LIMIT_INTERVAL 秒以限制地址获取速率。
+ *
+ * @param[in] netif 要开始探测的网络接口
+ */
 static void autoip_start_probing(struct netif *netif)
 {
     struct autoip *autoip = netif->autoip;
@@ -345,10 +402,12 @@ static void autoip_start_probing(struct netif *netif)
 }
 
 /**
- * Handle a possible change in the network configuration.
+ * @brief 处理网络配置变化：关闭接口并用同一地址重新探测。
  *
- * If there is an AutoIP address configured, take the interface down
- * and begin probing with the same address.
+ * @details 仅当接口已绑定 AutoIP 且状态不是 AUTOIP_STATE_OFF 时，先关闭接口，
+ *          再调用 autoip_start_probing() 重新走探测流程。
+ *
+ * @param[in] netif 网络配置发生变化的接口
  */
 void autoip_network_changed(struct netif *netif)
 {
@@ -359,9 +418,16 @@ void autoip_network_changed(struct netif *netif)
 }
 
 /**
- * Stop AutoIP client
+ * @brief 停止 AutoIP 客户端。
  *
- * @param netif network interface on which stop the AutoIP client
+ * @details 把 AutoIP 状态置为 AUTOIP_STATE_OFF 并关闭网络接口。
+ *
+ * @param[in] netif 要停止 AutoIP 的网络接口
+ *
+ * @return 固定返回 ERR_OK
+ *
+ * @note 函数直接解引用 netif->autoip，未做 NULL 判断；若接口未绑定
+ *       struct autoip 就调用本函数会访问空指针。属代码现状，本批仅登记不改。
  */
 err_t autoip_stop(struct netif *netif)
 {
@@ -371,7 +437,14 @@ err_t autoip_stop(struct netif *netif)
 }
 
 /**
- * Has to be called in loop every AUTOIP_TMR_INTERVAL milliseconds
+ * @brief AutoIP 定时器，需每 AUTOIP_TMR_INTERVAL 毫秒调用一次。
+ *
+ * @details 遍历 netif_list 中绑定了 AutoIP 的接口：先递减 lastconflict，再按
+ *          状态推进状态机。PROBING 状态下 ttw 归零后，若已发送 PROBE_NUM 个
+ *          探测则转入 ANNOUNCING 并等待 ANNOUNCE_WAIT，否则发送 ARP 探测并按
+ *          PROBE_MIN~PROBE_MAX 随机设置下次等待时间；ANNOUNCING 状态下 ttw
+ *          归零后，首次调用 autoip_bind() 绑定地址，其后发送 ARP 通告，按
+ *          ANNOUNCE_INTERVAL 间隔共发送 ANNOUNCE_NUM 次后进入 BOUND 状态。
  */
 void autoip_tmr()
 {
@@ -448,6 +521,8 @@ void autoip_tmr()
                     }
 
                     break;
+                default:
+                    break;
             }
         }
 
@@ -457,10 +532,17 @@ void autoip_tmr()
 }
 
 /**
- * Handles every incoming ARP Packet, called by etharp_arp_input.
+ * @brief 处理收到的 ARP 报文，检测链路本地地址冲突。
  *
- * @param netif network interface to use for autoip processing
- * @param hdr Incoming ARP packet
+ * @details 仅处理已绑定且未关闭 AutoIP 的接口。PROBING 阶段以及 ANNOUNCING
+ *          且尚未绑定（sent_num == 0）时，按 RFC 3927 第 2.2.1 节判定冲突：
+ *          报文的源 IP 等于候选地址，或目的 IP 等于候选地址而源 MAC 不是本机
+ *          MAC；此时调用 autoip_restart() 更换地址。其余状态按第 2.5 节判定：
+ *          仅当源 IP 等于候选地址且源 MAC 不是本机 MAC 时才算冲突，交给
+ *          autoip_handle_arp_conflict() 处理。
+ *
+ * @param[in] netif 收到报文的网络接口
+ * @param[in] hdr   收到的 ARP 报文首部
  */
 void autoip_arp_reply(struct netif *netif, struct etharp_hdr *hdr)
 {

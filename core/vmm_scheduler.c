@@ -48,36 +48,35 @@
  * @brief 调度器重调度状态，保存上下文切换时的寄存器状态
  */
 enum vmm_scheduler_resched_state {
-    VMM_SCHEDULER_RESCHED_IDLE = 0, /**< 0 */
+    VMM_SCHEDULER_RESCHED_IDLE = 0,
     VMM_SCHEDULER_RESCHED_TRIGGERED
 };
 
-/** Control structure for Scheduler */
 /**
- * @brief 调度器每CPU控制结构，维护单个CPU核心的调度状态
+ * @brief 调度器每 CPU 控制结构，维护单个 CPU 核心的调度状态
  */
 struct vmm_scheduler_ctrl_per_cpu {
-    void             *ready_queue; /**< ready_queue成员 */
+    void             *ready_queue;
     vmm_spinlock_t    rq_lock; /**< 运行队列锁 */
-    atomic_t          rq_resched_state; /**< rq_resched_state成员 */
-    uint64_t          current_vcpu_irq_ns; /**< current_vcpu_irq_ns成员 */
-    uint64_t          current_vcpu_exp_ns; /**< current_vcpu_exp_ns成员 */
-    vmm_vcpu_t       *current_vcpu; /**< current_vcpu成员 */
-    vmm_vcpu_t       *idle_vcpu; /**< idle_vcpu成员 */
-    bool              irq_context; /**< irq_context成员 */
-    arch_regs_t      *irq_regs; /**< irq_regs成员 */
-    uint64_t          irq_enter_tstamp; /**< irq_enter_tstamp成员 */
-    uint64_t          irq_process_ns; /**< irq_process_ns成员 */
-    uint64_t          exp_process_ns; /**< exp_process_ns成员 */
-    bool              yield_on_irq_exit; /**< yield_on_irq_exit成员 */
+    atomic_t          rq_resched_state;
+    uint64_t          current_vcpu_irq_ns;
+    uint64_t          current_vcpu_exp_ns;
+    vmm_vcpu_t       *current_vcpu;
+    vmm_vcpu_t       *idle_vcpu;
+    bool              irq_context;
+    arch_regs_t      *irq_regs;
+    uint64_t          irq_enter_tstamp;
+    uint64_t          irq_process_ns;
+    uint64_t          exp_process_ns;
+    bool              yield_on_irq_exit;
     vmm_timer_event_t ev; /**< 事件 */
-    vmm_timer_event_t sample_ev; /**< sample_ev成员 */
-    vmm_rwlock_t      sample_lock; /**< sample_lock成员 */
-    uint64_t          sample_period_ns; /**< sample_period_ns成员 */
-    uint64_t          sample_idle_ns; /**< sample_idle_ns成员 */
-    uint64_t          sample_idle_last_ns; /**< sample_idle_last_ns成员 */
-    uint64_t          sample_irq_ns; /**< sample_irq_ns成员 */
-    uint64_t          sample_irq_last_ns; /**< sample_irq_last_ns成员 */
+    vmm_timer_event_t sample_ev;
+    vmm_rwlock_t      sample_lock;
+    uint64_t          sample_period_ns;
+    uint64_t          sample_idle_ns;
+    uint64_t          sample_idle_last_ns;
+    uint64_t          sample_irq_ns;
+    uint64_t          sample_irq_last_ns;
 };
 
 static DEFINE_PER_CPU(struct vmm_scheduler_ctrl_per_cpu, sched);
@@ -367,7 +366,7 @@ static void scheduler_timer_event(vmm_timer_event_t *ev)
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
     if (schedp->irq_regs) {
-        vmm_scheduler_switch(schedp, schedp->irq_regs); /**< schedp->irq_regs)成员 */
+        vmm_scheduler_switch(schedp, schedp->irq_regs);
     }
 }
 
@@ -376,14 +375,14 @@ static void scheduler_timer_event(vmm_timer_event_t *ev)
  */
 void vmm_scheduler_preempt_disable(void)
 {
-    irq_flags_t                flags;
-    vmm_vcpu_t                *vcpu;
+    irq_flags_t                        flags;
+    vmm_vcpu_t                        *vcpu;
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
     arch_cpu_irq_save(flags);
 
     if (!schedp->irq_context) {
-        vcpu = schedp->current_vcpu; /**< schedp->current_vcpu成员 */
+        vcpu = schedp->current_vcpu;
 
         if (vcpu) {
             vcpu->preempt_count++;
@@ -398,14 +397,14 @@ void vmm_scheduler_preempt_disable(void)
  */
 void vmm_scheduler_preempt_enable(void)
 {
-    irq_flags_t                flags;
-    vmm_vcpu_t                *vcpu;
+    irq_flags_t                        flags;
+    vmm_vcpu_t                        *vcpu;
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
     arch_cpu_irq_save(flags);
 
     if (!schedp->irq_context) {
-        vcpu = schedp->current_vcpu; /**< schedp->current_vcpu成员 */
+        vcpu = schedp->current_vcpu;
 
         if (vcpu && vcpu->preempt_count) {
             vcpu->preempt_count--;
@@ -439,7 +438,7 @@ static void scheduler_ipi_resched(void *arg0, void *arg1, void *arg2)
     arch_atomic_write(&schedp->rq_resched_state, VMM_SCHEDULER_RESCHED_IDLE);
 
     if (schedp->irq_regs && ready_queue_prempt_needed(schedp)) {
-        vmm_scheduler_switch(schedp, schedp->irq_regs); /**< schedp->irq_regs)成员 */
+        vmm_scheduler_switch(schedp, schedp->irq_regs);
     }
 }
 
@@ -453,7 +452,7 @@ int vmm_scheduler_force_resched(uint32_t host_cpu)
     struct vmm_scheduler_ctrl_per_cpu *schedp;
 
     if (CONFIG_CPU_COUNT <= host_cpu) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     if (!vmm_cpu_online(host_cpu)) {
@@ -481,9 +480,9 @@ int vmm_scheduler_force_resched(uint32_t host_cpu)
  */
 static void scheduler_system_time_sync(void *arg0, void *arg1, void *arg2)
 {
-    irq_flags_t flags;
-    irq_flags_t flags1;
-    vmm_vcpu_t                *current;
+    irq_flags_t                        flags;
+    irq_flags_t                        flags1;
+    vmm_vcpu_t                        *current;
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
     arch_cpu_irq_save(flags);
@@ -500,8 +499,23 @@ static void scheduler_system_time_sync(void *arg0, void *arg1, void *arg2)
 }
 
 /**
- * @brief 获取调度器的状态
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 获取虚拟 CPU（vcpu）的当前状态与调度统计
+ * @param vcpu 指向 VCPU 结构体的指针
+ * @param state 输出当前状态（VMM_VCPU_STATE_xxx），可为 NULL
+ * @param priority 输出 VCPU 调度优先级，可为 NULL
+ * @param host_cpu 输出 VCPU 所在的宿主 CPU 编号，可为 NULL
+ * @param reset_count 输出复位次数，可为 NULL
+ * @param last_reset_nsecs 输出距上次复位的纳秒数，可为 NULL
+ * @param ready_nsecs 输出就绪状态累计时间（纳秒），可为 NULL
+ * @param running_nsecs 输出运行状态累计时间（纳秒），可为 NULL
+ * @param paused_nsecs 输出暂停状态累计时间（纳秒），可为 NULL
+ * @param halted_nsecs 输出停止状态累计时间（纳秒），可为 NULL
+ * @param system_nsecs 输出系统时间统计（纳秒），可为 NULL
+ * @return 成功返回 VMM_OK；vcpu 为空返回 VMM_ERR_FAIL；其它为获取宿主 CPU
+ *         或同步系统时间的错误码
+ *
+ * @note 读取前会在 VCPU 所在宿主 CPU 上以同步 IPI 方式刷新系统时间，
+ *       并在写锁保护下把当前状态新增的耗时累加到统计中
  */
 int vmm_scheduler_get_status(
     vmm_vcpu_t *vcpu, uint32_t *state, uint8_t *priority, uint32_t *host_cpu, uint32_t *reset_count, uint64_t *last_reset_nsecs,
@@ -510,8 +524,8 @@ int vmm_scheduler_get_status(
     int         rc;
     irq_flags_t flags;
     uint64_t    current_tstamp;
-    uint32_t vcpu_hcpu;
-    uint32_t current_state;
+    uint32_t    vcpu_hcpu;
+    uint32_t    current_state;
 
     if (!vcpu) {
         return VMM_ERR_FAIL;
@@ -622,18 +636,18 @@ int vmm_scheduler_get_status(
  */
 int vmm_scheduler_state_change(vmm_vcpu_t *vcpu, uint32_t new_state)
 {
-    uint64_t                   tstamp;
-    int                        rc = VMM_OK;
-    irq_flags_t                flags;
-    bool resumed;
-    bool preempt = FALSE;
-    uint32_t chcpu = vmm_smp_processor_id();
-    uint32_t vhcpu;
+    uint64_t                           tstamp;
+    int                                rc = VMM_OK;
+    irq_flags_t                        flags;
+    bool                               resumed;
+    bool                               preempt = FALSE;
+    uint32_t                           chcpu   = vmm_smp_processor_id();
+    uint32_t                           vhcpu;
     struct vmm_scheduler_ctrl_per_cpu *schedp;
-    uint32_t                   current_state;
+    uint32_t                           current_state;
 
     if (!vcpu) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     arch_cpu_irq_save(flags);
@@ -879,9 +893,9 @@ static void scheduler_ipi_migrate_vcpu(void *arg0, void *arg1, void *arg2)
 {
     irq_flags_t flags;
     uint32_t    old_hcpu = vmm_smp_processor_id();
-    uint32_t state;
-    uint32_t new_hcpu = (uint32_t)(virtual_addr_t)arg1;
-    vmm_vcpu_t *vcpu = arg0;
+    uint32_t    state;
+    uint32_t    new_hcpu = (uint32_t)(virtual_addr_t)arg1;
+    vmm_vcpu_t *vcpu     = arg0;
 
     /* Lock VCPU scheduling */
     vmm_write_lock_irq_save_lite(&vcpu->sched_lock, flags);
@@ -916,8 +930,8 @@ skip:
  */
 int vmm_scheduler_set_hcpu(vmm_vcpu_t *vcpu, uint32_t host_cpu)
 {
-    uint32_t old_hcpu;
-    uint32_t state;
+    uint32_t    old_hcpu;
+    uint32_t    state;
     irq_flags_t flags;
     bool        migrate_vcpu = FALSE;
 
@@ -973,7 +987,7 @@ void vmm_scheduler_irq_enter(arch_regs_t *regs, bool vcpu_context)
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
     /* Indicate that we have entered in IRQ */
-    schedp->irq_enter_tstamp          = vmm_timer_timestamp();
+    schedp->irq_enter_tstamp                  = vmm_timer_timestamp();
 
     if (vcpu_context) {
         schedp->irq_context = FALSE;
@@ -989,7 +1003,11 @@ void vmm_scheduler_irq_enter(arch_regs_t *regs, bool vcpu_context)
 }
 
 /**
- * @brief 调度器 中断 寄存器
+ * @brief 获取本 CPU 保存的中断上下文寄存器指针
+ * @return 指向最近一次进入中断/陷入处理时保存的寄存器上下文（arch_regs_t）
+ *         的指针；未进入处理或已退出处理时返回 NULL
+ *
+ * @note 该指针由 vmm_scheduler_irq_enter() 记录、vmm_scheduler_irq_exit() 清零
  */
 arch_regs_t *vmm_scheduler_irq_regs(void)
 {
@@ -1005,10 +1023,10 @@ arch_regs_t *vmm_scheduler_irq_regs(void)
 void vmm_scheduler_irq_exit(arch_regs_t *regs)
 {
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
-    vmm_vcpu_t                *vcpu   = NULL;
+    vmm_vcpu_t                        *vcpu   = NULL;
 
     /* Determine current vcpu */
-    vcpu                              = schedp->current_vcpu;
+    vcpu                                      = schedp->current_vcpu;
 
     if (!vcpu) {
         return;
@@ -1019,6 +1037,9 @@ void vmm_scheduler_irq_exit(arch_regs_t *regs)
      */
     if ((vmm_manager_vcpu_get_state(vcpu) != VMM_VCPU_STATE_RUNNING) || schedp->yield_on_irq_exit) {
         vmm_scheduler_switch(schedp, schedp->irq_regs);
+
+        /* vcpu has switched! */
+        vcpu                      = schedp->current_vcpu;
         schedp->yield_on_irq_exit = FALSE;
     }
 
@@ -1048,19 +1069,22 @@ bool vmm_scheduler_irq_context(void)
 }
 
 /**
- * @brief
- *  虚拟机监视器的线程执行上下文
+ * @brief 检查本 CPU 当前是否运行在孤儿上下文（孤儿 VCPU）
+ * @return 存在当前 VCPU、不在中断上下文且该 VCPU 不是普通客户机 VCPU
+ *         时返回 TRUE，否则返回 FALSE
+ *
+ * @note 在关中断保护下读取本 CPU 调度控制块，中断上下文一律视为非孤儿上下文
  */
 bool vmm_scheduler_orphan_context(void)
 {
-    bool                       ret = FALSE;
-    irq_flags_t                flags;
+    bool                               ret = FALSE;
+    irq_flags_t                        flags;
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
     arch_cpu_irq_save(flags);
 
     if (schedp->current_vcpu && !schedp->irq_context) {
-        ret = (schedp->current_vcpu->is_normal) ? FALSE : TRUE; /**< TRUE成员 */
+        ret = (schedp->current_vcpu->is_normal) ? FALSE : TRUE;
     }
 
     arch_cpu_irq_restore(flags);
@@ -1074,14 +1098,14 @@ bool vmm_scheduler_orphan_context(void)
  */
 bool vmm_scheduler_normal_context(void)
 {
-    bool                       ret = FALSE;
-    irq_flags_t                flags;
+    bool                               ret = FALSE;
+    irq_flags_t                        flags;
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
     arch_cpu_irq_save(flags);
 
     if (schedp->current_vcpu && !schedp->irq_context) {
-        ret = (schedp->current_vcpu->is_normal) ? TRUE : FALSE; /**< FALSE成员 */
+        ret = (schedp->current_vcpu->is_normal) ? TRUE : FALSE;
     }
 
     arch_cpu_irq_restore(flags);
@@ -1110,13 +1134,13 @@ uint32_t vmm_scheduler_ready_count(uint32_t host_cpu, uint8_t priority)
  */
 static void scheduler_sample_event(vmm_timer_event_t *ev)
 {
-    irq_flags_t                flags;
-    uint64_t idle_ns;
-    uint64_t irq_ns;
-    uint64_t next_period;
+    irq_flags_t                        flags;
+    uint64_t                           idle_ns;
+    uint64_t                           irq_ns;
+    uint64_t                           next_period;
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
-    idle_ns                           = 0;
+    idle_ns                                   = 0;
     vmm_scheduler_get_status(schedp->idle_vcpu, NULL, NULL, NULL, NULL, NULL, NULL, &idle_ns, NULL, NULL, NULL);
 
     irq_ns = 0;
@@ -1145,12 +1169,12 @@ static void scheduler_sample_event(vmm_timer_event_t *ev)
  */
 uint64_t vmm_scheduler_get_sample_period(uint32_t host_cpu)
 {
-    uint64_t                   ret;
-    irq_flags_t                flags;
+    uint64_t                           ret;
+    irq_flags_t                        flags;
     struct vmm_scheduler_ctrl_per_cpu *schedp;
 
     if ((CONFIG_CPU_COUNT <= host_cpu) || !vmm_cpu_online(host_cpu)) {
-        return SAMPLE_EVENT_PERIOD; /**< SAMPLE_EVENT_PERIOD成员 */
+        return SAMPLE_EVENT_PERIOD;
     }
 
     schedp = &per_cpu(sched, host_cpu);
@@ -1169,7 +1193,7 @@ uint64_t vmm_scheduler_get_sample_period(uint32_t host_cpu)
  */
 void vmm_scheduler_set_sample_period(uint32_t host_cpu, uint64_t period)
 {
-    irq_flags_t                flags;
+    irq_flags_t                        flags;
     struct vmm_scheduler_ctrl_per_cpu *schedp;
 
     if ((CONFIG_CPU_COUNT <= host_cpu) || !vmm_cpu_online(host_cpu)) {
@@ -1190,12 +1214,12 @@ void vmm_scheduler_set_sample_period(uint32_t host_cpu, uint64_t period)
  */
 uint64_t vmm_scheduler_irq_time(uint32_t host_cpu)
 {
-    uint64_t                   ret;
-    irq_flags_t                flags;
+    uint64_t                           ret;
+    irq_flags_t                        flags;
     struct vmm_scheduler_ctrl_per_cpu *schedp;
 
     if ((CONFIG_CPU_COUNT <= host_cpu) || !vmm_cpu_online(host_cpu)) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     schedp = &per_cpu(sched, host_cpu);
@@ -1214,12 +1238,12 @@ uint64_t vmm_scheduler_irq_time(uint32_t host_cpu)
  */
 uint64_t vmm_scheduler_idle_time(uint32_t host_cpu)
 {
-    uint64_t                   ret;
-    irq_flags_t                flags;
+    uint64_t                           ret;
+    irq_flags_t                        flags;
     struct vmm_scheduler_ctrl_per_cpu *schedp;
 
     if ((CONFIG_CPU_COUNT <= host_cpu) || !vmm_cpu_online(host_cpu)) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     schedp = &per_cpu(sched, host_cpu);
@@ -1265,11 +1289,16 @@ uint8_t vmm_scheduler_current_priority(void)
     return (cvcpu) ? cvcpu->priority : VMM_VCPU_MAX_PRIORITY;
 }
 
+/**
+ * @brief 获取当前 CPU 上运行 VCPU 所属的客户机
+ *
+ * @return 客户机指针，当前无运行 VCPU 时返回 NULL
+ */
 struct vmm_guest *vmm_scheduler_current_guest(void)
 {
-    vmm_vcpu_t *vcpu = this_cpu(sched).current_vcpu; /**< this_cpu(sched).current_vcpu成员 */
+    vmm_vcpu_t *vcpu = this_cpu(sched).current_vcpu;
 
-    return (vcpu) ? vcpu->guest : NULL; /**< NULL成员 */
+    return (vcpu) ? vcpu->guest : NULL;
 }
 
 /**
@@ -1278,10 +1307,10 @@ struct vmm_guest *vmm_scheduler_current_guest(void)
 void vmm_scheduler_yield(void)
 {
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
-    vmm_vcpu_t                *vcpu   = this_cpu(sched).current_vcpu;
+    vmm_vcpu_t                        *vcpu   = this_cpu(sched).current_vcpu;
 
     if (schedp->irq_context) {
-        vmm_panic("%s: Cannot yield in IRQ context\n", __func__); /**< __func__)成员 */
+        vmm_panic("%s: Cannot yield in IRQ context\n", __func__);
     }
 
     if (!vcpu) {
@@ -1300,7 +1329,7 @@ static void idle_orphan(void)
 {
     struct vmm_scheduler_ctrl_per_cpu *schedp = &this_cpu(sched);
 
-    while (1) {
+    for (;;) {
         if (ready_queue_length(schedp, IDLE_VCPU_PRIORITY) == 0) {
             arch_cpu_wait_for_irq();
         }
@@ -1317,8 +1346,8 @@ static void idle_orphan(void)
  */
 static int scheduler_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
-    int                        rc;
-    char                       vcpu_name[VMM_FIELD_NAME_SIZE];
+    int                                rc;
+    char                               vcpu_name[VMM_FIELD_NAME_SIZE];
     struct vmm_scheduler_ctrl_per_cpu *schedp = &per_cpu(sched, cpu);
 
     /* Reset the scheduler control structure */

@@ -30,6 +30,16 @@
 
 #include <arm_features.h>
 
+/**
+ * @brief 保存指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param vcpu 目标虚拟 CPU，其私有数据中的 ptrauth 区域用于接收密钥值
+ *
+ * @details 未开启 ARM_FEATURE_PTRAUTH 特性时直接返回；否则调用汇编例程
+ *          cpu_vcpu_ptrauth_regs_save()，把当前硬件上的 APIA/APIB/APDA/
+ *          APDB/APGA KEYLO_EL1 与 KEYHI_EL1 共十个密钥寄存器读入 vcpu
+ *          私有上下文。在 VCPU 被换出（抢占）时调用。
+ */
 void cpu_vcpu_ptrauth_save(vmm_vcpu_t *vcpu)
 {
     struct arm_priv_ptrauth *ptrauth = &arm_private(vcpu)->ptrauth;
@@ -42,6 +52,15 @@ void cpu_vcpu_ptrauth_save(vmm_vcpu_t *vcpu)
     cpu_vcpu_ptrauth_regs_save(ptrauth);
 }
 
+/**
+ * @brief 恢复指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param vcpu 目标虚拟 CPU，从其私有数据中的 ptrauth 区域取回密钥值
+ *
+ * @details 未开启 ARM_FEATURE_PTRAUTH 特性时直接返回；否则调用汇编例程
+ *          cpu_vcpu_ptrauth_regs_restore()，把 vcpu 私有上下文中保存的
+ *          十个密钥值写回硬件寄存器。在 VCPU 即将切入运行时调用。
+ */
 void cpu_vcpu_ptrauth_restore(vmm_vcpu_t *vcpu)
 {
     struct arm_priv_ptrauth *ptrauth = &arm_private(vcpu)->ptrauth;
@@ -54,6 +73,17 @@ void cpu_vcpu_ptrauth_restore(vmm_vcpu_t *vcpu)
     cpu_vcpu_ptrauth_regs_restore(ptrauth);
 }
 
+/**
+ * @brief 打印指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param cdev 输出寄存器表格的字符设备（终端）
+ * @param vcpu 目标虚拟 CPU，读取其私有数据中的 ptrauth 区域
+ *
+ * @details 未开启 ARM_FEATURE_PTRAUTH 特性时直接返回，不输出任何内容。
+ *          打印的是 vcpu 私有上下文中缓存的五组 EL1 密钥（APIA、APIB、
+ *          APDA、APDB、APGA 的 KEYLO/KEYHI），而非直接读取硬件寄存器，
+ *          因此需先保存上下文才能得到最新值。
+ */
 void cpu_vcpu_ptrauth_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
 {
     struct arm_priv_ptrauth *ptrauth = &arm_private(vcpu)->ptrauth;
@@ -75,6 +105,20 @@ void cpu_vcpu_ptrauth_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
         cdev, " %13s=0x%016" PRIx64 " %13s=0x%016" PRIx64 "\n", "APGAKEYLO_EL1", ptrauth->apgakeylo_el1, "APGAKEYHI_EL1", ptrauth->apgakeyhi_el1);
 }
 
+/**
+ * @brief 初始化指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param vcpu 目标虚拟 CPU，清零其私有 ptrauth 区域并按需修改其 HCR 值
+ * @return 固定返回 VMM_OK（宿主不支持时仅清除特性位，不作为错误返回）
+ *
+ * @details 先无条件清零 vcpu 的 ptrauth 上下文；若该 VCPU 未开启
+ *          ARM_FEATURE_PTRAUTH 特性则直接结束。随后读取
+ *          ID_AA64ISAR1_EL1 的 APA（架构算法）与 API（实现自定义算法）
+ *          字段，两者都为 0 说明宿主硬件不支持地址认证，此时清除该
+ *          VCPU 的 ARM_FEATURE_PTRAUTH 特性并结束；否则在 vcpu 的 HCR
+ *          中置起 HCR_APL 与 HCR_APK 位，放开客户机对指针认证算法与
+ *          密钥寄存器的访问。
+ */
 int cpu_vcpu_ptrauth_init(vmm_vcpu_t *vcpu)
 {
     struct arm_priv_ptrauth *ptrauth = &arm_private(vcpu)->ptrauth;
@@ -97,6 +141,14 @@ done:
     return VMM_OK;
 }
 
+/**
+ * @brief 反初始化指定虚拟 CPU 的指针认证（PTRAUTH）上下文
+ *
+ * @param vcpu 目标虚拟 CPU（当前未使用）
+ * @return 固定返回 VMM_OK
+ *
+ * @details ptrauth 上下文随 vcpu 私有数据一并释放，目前无需额外清理。
+ */
 int cpu_vcpu_ptrauth_deinit(vmm_vcpu_t *vcpu)
 {
     /* For now nothing to do here. */

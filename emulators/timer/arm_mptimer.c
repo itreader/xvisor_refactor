@@ -16,12 +16,13 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file arm_timer.c
+ * @file arm_mptimer.c
  * @author Sukanto Ghosh (sukantoghosh@gmail.com)
- * @brief ARM MP private & watchdog timer emulator.
+ * @brief ARM MP 私有定时器与看门狗模拟器
  *
- * @details This source file implements Private peripheral timer and
- * watchdog blocks for ARM 11MPCore and A9MP
+ * @details 为 ARM 11MPCore 与 A9MP 实现每个 CPU 一对的私有外设定时器块
+ *          与看门狗块：按参考时钟换算倒计数值、到期置挂起位并按控制寄存器
+ *          使能位模拟输出每 CPU 中断，另导出寄存器读写与状态分配/复位接口。
  *
  * The source has been largely adapted from QEMU hw/arm_mptimer.c
  * and Xvisor emulators/timer/sp804.c
@@ -58,56 +59,80 @@
 
 struct mptimer_state;
 
+/**
+ * @brief 单个定时器/看门狗块状态
+ */
 struct timer_block {
     /* Parent MPTimer block */
-    struct mptimer_state *mptimer;
+    struct mptimer_state *mptimer;      /**< 所属 MPTimer 设备状态 */
 
     /* Timer event for emulation */
-    vmm_timer_event_t event;
+    vmm_timer_event_t event;            /**< 到期时触发 timer_block_event 的宿主定时器事件 */
 
     /* Configuration */
-    uint32_t cpu;
-    uint32_t irq;
-    bool     is_wdt;
-    uint32_t freq;
+    uint32_t cpu;                        /**< 本块绑定的虚拟 CPU 编号 */
+    uint32_t irq;                        /**< 到期时向客户机模拟输出的中断号 */
+    bool     is_wdt;                     /**< TRUE 表示看门狗块，FALSE 表示私有定时器块 */
+    uint32_t freq;                       /**< 当前计数频率，单位 Hz（取自参考时钟） */
 
     /* Lock to protect registers */
-    vmm_rwlock_t lock;
+    vmm_rwlock_t lock;                   /**< 保护寄存器与计数状态的读写锁 */
 
     /* Common Registers */
-    uint32_t load;
-    uint32_t count;
-    uint32_t control;
-    uint32_t status;
+    uint32_t load;                       /**< 重装值（对应 LOAD 寄存器） */
+    uint32_t count;                      /**< 当前倒计数值（对应 Counter 寄存器） */
+    uint32_t control;                    /**< 控制寄存器值（见 TIMER_CTRL_* 位定义） */
+    uint32_t status;                     /**< 中断挂起标志（0 或 1，对应 Interrupt status 寄存器） */
 
     /* Watchdog-only register */
-    uint32_t wrst_status;
-    uint32_t wdisable;
+    uint32_t wrst_status;                /**< 看门狗复位状态（到期置 1，写 1 清零） */
+    uint32_t wdisable;                   /**< 看门狗禁用序列暂存值 */
 
-    uint64_t tstamp;
+    uint64_t tstamp;                     /**< 本次计数起始的宿主时间戳，单位 ns */
 };
 
+/**
+ * @brief MPTimer 设备整体状态
+ */
 struct mptimer_state {
-    struct vmm_guest *guest;
-    uint32_t          num_cpu;
-    uint32_t          ref_freq;
+    struct vmm_guest *guest;             /**< 所属客户机实例 */
+    uint32_t          num_cpu;           /**< 虚拟 CPU 数量 */
+    uint32_t          ref_freq;          /**< 参考时钟（外设时钟）频率，单位 Hz */
 
     /* Array of (2 * num_cpu) timers */
-    struct timer_block *timers;
+    struct timer_block *timers;          /**< 定时器块数组：每 CPU 两项，偶数索引为定时器、奇数索引为看门狗 */
 };
 
-#define TIMER_CTRL_ENABLE             (1 << 0)
-#define TIMER_CTRL_ARELOAD            (1 << 1)
-#define TIMER_CTRL_IE                 (1 << 2)
-#define TIMER_CTRL_WDM                (1 << 3)
-#define TIMER_CTRL_SCALER(c)          ((c >> 8) & 0xff)
-#define TIMER_CTRL_RESVD              (0xFFFF00F8)
+/** @name TIMERn_CONTROL 控制寄存器位定义
+ *  @{
+ */
+#define TIMER_CTRL_ENABLE             (1 << 0)  /**< 定时器使能位 */
+#define TIMER_CTRL_ARELOAD            (1 << 1)  /**< 自动重装（周期）模式位 */
+#define TIMER_CTRL_IE                 (1 << 2)  /**< 中断输出使能位 */
+#define TIMER_CTRL_WDM                (1 << 3)  /**< 看门狗模式位（仅看门狗块有效） */
+#define TIMER_CTRL_SCALER(c)          ((c >> 8) & 0xff)   /**< 提取控制寄存器 [15:8] 位的 8 位分频系数（当前未实现分频） */
+#define TIMER_CTRL_RESVD              (0xFFFF00F8)        /**< 控制寄存器保留位掩码，写入时按位清除 */
+/** @} */
 
-/* TODO: Support Prescaling */
-/* Note: Must hold the timer lock before calling this function. */
+/**
+ * @brief 获取定时器块的计数频率
+ * @param timer 定时器块指针
+ * @return 设备参考时钟频率，单位 Hz
+ * @details TODO: 支持 Prescaling（按 TIMER_CTRL_SCALER 分频）尚未实现，
+ *          目前始终返回未分频的参考频率。
+ * @note 调用者需持有 timer->lock。
+ */
 #define __timer_block_get_freq(timer) (timer->mptimer->ref_freq)
 
-/* Note: Must hold the timer lock before calling this function. */
+/**
+ * @brief 依据流逝的宿主时间实时计算定时器的当前倒计数值
+ * @param timer 定时器块指针
+ * @return 计数器寄存器应呈现的当前值；定时器未使能时返回 0
+ * @details 先求取自 tstamp 以来经过的纳秒数并换算为计数频率下的 tick 数
+ *          （1MHz 用移位近似除法）。自动重装模式下 tick 对 load 取模后
+ *          返回 load - 余数；否则返回 count - tick，且消耗量超过初值时返回 0。
+ * @note 调用者需持有 timer->lock。
+ */
 static uint32_t __timer_block_counter_value(struct timer_block *timer)
 {
     uint32_t ret = 0;
@@ -161,7 +186,14 @@ static uint32_t __timer_block_counter_value(struct timer_block *timer)
     return ret;
 }
 
-/* Note: Must hold the timer lock before calling this function. */
+/**
+ * @brief 以当前计数值重启宿主定时器事件（重新计时）
+ * @param timer 定时器块指针
+ * @details 重置 tstamp 为当前宿主时间戳，把 count 个 tick 换算为纳秒延时
+ *          （1MHz 直接乘 1000，其余频率用 64 位除法）后启动 timer->event；
+ *          count 为 0 时不做任何操作。
+ * @note 调用者需持有 timer->lock。
+ */
 static void __timer_block_reload(struct timer_block *timer)
 {
     uint64_t nsecs;
@@ -183,6 +215,13 @@ static void __timer_block_reload(struct timer_block *timer)
     vmm_timer_event_start(&timer->event, nsecs);
 }
 
+/**
+ * @brief 按控制寄存器状态升高或降低客户机侧的每 CPU 中断电平
+ * @param timer   定时器块指针，提供 guest、irq、cpu 与挂起状态
+ * @param control 用作判据的控制寄存器值（使能位与中断使能位）
+ * @details 当 control 同时置位 TIMER_CTRL_ENABLE 与 TIMER_CTRL_IE 时，
+ *          以当前 timer->status 作为电平模拟输出每 CPU 中断；否则电平置 0。
+ */
 static inline void timer_block_update_irq(struct timer_block *timer, uint32_t control)
 {
     if ((control & TIMER_CTRL_ENABLE) && (control & TIMER_CTRL_IE)) {
@@ -192,6 +231,13 @@ static inline void timer_block_update_irq(struct timer_block *timer, uint32_t co
     }
 }
 
+/**
+ * @brief 宿主定时器事件到期回调：模拟计数到零
+ * @param event 到期的宿主定时器事件，其 private 指向对应的定时器块
+ * @details 在写锁保护下置中断挂起位 status=1；若为看门狗模式（WDM）同时置
+ *          wrst_status=1（复位动作尚未实现，TODO）并清零计数值，随后按当前
+ *          控制寄存器更新客户机中断电平。
+ */
 static void timer_block_event(vmm_timer_event_t *event)
 {
     uint32_t            control;
@@ -214,6 +260,18 @@ static void timer_block_event(vmm_timer_event_t *event)
     timer_block_update_irq(timer, control);
 }
 
+/**
+ * @brief 读取 MPTimer 私有外设寄存器（供模拟器前端 xport 导出）
+ * @param s      MPTimer 设备状态指针
+ * @param offset 寄存器偏移：0x00~0x1F 为当前 vCPU 的私有定时器，
+ *               0x20~0x37 为看门狗（内部按 offset-0x20 访问看门狗块）
+ * @param dst    读出值存放地址，依次可取回 load、实时倒计数值、control、
+ *               中断挂起状态或看门狗复位状态
+ * @return VMM_OK 表示读取成功；VMM_ERR_FAIL 表示当前 vCPU 无效、vCPU 所属
+ *         guest 与设备不符、vCPU 编号越界或 offset >= 0x38
+ * @note 读偏移 0x14（只写的看门狗禁用寄存器）及未定义偏移时直接返回 0，
+ *       该路径在释放读锁之前 return，存在读写锁泄漏的代码隐患。
+ */
 int mptimer_reg_read(struct mptimer_state *s, uint32_t offset, uint32_t *dst)
 {
     struct timer_block *timer;
@@ -286,6 +344,20 @@ int mptimer_reg_read(struct mptimer_state *s, uint32_t offset, uint32_t *dst)
 
 VMM_ERR_XPORT_SYMBOL(mptimer_reg_read);
 
+/**
+ * @brief 写入 MPTimer 私有外设寄存器（供模拟器前端 xport 导出）
+ * @param s        MPTimer 设备状态指针
+ * @param offset   寄存器偏移：0x00~0x1F 为私有定时器，0x20~0x37 为看门狗；
+ *                 写 0x0（Load）因 case 贯穿会同时把 count 置为同一写入值
+ * @param src_mask 位写掩码（本实现未使用，直接忽略）
+ * @param src      写入值：重装后按保留位掩码过滤写 control、写 1 清除中断
+ *                 挂起位与看门狗复位状态、看门狗禁用需依次写入
+ *                 0x12345678/0x87654321 魔数序列
+ * @return VMM_OK 表示写入成功；VMM_ERR_FAIL 表示当前 vCPU 无效、vCPU 所属
+ *         guest 与设备不符、vCPU 编号越界或 offset >= 0x38
+ * @details 清除中断挂起位后会在自动重装模式下重装计数值并重启宿主事件，
+ *          且使能/中断使能均置位时按新状态更新客户机中断电平。
+ */
 int mptimer_reg_write(struct mptimer_state *s, uint32_t offset, uint32_t src_mask, uint32_t src)
 {
     bool                update_irq = FALSE;
@@ -386,6 +458,8 @@ int mptimer_reg_write(struct mptimer_state *s, uint32_t offset, uint32_t src_mas
             }
 
             break;
+        default:
+            break;
     }
 
     vmm_write_unlock(&timer->lock);
@@ -408,6 +482,13 @@ int mptimer_reg_write(struct mptimer_state *s, uint32_t offset, uint32_t src_mas
 
 VMM_ERR_XPORT_SYMBOL(mptimer_reg_write);
 
+/**
+ * @brief 复位 MPTimer 设备的全部定时器块
+ * @param mpt MPTimer 设备状态指针
+ * @return 恒为 VMM_OK
+ * @details 逐个定时器块在写锁下停止宿主事件、清零 load/control/status/
+ *          tstamp/wdisable 并重取参考频率，锁外把中断电平降为 0。
+ */
 int mptimer_state_reset(struct mptimer_state *mpt)
 {
     int i;
@@ -435,6 +516,11 @@ int mptimer_state_reset(struct mptimer_state *mpt)
 
 VMM_ERR_XPORT_SYMBOL(mptimer_state_reset);
 
+/**
+ * @brief 释放 MPTimer 设备状态及其定时器块数组
+ * @param s MPTimer 设备状态指针，允许为 NULL（此时不做任何操作）
+ * @return 恒为 VMM_OK
+ */
 int mptimer_state_free(struct mptimer_state *s)
 {
     int rc = VMM_OK;
@@ -452,6 +538,20 @@ int mptimer_state_free(struct mptimer_state *s)
 
 VMM_ERR_XPORT_SYMBOL(mptimer_state_free);
 
+/**
+ * @brief 分配并初始化 MPTimer 设备状态
+ * @param guest     所属客户机实例
+ * @param edev      关联的模拟设备（本实现未使用）
+ * @param num_cpu   虚拟 CPU 数量，决定定时器块总数（2 * num_cpu）
+ * @param periphclk 外设参考时钟频率，单位 Hz，存入 ref_freq
+ * @param timer_irq 偶数索引私有定时器块共享的模拟中断号
+ * @param wdt_irq   奇数索引看门狗块共享的模拟中断号
+ * @return 新建的 MPTimer 状态指针；状态或定时器块数组分配失败时返回 NULL
+ * @details 每个定时器块按索引 i 绑定：irq 取 wdt_irq（i 为奇数）或
+ *          timer_irq（i 为偶数），cpu 为 i >> 1，is_wdt 为 i & 1，
+ *          并初始化读写锁与到期回调为 timer_block_event 的定时器事件。
+ * @note 定时器块数组分配失败时仅释放状态结构本身。
+ */
 struct mptimer_state *mptimer_state_alloc(
     struct vmm_guest *guest, vmm_emulate_device_t *edev, uint32_t num_cpu, uint32_t periphclk, uint32_t timer_irq, uint32_t wdt_irq)
 {

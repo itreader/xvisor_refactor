@@ -51,11 +51,26 @@ struct hpet_devices hpet_devices;
 /*****************************************************
  *             HPET READ/WRITE FUNCTIONS             *
  *****************************************************/
+/**
+ * @brief          向 HPET 寄存器写入 64 位值
+ *
+ * @param[in]      vbase      HPET 块（block）的虚拟基地址
+ * @param[in]      reg_offset 寄存器相对虚拟基地址的偏移
+ * @param[in]      val        待写入的 64 位值
+ */
 static inline void hpet_write(virtual_addr_t vbase, uint32_t reg_offset, uint64_t val)
 {
     vmm_out_le64((uint64_t *)(vbase + reg_offset), val);
 }
 
+/**
+ * @brief          读取 HPET 寄存器的 64 位值
+ *
+ * @param[in]      vbase      HPET 块（block）的虚拟基地址
+ * @param[in]      reg_offset 寄存器相对虚拟基地址的偏移
+ *
+ * @return         寄存器中读回的 64 位值
+ */
 static inline uint64_t hpet_read(virtual_addr_t vbase, uint32_t reg_offset)
 {
     return vmm_in_le64((uint64_t *)(vbase + reg_offset));
@@ -64,12 +79,29 @@ static inline uint64_t hpet_read(virtual_addr_t vbase, uint32_t reg_offset)
 /*****************************************************
  *                  FEATURE READ/WRITE               *
  *****************************************************/
+/**
+ * @brief          判断 HPET 是否工作在 legacy（PC 兼容）模式
+ *
+ * @param[in]      timer 目标定时器，用于定位其所属 HPET 块
+ *
+ * @return         处于 legacy 模式返回 1，否则返回 0
+ */
 static int hpet_in_legacy_mode(struct hpet_timer *timer)
 {
     uint64_t _v = hpet_read(timer->parent->vbase, HPET_GEN_CONF_BASE);
     return (_v & (0x01 << 1) ? 1 : 0);
 }
 
+/**
+ * @brief          获取定时器配置寄存器中记录的中断路由信息
+ *
+ * @param[in]      timer 目标定时器
+ *
+ * @details        定时器配置寄存器的高 32 位保存该定时器可路由到的
+ *                 IOAPIC 引脚位图。
+ *
+ * @return         配置寄存器高 32 位的中断路由位图
+ */
 static uint32_t hpet_timer_get_int_route(struct hpet_timer *timer)
 {
     uint64_t _v = hpet_read(timer->parent->vbase, HPET_TIMER_N_CONF_BASE(timer->timer_id));
@@ -77,6 +109,11 @@ static uint32_t hpet_timer_get_int_route(struct hpet_timer *timer)
     return (uint32_t)(_v >> 32);
 }
 
+/**
+ * @brief          使能 HPET 主计数器（置全局配置寄存器 bit0）
+ *
+ * @param[in]      timer 目标定时器，用于定位其所属 HPET 块
+ */
 static void hpet_enable_main_counter(struct hpet_timer *timer)
 {
     uint64_t _v = hpet_read(timer->parent->vbase, HPET_GEN_CONF_BASE);
@@ -84,6 +121,11 @@ static void hpet_enable_main_counter(struct hpet_timer *timer)
     hpet_write(timer->parent->vbase, HPET_GEN_CONF_BASE, _v);
 }
 
+/**
+ * @brief          关闭 HPET 主计数器（清全局配置寄存器 bit0）
+ *
+ * @param[in]      timer 目标定时器，用于定位其所属 HPET 块
+ */
 static void hpet_disable_main_counter(struct hpet_timer *timer)
 {
     uint64_t _v = hpet_read(timer->parent->vbase, HPET_GEN_CONF_BASE);
@@ -91,16 +133,34 @@ static void hpet_disable_main_counter(struct hpet_timer *timer)
     hpet_write(timer->parent->vbase, HPET_GEN_CONF_BASE, _v);
 }
 
+/**
+ * @brief          读取 HPET 主计数器的当前值
+ *
+ * @param[in]      timer 目标定时器，用于定位其所属 HPET 块
+ *
+ * @return         主计数器当前值（以定时器周期为单位）
+ */
 static uint64_t hpet_read_main_counter(struct hpet_timer *timer)
 {
     return hpet_read(timer->parent->vbase, HPET_GEN_MAIN_CNTR_BASE);
 }
 
+/**
+ * @brief          设置 HPET 主计数器的值
+ *
+ * @param[in]      timer 目标定时器，用于定位其所属 HPET 块
+ * @param[in]      val   写入主计数器的值
+ */
 static void hpet_write_main_counter(struct hpet_timer *timer, uint64_t val)
 {
     hpet_write(timer->parent->vbase, HPET_GEN_MAIN_CNTR_BASE, val);
 }
 
+/**
+ * @brief          装载（arm）定时器：置定时器配置寄存器 bit2 使其可产生中断
+ *
+ * @param[in]      data 指向 struct hpet_timer 的不透明指针（定时器实例）
+ */
 static void hpet_arm_timer(void *data)
 {
     struct hpet_timer *timer = (struct hpet_timer *)data;
@@ -121,6 +181,21 @@ static void hpet_disarm_timer(void *data)
 }
 #endif
 
+/**
+ * @brief          按给定中断目标与标志初始化定时器配置寄存器
+ *
+ * @param[in]      timer    待初始化的定时器
+ * @param[in]      dest_int 中断目标引脚号（写入配置寄存器 bit9 起；FSB 投递时该值不写入）
+ * @param[in]      flags    HPET_TIMER_* 标志组合（FSB 投递、强制 32 位、周期模式、边沿触发）
+ *
+ * @details        经 IOAPIC 路由时，0 号定时器在 legacy 模式下可直接使用 dest_int，
+ *                 否则要求该引脚出现在定时器的中断路由位图中；选择 FSB 投递时要求
+ *                 定时器配置寄存器 bit15 表明支持 FSB，随后置 bit14 使能 FSB 投递。
+ *                 其余标志分别置强制 32 位（bit8）、周期模式（bit6 与 bit8），
+ *                 未指定边沿触发时置 bit1（电平/周期触发选择位）。
+ *
+ * @return         配置成功并写入时返回 VMM_OK；中断无法路由到 IOAPIC 或 FSB 时返回 VMM_ERR_FAIL
+ */
 static int hpet_initialize_timer(struct hpet_timer *timer, uint8_t dest_int, uint32_t flags)
 {
     uint64_t tmr = 0;
@@ -165,6 +240,15 @@ static int hpet_initialize_timer(struct hpet_timer *timer, uint8_t dest_int, uin
     return VMM_OK;
 }
 
+/**
+ * @brief          由编码后的定时器 ID 查找对应的定时器实例
+ *
+ * @param[in]      timer_id 由芯片号、块号、定时器号三段编码而成的定时器 ID
+ *
+ * @details        依次在芯片链表、块链表和定时器链表中匹配拆出的三级编号。
+ *
+ * @return         匹配到的定时器指针；未找到时返回 NULL
+ */
 static struct hpet_timer *get_timer_from_id(timer_id_t timer_id)
 {
     int                chip_no  = HPET_TIMER_CHIP(timer_id);
@@ -203,11 +287,21 @@ static struct hpet_timer *get_timer_from_id(timer_id_t timer_id)
 /*****************************/
 /* System Timer Registration */
 /*****************************/
+/**
+ * @brief          以默认系统定时器注册 HPET 时钟芯片
+ *
+ * @return         直接返回 hpet_clock_chip_init() 对 DEFAULT_HPET_SYS_TIMER 的执行结果
+ */
 int hpet_system_clock_chip_init(void)
 {
     return hpet_clock_chip_init(DEFAULT_HPET_SYS_TIMER, "hpet_clock_chip", 0);
 }
 
+/**
+ * @brief          以默认系统定时器注册 HPET 时钟源
+ *
+ * @return         直接返回 hpet_clocksource_init() 对 DEFAULT_HPET_SYS_TIMER 的执行结果
+ */
 int hpet_system_clocksource_init(void)
 {
     return hpet_clocksource_init(DEFAULT_HPET_SYS_TIMER, "hpet_clock_src");
@@ -215,6 +309,18 @@ int hpet_system_clocksource_init(void)
 
 struct x86_system_timer_ops hpet_sys_timer_ops;
 
+/**
+ * @brief          从设备树枚举 HPET 芯片、块与定时器并注册系统定时器操作
+ *
+ * @details        期望的完整流程是读取 HPET 芯片数量、映射各块基地址、
+ *                 解析能力寄存器与定时器周期并挂入链表，最后注册
+ *                 hpet_sys_timer_ops。
+ *
+ * @note           当前实现在函数开头直接返回失败，其后枚举设备树、映射寄存器
+ *                 以及注册定时器操作的代码全部不可达
+ *
+ * @return         恒为 VMM_ERR_FAIL（提前返回，未完成任何枚举与注册）
+ */
 int __init hpet_init(void)
 {
     int                     rc, i, j, k;
@@ -307,6 +413,14 @@ int __init hpet_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief          HPET 时钟芯片的定时器中断处理入口
+ *
+ * @param[in]      irq_no 触发的中断号（未使用）
+ * @param[in]      dev    注册中断时传入的定时器实例（struct hpet_timer *）
+ *
+ * @return         时钟芯片未设置事件处理函数时返回 VMM_IRQ_NONE，否则返回 VMM_IRQ_HANDLED
+ */
 static vmm_irq_return_t hpet_clock_chip_irq_handler(int irq_no, void *dev)
 {
     struct hpet_timer *timer = (struct hpet_timer *)dev;
@@ -321,6 +435,18 @@ static vmm_irq_return_t hpet_clock_chip_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief          设置 HPET 时钟芯片的工作模式
+ *
+ * @param[in]      mode 目标模式，当前仅处理一次性（one-shot）模式
+ * @param[in]      cc   待配置的时钟芯片（由其反查所属定时器）
+ *
+ * @details        一次性模式清除定时器配置寄存器 bit3（中断触发类型位），
+ *                 使比较器中断按边沿触发；周期模式、关闭模式及未知模式
+ *                 都会通过 BUG_ON 终止。
+ *
+ * @note           寄存器偏移此处硬编码为 0 号定时器，未按 timer->timer_id 计算
+ */
 static void hpet_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *cc)
 {
 
@@ -351,6 +477,19 @@ static void hpet_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_
     }
 }
 
+/**
+ * @brief          编程时钟芯片比较器的下一次到期事件
+ *
+ * @param[in]      next 相对主计数器当前值的超时周期数
+ * @param[in]      cc   待编程的时钟芯片（由其反查所属定时器）
+ *
+ * @details        首次编程时装载（arm）定时器；将「主计数器 + next」写入比较器后
+ *                 回读主计数器，若主计数器已超过比较值说明事件已错过，则重试。
+ *
+ * @note           重试上限 5 次，用尽后由 BUG_ON 终止；比较器偏移同样硬编码为 0 号定时器
+ *
+ * @return         固定返回 0（成功）
+ */
 static int hpet_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 {
     struct hpet_timer *timer = container_of(cc, struct hpet_timer, clock_chip);
@@ -378,6 +517,21 @@ _tryagain:
     return 0;
 }
 
+/**
+ * @brief          初始化并注册 HPET 定时器对应的时钟芯片
+ *
+ * @param[in]      timer_id   定时器 ID（编码了芯片、块与定时器号）
+ * @param[in]      chip_name  时钟芯片名称，同时用于中断注册与链表匹配
+ * @param[in]      target_cpu 处理该定时器中断的目标 CPU 编号（SMP 配置下使用）
+ *
+ * @details        先停止并清零主计数器，再按 legacy 模式或中断路由位图确定中断引脚，
+ *                 初始化定时器配置后填充时钟芯片的名称、评级、频率、mult/shift、
+ *                 最小与最大超时（ns）以及 set_mode / set_next_event 操作，
+ *                 最后注册时钟芯片并绑定中断处理函数。
+ *
+ * @return         定时器不存在时返回 VMM_ERR_NODEV；SMP 配置下中断亲和性设置失败时
+ *                 透传其错误码；成功返回 VMM_OK（注册中断失败时由 BUG_ON 终止）
+ */
 int __cpuinit hpet_clock_chip_init(timer_id_t timer_id, const char *chip_name, uint32_t target_cpu)
 {
     int                rc;
@@ -453,6 +607,13 @@ int __cpuinit hpet_clock_chip_init(timer_id_t timer_id, const char *chip_name, u
 /*****************************************
  *          HPET CLOCK SOURCE            *
  *****************************************/
+/**
+ * @brief          读取 HPET 时钟源的当前计数值
+ *
+ * @param[in]      cs 时钟源实例（内嵌于对应 HPET 定时器中，由其反查定时器）
+ *
+ * @return         HPET 主计数器当前值（以定时器周期为单位）
+ */
 static uint64_t hpet_clocksource_read(vmm_clocksource_t *cs)
 {
     struct hpet_timer *timer = container_of(cs, struct hpet_timer, clock_src);
@@ -462,6 +623,13 @@ static uint64_t hpet_clocksource_read(vmm_clocksource_t *cs)
     return hpet_read_main_counter(timer);
 }
 
+/**
+ * @brief          使能 HPET 时钟源（启动主计数器）
+ *
+ * @param[in]      cs 时钟源实例（内嵌于对应 HPET 定时器中，由其反查定时器）
+ *
+ * @return         固定返回 VMM_OK
+ */
 static int hpet_clocksource_enable(vmm_clocksource_t *cs)
 {
     struct hpet_timer *timer = container_of(cs, struct hpet_timer, clock_src);
@@ -472,6 +640,11 @@ static int hpet_clocksource_enable(vmm_clocksource_t *cs)
     return VMM_OK;
 }
 
+/**
+ * @brief          关闭 HPET 时钟源（停止主计数器）
+ *
+ * @param[in]      cs 时钟源实例（内嵌于对应 HPET 定时器中，由其反查定时器）
+ */
 static void hpet_clocksource_disable(vmm_clocksource_t *cs)
 {
     struct hpet_timer *timer = container_of(cs, struct hpet_timer, clock_src);
@@ -479,6 +652,19 @@ static void hpet_clocksource_disable(vmm_clocksource_t *cs)
     hpet_disable_main_counter(timer);
 }
 
+/**
+ * @brief          初始化并注册基于 HPET 主计数器的时钟源
+ *
+ * @param[in]      timer_id  定时器 ID（未使用，实际固定取 DEFAULT_HPET_SYS_TIMER）
+ * @param[in]      chip_name 时钟源名称
+ *
+ * @details        填充时钟源的名称、评级、计数位宽掩码、频率与 mult/shift，
+ *                 以及 read / enable / disable 操作；随后置全局配置寄存器的
+ *                 legacy 路由位（bit1），启动主计数器并连续读取两次确认计数器
+ *                 确实在递增（否则 vmm_panic），最后停止计数器、清零并注册时钟源。
+ *
+ * @return         定时器不存在时返回 VMM_ERR_NODEV，否则返回 vmm_clocksource_register() 的结果
+ */
 int __init hpet_clocksource_init(timer_id_t timer_id, const char *chip_name)
 {
     uint64_t           t1, t2;

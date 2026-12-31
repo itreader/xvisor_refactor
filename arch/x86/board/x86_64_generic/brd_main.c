@@ -50,6 +50,15 @@ struct video_terminal_emulate *x86_vt;
 #define KBRD_IO        0x60 /* IO Port */
 #define KBRD_RESET     0xfe /* RESET CPU command */
 
+/**
+ * @brief 通过键盘控制器复位系统（CPU 软复位）
+ *
+ * @return 始终返回 VMM_ERR_FAIL；实际上写入复位命令后陷入无限
+ *         等待中断循环，正常不会返回
+ *
+ * @details 先关闭中断并清空键盘控制器用户/键盘数据缓冲，再向 0x64
+ *          接口寄存器写入 KBRD_RESET 命令拉动 CPU 复位引脚。
+ */
 static int generic_reset(void)
 {
     volatile uint64_t good;
@@ -69,18 +78,34 @@ static int generic_reset(void)
     /* toggle the CPU reset pin */
     vmm_outb(KBRD_RESET, KBRD_INTFREG);
 
-    while (1) {
+    for (;;) {
         arch_cpu_wait_for_irq();
     }
 
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 关机处理（x86_64_generic 板级未实现）
+ *
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 static int generic_shutdown(void)
 {
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 将 initrd 物理地址范围登记到设备树 /chosen 节点
+ *
+ * @param start initrd 物理起始地址，写入 linux,initrd-start 属性
+ * @param end initrd 物理结束地址，写入 linux,initrd-end 属性
+ *
+ * @return 成功返回 VMM_OK；/chosen 节点不存在返回 VMM_ERR_NODEV；
+ *         其余情况返回设备树属性写入的错误码
+ *
+ * @details 假定该地址范围已由 RBD 驱动标记为保留内存。
+ */
 static int __init boot_module_initrd(physical_addr_t start, physical_addr_t end)
 {
     int                     rc;
@@ -111,6 +136,15 @@ _done:
     return rc;
 }
 
+/**
+ * @brief 解析 Multiboot 传递的引导模块列表并逐一初始化
+ *
+ * @return 无模块时返回 VMM_OK；模块列表映射失败返回 VMM_ERR_FAIL；
+ *         否则返回最后一个模块的处理结果（首个模块按 initrd 处理）
+ *
+ * @details 临时映射模块列表区（每项预留 4KB）供访问，完成后统一解除
+ *          映射；除首个模块外的未知模块打印其地址并置 VMM_ERR_NODEV。
+ */
 static int __init boot_modules_init(void)
 {
     extern struct multiboot_info boot_info;
@@ -154,6 +188,14 @@ _done:
     return rc;
 }
 
+/**
+ * @brief 板级 nascent 阶段初始化
+ *
+ * @return 始终返回 0（成功）
+ *
+ * @details 此时宿主地址空间、堆和设备树已可用，x86_64_generic 板级
+ *          无需额外操作。
+ */
 int __init arch_board_nascent_init(void)
 {
     /* Host addr_space, Heap, and Device tree available. */
@@ -163,6 +205,15 @@ int __init arch_board_nascent_init(void)
     return 0;
 }
 
+/**
+ * @brief 板级 early 阶段初始化
+ *
+ * @return 始终返回 VMM_OK；x86 定时器全部初始化失败时直接触发 BUG_ON
+ *
+ * @details 依次初始化 x86 定时器、注册键盘控制器复位回调与未实现的
+ *          关机回调，最后初始化 Multiboot 引导模块（失败仅打印错误，
+ *          不影响返回值）。
+ */
 int __init arch_board_early_init(void)
 {
     int rv;
@@ -183,6 +234,17 @@ int __init arch_board_early_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 板级 final 阶段初始化
+ *
+ * @return 成功返回 VMM_OK；设备树中找不到 "simple-bus" 节点返回
+ *         VMM_ERR_NODEV；平台设备探测失败返回其错误码
+ *
+ * @details 此时全部 VMM API 均可用。对 "simple-bus" 节点执行 platform
+ *          驱动框架的设备探测；随后在启用 CONFIG_VIDEO_TERMINAL_EMULATE
+ *          时，用首个可用帧缓冲 "fb0" 创建视频终端模拟实例并将其设为
+ *          stdio 输出设备。
+ */
 int __init arch_board_final_init(void)
 {
     int                     rc;
@@ -228,4 +290,9 @@ int __init arch_board_final_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 打印板级信息（x86_64_generic 板级未实现，空函数）
+ *
+ * @param cdev 用于输出板级信息的字符设备（未使用）
+ */
 void arch_board_print_info(vmm_char_device_t *cdev) {}

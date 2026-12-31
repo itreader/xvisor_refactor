@@ -40,6 +40,16 @@
 #define AMBA_PERIPHID_ATTR_NAME "amba_periphid"
 
 /* Retrive AMBA peripheral ID from device node */
+/**
+ * @brief 取得 AMBA 外设的 Peripheral ID
+ *
+ * 先读设备树的 `amba_periphid` 属性；属性缺失时映射第一组寄存器并按
+ * CID/PID 寄存器现场读取拼装。任何一步失败都返回 0，调用方无法区分
+ * "ID 为 0" 与 "读取失败"。
+ *
+ * @param[in] dev AMBA 设备实例
+ * @return 32 位 Peripheral ID，取不到时返回 0
+ */
 static inline uint32_t amba_periphid(vmm_device_t *dev)
 {
     uint32_t       pid = 0x0, val;

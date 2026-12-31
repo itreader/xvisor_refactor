@@ -18,8 +18,8 @@
  *
  * @file arm_sysregs.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief ARM Realview/Versatile/VExpress System Registers emulator.
- * @details This source file emulates ARM system-registers.
+ * @brief ARM Realview/Versatile/VExpress 系统寄存器模拟器。
+ * @details 本源文件模拟 ARM 系统寄存器（sysctl）。
  *
  * The source has been largely adapted from QEMU 1.0.xx hw/misc/arm_sysctl.c
  *
@@ -49,65 +49,92 @@
 #define MODULE_INIT               arm_sysregs_emulator_init
 #define MODULE_EXIT               arm_sysregs_emulator_exit
 
-#define LOCK_VALUE                0x0000a05f
+#define LOCK_VALUE                0x0000a05f /**< RESETCTL 写保护解锁 magic 值 */
 
-#define REALVIEW_SYSID_PBA8       0x01780500
-#define REALVIEW_PROCID_PBA8      0x0e000000
-#define REALVIEW_SYSID_EB11MP     0xc1400400
-#define REALVIEW_PROCID_EB11MP    0x06000000
-#define VEXPRESS_SYSID_CA9        0x1190f500
-#define VEXPRESS_PROCID_CA9       0x0c000191
-#define VEXPRESS_SYSID_CA15       0x1190f500
-#define VEXPRESS_PROCID_CA15      0x14000237
-#define VERSATILEPB_SYSID_ARM926  0x41008004
-#define VERSATILEPB_PROCID_ARM926 0x00000000
+/** @name 各平台 SYS_ID / PROC_ID 复位默认值
+ * @{
+ */
+#define REALVIEW_SYSID_PBA8       0x01780500 /**< Realview PB-A8 的 SYS_ID */
+#define REALVIEW_PROCID_PBA8      0x0e000000 /**< Realview PB-A8 的 PROC_ID */
+#define REALVIEW_SYSID_EB11MP     0xc1400400 /**< Realview EB-MPCore 的 SYS_ID */
+#define REALVIEW_PROCID_EB11MP    0x06000000 /**< Realview EB-MPCore 的 PROC_ID */
+#define VEXPRESS_SYSID_CA9        0x1190f500 /**< VExpress A9 的 SYS_ID */
+#define VEXPRESS_PROCID_CA9       0x0c000191 /**< VExpress A9 的 PROC_ID */
+#define VEXPRESS_SYSID_CA15       0x1190f500 /**< VExpress A15 的 SYS_ID（与 A9 相同） */
+#define VEXPRESS_PROCID_CA15      0x14000237 /**< VExpress A15 的 PROC_ID */
+#define VERSATILEPB_SYSID_ARM926  0x41008004 /**< VersatilePB 的 SYS_ID */
+#define VERSATILEPB_PROCID_ARM926 0x00000000 /**< VersatilePB 的 PROC_ID */
+/** @} */
 
 /* The PB926 actually uses a different format for
  * its SYS_ID register. Fortunately the bits which are
  * board type on later boards are distinct.
  */
-#define BOARD_ID_PB926            0x0100
-#define BOARD_ID_EB               0x0140
-#define BOARD_ID_PBA8             0x0178
-#define BOARD_ID_PBX              0x0182
-#define BOARD_ID_VEXPRESS         0x0190
+/** @name SYS_ID 中高 12 位提取出的板型编号
+ * @{
+ */
+#define BOARD_ID_PB926            0x0100 /**< PB926 板型 */
+#define BOARD_ID_EB               0x0140 /**< EB-MPCore 板型 */
+#define BOARD_ID_PBA8             0x0178 /**< PB-A8 板型 */
+#define BOARD_ID_PBX              0x0182 /**< PBX 板型 */
+#define BOARD_ID_VEXPRESS         0x0190 /**< VExpress 板型 */
+/** @} */
 
+/**
+ * @brief ARM 系统寄存器模拟器状态
+ */
 struct arm_sysregs {
-    struct vmm_guest *guest;
-    vmm_rwlock_t      lock;
-    uint64_t          ref_100hz;
-    uint64_t          ref_24mhz;
-    uint32_t          mux_in_irq[2];
-    uint32_t          mux_out_irq;
+    struct vmm_guest *guest;        /**< 所属客户机 */
+    vmm_rwlock_t      lock;         /**< 状态读写锁 */
+    uint64_t          ref_100hz;    /**< 100Hz 计时计数器复位时刻 */
+    uint64_t          ref_24mhz;    /**< 24MHz 计时计数器复位时刻 */
+    uint32_t          mux_in_irq[2]; /**< 输入 CLCD 复用中断号（0:写保护 1:通用） */
+    uint32_t          mux_out_irq;  /**< CLCD 复用输出中断号 */
 
-    uint32_t  sys_id;
-    uint32_t  leds;
-    uint32_t  lockval;
-    uint32_t  cfgdata1;
-    uint32_t  cfgdata2;
-    uint32_t  flags;
-    uint32_t  nvflags;
-    uint32_t  resetlevel;
-    uint32_t  proc_id;
-    uint32_t  sys_mci;
-    uint32_t  sys_cfgdata;
-    uint32_t  sys_cfgctrl;
-    uint32_t  sys_cfgstat;
-    uint32_t  sys_clcd;
-    uint32_t  mb_clock[6];
-    uint32_t *db_clock;
-    uint32_t  db_num_vsensors;
-    uint32_t *db_voltage;
-    uint32_t  db_num_clocks;
-    uint32_t *db_clock_reset;
+    uint32_t  sys_id;               /**< SYS_ID 系统标识寄存器值 */
+    uint32_t  leds;                 /**< LED 寄存器值 */
+    uint32_t  lockval;              /**< LOCK 写保护寄存器值 */
+    uint32_t  cfgdata1;             /**< CFGDATA1 通用配置数据寄存器值 */
+    uint32_t  cfgdata2;             /**< CFGDATA2 通用配置数据寄存器值 */
+    uint32_t  flags;                /**< FLAGS 软件标志寄存器值 */
+    uint32_t  nvflags;              /**< NVFLAGS 非易失标志寄存器值 */
+    uint32_t  resetlevel;           /**< RESETCTL 复位控制寄存器值 */
+    uint32_t  proc_id;              /**< PROCID0 处理器标识寄存器值 */
+    uint32_t  sys_mci;              /**< MCI 卡状态寄存器值 */
+    uint32_t  sys_cfgdata;          /**< VExpress SYS_CFGDATA 寄存器值 */
+    uint32_t  sys_cfgctrl;          /**< VExpress SYS_CFGCTRL 寄存器值 */
+    uint32_t  sys_cfgstat;          /**< VExpress SYS_CFGSTAT 寄存器值 */
+    uint32_t  sys_clcd;             /**< CLCD 显示复用/标识寄存器值 */
+    uint32_t  mb_clock[6];          /**< 主板各振荡器频率（Hz） */
+    uint32_t *db_clock;             /**< 子板各振荡器当前频率数组（Hz） */
+    uint32_t  db_num_vsensors;      /**< 子板电压传感器数量 */
+    uint32_t *db_voltage;           /**< 子板各电压传感器读数数组（uV） */
+    uint32_t  db_num_clocks;        /**< 子板振荡器数量 */
+    uint32_t *db_clock_reset;       /**< 子板振荡器复位默认值数组（Hz） */
 };
 
+/**
+ * @brief 从 SYS_ID 中提取板型编号
+ * @param s 系统寄存器状态指针
+ * @return (sys_id >> 16) & 0xfff 得到的板型编号
+ */
 static int board_id(struct arm_sysregs *s)
 {
     /* Extract the board ID field from the SYS_ID register value */
     return (s->sys_id >> 16) & 0xfff;
 }
 
+/**
+ * @brief 读取系统寄存器
+ * @param s 系统寄存器状态指针
+ * @param offset 相对设备基址的字节偏移（按 4 字节对齐译码）
+ * @param dst 输出参数，写入读出的寄存器值
+ * @return 成功返回 VMM_OK；读取未知偏移，或在非 VExpress 板上读
+ *         SYS_CFGDATA/SYS_CFGCTRL/SYS_CFGSTAT 时返回 VMM_ERR_FAIL
+ * @details 100HZ/24MHz 计数器由复位时刻与当前时间戳之差换算得到；
+ *          RESETCTL 在 VExpress 上保留恒读 0；PROCID1 恒读 0xff000000；
+ *          未实现的寄存器多数恒读 0（RAZ）。
+ */
 static int arm_sysregs_reg_read(struct arm_sysregs *s, uint32_t offset, uint32_t *dst)
 {
     int      rc = VMM_OK;
@@ -286,35 +313,43 @@ static int arm_sysregs_reg_read(struct arm_sysregs *s, uint32_t offset, uint32_t
     return rc;
 }
 
-/* SYS_CFGCTRL functions */
-#define SYS_CFG_OSC      1
-#define SYS_CFG_VOLT     2
-#define SYS_CFG_AMP      3
-#define SYS_CFG_TEMP     4
-#define SYS_CFG_RESET    5
-#define SYS_CFG_SCC      6
-#define SYS_CFG_MUXFPGA  7
-#define SYS_CFG_SHUTDOWN 8
-#define SYS_CFG_REBOOT   9
-#define SYS_CFG_DVIMODE  11
-#define SYS_CFG_POWER    12
-#define SYS_CFG_ENERGY   13
+/** @name SYS_CFGCTRL 功能码定义
+ * @{
+ */
+#define SYS_CFG_OSC      1  /**< 振荡器（时钟）读写 */
+#define SYS_CFG_VOLT     2  /**< 电压传感器读数 */
+#define SYS_CFG_AMP      3  /**< 放大器 */
+#define SYS_CFG_TEMP     4  /**< 温度传感器 */
+#define SYS_CFG_RESET    5  /**< 复位控制 */
+#define SYS_CFG_SCC      6  /**< SCC 串行配置控制器 */
+#define SYS_CFG_MUXFPGA  7  /**< 视频输出复用选择 */
+#define SYS_CFG_SHUTDOWN 8  /**< 关机请求 */
+#define SYS_CFG_REBOOT   9  /**< 重启请求 */
+#define SYS_CFG_DVIMODE  11 /**< DVI 模式选择 */
+#define SYS_CFG_POWER    12 /**< 电源控制 */
+#define SYS_CFG_ENERGY   13 /**< 能量计量 */
+/** @} */
 
-/* SYS_CFGCTRL site field values */
-#define SYS_CFG_SITE_MB  0
-#define SYS_CFG_SITE_DB1 1
-#define SYS_CFG_SITE_DB2 2
+/** @name SYS_CFGCTRL site 字段取值定义
+ * @{
+ */
+#define SYS_CFG_SITE_MB  0  /**< 主板（motherboard） */
+#define SYS_CFG_SITE_DB1 1  /**< 1 号子板（daughterboard 1） */
+#define SYS_CFG_SITE_DB2 2  /**< 2 号子板（daughterboard 2） */
+/** @} */
 
 /**
- * Handle a VExpress SYS_CFGCTRL register read. On success, return true and
- * write the read value to *val. On failure, return false (and val may
- * or may not be written to).
- *
- * vexpress_cfgctrl_read:
- * @s: arm_sysctl_state pointer
- * @dcc, @function, @site, @position, @device: split out values from
- * SYS_CFGCTRL register
- * @val: pointer to where to put the read data on success
+ * @brief 处理 VExpress SYS_CFGCTRL 的读操作
+ * @param s 系统寄存器状态指针
+ * @param dcc SYS_CFGCTRL 的 DCC 字段（位 [29:26]）
+ * @param function SYS_CFGCTRL 的 function 字段（位 [25:20]）
+ * @param site SYS_CFGCTRL 的 site 字段（位 [17:16]）
+ * @param position SYS_CFGCTRL 的 position 字段（位 [15:12]）
+ * @param device SYS_CFGCTRL 的 device 字段（位 [11:0]）
+ * @param val 输出参数，成功时写入读出的数据
+ * @return 成功返回 TRUE；不支持的组合或功能未实现时打印提示并返回 FALSE
+ * @details 仅支持 DCC 0、stack position 0、主板/1 号子板；
+ *          VOLT 返回子板电压或主板 VIO 3.3V，OSC 返回主板/子板时钟频率。
  */
 static bool vexpress_cfgctrl_read(
     struct arm_sysregs *s, uint32_t dcc, uint32_t function, uint32_t site, uint32_t position, uint32_t device, uint32_t *val)
@@ -373,13 +408,17 @@ cfgctrl_unimp:
 }
 
 /**
- * Handle a VExpress SYS_CFGCTRL register write. On success, return true.
- * On failure, return false.
- *
- * @s: arm_sysctl_state pointer
- * @dcc, @function, @site, @position, @device: split out values from
- * SYS_CFGCTRL register
- * @val: data to write
+ * @brief 处理 VExpress SYS_CFGCTRL 的写操作
+ * @param s 系统寄存器状态指针
+ * @param dcc SYS_CFGCTRL 的 DCC 字段（位 [29:26]）
+ * @param function SYS_CFGCTRL 的 function 字段（位 [25:20]）
+ * @param site SYS_CFGCTRL 的 site 字段（位 [17:16]）
+ * @param position SYS_CFGCTRL 的 position 字段（位 [15:12]）
+ * @param device SYS_CFGCTRL 的 device 字段（位 [11:0]）
+ * @param val 要写入的数据
+ * @return 成功返回 TRUE；不支持的组合或功能未实现时打印提示并返回 FALSE
+ * @details OSC 写入主板/子板时钟频率；SHUTDOWN/REBOOT 分别发起客户机
+ *          关机/重启请求；MUXFPGA 与 DVIMODE 视为无操作直接返回 TRUE。
  */
 static bool vexpress_cfgctrl_write(
     struct arm_sysregs *s, uint32_t dcc, uint32_t function, uint32_t site, uint32_t position, uint32_t device, uint32_t val)
@@ -459,6 +498,19 @@ cfgctrl_unimp:
     return FALSE;
 }
 
+/**
+ * @brief 写入系统寄存器
+ * @param s 系统寄存器状态指针
+ * @param offset 相对设备基址的字节偏移（按 4 字节对齐译码）
+ * @param regmask 需保留的旧值位掩码；一般寄存器新值 = (旧值 & regmask) | regval
+ * @param regval 写入值（部分寄存器如 FLAGSSET/NVFLAGSSET 按位或、忽略 regmask）
+ * @return 成功返回 VMM_OK；写入未知偏移，或在非 VExpress 板上写
+ *         SYS_CFGDATA/SYS_CFGCTRL/SYS_CFGSTAT 时返回 VMM_ERR_FAIL
+ * @details LOCK 写入 magic 值 0x0000a05f 方可解锁 RESETCTL；写 RESETCTL
+ *          特定位置位会触发客户机重启（板型相关）；写 SYS_CFGCTRL 的
+ *          start 位（bit31）会同步执行一次 CFG 读/写并把结果记入
+ *          SYS_CFGSTAT；CLCD 写会更新显示复用并可触发 mux 输出中断。
+ */
 static int arm_sysregs_reg_write(struct arm_sysregs *s, uint32_t offset, uint32_t regmask, uint32_t regval)
 {
     int rc = VMM_OK;
@@ -698,6 +750,13 @@ static int arm_sysregs_reg_write(struct arm_sysregs *s, uint32_t offset, uint32_
     return rc;
 }
 
+/**
+ * @brief 设备模拟器 8 位读回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param dst 输出参数，写入读出的低 8 位
+ * @return 成功返回 VMM_OK，失败返回错误码
+ */
 static int arm_sysregs_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t *dst)
 {
     int      rc;
@@ -712,6 +771,13 @@ static int arm_sysregs_emulator_read8(vmm_emulate_device_t *edev, physical_addr_
     return rc;
 }
 
+/**
+ * @brief 设备模拟器 16 位读回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param dst 输出参数，写入读出的低 16 位
+ * @return 成功返回 VMM_OK，失败返回错误码
+ */
 static int arm_sysregs_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t *dst)
 {
     int      rc;
@@ -726,26 +792,62 @@ static int arm_sysregs_emulator_read16(vmm_emulate_device_t *edev, physical_addr
     return rc;
 }
 
+/**
+ * @brief 设备模拟器 32 位读回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param dst 输出参数，写入读出的 32 位寄存器值
+ * @return 同 arm_sysregs_reg_read 的返回值
+ */
 static int arm_sysregs_emulator_read32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst)
 {
     return arm_sysregs_reg_read(edev->private, offset, dst);
 }
 
+/**
+ * @brief 设备模拟器 8 位写回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param src 写入的低 8 位数据（regmask 为 0xFFFFFF00，仅低字节生效）
+ * @return 同 arm_sysregs_reg_write 的返回值
+ */
 static int arm_sysregs_emulator_write8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t src)
 {
     return arm_sysregs_reg_write(edev->private, offset, 0xFFFFFF00, src);
 }
 
+/**
+ * @brief 设备模拟器 16 位写回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param src 写入的低 16 位数据（regmask 为 0xFFFF0000，仅低半字生效）
+ * @return 同 arm_sysregs_reg_write 的返回值
+ */
 static int arm_sysregs_emulator_write16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t src)
 {
     return arm_sysregs_reg_write(edev->private, offset, 0xFFFF0000, src);
 }
 
+/**
+ * @brief 设备模拟器 32 位写回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param src 写入的 32 位数据（regmask 为 0，全字覆盖写入）
+ * @return 同 arm_sysregs_reg_write 的返回值
+ */
 static int arm_sysregs_emulator_write32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t src)
 {
     return arm_sysregs_reg_write(edev->private, offset, 0x00000000, src);
 }
 
+/**
+ * @brief 设备模拟器复位回调
+ * @param edev 被模拟设备指针
+ * @return 恒返回 VMM_OK
+ * @details 重新采样 100Hz/24MHz 计数基准时刻，清零 LED/LOCK/CFGDATA/FLAGS/
+ *          RESETCTL，恢复主板振荡器默认频率，子板振荡器从复位值恢复；
+ *          非 VExpress 板 CLCD 标识置为 0x1f（VGA），VExpress 保持 0。
+ */
 static int arm_sysregs_emulator_reset(vmm_emulate_device_t *edev)
 {
     int                 i;
@@ -788,7 +890,15 @@ static int arm_sysregs_emulator_reset(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
-/* Process IRQ asserted via device emulation framework */
+/**
+ * @brief 中断处理回调：更新 MCI 卡状态寄存器的写保护/插拔位
+ * @param irq 触发的虚拟中断号
+ * @param cpu 触发中断的 CPU 编号（本实现未使用）
+ * @param level 中断电平，非零表示有效
+ * @param opaque 注册时传入的私有数据，即系统寄存器状态指针
+ * @note mux_in_irq[0] 对应写保护位（PB926/EB 为 SYS_MCI 的 bit2，其余板为
+ *       bit1），mux_in_irq[1] 对应 SYS_MCI 的 bit0。
+ */
 static void arm_sysregs_irq_handle(uint32_t irq, int cpu, int level, void *opaque)
 {
     int                 bit;
@@ -822,11 +932,21 @@ static void arm_sysregs_irq_handle(uint32_t irq, int cpu, int level, void *opaqu
     vmm_write_unlock(&s->lock);
 }
 
+/** @brief 系统寄存器内置中断控制器（处理 MCI 卡状态输入中断） */
 struct vmm_device_emulation_irqchip arm_sysregs_irqchip = {
     .name   = "ARM_SYSREGS",
     .handle = arm_sysregs_irq_handle,
 };
 
+/**
+ * @brief 设备模拟器探测回调：匹配设备树节点后创建系统寄存器实例
+ * @param guest 所属客户机指针
+ * @param edev 被模拟设备指针，成功后写回 edev->private
+ * @param eid 匹配的设备树节点标识，其 data 指向 sys_id/proc_id/子板电压/
+ *            子板时钟等配置字数组
+ * @return 成功返回 VMM_OK；内存分配或设备树属性（mux_in_irq、mux_out_irq）
+ *         读取失败时返回相应错误码
+ */
 static int arm_sysregs_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     int                 i, j, rc = VMM_OK;
@@ -929,6 +1049,11 @@ arm_sysregs_emulator_probe_done:
     return rc;
 }
 
+/**
+ * @brief 设备模拟器移除回调：注销中断芯片并释放实例资源
+ * @param edev 被模拟设备指针
+ * @return 成功返回 VMM_OK；edev->private 为空时返回 VMM_ERR_FAIL
+ */
 static int arm_sysregs_emulator_remove(vmm_emulate_device_t *edev)
 {
     struct arm_sysregs *s = edev->private;
@@ -1041,11 +1166,18 @@ static vmm_emulator_t arm_sysregs_emulator = {
     .remove      = arm_sysregs_emulator_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 ARM 系统寄存器模拟器
+ * @return 同 vmm_device_emulate_register_emulator 的返回值
+ */
 static int __init arm_sysregs_emulator_init(void)
 {
     return vmm_device_emulate_register_emulator(&arm_sysregs_emulator);
 }
 
+/**
+ * @brief 模块退出：注销 ARM 系统寄存器模拟器
+ */
 static void __exit arm_sysregs_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&arm_sysregs_emulator);

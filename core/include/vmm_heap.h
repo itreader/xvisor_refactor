@@ -21,7 +21,10 @@
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
  * @author Anup Patel (anup@brainfault.org)
  * @author Ankit Jindal (thatsjindal@gmail.com)
- * @brief 堆管理接口头文件
+ * @brief 堆管理接口
+ *
+ * @details 提供普通堆与 DMA 堆的分配/释放、物理地址与虚拟地址转换、
+ *          DMA 缓冲区映射及缓存同步接口。
  */
 #ifndef _VMM_HEAP_H__
 #define _VMM_HEAP_H__
@@ -32,251 +35,291 @@ struct vmm_char_device;
 typedef struct vmm_char_device vmm_char_device_t;
 
 /**
- * @brief malloc
- * @param size 数据大小（字节数）
- * @return 成功返回目标指针，失败返回NULL
+ * @brief 从普通堆分配内存
+ *
+ * @param size 请求的字节数
+ * @return 成功返回内存指针；size 为 0 或分配失败返回 NULL
  */
 void *vmm_malloc(virtual_size_t size);
 
 /**
- * @brief zalloc
- * @param size 数据大小（字节数）
- * @return 成功返回分配的内存指针，失败返回NULL
+ * @brief 从普通堆分配并清零内存
+ *
+ * @param size 请求的字节数
+ * @return 成功返回已清零的内存指针，失败返回 NULL
  */
 void *vmm_zalloc(virtual_size_t size);
 
 /**
- * @brief calloc
- * @param element_count 元素数量
- * @param element_size 单个元素大小（字节）
- * @return 成功返回分配的内存指针，失败返回NULL
+ * @brief 从普通堆分配并清零数组内存
+ *
+ * @param element_count 元素个数，为 0 时按 1 处理
+ * @param element_size 每个元素的字节数
+ * @return 成功返回已清零的内存指针，失败返回 NULL
  */
 void *vmm_calloc(virtual_size_t element_count, virtual_size_t element_size);
 
 /**
- * @brief strdup
- * @param str 待处理的字符串
- * @return 成功返回分配的内存指针，失败返回NULL
+ * @brief 复制字符串到新分配的普通堆内存
+ *
+ * @param str 待复制的字符串
+ * @return 成功返回新字符串指针；str 为 NULL 或分配失败返回 NULL
  */
 char *vmm_strdup(const char *str);
 
-/** Create a duplicate const string */
+/**
+ * @brief 复制常量字符串
+ *
+ * @param str 待复制的字符串
+ * @return 成功返回新字符串指针，失败返回 NULL
+ */
 static inline const char *vmm_strdup_const(const char *str)
 {
-/**
- * @brief strdup
- * @param str 待处理的字符串
- * @return 成功返回VMM_OK，失败返回错误码
- */
     return vmm_strdup(str);
 }
 
 /**
- * @brief 分配指定大小的内存
- * @param ptr 通用指针
- * @return 大小值（字节）
+ * @brief 查询分配块中从给定指针起可用的字节数
+ *
+ * @param ptr 由普通堆分配返回的指针
+ * @return 可用字节数；查找失败返回 0
  */
 virtual_size_t vmm_alloc_size(const void *ptr);
 
 /**
- * @brief free
- * @param ptr 通用指针
+ * @brief 释放普通堆内存
+ *
+ * @param ptr 由普通堆分配返回的指针
  */
 void vmm_free(void *ptr);
 
-/* Translate a normal address to its virtual address */
 /**
- * @brief 物理地址转换为虚拟地址
- * @param pa 待操作的物理地址
- * @return 成功返回目标指针，失败返回NULL
+ * @brief 将物理地址转换为普通堆可访问的虚拟地址
+ *
+ * @param pa 待转换的物理地址
+ * @return 成功返回虚拟地址，无法转换返回 NULL
+ *
+ * @note 当前代码树中未找到该接口的实现
  */
 void *vmm_normal_physicalAddr_to_virtualAddr(physical_addr_t pa);
 
-/* Translate a normal virtual address to its physical address */
 /**
- * @brief 虚拟地址转换为物理地址
- * @param va 待操作的虚拟地址
- * @return 成功返回目标指针，失败返回NULL
+ * @brief 将普通堆虚拟地址转换为物理地址
+ *
+ * @param va 待转换的虚拟地址
+ * @return 成功返回物理地址，无法转换返回 NULL
+ *
+ * @note 当前代码树中未找到该接口的实现
  */
 void *vmm_normal_virtualAddr_to_physicalAddr(virtual_addr_t va);
 
 /**
  * @brief 获取普通堆的起始虚拟地址
- * @return 获取到的值，失败返回错误码
+ *
+ * @return 普通堆的起始虚拟地址
  */
 virtual_addr_t vmm_normal_heap_start_va(void);
 
 /**
- * @brief 普通 堆 大小
- * @return 大小值（字节）
+ * @brief 获取普通堆的总大小
+ *
+ * @return 总大小（字节）
  */
 virtual_size_t vmm_normal_heap_size(void);
 
 /**
  * @brief 获取普通堆管理元数据的大小
- * @return 大小值（字节）
+ *
+ * @return 管理元数据大小（字节）
  */
 virtual_size_t vmm_normal_heap_hksize(void);
 
 /**
  * @brief 获取普通堆的空闲内存大小
- * @return 大小值（字节）
+ *
+ * @return 空闲内存大小（字节）
  */
 virtual_size_t vmm_normal_heap_free_size(void);
 
 /**
  * @brief 将普通堆的分配状态输出到字符设备
- * @param cdev 字符设备指针
- * @return 成功返回VMM_OK，失败返回错误码
+ *
+ * @param cdev 输出目标字符设备
+ * @return 始终返回 VMM_OK
  */
 int vmm_normal_heap_print_state(vmm_char_device_t *cdev);
 
 /**
- * @brief 初始化堆
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 初始化普通堆
+ *
+ * @return 成功返回 VMM_OK，失败返回错误码
  */
 int vmm_heap_init(void);
 
-/** Possible DMA directions */
 /**
- * @brief DMA传输方向枚举，定义内存到设备、设备到内存等方向
+ * @brief DMA 传输方向
  */
 enum vmm_dma_direction {
-    DMA_BIDIRECTIONAL = 0, /**< 0 */
-    DMA_TO_DEVICE     = 1, /**< 1 */
-    DMA_FROM_DEVICE   = 2, /**< 2 */
-    DMA_NONE          = 3, /**< 3 */
+    DMA_BIDIRECTIONAL = 0, /**< 双向传输 */
+    DMA_TO_DEVICE     = 1, /**< 内存到设备 */
+    DMA_FROM_DEVICE   = 2, /**< 设备到内存 */
+    DMA_NONE          = 3, /**< 无数据传输 */
 };
 
 /**
- * @brief DMA malloc
- * @param size 数据大小（字节数）
- * @return 成功返回目标指针，失败返回NULL
+ * @brief 从 DMA 堆分配内存
+ *
+ * @param size 请求的字节数
+ * @return 成功返回内存指针；size 为 0 或分配失败返回 NULL
  */
 void *vmm_dma_malloc(virtual_size_t size);
 
 /**
- * @brief DMA zalloc
- * @param size 数据大小（字节数）
- * @return 成功返回分配的内存指针，失败返回NULL
+ * @brief 从 DMA 堆分配并清零内存
+ *
+ * @param size 请求的字节数
+ * @return 成功返回已清零的内存指针，失败返回 NULL
  */
 void *vmm_dma_zalloc(virtual_size_t size);
 
 /**
- * @brief 分配DMA物理内存并清零
- * @param size 数据大小（字节数）
- * @param paddr 物理地址值
- * @return 成功返回分配的内存指针，失败返回NULL
+ * @brief 从 DMA 堆分配并清零内存，同时返回其物理地址
+ *
+ * @param size 请求的字节数
+ * @param paddr 输出参数，成功转换为物理地址时写入
+ * @return 成功返回已清零的内存指针，失败返回 NULL
+ *
+ * @note CONFIG_IOMMU 启用时该接口尚未支持，会触发 BUG；
+ *       物理地址转换失败时 *paddr 不被写入
  */
 void *vmm_dma_zalloc_phy(virtual_size_t size, physical_addr_t *paddr);
 
-/* Translate a DMA physical address to its virtual address */
 /**
- * @brief DMA物理地址转虚拟地址
- * @param pa 待操作的物理地址
- * @return 成功返回分配结果，失败返回错误码
+ * @brief 将 DMA 物理地址转换为虚拟地址
+ *
+ * @param pa 待转换的 DMA 物理地址
+ * @return 对应的虚拟地址；转换失败触发 BUG_ON
  */
 virtual_addr_t vmm_dma_physicalAddr_to_virtualAddr(physical_addr_t pa);
 
-/* Translate a DMA virtual address to its physical address */
 /**
- * @brief DMA虚拟地址转物理地址
- * @param va 待操作的虚拟地址
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 将 DMA 虚拟地址转换为物理地址
+ *
+ * @param va 待转换的虚拟地址
+ * @return 对应的 DMA 物理地址；转换失败触发 BUG_ON
  */
 physical_addr_t vmm_dma_virtualAddr_to_physicalAddr(virtual_addr_t va);
 
 /**
- * @brief is  DMA
- * @param va 待操作的虚拟地址
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 判断指针是否位于 DMA 堆范围内
+ *
+ * @param va 待检查的指针
+ * @return 位于 DMA 堆范围内返回非 0，否则返回 0
  */
 int vmm_is__dma(void *va);
 
-/* Sync the buffer to be "owned" by the device */
 /**
- * @brief 将DMA缓冲区同步到设备（CPU写完成后交给设备读取）
- * @param start 遍历起始节点（NULL表示从头开始）
- * @param end 结束位置或结束地址
- * @param dir 方向标识
+ * @brief 将 DMA 缓冲区的所有权交给设备
+ *
+ * @param start 缓冲区起始虚拟地址
+ * @param end 缓冲区结束虚拟地址（不含）
+ * @param dir 传输方向
+ *
+ * @note dir 为 DMA_FROM_DEVICE 时使数据缓存失效，其它方向清洗
+ *       数据缓存；外层缓存按相同方式失效或清洗
  */
 void vmm_dma_sync_for_device(virtual_addr_t start, virtual_addr_t end, enum vmm_dma_direction dir);
 
-/* Sync the buffer to be "owned" by the CPU */
 /**
- * @brief 将DMA缓冲区同步到CPU（设备写完成后交给CPU读取）
- * @param start 遍历起始节点（NULL表示从头开始）
- * @param end 结束位置或结束地址
- * @param dir 方向标识
+ * @brief 将 DMA 缓冲区的所有权收回给 CPU
+ *
+ * @param start 缓冲区起始虚拟地址
+ * @param end 缓冲区结束虚拟地址（不含）
+ * @param dir 传输方向
+ *
+ * @note 仅当 dir 为 DMA_FROM_DEVICE 或 DMA_BIDIRECTIONAL 时使数据
+ *       缓存和外层缓存失效，其它方向不进行操作
  */
 void vmm_dma_sync_for_cpu(virtual_addr_t start, virtual_addr_t end, enum vmm_dma_direction dir);
 
-/* Map a DMA buffer for the device */
 /**
- * @brief DMA 映射
- * @param vaddr 虚拟地址值
- * @param size 数据大小（字节数）
- * @param dir 方向标识
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 映射 DMA 缓冲区供设备使用
+ *
+ * 先按方向同步缓存，再将虚拟地址转换为 DMA 物理地址返回。
+ *
+ * @param vaddr 缓冲区起始虚拟地址
+ * @param size 缓冲区大小（字节）
+ * @param dir 传输方向
+ * @return 缓冲区的 DMA 物理地址；地址转换失败触发 BUG_ON
  */
 physical_addr_t vmm_dma_map(virtual_addr_t vaddr, virtual_size_t size, enum vmm_dma_direction dir);
 
-/* Unmap the DMA buffer, which can be then read by the CPU */
 /**
- * @brief DMA unmap
- * @param daddr 目标物理地址
- * @param size 数据大小（字节数）
- * @param dir 方向标识
+ * @brief 解除 DMA 缓冲区映射
+ *
+ * 由 DMA 物理地址得到虚拟地址后，按方向将缓存同步给 CPU。
+ *
+ * @param daddr 缓冲区的 DMA 物理地址
+ * @param size 缓冲区大小（字节）
+ * @param dir 传输方向
  */
 void vmm_dma_unmap(physical_addr_t daddr, physical_size_t size, enum vmm_dma_direction dir);
 
 /**
- * @brief 从DMA堆中分配指定大小的内存
- * @param ptr 通用指针
- * @return 大小值（字节）
+ * @brief 查询 DMA 分配块中从给定指针起可用的字节数
+ *
+ * @param ptr 由 DMA 堆分配返回的指针
+ * @return 可用字节数；查找失败返回 0
  */
 virtual_size_t vmm_dma_alloc_size(const void *ptr);
 
 /**
- * @brief 释放DMA
- * @param ptr 通用指针
+ * @brief 释放 DMA 堆内存
+ *
+ * @param ptr 由 DMA 堆分配返回的指针
  */
 void vmm_dma_free(void *ptr);
 
 /**
- * @brief 获取DMA堆的起始虚拟地址
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 获取 DMA 堆的起始虚拟地址
+ *
+ * @return DMA 堆的起始虚拟地址
  */
 virtual_addr_t vmm_dma_heap_start_va(void);
 
 /**
- * @brief 获取DMA堆的总大小
- * @return 大小值（字节）
+ * @brief 获取 DMA 堆的总大小
+ *
+ * @return 总大小（字节）
  */
 virtual_size_t vmm_dma_heap_size(void);
 
 /**
- * @brief 获取DMA堆管理元数据的大小
- * @return 大小值（字节）
+ * @brief 获取 DMA 堆管理元数据的大小
+ *
+ * @return 管理元数据大小（字节）
  */
 virtual_size_t vmm_dma_heap_hksize(void);
 
 /**
- * @brief 获取DMA堆的空闲内存大小
- * @return 大小值（字节）
+ * @brief 获取 DMA 堆的空闲内存大小
+ *
+ * @return 空闲内存大小（字节）
  */
 virtual_size_t vmm_dma_heap_free_size(void);
 
 /**
- * @brief 将DMA堆的分配状态输出到字符设备
- * @param cdev 字符设备指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 将 DMA 堆的分配状态输出到字符设备
+ *
+ * @param cdev 输出目标字符设备
+ * @return 始终返回 VMM_OK
  */
 int vmm_dma_heap_print_state(vmm_char_device_t *cdev);
 
 /**
- * @brief 初始化DMA堆
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 初始化 DMA 堆
+ *
+ * @return 成功返回 VMM_OK，失败返回错误码
  */
 int vmm_dma_heap_init(void);
 

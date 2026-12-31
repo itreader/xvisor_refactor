@@ -1,6 +1,6 @@
 /**
- * @file
- * Statistics module
+ * @file stats.c
+ * @brief 协议栈统计数据的初始化与调试输出。
  *
  */
 
@@ -48,6 +48,14 @@
 
 struct stats_ lwip_stats;
 
+/**
+ * @brief 初始化全局统计数据 lwip_stats
+ *
+ * @details 仅在调试构建（LWIP_DEBUG）下为各统计项设置显示名称：
+ *          遍历内存池描述表填充 memp[i].name，并为堆内存统计设置名称；
+ *          非调试构建不做任何操作。
+ */
+
 void stats_init(void)
 {
 #ifdef LWIP_DEBUG
@@ -70,6 +78,15 @@ void stats_init(void)
 }
 
 #if LWIP_STATS_DISPLAY
+/**
+ * @brief 输出单个协议的统计计数器
+ *
+ * @details 依次打印收发、转发、丢弃以及各类错误计数，最后打印缓存命中数。
+ *
+ * @param[in] proto 协议统计结构
+ * @param[in] name 协议名称（打印在首行）
+ */
+
 void stats_display_proto(struct stats_proto *proto, const char *name)
 {
     LWIP_PLATFORM_DIAG(("\n%s\n\t", name));
@@ -88,6 +105,14 @@ void stats_display_proto(struct stats_proto *proto, const char *name)
 }
 
 #if IGMP_STATS
+/**
+ * @brief 输出 IGMP 统计计数器
+ *
+ * @details 打印收发、丢弃、校验/长度/内存/协议错误，以及 IGMPv3 的报文分类计数。
+ *
+ * @param[in] igmp IGMP 统计结构
+ */
+
 void stats_display_igmp(struct stats_igmp *igmp)
 {
     LWIP_PLATFORM_DIAG(("\nIGMP\n\t"));
@@ -109,6 +134,13 @@ void stats_display_igmp(struct stats_igmp *igmp)
 #endif /* IGMP_STATS */
 
 #if MEM_STATS || MEMP_STATS
+/**
+ * @brief 输出一块内存区域的统计信息
+ *
+ * @param[in] mem 内存统计结构
+ * @param[in] name 内存区域名称
+ */
+
 void stats_display_mem(struct stats_mem *mem, const char *name)
 {
     LWIP_PLATFORM_DIAG(("\nMEM %s\n\t", name));
@@ -119,6 +151,17 @@ void stats_display_mem(struct stats_mem *mem, const char *name)
 }
 
 #if MEMP_STATS
+/**
+ * @brief 按内存池索引输出其统计信息
+ *
+ * @details 通过 memp_std.h 展开的描述表取得池名称，再转交 stats_display_mem() 打印。
+ *
+ * @param[in] mem 内存池统计结构
+ * @param[in] index 内存池索引
+ *
+ * @note 仅检查 index 是否小于 MEMP_MAX，未拒绝负值，传入负数会越界访问名称表。属代码现状，本批仅登记不改。
+ */
+
 void stats_display_memp(struct stats_mem *mem, int index)
 {
     char *memp_names[] = {
@@ -134,6 +177,12 @@ void stats_display_memp(struct stats_mem *mem, int index)
 #endif /* MEM_STATS || MEMP_STATS */
 
 #if SYS_STATS
+/**
+ * @brief 输出系统抽象层（信号量、互斥量、邮箱）统计信息
+ *
+ * @param[in] sys 系统统计结构
+ */
+
 void stats_display_sys(struct stats_sys *sys)
 {
     LWIP_PLATFORM_DIAG(("\nSYS\n\t"));
@@ -148,6 +197,13 @@ void stats_display_sys(struct stats_sys *sys)
     LWIP_PLATFORM_DIAG(("mbox.err:   %" U32_F "\n\t", (u32_t)sys->mbox.err));
 }
 #endif /* SYS_STATS */
+
+/**
+ * @brief 输出全部协议与内存统计信息
+ *
+ * @details 依次调用各协议的 DISPLAY 宏，遍历所有内存池输出其统计，
+ *          最后输出系统抽象层统计；仅在 LWIP_STATS_DISPLAY 开启时编译。
+ */
 
 void stats_display(void)
 {

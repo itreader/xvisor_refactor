@@ -13,8 +13,11 @@
  *
  * @file ipu_device.c
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief This file contains the IPUv3 driver device interface and fops
- *        functions.
+ * @brief IPUv3 设备接口：任务队列管理、IPU/VDOA 资源仲裁与字符设备操作
+ *
+ * @note 自第 45 行起的 \#if 0 关闭了整个遗留任务层（含 fmt_to_bpp()、
+ *       ipu_check_task()、ipu_queue_task() 以及字符设备 fops），当前实际
+ *       参与编译的仅有 register_ipu_device() 与 unregister_ipu_device()。
  *
  * @ingroup IPU
  */
@@ -383,11 +386,34 @@ static uint32_t ts_frame_avg;
 static atomic_t frame_cnt;
 #endif
 
+/**
+ * @brief 判断任务是否需要按三场方式做 VDI 去隔行
+ *
+ * @details 条件为任务模式含 VDI_MODE 且输入运动模式不是 HIGH_MOTION。
+ *          低/中运动时 VDI 需要前一帧、当前帧、后一帧共三个场；
+ *          高运动时只做简单的两场插值，后续缓冲区分配与通道选择也随之不同。
+ *
+ * @param[in] t 任务条目
+ *
+ * @return 需要三场处理返回 true，否则返回 false
+ */
+
 static bool deinterlace_3_field(struct ipu_task_entry *t)
 {
     return ((t->set.mode & VDI_MODE) &&
             (t->input.deinterlace.motion != HIGH_MOTION));
 }
+
+/**
+ * @brief 计算 tiled NV12 隔行输入中单个场的缓冲区大小
+ *
+ * @details 以输入宽度和输入高度的一半（场高）调用 TILED_NV12_FRAME_SIZE
+ *          得到大小，并按页对齐，以满足 VPU 硬件对输出缓冲区的对齐要求。
+ *
+ * @param[in] t 任务条目，读取 input.width 与 input.height
+ *
+ * @return 页对齐后的单场缓冲区字节数
+ */
 
 static uint32_t tiled_filed_size(struct ipu_task_entry *t)
 {
@@ -398,17 +424,49 @@ static uint32_t tiled_filed_size(struct ipu_task_entry *t)
     return field_size;
 }
 
+/**
+ * @brief 判断任务是否只需 IPU 预处理通道（IC 或 VDI）
+ *
+ * @details 先用 IPU_PREPROCESS_MODE_MASK 取出 IC/ROT/VDI 三位，再判断结果
+ *          是否恰为 IC_MODE 或 VDI_MODE，即不含 ROT_MODE。
+ *
+ * @param[in] mode task_set.mode 位掩码
+ *
+ * @return 仅 IC/VDI 模式返回 true，否则返回 false
+ */
+
 static bool only_ic(uint8_t mode)
 {
     mode = mode & IPU_PREPROCESS_MODE_MASK;
     return ((mode == IC_MODE) || (mode == VDI_MODE));
 }
 
+/**
+ * @brief 判断任务是否只需旋转通道
+ *
+ * @details 屏蔽预处理模式位后判断是否恰为 ROT_MODE。
+ *
+ * @param[in] mode task_set.mode 位掩码
+ *
+ * @return 仅旋转模式返回 true，否则返回 false
+ */
+
 static bool only_rot(uint8_t mode)
 {
     mode = mode & IPU_PREPROCESS_MODE_MASK;
     return (mode == ROT_MODE);
 }
+
+/**
+ * @brief 判断任务是否需要 IC/VDI 与旋转通道级联
+ *
+ * @details 屏蔽预处理模式位后判断是否为 IC_MODE|ROT_MODE 或
+ *          VDI_MODE|ROT_MODE。
+ *
+ * @param[in] mode task_set.mode 位掩码
+ *
+ * @return 需要级联返回 true，否则返回 false
+ */
 
 static bool ic_and_rot(uint8_t mode)
 {
@@ -417,10 +475,37 @@ static bool ic_and_rot(uint8_t mode)
             (mode == (VDI_MODE | ROT_MODE)));
 }
 
+/**
+ * @brief 判断任务是否需要拆分或本身即为拆分出的子任务
+ *
+ * @details 父任务由 split_mode 不为 NO_SPLIT 判定；子任务的 task_no
+ *          低 4 位记录条带类型（左右/上下），非零即说明是拆分产生的子任务。
+ *
+ * @param[in] t 任务条目
+ *
+ * @return 需要拆分或为拆分子任务时返回 true，否则返回 false
+ */
+
 static bool need_split(struct ipu_task_entry *t)
 {
     return ((t->set.split_mode != NO_SPLIT) || (t->task_no & SPLIT_MASK));
 }
+
+/**
+ * @brief 查询像素格式的平均每像素位数
+ *
+ * @details 16 位：RGB565、YUYV/UYVY、YUV422P/YVU422P；24 位：RGB/BGR24、
+ *          YUV444 与 YUV444P；32 位：各 32 位 RGB 格式；12 位：
+ *          YUV420P/YVU420P/YUV420P2/NV12。未列出的格式（含 tiled 格式与
+ *          GENERIC）按 8 位处理。
+ *
+ * @param[in] pixelformat IPU 像素格式编码
+ *
+ * @return 平均每像素位数
+ *
+ * @note 未识别格式返回 8 而非报错，调用者需自行保证格式合法。
+ *       属代码现状，本批仅登记不改。
+ */
 
 uint32_t fmt_to_bpp(uint32_t pixelformat)
 {
@@ -471,6 +556,17 @@ uint32_t fmt_to_bpp(uint32_t pixelformat)
 }
 EXPORT_SYMBOL_GPL(fmt_to_bpp);
 
+/**
+ * @brief 判断像素格式所属的色彩空间
+ *
+ * @details RGB 类格式归为 RGB_CS；YUV 类格式（含 tiled NV12/NV12F）
+ *          归为 YUV_CS；其余返回 NULL_CS。
+ *
+ * @param[in] fmt IPU 像素格式编码
+ *
+ * @return RGB_CS、YUV_CS 或 NULL_CS
+ */
+
 cs_t colorspaceofpixel(int fmt)
 {
     switch (fmt) {
@@ -506,6 +602,19 @@ cs_t colorspaceofpixel(int fmt)
 }
 EXPORT_SYMBOL_GPL(colorspaceofpixel);
 
+/**
+ * @brief 判断输入输出格式之间是否需要色彩空间转换
+ *
+ * @details 先分别取得两种格式的色彩空间：任一无法识别时返回 -1；
+ *          两者不同返回 1；相同返回 0。check_task() 依据返回值决定
+ *          是否置位 IC_MODE。
+ *
+ * @param[in] ifmt 输入像素格式
+ * @param[in] ofmt 输出像素格式
+ *
+ * @return -1 表示格式未知，1 表示需要 CSC，0 表示不需要
+ */
+
 int need_csc(int ifmt, int ofmt)
 {
     cs_t ics, ocs;
@@ -522,19 +631,50 @@ int need_csc(int ifmt, int ofmt)
 }
 EXPORT_SYMBOL_GPL(need_csc);
 
+/**
+ * @brief 查询 SoC 允许的最大输入宽度
+ *
+ * @details 经 VDOA 通路的输入上限为 8192 像素，直接经 IPU 的输入为 4096。
+ *
+ * @param[in] is_vdoa 非 0 表示输入经 VDOA 通道
+ *
+ * @return 最大输入宽度（像素）
+ */
+
 static int soc_max_in_width(uint32_t is_vdoa)
 {
     return is_vdoa ? 8192 : 4096;
 }
 
+/**
+ * @brief 查询 VDI 通道允许的最大输入宽度
+ *
+ * @return IPU_MAX_VDI_IN_WIDTH（像素）
+ */
+
 static int soc_max_vdi_in_width(void)
 {
     return IPU_MAX_VDI_IN_WIDTH;
 }
+/**
+ * @brief 查询 SoC 允许的最大输入高度
+ *
+ * @return 4096（像素）
+ */
+
 static int soc_max_in_height(void)
 {
     return 4096;
 }
+
+/**
+ * @brief 查询单个输出条带的最大宽度
+ *
+ * @details 注释给出的典型值为 mx51/mx53/mx6q 上的 1024。输出宽于该值时
+ *          check_task() 会启用左右拆分。
+ *
+ * @return 最大输出宽度（像素）
+ */
 
 static int soc_max_out_width(void)
 {
@@ -542,11 +682,32 @@ static int soc_max_out_width(void)
     return 1024;
 }
 
+/**
+ * @brief 查询单个输出条带的最大高度
+ *
+ * @details 注释给出的典型值为 mx51/mx53/mx6q 上的 1024。输出高于该值时
+ *          check_task() 会启用上下拆分。
+ *
+ * @return 最大输出高度（像素）
+ */
+
 static int soc_max_out_height(void)
 {
     /* mx51/mx53/mx6q is 1024*/
     return 1024;
 }
+
+/**
+ * @brief 按模块参数 debug 打印任务的全部参数
+ *
+ * @details debug 为 0 时立即返回。打印输入/输出的格式、整体尺寸、裁剪矩形、
+ *          缓冲区物理地址以及各通道偏移与跨度；去隔行使能时额外打印
+ *          paddr_n（低/中运动）或提示高运动；叠加使能时打印叠加层参数、
+ *          局部 alpha 缓冲或全局 alpha 值、colorkey 值；最后打印
+ *          task_id、mode 掩码与 task_no。仅用于调试，不修改任务状态。
+ *
+ * @param[in] t 任务条目
+ */
 
 static void dump_task_info(struct ipu_task_entry *t)
 {
@@ -654,6 +815,16 @@ static void dump_task_info(struct ipu_task_entry *t)
     dev_dbg(t->dev, "[0x%p]\tTask_no = 0x%x\n\n\n", (void *)t, t->task_no);
 }
 
+/**
+ * @brief 打印任务检查错误码对应的可读原因
+ *
+ * @details 覆盖 IPU_CHECK_ERR_INPUT_CROP 至 IPU_CHECK_ERR_H_DOWNSIZE_OVER
+ *          之间的各错误码；未列出的错误码不输出任何内容。
+ *
+ * @param[in] dev 用于输出的设备
+ * @param[in] err check_task() 返回的错误码
+ */
+
 static void dump_check_err(struct device *dev, int err)
 {
     switch (err) {
@@ -719,6 +890,16 @@ static void dump_check_err(struct device *dev, int err)
     }
 }
 
+/**
+ * @brief 打印任务检查产生的警告位
+ *
+ * @details 逐位检查输入、输出、叠加层的 U/V 偏移是否 8 字节对齐，
+ *          任一不对齐即输出一条警告。
+ *
+ * @param[in] dev 用于输出的设备
+ * @param[in] warn check_task() 返回的 IPU_CHECK_WARN_* 位掩码
+ */
+
 static void dump_check_warn(struct device *dev, int warn)
 {
     if (warn & IPU_CHECK_WARN_INPUT_OFFS_NOT8ALIGN)
@@ -730,6 +911,24 @@ static void dump_check_warn(struct device *dev, int warn)
     if (warn & IPU_CHECK_WARN_OVERLAY_OFFS_NOT8ALIGN)
         dev_warn(dev, "overlay u/v offset not 8 align\n");
 }
+
+/**
+ * @brief 校验并补全裁剪矩形
+ *
+ * @details 宽或高为 0 时直接报错。tiled NV12/NV12F 格式要求裁剪宽高与
+ *          起始坐标都按 MB 对齐（IPU_PIX_FMT_TILED_NV12_MBALIGN），且
+ *          裁剪范围不得超出画面；裁剪宽高均为 0 时表示取整帧，此时把
+ *          起始坐标清零、宽高置为整帧并再次检查对齐。
+ *          其他格式允许右/下边界超出画面 16 像素的余量，随后把宽高
+ *          向下截断为 8 的整数倍。最终宽或高为 0 视为非法。
+ *
+ * @param[in,out] crop 待校验的裁剪矩形，必要时被补全或向下取整
+ * @param[in] width 缓冲区宽度（像素）
+ * @param[in] height 缓冲区高度（像素）
+ * @param[in] fmt 像素格式
+ *
+ * @return 成功返回 0，参数非法返回 -EINVAL
+ */
 
 static int set_crop(struct ipu_crop *crop, int width, int height, int fmt)
 {
@@ -789,6 +988,28 @@ static int set_crop(struct ipu_crop *crop, int width, int height, int fmt)
 
     return 0;
 }
+
+/**
+ * @brief 根据裁剪起点计算各分量偏移与行跨度
+ *
+ * @details off 为裁剪起点相对缓冲区首地址的偏移；uoff/voff 为色度分量
+ *          相对同一首地址的偏移（分平面格式按整帧平面排布计算，NV12 的
+ *          色度平面紧跟在亮度平面之后，故只有 uoff）；stride 统一取
+ *          宽度乘以该格式的每像素字节数。
+ *          tiled NV12 按 16x16 宏块排布，偏移为行号乘跨度加宏块序号乘
+ *          宏块内像素数；tiled NV12F 为隔行变体，宏块内像素数减半。
+ *          未识别的格式按打包格式处理，偏移乘以每像素字节数。
+ *
+ * @param[in] fmt 像素格式
+ * @param[in] width 缓冲区宽度（像素）
+ * @param[in] height 缓冲区高度（像素）
+ * @param[in] pos_x 裁剪起始 X 坐标
+ * @param[in] pos_y 裁剪起始 Y 坐标
+ * @param[out] off 亮度/打包数据偏移
+ * @param[out] uoff U（Cb）分量偏移
+ * @param[out] voff V（Cr）分量偏移，NV12 不写该值
+ * @param[out] stride 行跨度（字节）
+ */
 
 static void update_offset(uint32_t fmt,
                           uint32_t width, uint32_t height,
@@ -869,6 +1090,23 @@ static void update_offset(uint32_t fmt,
 
     *stride = width * bytes_per_pixel(fmt);
 }
+
+/**
+ * @brief 计算拆分条带的输入/输出尺寸、位置与缩放比
+ *
+ * @details 旋转角度达到 90 度及以上时直接返回 IPU_CHECK_ERR_SPLIT_WITH_ROT。
+ *          左右拆分时调用 ipu_calc_stripes_sizes() 计算等宽条带，单条带
+ *          宽度上限在 VDI 拆分时取 soc_max_vdi_in_width()，否则取
+ *          soc_max_out_width()，随后校验输入条带不超过原宽加 16、输出条带
+ *          不超过原宽或单条带上限、且输出条带缩放比不超过 8 倍。
+ *          上下拆分同理，以高度为输入、上限取 soc_max_out_height() 并置
+ *          垂直标志。非拆分方向则整帧作为一个条带、缩放比置 0。
+ *
+ * @param[in] t 任务条目，结果写入 set.sp_setting
+ * @param[in] vdi_split 非 0 表示本次拆分是因 VDI 输入超宽而触发
+ *
+ * @return IPU_CHECK_OK 表示成功，否则返回正的 IPU_CHECK_ERR_* 错误码
+ */
 
 static int update_split_setting(struct ipu_task_entry *t, bool vdi_split)
 {
@@ -1015,6 +1253,29 @@ static int update_split_setting(struct ipu_task_entry *t, bool vdi_split)
 
     return IPU_CHECK_OK;
 }
+
+/**
+ * @brief 校验任务参数并推导执行模式与拆分方式
+ *
+ * @details 依次完成：
+ *          - 拒绝 tiled 格式的叠加层/输出，以及未开去隔行的 tiled NV12F 输入；
+ *          - 用 set_crop() 规整输入、输出裁剪框，并用 update_offset() 算出偏移；
+ *          - 旋转 90 度及以上时先交换输出裁剪宽高，再检查缩小比例不得达到 8 倍；
+ *          - tiled 输入限制最大尺寸，且只允许等尺寸转换为 NV12/YUYV；
+ *          - 叠加层不允许与去隔行同时使用，裁剪尺寸须与（旋转后的）输出一致，
+ *            并计算叠加层偏移；局部 alpha 时按叠加层宽度计算 alpha 跨度和偏移；
+ *          - 依据缩放、CSC、翻转、格式变化、叠加、去隔行、tiled 输入推导
+ *            mode（IC/ROT/VDI/VDOA/VDOA_BAND）；
+ *          - 输出超出单条带上限或 VDI 输入超宽时选择左右/上下拆分，调整超时
+ *            下限并调用 update_split_setting()；
+ *          - 恢复之前交换的裁剪宽高，若最终无任何处理需求则报
+ *            IPU_CHECK_ERR_PROC_NO_NEED，否则检查 U/V 偏移的对齐告警位。
+ *          debug 打开时打印错误或告警的可读信息。
+ *
+ * @param[in,out] t 任务条目，裁剪框、mode、split_mode、偏移与超时会被就地更新
+ *
+ * @return IPU_CHECK_OK、告警位组合，或大于 IPU_CHECK_ERR_MIN 的错误码
+ */
 
 static int check_task(struct ipu_task_entry *t)
 {
@@ -1272,6 +1533,20 @@ done:
     return ret;
 }
 
+/**
+ * @brief 在 check_task() 之后补齐任务类型与 VDOA 相关设置
+ *
+ * @details 检查失败（返回值大于 IPU_CHECK_ERR_MIN）时返回 -EINVAL。
+ *          含 VDI_MODE 时固定使用 VF 任务号并置 VDI_VF 位，若同时需要旋转
+ *          再置 ROT_VF；模式恰为 VDOA_MODE 时要求此前未选中任何 IPU 任务，
+ *          然后置 VDOA_ONLY；带 VDOA_BAND_MODE 时把 band_lines 预设为 3
+ *          （即 8 行一条带，以节省带宽缓冲）。最后按 debug 开关打印任务信息。
+ *
+ * @param[in,out] t 任务条目
+ *
+ * @return 成功返回 0，检查失败或 VDOA 任务冲突返回 -EINVAL
+ */
+
 static int prepare_task(struct ipu_task_entry *t)
 {
     int ret = 0;
@@ -1309,6 +1584,18 @@ static int prepare_task(struct ipu_task_entry *t)
     return ret;
 }
 
+/**
+ * @brief 查询指定 IPU 的 VF 或 PP 通路是否仍被占用
+ *
+ * @details VF 通路同时检查 VDI+PRP VF 通道、PRP VF 通道与 VF 旋转通道；
+ *          PP 通路检查 PP 通道与 PP 旋转通道。任一通道状态非零即视为忙。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] is_vf 非 0 查询 VF 通路，0 查询 PP 通路
+ *
+ * @return 非 0 表示忙，0 表示空闲
+ */
+
 static uint32_t ic_vf_pp_is_busy(struct ipu_soc *ipu, bool is_vf)
 {
     uint32_t    status;
@@ -1326,6 +1613,25 @@ static uint32_t ic_vf_pp_is_busy(struct ipu_soc *ipu, bool is_vf)
         return status || status_rot;
     }
 }
+
+/**
+ * @brief 在资源表中尝试为非阻塞地申请 VDOA 与 IPU 通道
+ *
+ * @details 全程持有 ipu_ch_tbl.lock。需要 VDOA 时：已有句柄则视为已持有，
+ *          否则在 vdoa_used 空闲时置位并调用 vdoa_get_handle()，已被占用则
+ *          直接失败；VDOA_ONLY 任务只申请 VDOA 后即返回。
+ *          随后先扫描各 IPU 的 VF 槽位，VDI 任务只占槽位，IC/ROT 任务同时
+ *          置 task_id 与 IC_VF/ROT_VF；VF 全忙时再扫描 PP 槽位并置
+ *          IC_PP/ROT_PP。成功后记录 ipu、ipu_id、dev，并递增 res_get
+ *          用于发现重复申请（计数到 2 时打印错误）。
+ *
+ * @param[in,out] t 任务条目，成功时就地记录所分配的 IPU 与任务号
+ *
+ * @return 非 0 表示申请成功；VDOA 任务要求 VDOA 与 IPU 都申请成功
+ *
+ * @note ipu_get_soc() 返回错误指针时仅打印日志，仍会把该指针写入 t->ipu
+ *       并解引用 ipu->dev。属代码现状，本批仅登记不改。
+ */
 
 static int _get_vdoa_ipu_res(struct ipu_task_entry *t)
 {
@@ -1446,6 +1752,19 @@ out:
         return found_ipu;
 }
 
+/**
+ * @brief 归还 _get_vdoa_ipu_res() 申请到的 VDOA 与 IPU 通道
+ *
+ * @details 在资源表锁内：若任务使用 VDOA 且资源表中确实被占用，则清除
+ *          vdoa_used、调用 vdoa_put_handle() 并清除对应 IPU 的 vdoa_en；
+ *          若为仅 VDOA 的任务则到此为止。否则清除
+ *          used[ipu_id][task_id - 1] 槽位，并递增 res_free 以发现重复归还
+ *          （计数到 2 时打印错误）。资源表未被占用却带着句柄时同样打印错误。
+ *
+ * @param[in,out] tsk 任务条目，句柄与占用标记会被清除
+ * @param[in] vdoa_only 非 0 表示只归还 VDOA、不归还 IPU 槽位
+ */
+
 static void put_vdoa_ipu_res(struct ipu_task_entry *tsk, int vdoa_only)
 {
     int ret;
@@ -1489,6 +1808,20 @@ out:
             __func__, tsk->task_no, rel_vdoa, rel_ipu);
     mutex_unlock(&tbl->lock);
 }
+
+/**
+ * @brief 申请 VDOA/IPU 资源，失败时阻塞等待其他任务释放
+ *
+ * @details 先调用一次 _get_vdoa_ipu_res()；失败则清空 ipu_id（置 -1）与
+ *          ipu，递增 req_cnt 后在 res_waitq 上等待，条件仍是重新尝试申请，
+ *          超时时间为 timeout 减 DEF_DELAY_MS。超时则置
+ *          STATE_RES_TIMEOUT 并返回 0；被唤醒后检查是否真的拿到 IPU，
+ *          并递减 req_cnt（计数为负说明配对错误）。拿到资源后打印调试信息。
+ *
+ * @param[in,out] t 任务条目
+ *
+ * @return 1 表示成功获得资源，0 表示超时或失败
+ */
 
 static int get_vdoa_ipu_res(struct ipu_task_entry *t)
 {
@@ -1538,6 +1871,22 @@ out:
     return found;
 }
 
+/**
+ * @brief 由用户态任务描述创建内部任务条目
+ *
+ * @details 零初始化分配 ipu_task_entry，初始化引用计数，默认 dev 为全局
+ *          ipu_dev、ipu_id 为 -1；复制输入、输出与叠加层（仅叠加使能时），
+ *          超时小于等于 DEF_TIMEOUT_MS 时提升为 DEF_TIMEOUT_MS。
+ *
+ * @param[in] task 用户态传入的任务描述
+ *
+ * @return 成功返回任务条目指针，内存不足返回 ERR_PTR(-ENOMEM)
+ *
+ * @note state 字段类型为 ipu_state_t 枚举，这里却写入负的 -EINVAL，
+ *       而多处日志直接用 state 作为 state_msg[] 的下标，可能越界读取。
+ *       属代码现状，本批仅登记不改。
+ */
+
 static struct ipu_task_entry *create_task_entry(struct ipu_task *task)
 {
     struct ipu_task_entry *tsk;
@@ -1566,12 +1915,38 @@ static struct ipu_task_entry *create_task_entry(struct ipu_task *task)
     return tsk;
 }
 
+/**
+ * @brief 任务条目引用计数归零时的释放回调
+ *
+ * @details 由 kref_put() 调用，通过 container_of() 由 refcount 反查
+ *          ipu_task_entry 并 kfree() 整块内存。
+ *
+ * @param[in] ref 指向任务条目内嵌的 kref
+ */
+
 static void task_mem_free(struct kref *ref)
 {
     struct ipu_task_entry *tsk =
         container_of(ref, struct ipu_task_entry, refcount);
     kfree(tsk);
 }
+
+/**
+ * @brief 为拆分条带创建一个子任务条目并入队到父任务的拆分链表
+ *
+ * @details 以 sp_task->task 创建任务条目，继承条带编号后调用
+ *          prepare_task() 做参数检查；成功后记录父任务、复制父任务已算好的
+ *          条带设置，把子任务加入 parent->split_list 并把状态置为
+ *          STATE_QUEUE。
+ *
+ * @param[in,out] sp_task 拆分任务描述，成功后 child_task 指向新条目
+ *
+ * @return 成功返回 0，创建或检查失败返回相应负错误码
+ *
+ * @note 失败路径直接 kfree() 子任务，但 sp_task->child_task 仍指向已释放
+ *       的对象，queue_split_task() 的错误日志会再次解引用它。
+ *       属代码现状，本批仅登记不改。
+ */
 
 int create_split_child_task(struct ipu_split_task *sp_task)
 {
@@ -1602,6 +1977,21 @@ err:
     return ret;
 }
 
+/**
+ * @brief 检查拆分任务数组中是否已有子任务完成
+ *
+ * @details 在父任务的 split_lock 保护下顺序扫描前 num 个子任务，找到第一个
+ *          split_done 置位的条目即返回。该函数被用作 wait_event_timeout()
+ *          的唤醒条件，因此每次判断都会重新取锁。
+ *
+ * @param[in] sp_task 拆分任务数组
+ * @param[in] parent 父任务，提供 split_lock
+ * @param[in] num 子任务个数
+ * @param[out] idx 找到时写入完成子任务的下标，未找到时为 -EINVAL
+ *
+ * @return 找到已完成的子任务返回 1，否则返回 0
+ */
+
 static inline int sp_task_check_done(struct ipu_split_task *sp_task,
                                      struct ipu_task_entry *parent, int num, int *idx)
 {
@@ -1627,6 +2017,23 @@ out:
     mutex_unlock(lock);
     return ret;
 }
+
+/**
+ * @brief 填充一个拆分条带的子任务描述并创建其子任务条目
+ *
+ * @details 把条带标志或进 task_no 低 4 位，从父任务复制输入、输出、叠加层与
+ *          task_id；超时按拆分份数均分（左右/上下拆分为二分之一，四象限为
+ *          四分之一）。条带宽高取自父任务算好的 sp_setting；旋转 90 度及以上
+ *          时输出宽高对调，并交换左右/上下分割线的对应关系。
+ *          随后按条带标志累加输入、叠加层与输出的起始坐标；输出坐标的修正
+ *          再按 8 种旋转/翻转模式分别处理（垂直翻转、水平翻转、180 度、
+ *          90 度右转及其两种镜像、90 度左转），默认分支打印错误。
+ *
+ * @param[in] stripe 条带标志组合（LEFT/RIGHT/UP/DOWN_STRIPE）
+ * @param[in,out] sp_task 拆分任务描述，任务参数被就地填写
+ *
+ * @return 创建成功返回 0，失败返回 create_split_child_task() 的错误码
+ */
 
 static int create_split_task(
     int stripe,
@@ -1846,6 +2253,23 @@ static int create_split_task(
     return ret;
 }
 
+/**
+ * @brief 初始化拆分环境并按拆分模式创建全部子任务
+ *
+ * @details 先初始化父任务的 split_lock、vdic_lock、split_waitq 与
+ *          split_list，再清零子任务数组并写入父任务指针与 task_no。
+ *          左右、上下拆分各创建 2 个条带（顺序为右/左、下/上），四象限拆分
+ *          创建 4 个条带（右下、左下、右上、左上）。任一条带创建失败即跳转
+ *          清理；全部成功时逐条打印调试信息。
+ *          清理路径对已创建的子任务 kfree() 并把父任务状态置为 STATE_ERR。
+ *
+ * @param[in,out] t 父任务条目
+ * @param[out] sp_task 子任务描述数组，长度至少为 size
+ * @param[in] size 需要创建的子任务个数（2 或 4）
+ *
+ * @return 全部成功返回 0，否则返回首个失败条带的错误码
+ */
+
 static int queue_split_task(struct ipu_task_entry *t,
                             struct ipu_split_task *sp_task, uint32_t size)
 {
@@ -1948,6 +2372,28 @@ err_exit:
     return ret;
 
 }
+
+/**
+ * @brief 为一个 tiled 输入通道配置 VDOA 参数并初始化通道缓冲区
+ *
+ * @details 输出格式仅支持 YUYV 与 NV12。三场去隔行且输入为 tiled NV12F 时，
+ *          按 ch_type 分别取前一帧、当前帧、后一帧地址（基址加一个场大小），
+ *          场高取裁剪高度的一半，并置 interlaced/scan_order；渐进式 tiled NV12
+ *          只在 INPUT_CHAN 下取整帧地址。条带模式要求 band_lines 为 3/4/5，
+ *          否则报错，取值转换为每条约 1 至 32 行。
+ *          随后反查本 IPU 在全局表中的编号填入 VDOA 参数（VDOA_ONLY 任务
+ *          固定使用 0），并按输出格式设置像素格式、跨度与输出缓冲大小。
+ *          非条带模式只允许 VDOA_ONLY 任务，直接以输出缓冲区作为 VDOA 目标。
+ *          调用 vdoa_setup() 后取回 VDOA 输出缓冲，非 VDOA_ONLY 任务再用它
+ *          初始化 IPU 通道缓冲区，条带模式下再设置通道条带行数。
+ *
+ * @param[in] ipu IPU 实例，VDOA_ONLY 任务可为 NULL
+ * @param[in] t 任务条目
+ * @param[in] channel 需要初始化的 IPU 通道
+ * @param[in] ch_type 输入通道类型（INPUT_CHAN/INPUT_CHAN_VDI_P/_VDI_N）
+ *
+ * @return 成功返回 0，参数不合法或下游调用失败返回负错误码
+ */
 
 static int init_tiled_buf(struct ipu_soc *ipu, struct ipu_task_entry *t,
                           ipu_channel_t channel, uint32_t ch_type)
@@ -2108,6 +2554,18 @@ done:
     return ret;
 }
 
+/**
+ * @brief 按 tiled 输入格式初始化全部输入通道缓冲区
+ *
+ * @details tiled NV12 只需初始化 IC 输入通道；tiled NV12F（隔行）需要初始化
+ *          当前场、前一场、后一场三个通道。其他格式视为参数错误。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] t 任务条目
+ *
+ * @return 成功返回 0，格式不支持或下游失败返回负错误码
+ */
+
 static int init_tiled_ch_bufs(struct ipu_soc *ipu, struct ipu_task_entry *t)
 {
     int ret = 0;
@@ -2133,6 +2591,29 @@ static int init_tiled_ch_bufs(struct ipu_soc *ipu, struct ipu_task_entry *t)
 done:
     return ret;
 }
+
+/**
+ * @brief 初始化 IC/VDI 通道及其全部输入、叠加与输出缓冲区
+ *
+ * @details 若任务同时需要旋转，IC 的输出先落到中间旋转缓冲（r_* 字段），
+ *          否则直接落到最终输出缓冲；两种情况的格式、宽高、跨度与旋转参数
+ *          分别取自 set 中的对应字段。
+ *          随后填写 mem_prp_vf_mem 参数：输入/输出尺寸与格式、运动模式、
+ *          条带缩放比；叠加使能时补充图形格式、图形合成、全局/局部 alpha
+ *          与 colorkey；去隔行使能时按 field_fmt 选择顶场或底场，并按
+ *          RATE_EN 取出帧序号。
+ *          非 VDOA_ONLY 任务初始化 IC 通道，三场去隔行时再初始化前一场与
+ *          后一场通道；tiled 输入交由 init_tiled_ch_bufs() 处理，普通输入则
+ *          根据顶/底场与帧序号在 paddr、paddr_n 之间挑选当前、前、后场地址。
+ *          之后依次初始化叠加图形缓冲、局部 alpha 缓冲与（非 VDOA_ONLY 时的）
+ *          输出缓冲；条带模式且为 VDI_VF 任务时把 MEM_VDOA_MEM 链接到 IC 通道。
+ *          任一阶段失败都会把具体状态写入 t->state 并返回。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] t 任务条目
+ *
+ * @return 成功返回 0，否则返回底层调用的负错误码
+ */
 
 static int init_ic(struct ipu_soc *ipu, struct ipu_task_entry *t)
 {
@@ -2448,6 +2929,17 @@ done:
     return ret;
 }
 
+/**
+ * @brief 解除 VDOA 与 IC 的链接并销毁 IC/VDI 通道
+ *
+ * @details 条带模式且为 VDI_VF 任务时先解除 MEM_VDOA_MEM 到 IC 通道的链接
+ *          （失败仅记录状态，不中断流程），再销毁 IC 通道；三场去隔行时
+ *          继续销毁前一场与后一场通道。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] t 任务条目
+ */
+
 static void uninit_ic(struct ipu_soc *ipu, struct ipu_task_entry *t)
 {
     int ret;
@@ -2465,6 +2957,19 @@ static void uninit_ic(struct ipu_soc *ipu, struct ipu_task_entry *t)
         ipu_uninit_channel(ipu, t->set.vdi_ic_n_chan);
     }
 }
+
+/**
+ * @brief 初始化旋转通道及其输入、输出缓冲区
+ *
+ * @details 先初始化旋转通道；若任务同时含 IC/VDI，输入取自中间缓冲 r_*
+ *          （偏移为 0），否则取自原始输入缓冲及其偏移。输出缓冲使用最终
+ *          输出地址与偏移，旋转角度在输入缓冲区上设置，输出缓冲区不再旋转。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] t 任务条目
+ *
+ * @return 成功返回 0，通道或缓冲区初始化失败返回负错误码
+ */
 
 static int init_rot(struct ipu_soc *ipu, struct ipu_task_entry *t)
 {
@@ -2545,10 +3050,29 @@ done:
     return ret;
 }
 
+/**
+ * @brief 销毁任务使用的旋转通道
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] t 任务条目
+ */
+
 static void uninit_rot(struct ipu_soc *ipu, struct ipu_task_entry *t)
 {
     ipu_uninit_channel(ipu, t->set.rot_chan);
 }
+
+/**
+ * @brief 为任务挑选用于等待处理完成的 IPU 中断号
+ *
+ * @details 仅 IC/VDI 模式使用 IC 通道，否则使用旋转通道；再按通道类型映射到
+ *          对应的输出 EOF 中断：VF 旋转、PP 旋转、VF（含 VDI+PRF VF）输出、
+ *          PP 输出、VDIC 输出。其余通道返回 -EINVAL。
+ *
+ * @param[in] t 任务条目
+ *
+ * @return 非负中断号，无法映射时返回 -EINVAL
+ */
 
 static int get_irq(struct ipu_task_entry *t)
 {
@@ -2589,6 +3113,19 @@ static int get_irq(struct ipu_task_entry *t)
     return irq;
 }
 
+/**
+ * @brief 通道输出 EOF 中断处理函数
+ *
+ * @details dev_id 即等待该中断的任务条目：记录中断到达时刻（性能统计开启时）
+ *          后完成其 irq_comp，唤醒在 do_task() 中等待的线程。不读取硬件状态，
+ *          也不做其他处理。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev_id 任务条目指针
+ *
+ * @return IRQ_HANDLED
+ */
+
 static irqreturn_t task_irq_handler(int irq, void *dev_id)
 {
     struct ipu_task_entry *prev_tsk = dev_id;
@@ -2601,7 +3138,25 @@ static irqreturn_t task_irq_handler(int irq, void *dev_id)
     return IRQ_HANDLED;
 }
 
-/* Fix deinterlace up&down split mode medium line */
+/**
+ * @brief 拼接去隔行上下拆分后位于画面中缝的两个半帧
+ *
+ * @details 上下拆分时每半帧只输出一半行，需要把两个子任务各自产生的中缝
+ *          区域互换拼接。函数在父任务的 vdic_lock 保护下工作：
+ *          - 由 task_no 低 4 位取出条带类型，高位移出帧号；
+ *          - 行宽在打包 YUV（YUYV/UYVY）时按整像素字节计算，否则取裁剪宽度；
+ *          - 需搬移行数为（输出裁剪高减上下分割线）的一半，非正数则报错返回；
+ *          - 需要搬移的字节数或行数变化时重新分配父任务的两块临时缓冲；
+ *          - 输出缓冲位于有效页时用 page_address 取虚拟地址，否则 ioremap_nocache；
+ *          - UP/DOWN 及带 LEFT 的条带使用 buf0，带 RIGHT 的条带使用 buf1：
+ *            第一次到达的子任务把中缝半帧搬到临时缓冲并置位 filled 标志，
+ *            第二次到达的子任务把缓冲内容写回中缝另一侧，随后清除标志；
+ *            搬移前后分别对源、目的区域做 dmac 与 outer cache 刷新。
+ *          使用 ioremap 得到的地址在结束时 iounmap。
+ *
+ * @param[in] ipu IPU 实例（未使用）
+ * @param[in] t 拆分出的子任务条目
+ */
 static void vdi_split_process(struct ipu_soc *ipu, struct ipu_task_entry *t)
 {
     uint32_t vdi_size;
@@ -2823,6 +3378,24 @@ static void vdi_split_process(struct ipu_soc *ipu, struct ipu_task_entry *t)
     mutex_unlock(lock);
 }
 
+/**
+ * @brief 释放任务占用的中断、DMA 缓冲、通道及临时资源
+ *
+ * @details 去隔行使能、任务成功且条带含上下方向时，先调用
+ *          vdi_split_process() 完成中缝拼接；随后释放中断、释放 VDOA 输出
+ *          DMA 缓冲，并按模式关闭通道：仅 IC 时关 IC 与三场的 P/N 通道，
+ *          仅旋转时关旋转通道，IC+旋转时先解链接再依次关旋转、IC 与 P/N。
+ *          关闭过程中的错误仅通过 CHECK_RETCODE_CONT 记录状态，不中断流程；
+ *          最后销毁相应通道并做性能统计。
+ *
+ * @param[in] t 任务条目
+ * @param[in] fail 非 0 表示任务已失败，跳过去隔行拼接
+ *
+ * @note 函数末尾无条件把 t->state 置为 STATE_OK，会覆盖前面
+ *       STATE_DISABLE_CHAN_FAIL / STATE_UNLINK_CHAN_FAIL 的记录。
+ *       属代码现状，本批仅登记不改。
+ */
+
 static void do_task_release(struct ipu_task_entry *t, int fail)
 {
     int ret;
@@ -2896,6 +3469,17 @@ static void do_task_release(struct ipu_task_entry *t, int fail)
     return;
 }
 
+/**
+ * @brief 执行仅由 VDOA 完成的 tiled 到光栅格式转换任务
+ *
+ * @details 以 NULL 作为 IPU 实例初始化 tiled 通道缓冲区（内部只配置 VDOA，
+ *          输出直接写入任务给定的输出缓冲），随后启动 VDOA 并按默认超时
+ *          VDOA_DEF_TIMEOUT_MS 等待完成，最后停止 VDOA。成功时状态置
+ *          STATE_OK，任一步失败则记录对应状态。
+ *
+ * @param[in] t 任务条目
+ */
+
 static void do_task_vdoa_only(struct ipu_task_entry *t)
 {
     int ret;
@@ -2911,6 +3495,33 @@ static void do_task_vdoa_only(struct ipu_task_entry *t)
 out:
     return;
 }
+
+/**
+ * @brief 在单个 IPU 上完成一次任务的通道配置、启动与等待
+ *
+ * @details 任务没有绑定 IPU 时直接置 STATE_NO_IPU 返回。初始化完成量并打印
+ *          任务信息后：
+ *          - 依据任务位选择 IC 通道（PP、VF、VDI+PRP VF，条带模式用
+ *            MEM_VDI_MEM，三场时另选 P/N 通道）与旋转通道；
+ *          - 按 task_id 检查对应通路是否忙，忙则置 STATE_IPU_BUSY，非法
+ *            task_id 直接报错返回；随后取得中断号；
+ *          - 按模式配置通道：仅 IC 调 init_ic()，仅旋转调 init_rot()，
+ *            IC+旋转则先按旋转角度确定中间缓冲宽高与大小（必要时重分配
+ *            ipu->rot_dma 对应槽位）再初始化两个通道并互链；
+ *          - 申请中断后使能通道，并按模式选择输出、叠加图形、局部 alpha、
+ *            输入缓冲区（三场去隔行用 ipu_select_multi_vdi_buffer 一次性
+ *            选择多场）；
+ *          - 需要拆分时先把状态置为 STATE_IN_PROGRESS；条带模式下启动 VDOA；
+ *          - 在 irq_comp 上等待中断，超时时间为 timeout 减 DEF_DELAY_MS。
+ *          各阶段失败均跳转到统一的 chan_rel 标签，停止 VDOA 后调用
+ *          do_task_release()，并以状态是否达到 STATE_ERR 作为失败标志。
+ *
+ * @param[in] t 任务条目
+ *
+ * @note 通道配置阶段失败时同样会走到 chan_rel 并调用 do_task_release()，
+ *       此时中断尚未申请、通道也未使能，仍会执行 ipu_free_irq() 与
+ *       关通道/销毁通道操作。属代码现状，本批仅登记不改。
+ */
 
 static void do_task(struct ipu_task_entry *t)
 {
@@ -3212,6 +3823,21 @@ chan_setup:
     return;
 }
 
+/**
+ * @brief 把超宽去隔行输入拆成左右两半分别经 VDOA 处理
+ *
+ * @details 输入宽度大于 VDI 上限时使用：注释说明暂不支持裁剪，因此把裁剪
+ *          起点清零，输入/输出裁剪宽取输入宽度的一半、高取整帧高。
+ *          随后循环两次，分别处理左右两半：累加裁剪起始 X 坐标后重新校验
+ *          裁剪框并重算输入、输出偏移，再调用 do_task() 执行。裁剪校验失败
+ *          时状态置为 STATE_ERR 并退出。
+ *
+ * @param[in,out] t 任务条目，两次循环会改写裁剪与偏移
+ *
+ * @note 校验输出裁剪时传入的宽度是 t->input.width，而重算偏移时使用的是
+ *       t->output.width，两处取值不一致。属代码现状，本批仅登记不改。
+ */
+
 static void do_task_vdoa_vdi(struct ipu_task_entry *t)
 {
     int i;
@@ -3275,6 +3901,20 @@ done:
     return;
 }
 
+/**
+ * @brief 取得资源后按任务类型分派执行，并通知等待中的父任务
+ *
+ * @details 调用 get_vdoa_ipu_res() 申请 VDOA/IPU 资源，失败只打印错误并返回。
+ *          成功后按类型分派：VDOA_ONLY 任务交给 do_task_vdoa_only()；
+ *          条带模式下宽度超过 VDI 上限的 tiled NV12F 任务交给
+ *          do_task_vdoa_vdi() 分两半处理；其余交给 do_task()。执行完毕归还
+ *          资源。状态非 STATE_OK 时打印状态描述。
+ *          若当前任务是拆分出的子任务，则在父任务 split_lock 保护下置
+ *          split_done 并唤醒父任务的 split_waitq。
+ *
+ * @param[in] t 任务条目
+ */
+
 static void get_res_do_task(struct ipu_task_entry *t)
 {
     uint32_t    found;
@@ -3317,6 +3957,24 @@ static void get_res_do_task(struct ipu_task_entry *t)
 
     return;
 }
+
+/**
+ * @brief 等待全部拆分子任务完成并回收其资源
+ *
+ * @details 按子任务个数循环在 parent->split_waitq 上等待
+ *          sp_task_check_done() 报告的完成事件，超时时间为父任务 timeout 减
+ *          DEF_DELAY_MS。超时则记录 -ETIMEDOUT，并打印各 IPU 的 VF/PP 忙状态
+ *          以及每个子任务的完成标志、状态、是否仍在链表上，便于定位。
+ *          每等到一个子任务就清除其 split_done 并打印状态。
+ *          最后统一清理：仍在全局任务链表上的子任务在自旋锁保护下摘除，
+ *          状态异常者打印错误，然后对每个子任务执行 kref_put()；释放父任务
+ *          的两块去隔行临时缓冲；按是否超时把父任务状态置为 STATE_TIMEOUT
+ *          或 STATE_OK。
+ *
+ * @param[in] parent 父任务条目
+ * @param[in] sp_task 子任务描述数组
+ * @param[in] size 子任务个数
+ */
 
 static void wait_split_task_complete(struct ipu_task_entry *parent,
                                      struct ipu_split_task *sp_task, uint32_t size)
@@ -3448,6 +4106,20 @@ out:
     return;
 }
 
+/**
+ * @brief 从全局任务链表头部取出一个待执行任务
+ *
+ * @details 在 ipu_task_list_lock 保护下判断链表是否非空，并取第一个条目：
+ *          仅当其 task_in_list 为真时摘链、把指针写入 *t 并 kref_get()；
+ *          否则打印“不在链表上”的错误，*t 保持 NULL。
+ *          函数返回的是“链表非空”这一事实，调用者仍需检查 *t。
+ *
+ * @param[out] t 取出的任务条目，未取到时为 NULL
+ * @param[in] thread_id 当前线程编号，仅用于日志
+ *
+ * @return 非 0 表示链表非空（不代表一定取到任务），0 表示链表为空
+ */
+
 static inline int find_task(struct ipu_task_entry **t, int thread_id)
 {
     int found;
@@ -3480,6 +4152,26 @@ static inline int find_task(struct ipu_task_entry **t, int thread_id)
 
     return found;
 }
+
+/**
+ * @brief IPU/VDOA 任务处理内核线程主循环
+ *
+ * @details 线程启动时递增全局 thread_id 作为自身编号，设置为 SCHED_FIFO
+ *          并以 MAX_USER_RT_PRIO/2 - 1 的优先级运行（低于中断线程）；非 VDOA
+ *          线程还被绑定到第一个在线 CPU。
+ *          主循环中等待 thread_waitq 上的任务：
+ *          - 需要拆分且无父任务时作为拆分父任务：按拆分模式创建 2 或 4 个子
+ *            任务，把它们挂到全局链表，先摘出第一个由本线程执行，唤醒其他
+ *            线程分担剩余子任务，必要时主动 schedule 让出 CPU 以便其他线程
+ *            申请资源，最后等待全部子任务完成；
+ *          - 其余任务（含拆分出的子任务）直接调用 get_res_do_task()。
+ *          非子任务完成后递增 done 并唤醒任务等待队列；每轮结束都
+ *          kref_put() 释放本线程持有的引用。
+ *
+ * @param[in] argv 指向 ipu_thread_data 的线程参数
+ *
+ * @return 线程退出时返回 0
+ */
 
 static int ipu_task_thread(void *argv)
 {
@@ -3626,6 +4318,18 @@ static int ipu_task_thread(void *argv)
     return 0;
 }
 
+/**
+ * @brief 校验用户任务并把规整后的参数回写给用户
+ *
+ * @details 由任务描述创建内部条目后调用 check_task()，随后把条目中被补全或
+ *          调整过的输入、输出、叠加层参数复制回调用者的任务结构，使调用者
+ *          能看到最终的裁剪框与超时设置；打印任务信息后释放条目。
+ *
+ * @param[in,out] task 用户任务描述，成功时被规整后的参数覆盖
+ *
+ * @return check_task() 的检查结果（0、告警位或错误码），创建失败返回负错误码
+ */
+
 int ipu_check_task(struct ipu_task *task)
 {
     struct ipu_task_entry *tsk;
@@ -3651,6 +4355,23 @@ int ipu_check_task(struct ipu_task *task)
     return ret;
 }
 EXPORT_SYMBOL_GPL(ipu_check_task);
+
+/**
+ * @brief 提交任务到全局队列并等待其执行完成
+ *
+ * @details 创建任务条目并调用 prepare_task() 完成检查与模式推导；需要拆分时
+ *          预先初始化各阶段性能计时点。任务号由全局帧号递增后左移 4 位得到
+ *          （低 4 位留给条带标志），初始化任务等待队列后把条目加入全局链表
+ *          并唤醒工作线程。
+ *          随后在任务等待队列上等待 done 计数，超时为任务自身的 timeout；
+ *          超时返回 -ETIMEDOUT，执行状态非 STATE_OK 返回 -ECANCELED，
+ *          否则返回 0。结束后若条目仍在链表中则摘除，按需打印性能统计，
+ *          最后释放条目引用。
+ *
+ * @param[in] task 用户任务描述
+ *
+ * @return 0 表示成功；超时、被取消或准备失败时返回相应负错误码
+ */
 
 int ipu_queue_task(struct ipu_task *task)
 {
@@ -3754,11 +4475,45 @@ done:
 }
 EXPORT_SYMBOL_GPL(ipu_queue_task);
 
+/**
+ * @brief 字符设备打开回调
+ *
+ * @details 递增全局 file_index 并把结果作为该打开实例的标识存入
+ *          file->private_data，供分配记录与关闭时按实例回收内存使用。
+ *
+ * @param[in] inode inode（未使用）
+ * @param[in,out] file 文件对象
+ *
+ * @return 恒为 0
+ */
+
 static int mxc_ipu_open(struct inode *inode, struct file *file)
 {
     file->private_data = (void *)atomic_inc_return(&file_index);
     return 0;
 }
+
+/**
+ * @brief 字符设备 ioctl 回调
+ *
+ * @details 支持四个命令：
+ *          - IPU_CHECK_TASK：拷入任务描述、调用 ipu_check_task() 后把结果拷回；
+ *          - IPU_QUEUE_TASK：拷入任务描述并调用 ipu_queue_task() 同步执行；
+ *          - IPU_ALLOC：按用户给定大小申请一致性 DMA 内存，记录所属打开实例
+ *            并加入全局分配链表，最后把物理地址返回给用户；
+ *          - IPU_FREE：按物理地址在链表中查找并释放对应分配。
+ *          未知命令直接返回 0。用户态拷贝失败返回 -EFAULT。
+ *
+ * @param[in] file 文件对象，private_data 为打开实例标识
+ * @param[in] cmd ioctl 命令
+ * @param[in] arg 用户态参数地址
+ *
+ * @return 0 或命令执行结果，失败时返回负错误码
+ *
+ * @note IPU_ALLOC 用未对齐的 size 调用 dma_alloc_coherent()，而记录、释放和
+ *       mmap 使用的是 PAGE_ALIGN 后的 mem->size，申请与释放长度不一致。
+ *       属代码现状，本批仅登记不改。
+ */
 
 static long mxc_ipu_ioctl(struct file *file,
                           uint32_t cmd, uint64_t arg)
@@ -3874,6 +4629,19 @@ static long mxc_ipu_ioctl(struct file *file,
     return ret;
 }
 
+/**
+ * @brief 把 IPU_ALLOC 申请的 DMA 缓冲区映射到用户空间
+ *
+ * @details 以 vma 的页偏移换算出的物理地址在全局分配链表中查找记录；
+ *          未找到或映射长度超过记录大小时返回 -EINVAL。找到后把页属性改为
+ *          write-combine，并用 remap_pfn_range() 建立映射，失败返回 -ENOBUFS。
+ *
+ * @param[in] file 文件对象（未使用）
+ * @param[in,out] vma 虚拟内存区域
+ *
+ * @return 成功返回 0，否则返回 -EINVAL 或 -ENOBUFS
+ */
+
 static int mxc_ipu_mmap(struct file *file, struct vm_area_struct *vma)
 {
     bool found = false;
@@ -3910,6 +4678,19 @@ static int mxc_ipu_mmap(struct file *file, struct vm_area_struct *vma)
     return 0;
 }
 
+/**
+ * @brief 字符设备关闭回调，回收该打开实例仍持有的 DMA 内存
+ *
+ * @details 在分配锁保护下遍历全局分配链表，把 file_index 与当前实例一致且
+ *          地址非空的记录摘链、释放一致性 DMA 内存并释放记录本身；最后递减
+ *          全局 file_index。
+ *
+ * @param[in] inode inode（未使用）
+ * @param[in] file 文件对象
+ *
+ * @return 恒为 0
+ */
+
 static int mxc_ipu_release(struct inode *inode, struct file *file)
 {
     struct ipu_alloc_list *mem;
@@ -3943,6 +4724,20 @@ static struct file_operations mxc_ipu_fops = {
     .unlocked_ioctl = mxc_ipu_ioctl,
 };
 #endif /* 0 */
+
+/**
+ * @brief 注册一个 IPU 实例的设备接口
+ *
+ * @details 首次调用（ipu_class 为空）时分配并注册名为 "mxc_ipu" 的设备类，
+ *          同时初始化通道占用表锁；随后把全局 IPU 数量更新为 id 加一。
+ *          字符设备创建、每个 IPU 两个任务线程的创建及其失败回滚路径均被
+ *          \#if 0 关闭，因此当前只完成类注册与计数。
+ *
+ * @param[in] ipu IPU 实例（当前未使用）
+ * @param[in] id IPU 编号，最大编号加一即为全局实例数
+ *
+ * @return 成功返回 0，类分配失败返回负错误码
+ */
 
 int register_ipu_device(struct ipu_soc *ipu, int id)
 {
@@ -4054,6 +4849,17 @@ register_cdev_fail:
     return ret;
 #endif /* 0 */
 }
+
+/**
+ * @brief 注销 IPU 实例的设备接口
+ *
+ * @details 若设备类已注册则调用 vmm_device_driver_unregister_class() 注销。
+ *          停止任务线程、释放旋转 DMA 缓冲以及销毁字符设备的代码均被
+ *          \#if 0 关闭，因此当前只做类注销。
+ *
+ * @param[in] ipu IPU 实例（未使用）
+ * @param[in] id IPU 编号（未使用）
+ */
 
 void unregister_ipu_device(struct ipu_soc *ipu, int id)
 {

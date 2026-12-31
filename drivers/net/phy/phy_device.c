@@ -46,12 +46,30 @@
 #define MODULE_INIT      phy_init
 #define MODULE_EXIT      phy_exit
 
+/**
+ * @brief 释放 PHY 设备的一个引用
+ *
+ * @details 通过 put_device 递减内嵌设备的引用计数，计数归零时由
+ *          phy_device_release 释放内存。
+ *
+ * @param[in] phydev 待释放的 PHY 设备
+ */
+
 void phy_device_free(struct phy_device *phydev)
 {
     put_device(&phydev->dev);
 }
 
 EXPORT_SYMBOL(phy_device_free);
+
+/**
+ * @brief PHY 内嵌设备的释放回调
+ *
+ * @details 设备引用计数归零时由设备模型调用，释放包含该 device 的
+ *          phy_device 结构。
+ *
+ * @param[in] dev 内嵌于 phy_device 的设备对象
+ */
 
 static void phy_device_release(struct device *dev)
 {
@@ -67,14 +85,18 @@ static DEFINE_MUTEX(phy_fixup_lock);
 
 static int phy_attach_direct(struct net_device *dev, struct phy_device *phydev, uint32_t flags, phy_interface_t interface);
 
-/*
- * Creates a new phy_fixup and adds it to the list
- * @bus_id: A string which matches phydev->dev.bus_id (or PHY_ANY_ID)
- * @phy_uid: Used to match against phydev->phy_id (the UID of the PHY)
- *  It can also be PHY_ANY_UID
- * @phy_uid_mask: Applied to phydev->phy_id and fixup->phy_uid before
- *  comparison
- * @run: The actual code to be run when a matching PHY is found
+/**
+ * @brief 注册一条 PHY 修正（fixup）规则
+ *
+ * @details 分配并清零 fixup 结构，记录总线 ID、PHY UID 及其掩码和回调，
+ *          然后在互斥锁保护下追加到全局 fixup 链表尾部。
+ *
+ * @param[in] bus_id 匹配用的总线 ID，可用 PHY_ANY_ID 表示任意
+ * @param[in] phy_uid 匹配用的 PHY UID，可用 PHY_ANY_UID 表示任意
+ * @param[in] phy_uid_mask 比较 UID 时使用的掩码
+ * @param[in] run 匹配成功后执行的回调
+ *
+ * @return 成功返回 0，内存不足返回 -ENOMEM
  */
 int phy_register_fixup(const char *bus_id, uint32_t phy_uid, uint32_t phy_uid_mask, int (*run)(struct phy_device *))
 {
@@ -100,7 +122,18 @@ int phy_register_fixup(const char *bus_id, uint32_t phy_uid, uint32_t phy_uid_ma
 
 EXPORT_SYMBOL(phy_register_fixup);
 
-/* Registers a fixup to be run on any PHY with the UID in phy_uid */
+/**
+ * @brief 注册仅按 PHY UID 匹配的修正规则
+ *
+ * @details 以 PHY_ANY_ID 作为总线 ID 调用 phy_register_fixup，使规则对所有
+ *          总线上的匹配 UID 生效。
+ *
+ * @param[in] phy_uid 匹配用的 PHY UID
+ * @param[in] phy_uid_mask 比较 UID 时使用的掩码
+ * @param[in] run 匹配成功后执行的回调
+ *
+ * @return 成功返回 0，内存不足返回 -ENOMEM
+ */
 int phy_register_fixup_for_uid(uint32_t phy_uid, uint32_t phy_uid_mask, int (*run)(struct phy_device *))
 {
     return phy_register_fixup(PHY_ANY_ID, phy_uid, phy_uid_mask, run);
@@ -108,7 +141,17 @@ int phy_register_fixup_for_uid(uint32_t phy_uid, uint32_t phy_uid_mask, int (*ru
 
 EXPORT_SYMBOL(phy_register_fixup_for_uid);
 
-/* Registers a fixup to be run on the PHY with id string bus_id */
+/**
+ * @brief 注册仅按总线 ID 匹配的修正规则
+ *
+ * @details 以 PHY_ANY_UID 与全 1 掩码调用 phy_register_fixup，使规则对指定
+ *          设备上的任意 PHY 生效。
+ *
+ * @param[in] bus_id 匹配用的总线 ID
+ * @param[in] run 匹配成功后执行的回调
+ *
+ * @return 成功返回 0，内存不足返回 -ENOMEM
+ */
 int phy_register_fixup_for_id(const char *bus_id, int (*run)(struct phy_device *))
 {
     return phy_register_fixup(bus_id, PHY_ANY_UID, 0xffffffff, run);
@@ -116,9 +159,16 @@ int phy_register_fixup_for_id(const char *bus_id, int (*run)(struct phy_device *
 
 EXPORT_SYMBOL(phy_register_fixup_for_id);
 
-/*
- * Returns 1 if fixup matches phydev in bus_id and phy_uid.
- * Fixups can be set to match any in one or more fields.
+/**
+ * @brief 判断一条修正规则是否适用于指定 PHY
+ *
+ * @details 总线 ID 必须与设备名相同或规则取 PHY_ANY_ID；PHY UID 在掩码下
+ *          必须相等，或规则 UID 取 PHY_ANY_UID。两项均满足才算匹配。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] fixup 待判断的修正规则
+ *
+ * @return 匹配返回 1，否则返回 0
  */
 static int phy_needs_fixup(struct phy_device *phydev, struct phy_fixup *fixup)
 {
@@ -137,7 +187,16 @@ static int phy_needs_fixup(struct phy_device *phydev, struct phy_fixup *fixup)
     return 1;
 }
 
-/* Runs any matching fixups for this phydev */
+/**
+ * @brief 对指定 PHY 依次执行所有匹配的修正规则
+ *
+ * @details 在互斥锁保护下遍历全局 fixup 链表，对匹配项调用其 run 回调；
+ *          任一回调返回负值立即解锁并返回该错误。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 全部成功返回 0，否则返回首个失败回调的错误码
+ */
 int phy_scan_fixups(struct phy_device *phydev)
 {
     struct phy_fixup *fixup;
@@ -162,6 +221,25 @@ int phy_scan_fixups(struct phy_device *phydev)
 }
 
 EXPORT_SYMBOL(phy_scan_fixups);
+
+/**
+ * @brief 分配并初始化 phy_device 结构
+ *
+ * @details 零初始化分配设备后填写默认值：速度 0、双工 -1、链路视为已连接、
+ *          接口默认 GMII、自协商使能、状态 PHY_DOWN；记录 Clause 45 标志、
+ *          地址、PHY ID（必要时复制 c45 设备号表）、所属总线与父设备，设置
+ *          总线类型并按 @c bus:addr 规则命名，中断号取自总线的 irq 表或
+ *          PHY_POLL。随后初始化互斥锁、状态机延迟工作与中断工作，最后调用
+ *          device_initialize 完成设备初始化。
+ *
+ * @param[in] bus PHY 所属的 MII 总线
+ * @param[in] addr PHY 地址
+ * @param[in] phy_id PHY 标识（Clause 45 时为 0）
+ * @param[in] is_c45 是否为 Clause 45 PHY
+ * @param[in] c45_ids Clause 45 设备号信息，可为 NULL
+ *
+ * @return 成功返回新设备指针，内存不足返回 ERR_PTR(-ENOMEM)
+ */
 
 struct phy_device *phy_device_create(struct mii_bus *bus, int addr, int phy_id, bool is_c45, struct phy_c45_device_ids *c45_ids)
 {
@@ -226,17 +304,20 @@ struct phy_device *phy_device_create(struct mii_bus *bus, int addr, int phy_id, 
 EXPORT_SYMBOL(phy_device_create);
 
 /**
- * get_phy_c45_ids - reads the specified addr for its 802.3-c45 IDs.
- * @bus: the target MII bus
- * @addr: PHY address on the MII bus
- * @phy_id: where to store the ID retrieved.
- * @c45_ids: where to store the c45 ID information.
+ * @brief 读取 Clause 45 PHY 的设备包信息与各 MMD 标识
  *
- *   If the PHY devices-in-package appears to be valid, it and the
- *   corresponding identifiers are stored in @c45_ids, zero is stored
- *   in @phy_id.  Otherwise 0xffffffff is stored in @phy_id.  Returns
- *   zero on success.
+ * @details 从 MMD 1 开始（MMD 0 保留）读取寄存器 6 与 5 拼出 devices-in-package
+ *          的高 16 位与低 16 位，直到该字段非零；若低 29 位全为 1 则判定该地址
+ *          无设备，写入 0xffffffff 并成功返回。随后对设备包中每个置位的 MMD
+ *          读取 PHYSID1/PHYSID2 拼成 32 位 ID 存入 device_ids，最终把
+ *          @p phy_id 置 0。
  *
+ * @param[in] bus 目标 MII 总线
+ * @param[in] addr PHY 地址
+ * @param[out] phy_id 输出 PHY 标识，无设备时为 0xffffffff，否则为 0
+ * @param[out] c45_ids 输出设备包信息与各 MMD 标识
+ *
+ * @return 成功返回 0，寄存器读取失败返回 -EIO
  */
 static int get_phy_c45_ids(struct mii_bus *bus, int addr, uint32_t *phy_id, struct phy_c45_device_ids *c45_ids)
 {
@@ -305,20 +386,18 @@ static int get_phy_c45_ids(struct mii_bus *bus, int addr, uint32_t *phy_id, stru
 }
 
 /**
- * get_phy_id - reads the specified addr for its ID.
- * @bus: the target MII bus
- * @addr: PHY address on the MII bus
- * @phy_id: where to store the ID retrieved.
- * @is_c45: If true the PHY uses the 802.3 clause 45 protocol
- * @c45_ids: where to store the c45 ID information.
+ * @brief 读取指定地址 PHY 的标识
  *
- * Description: In the case of a 802.3-c22 PHY, reads the ID registers
- *   of the PHY at @addr on the @bus, stores it in @phy_id and returns
- *   zero on success.
+ * @details Clause 45 设备直接转交 get_phy_c45_ids；Clause 22 设备依次读取
+ *          PHYSID1 与 PHYSID2，分别作为 ID 的高 16 位与低 16 位。
  *
- *   In the case of a 802.3-c45 PHY, get_phy_c45_ids() is invoked, and
- *   its return value is in turn returned.
+ * @param[in] bus 目标 MII 总线
+ * @param[in] addr PHY 地址
+ * @param[out] phy_id 输出读到的 PHY 标识
+ * @param[in] is_c45 是否为 Clause 45 PHY
+ * @param[out] c45_ids Clause 45 设备号信息输出位置
  *
+ * @return 成功返回 0，读取失败返回 -EIO 或子函数的错误码
  */
 static int get_phy_id(struct mii_bus *bus, int addr, uint32_t *phy_id, bool is_c45, struct phy_c45_device_ids *c45_ids)
 {
@@ -351,13 +430,16 @@ static int get_phy_id(struct mii_bus *bus, int addr, uint32_t *phy_id, bool is_c
 }
 
 /**
- * get_phy_device - reads the specified PHY device and returns its @phy_device struct
- * @bus: the target MII bus
- * @addr: PHY address on the MII bus
- * @is_c45: If true the PHY uses the 802.3 clause 45 protocol
+ * @brief 探测指定地址并创建对应的 PHY 设备
  *
- * Description: Reads the ID registers of the PHY at @addr on the
- *   @bus, then allocates and returns the phy_device to represent it.
+ * @details 先读取 PHY 标识，读取出错返回错误指针；若标识低 29 位全为 1，
+ *          认为该地址没有设备并返回 NULL；否则分配并初始化 phy_device。
+ *
+ * @param[in] bus 目标 MII 总线
+ * @param[in] addr PHY 地址
+ * @param[in] is_c45 是否为 Clause 45 PHY
+ *
+ * @return 成功返回 phy_device，无设备返回 NULL，读取错误返回错误指针
  */
 struct phy_device *get_phy_device(struct mii_bus *bus, int addr, bool is_c45)
 {
@@ -385,8 +467,15 @@ struct phy_device *get_phy_device(struct mii_bus *bus, int addr, bool is_c45)
 EXPORT_SYMBOL(get_phy_device);
 
 /**
- * phy_device_register - Register the phy device on the MDIO bus
- * @phydev: phy_device structure to be added to the MDIO bus
+ * @brief 在 MDIO 总线上注册 PHY 设备
+ *
+ * @details 若该地址已被占用则返回 -EINVAL；否则先占用 phy_map 表项，执行
+ *          所有匹配的 fixup，再把内嵌设备加入设备模型。加入失败时打印错误
+ *          并清空 phy_map 表项。
+ *
+ * @param[in] phydev 待注册的 PHY 设备
+ *
+ * @return 成功返回 0，地址冲突或设备添加失败返回负错误码
  */
 int phy_device_register(struct phy_device *phydev)
 {
@@ -420,8 +509,13 @@ out:
 EXPORT_SYMBOL(phy_device_register);
 
 /**
- * phy_find_first - finds the first PHY device on the bus
- * @bus: the target MII bus
+ * @brief 查找总线上第一个已注册的 PHY
+ *
+ * @details 从地址 0 开始扫描 phy_map，返回首个非空表项。
+ *
+ * @param[in] bus 目标 MII 总线
+ *
+ * @return 找到返回 phy_device 指针，总线为空返回 NULL
  */
 struct phy_device *phy_find_first(struct mii_bus *bus)
 {
@@ -439,16 +533,13 @@ struct phy_device *phy_find_first(struct mii_bus *bus)
 EXPORT_SYMBOL(phy_find_first);
 
 /**
- * phy_prepare_link - prepares the PHY layer to monitor link status
- * @phydev: target phy_device struct
- * @handler: callback function for link status change notifications
+ * @brief 记录链路状态变化回调
  *
- * Description: Tells the PHY infrastructure to handle the
- *   gory details on monitoring link status (whether through
- *   polling or an interrupt), and to call back to the
- *   connected device driver when the link status changes.
- *   If you want to monitor your own link state, don't call
- *   this function.
+ * @details 把 @p handler 保存到 phydev->adjust_link，供状态机在链路跃迁时
+ *          通知网络设备驱动。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
+ * @param[in] handler 链路状态变化回调，可为 NULL
  */
 static void phy_prepare_link(struct phy_device *phydev, void (*handler)(struct net_device *))
 {
@@ -456,11 +547,18 @@ static void phy_prepare_link(struct phy_device *phydev, void (*handler)(struct n
 }
 
 /**
- * phy_connect_direct - connect an ethernet device to a specific phy_device
- * @dev: the network device to connect
- * @phydev: the pointer to the phy device
- * @handler: callback function for state change notifications
- * @interface: PHY device's interface
+ * @brief 把网络设备连接到指定的 PHY 设备
+ *
+ * @details 以 PHY 自身的 dev_flags 与给定接口调用 phy_attach_direct 完成绑定
+ *          和初始化；成功后再登记链路回调、启动状态机，若中断号有效还申请
+ *          并使能 PHY 中断。
+ *
+ * @param[in] dev 待连接的网络设备
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] handler 链路状态变化回调
+ * @param[in] interface PHY 与 MAC 之间的接口类型
+ *
+ * @return 成功返回 0，绑定失败返回其错误码
  */
 int phy_connect_direct(struct net_device *dev, struct phy_device *phydev, void (*handler)(struct net_device *), phy_interface_t interface)
 {
@@ -485,19 +583,17 @@ int phy_connect_direct(struct net_device *dev, struct phy_device *phydev, void (
 EXPORT_SYMBOL(phy_connect_direct);
 
 /**
- * phy_connect - connect an ethernet device to a PHY device
- * @dev: the network device to connect
- * @bus_id: the id string of the PHY device to connect
- * @handler: callback function for state change notifications
- * @interface: PHY device's interface
+ * @brief 按总线 ID 查找并连接 PHY
  *
- * Description: Convenience function for connecting ethernet
- *   devices to PHY devices.  The default behavior is for
- *   the PHY infrastructure to handle everything, and only notify
- *   the connected driver when the link status changes.  If you
- *   don't want, or can't use the provided functionality, you may
- *   choose to call only the subset of functions which provide
- *   the desired functionality.
+ * @details 在 mdio_bus_type 上按名称查找设备，找不到时打印错误并返回
+ *          ERR_PTR(-ENODEV)；找到后调用 phy_connect_direct 完成连接。
+ *
+ * @param[in] dev 待连接的网络设备
+ * @param[in] bus_id PHY 设备的总线 ID（形如 bus:addr）
+ * @param[in] handler 链路状态变化回调
+ * @param[in] interface PHY 与 MAC 之间的接口类型
+ *
+ * @return 成功返回 phy_device 指针，失败返回错误指针
  */
 struct phy_device *phy_connect(struct net_device *dev, const char *bus_id, void (*handler)(struct net_device *), phy_interface_t interface)
 {
@@ -528,8 +624,12 @@ struct phy_device *phy_connect(struct net_device *dev, const char *bus_id, void 
 EXPORT_SYMBOL(phy_connect);
 
 /**
- * phy_disconnect - disable interrupts, stop state machine, and detach a PHY device
- * @phydev: target phy_device struct
+ * @brief 断开网络设备与 PHY 的连接
+ *
+ * @details 中断号有效时先停止并释放 PHY 中断，然后停止状态机、清除链路
+ *          回调，最后调用 phy_detach 解除与网络设备的绑定。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
  */
 void phy_disconnect(struct phy_device *phydev)
 {
@@ -545,6 +645,17 @@ void phy_disconnect(struct phy_device *phydev)
 }
 
 EXPORT_SYMBOL(phy_disconnect);
+
+/**
+ * @brief 执行 PHY 硬件初始化
+ *
+ * @details 无驱动或驱动未实现 config_init 时直接返回 0；否则先执行所有匹配
+ *          的 fixup，失败即返回，最后调用驱动的 config_init。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，fixup 或 config_init 失败返回负错误码
+ */
 
 int phy_init_hw(struct phy_device *phydev)
 {
@@ -564,18 +675,20 @@ int phy_init_hw(struct phy_device *phydev)
 }
 
 /**
- * phy_attach_direct - attach a network device to a given PHY device pointer
- * @dev: network device to attach
- * @phydev: Pointer to phy_device to attach
- * @flags: PHY device's dev_flags
- * @interface: PHY device's interface
+ * @brief 把网络设备绑定到指定 PHY 并完成初始化
  *
- * Description: Called by drivers to attach to a particular PHY
- *     device. The phy_device is found, and properly hooked up
- *     to the phy_driver.  If no driver is attached, then the
- *     genphy_driver is used.  The phy_device is given a ptr to
- *     the attaching device, and given a callback for link status
- *     change.  The phy_device is returned to the attaching driver.
+ * @details 若 PHY 尚无驱动：Clause 45 设备直接报错返回 -ENODEV，Clause 22
+ *          设备则暂用通用 PHY 驱动，先调用其 probe 再绑定驱动。随后检查是否
+ *          已被占用（返回 -EBUSY），填写 attached_dev、dev->phydev、dev_flags、
+ *          interface 并把状态置为 PHY_READY，然后调用 phy_init_hw 做初始配置，
+ *          失败时回滚解绑。
+ *
+ * @param[in] dev 待绑定的网络设备
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] flags PHY 的 dev_flags
+ * @param[in] interface PHY 与 MAC 之间的接口类型
+ *
+ * @return 成功返回 0，失败返回负错误码
  */
 static int phy_attach_direct(struct net_device *dev, struct phy_device *phydev, uint32_t flags, phy_interface_t interface)
 {
@@ -630,13 +743,16 @@ static int phy_attach_direct(struct net_device *dev, struct phy_device *phydev, 
 }
 
 /**
- * phy_attach - attach a network device to a particular PHY device
- * @dev: network device to attach
- * @bus_id: Bus ID of PHY device to attach
- * @interface: PHY device's interface
+ * @brief 按总线 ID 查找并绑定 PHY
  *
- * Description: Same as phy_attach_direct() except that a PHY bus_id
- *     string is passed instead of a pointer to a struct phy_device.
+ * @details 按名称查找 MDIO 总线上的设备，未找到返回 ERR_PTR(-ENODEV)；
+ *          找到后以该 PHY 的 dev_flags 调用 phy_attach_direct。
+ *
+ * @param[in] dev 待绑定的网络设备
+ * @param[in] bus_id PHY 设备的总线 ID
+ * @param[in] interface PHY 与 MAC 之间的接口类型
+ *
+ * @return 成功返回 phy_device 指针，失败返回错误指针
  */
 struct phy_device *phy_attach(struct net_device *dev, const char *bus_id, phy_interface_t interface)
 {
@@ -668,8 +784,12 @@ struct phy_device *phy_attach(struct net_device *dev, const char *bus_id, phy_in
 EXPORT_SYMBOL(phy_attach);
 
 /**
- * phy_detach - detach a PHY device from its network device
- * @phydev: target phy_device struct
+ * @brief 解除 PHY 与网络设备的绑定
+ *
+ * @details 清空网络设备的 phydev 指针与本设备的 attached_dev；若当前使用的是
+ *          通用 PHY 驱动，则释放该驱动绑定，以便之后加载专用驱动。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
  */
 void phy_detach(struct phy_device *phydev)
 {
@@ -690,13 +810,15 @@ EXPORT_SYMBOL(phy_detach);
 /* Generic PHY support and helper functions */
 
 /**
- * genphy_config_advert - sanitize and advertise auto-negotiation parameters
- * @phydev: target phy_device struct
+ * @brief 按 PHY 能力裁剪并写入自协商广告
  *
- * Description: Writes MII_ADVERTISE with the appropriate values,
- *   after sanitizing the values to make sure we only advertise
- *   what is supported.  Returns < 0 on error, 0 if the PHY's advertisement
- *   hasn't changed, and > 0 if it has changed.
+ * @details 先用 supported 裁剪 advertising；读取 MII_ADVERTISE，清除速率、
+ *          100BASE4 与流控位后并入转换后的广告值，仅在变化时写回并标记
+ *          changed。若支持千兆，再对 MII_CTRL1000 做同样处理。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，advertising 会被裁剪
+ *
+ * @return 无变化返回 0，发生修改返回 1，任何读写失败返回负错误码
  */
 static int genphy_config_advert(struct phy_device *phydev)
 {
@@ -755,12 +877,15 @@ static int genphy_config_advert(struct phy_device *phydev)
 }
 
 /**
- * genphy_setup_forced - configures/forces speed/duplex from @phydev
- * @phydev: target phy_device struct
+ * @brief 按 phydev 中的速率与双工强制配置 BMCR
  *
- * Description: Configures MII_BMCR to force speed/duplex
- *   to the values in phydev. Assumes that the values are valid.
- *   Please see phy_sanitize_settings().
+ * @details 清零 pause/asym_pause，依据 speed 设置 1000/100 速率位、依据
+ *          duplex 设置全双工位，然后整体写入 MII_BMCR。调用者需保证速率与
+ *          双工已通过 phy_sanitize_settings 校验。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
+ *
+ * @return 写入结果，负值表示失败
  */
 static int genphy_setup_forced(struct phy_device *phydev)
 {
@@ -785,8 +910,14 @@ static int genphy_setup_forced(struct phy_device *phydev)
 }
 
 /**
- * genphy_restart_aneg - Enable and Restart Autonegotiation
- * @phydev: target phy_device struct
+ * @brief 使能并重启 PHY 自协商
+ *
+ * @details 读取 BMCR，置位 ANENABLE 与 ANRESTART，同时清除 ISOLATE 位
+ *          （协商期间不应隔离 PHY），再写回寄存器。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回写操作结果（0），读或写失败返回负错误码
  */
 int genphy_restart_aneg(struct phy_device *phydev)
 {
@@ -811,12 +942,16 @@ int genphy_restart_aneg(struct phy_device *phydev)
 EXPORT_SYMBOL(genphy_restart_aneg);
 
 /**
- * genphy_config_aneg - restart auto-negotiation or write BMCR
- * @phydev: target phy_device struct
+ * @brief 配置 PHY 的自协商或强制模式
  *
- * Description: If auto-negotiation is enabled, we configure the
- *   advertising, and then restart auto-negotiation.  If it is not
- *   enabled, then we write the BMCR.
+ * @details 自协商未开启时直接调用 genphy_setup_forced 写 BMCR。开启时先
+ *          配置广告，出错返回；若广告未变化，则再读 BMCR，发现自协商未使能
+ *          或 PHY 处于隔离状态时仍需重启协商；最终仅在需要时调用
+ *          genphy_restart_aneg。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回非负值，失败返回负错误码
  */
 int genphy_config_aneg(struct phy_device *phydev)
 {
@@ -858,12 +993,14 @@ int genphy_config_aneg(struct phy_device *phydev)
 EXPORT_SYMBOL(genphy_config_aneg);
 
 /**
- * genphy_update_link - update link status in @phydev
- * @phydev: target phy_device struct
+ * @brief 更新 phydev 中的链路状态
  *
- * Description: Update the value in phydev->link to reflect the
- *   current link value.  In order to do this, we need to read
- *   the status register twice, keeping the second value.
+ * @details 先对 BMSR 做一次哑读以使状态位锁存，再读一次并以 BMSR_LSTATUS
+ *          位更新 @c phydev->link。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，link 字段被更新
+ *
+ * @return 成功返回 0，读取失败返回负错误码
  */
 int genphy_update_link(struct phy_device *phydev)
 {
@@ -895,13 +1032,18 @@ int genphy_update_link(struct phy_device *phydev)
 EXPORT_SYMBOL(genphy_update_link);
 
 /**
- * genphy_read_status - check the link status and update current link state
- * @phydev: target phy_device struct
+ * @brief 读取链路状态并解析当前速率、双工与流控
  *
- * Description: Check the link, then figure out the current state
- *   by comparing what we advertise with what the link partner
- *   advertises.  Start by checking the gigabit possibilities,
- *   then move on to 10/100.
+ * @details 先调用 genphy_update_link 更新链路。自协商模式下：若支持千兆，
+ *          读 STAT1000 与 CTRL1000 并取交集（CTRL1000 位左移 2 位对齐），
+ *          再读 LPA 与 ADVERTISE 并取交集；随后默认 10M 半双工，按千兆、
+ *          百兆、十兆全双工的顺序选出生效速率与双工，全双工时依据 LPA 的
+ *          Pause/Asym Pause 位设置流控。强制模式下直接由 BMCR 的速率位与
+ *          全双工位推导，并清零流控。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，更新 link/speed/duplex/pause 等字段
+ *
+ * @return 成功返回 0，读取失败返回负错误码
  */
 int genphy_read_status(struct phy_device *phydev)
 {
@@ -1002,6 +1144,19 @@ int genphy_read_status(struct phy_device *phydev)
 
 EXPORT_SYMBOL(genphy_read_status);
 
+/**
+ * @brief 通用 PHY 的能力探测与初始化
+ *
+ * @details 先把 TP/MII/AUI/FIBRE/BNC 端口能力作为基础，再读 BMSR 按
+ *          ANEGCAPABLE、100/10 Mbps 全半双工能力位补充；若 ESTATEN 置位，
+ *          继续读 ESTATUS 补充千兆能力。最终把结果同时写入 supported 与
+ *          advertising。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，读取失败返回负错误码
+ */
+
 static int genphy_config_init(struct phy_device *phydev)
 {
     int      val;
@@ -1060,6 +1215,18 @@ static int genphy_config_init(struct phy_device *phydev)
     return 0;
 }
 
+/**
+ * @brief 通用 PHY 挂起
+ *
+ * @details 持锁读取 BMCR，置位 BMCR_PDOWN 后写回，使 PHY 进入低功耗状态。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 恒返回 0
+ *
+ * @note 属代码现状，本批仅登记不改：未检查 BMCR 读写结果，失败时仍返回 0。
+ */
+
 int genphy_suspend(struct phy_device *phydev)
 {
     int value;
@@ -1075,6 +1242,18 @@ int genphy_suspend(struct phy_device *phydev)
 }
 
 EXPORT_SYMBOL(genphy_suspend);
+
+/**
+ * @brief 通用 PHY 恢复
+ *
+ * @details 持锁读取 BMCR，清除 BMCR_PDOWN 位后写回，使 PHY 退出低功耗状态。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 恒返回 0
+ *
+ * @note 属代码现状，本批仅登记不改：未检查 BMCR 读写结果，失败时仍返回 0。
+ */
 
 int genphy_resume(struct phy_device *phydev)
 {
@@ -1093,12 +1272,16 @@ int genphy_resume(struct phy_device *phydev)
 EXPORT_SYMBOL(genphy_resume);
 
 /**
- * phy_probe - probe and init a PHY device
- * @dev: device to probe and init
+ * @brief PHY 设备的总线 probe 回调
  *
- * Description: Take care of setting up the phy_device structure,
- *   set the state to READY (the driver's init function should
- *   set it to STARTING if needed).
+ * @details 记录匹配到的 phy_driver；若驱动未声明 PHY_HAS_INTERRUPT 而中断号
+ *          有效，则退化为 PHY_POLL；驱动声明 PHY_IS_INTERNAL 时标记为内部
+ *          PHY。持锁把 supported/advertising 初始化为驱动能力、状态置为
+ *          PHY_READY，并调用驱动自身的 probe 回调。
+ *
+ * @param[in,out] dev 待探测的 PHY 内嵌设备
+ *
+ * @return 驱动 probe 的结果，0 表示成功
  */
 static int phy_probe(struct device *dev)
 {
@@ -1144,6 +1327,17 @@ static int phy_probe(struct device *dev)
     return err;
 }
 
+/**
+ * @brief PHY 设备的总线 remove 回调
+ *
+ * @details 持锁把状态置为 PHY_DOWN，调用驱动的 remove 回调（若提供），
+ *          最后清空 phydev->drv。
+ *
+ * @param[in,out] dev 待移除的 PHY 内嵌设备
+ *
+ * @return 恒返回 0
+ */
+
 static int phy_remove(struct device *dev)
 {
     struct phy_device *phydev;
@@ -1164,8 +1358,15 @@ static int phy_remove(struct device *dev)
 }
 
 /**
- * phy_driver_register - register a phy_driver with the PHY layer
- * @new_driver: new phy_driver to register
+ * @brief 向 PHY 层注册一个 PHY 驱动
+ *
+ * @details 若驱动名称为空则以 @c new_driver->name 补齐；随后把内嵌
+ *          device_driver 的总线设为 mdio_bus_type、probe/remove 设为
+ *          phy_probe/phy_remove，再调用 driver_register 注册。
+ *
+ * @param[in,out] new_driver 待注册的 PHY 驱动
+ *
+ * @return 成功返回 0，注册失败返回其错误码
  */
 int phy_driver_register(struct phy_driver *new_driver)
 {
@@ -1194,6 +1395,18 @@ int phy_driver_register(struct phy_driver *new_driver)
 
 EXPORT_SYMBOL(phy_driver_register);
 
+/**
+ * @brief 批量注册 PHY 驱动
+ *
+ * @details 从数组首元素开始逐个注册；某个失败时，按逆序注销此前已注册的
+ *          驱动后退出循环。
+ *
+ * @param[in] new_driver 驱动数组首地址
+ * @param[in] n 驱动个数
+ *
+ * @return 全部成功返回 0，否则返回首个失败驱动的错误码
+ */
+
 int phy_drivers_register(struct phy_driver *new_driver, int n)
 {
     int i, ret = 0;
@@ -1215,12 +1428,29 @@ int phy_drivers_register(struct phy_driver *new_driver, int n)
 
 EXPORT_SYMBOL(phy_drivers_register);
 
+/**
+ * @brief 注销单个 PHY 驱动
+ *
+ * @details 调用 driver_unregister 把内嵌 device_driver 从总线移除。
+ *
+ * @param[in] drv 待注销的 PHY 驱动
+ */
+
 void phy_driver_unregister(struct phy_driver *drv)
 {
     driver_unregister(&drv->driver);
 }
 
 EXPORT_SYMBOL(phy_driver_unregister);
+
+/**
+ * @brief 批量注销 PHY 驱动
+ *
+ * @details 按数组顺序逐个注销共 @p n 个驱动。
+ *
+ * @param[in] drv 驱动数组首地址
+ * @param[in] n 驱动个数
+ */
 
 void phy_drivers_unregister(struct phy_driver *drv, int n)
 {
@@ -1248,6 +1478,15 @@ static struct phy_driver genphy_driver = {
 #endif
 };
 
+/**
+ * @brief 模块初始化入口，初始化 MDIO 总线并注册通用 PHY 驱动
+ *
+ * @details 先初始化 MDIO 总线子系统，失败直接返回；再注册通用 PHY 驱动，
+ *          失败时回滚 MDIO 总线初始化。
+ *
+ * @return 成功返回 0，否则返回失败步骤的错误码
+ */
+
 static int __init phy_init(void)
 {
     int rc;
@@ -1266,6 +1505,12 @@ static int __init phy_init(void)
 
     return rc;
 }
+
+/**
+ * @brief 模块退出入口，注销通用 PHY 驱动与 MDIO 总线
+ *
+ * @details 先注销通用 PHY 驱动，再退出 MDIO 总线子系统。
+ */
 
 static void __exit phy_exit(void)
 {

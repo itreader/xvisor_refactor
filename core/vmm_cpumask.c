@@ -42,10 +42,10 @@ int vmm_cpu_count = CONFIG_CPU_COUNT;
  */
 
 /* cpu_bit_bitmap[0] is empty - so we can back into it */
-#define MASK_DECLARE_1(x) [x + 1][0] = (1UL << (x))
-#define MASK_DECLARE_2(x) MASK_DECLARE_1(x), MASK_DECLARE_1(x + 1)
-#define MASK_DECLARE_4(x) MASK_DECLARE_2(x), MASK_DECLARE_2(x + 2)
-#define MASK_DECLARE_8(x) MASK_DECLARE_4(x), MASK_DECLARE_4(x + 4)
+#define MASK_DECLARE_1(x) [(x) + 1][0] = (1UL << (x))
+#define MASK_DECLARE_2(x) MASK_DECLARE_1(x), MASK_DECLARE_1((x) + 1)
+#define MASK_DECLARE_4(x) MASK_DECLARE_2(x), MASK_DECLARE_2((x) + 2)
+#define MASK_DECLARE_8(x) MASK_DECLARE_4(x), MASK_DECLARE_4((x) + 4)
 
 const uint64_t cpu_bit_bitmap[BITS_PER_LONG + 1][BITS_TO_LONGS(CONFIG_CPU_COUNT)] = {
 
@@ -72,16 +72,18 @@ const vmm_cpumask_t *const cpu_active_mask = to_cpumask(cpu_active_bits);
 #if CONFIG_CPU_COUNT != 1
 
 /**
- * @brief 获取两个CPU掩码交集中指定CPU之后的下一个CPU
- * @param n 起始位置编号
- * @param src1p CPU亲和性掩码
- * @param src2p CPU亲和性掩码
- * @return 下一个在两个掩码中都置位的CPU编号，无则返回nr_cpu_ids
+ * @brief          获取两个 CPU 掩码交集中排在 n 之后的第一个 CPU
+ *
+ * @param[in]      n     起始 CPU 编号（返回结果大于该编号）
+ * @param[in]      src1p 第一个 CPU 掩码
+ * @param[in]      src2p 第二个 CPU 掩码
+ *
+ * @return         下一个在两个掩码中均置位的 CPU 编号；不存在时返回 vmm_cpu_count
  */
 uint32_t vmm_cpumask_next_and(int n, const vmm_cpumask_t *src1p, const vmm_cpumask_t *src2p)
 {
     while ((n = vmm_cpumask_next(n, src1p)) < vmm_cpu_count) {
-        if (vmm_cpumask_test_cpu(n, src2p)) {
+        if (vmm_cpumask_test_cpu(n, src2p) != 0) {
             break;
         }
     }
@@ -90,10 +92,12 @@ uint32_t vmm_cpumask_next_and(int n, const vmm_cpumask_t *src1p, const vmm_cpuma
 }
 
 /**
- * @brief 获取CPU掩码中除指定CPU外的任意一个CPU
- * @param mask CPU亲和性掩码
- * @param cpu CPU编号
- * @return 掩码中除指定CPU外的任一CPU编号，无则返回nr_cpu_ids
+ * @brief          获取 CPU 掩码中除指定 CPU 外的任意一个 CPU
+ *
+ * @param[in]      mask CPU 掩码
+ * @param[in]      cpu  要排除的 CPU 编号
+ *
+ * @return         掩码内除 cpu 外的任一 CPU 编号；不存在时返回 vmm_cpu_count
  */
 uint32_t vmm_cpumask_any_but(const vmm_cpumask_t *mask, uint32_t cpu)
 {
@@ -109,9 +113,10 @@ uint32_t vmm_cpumask_any_but(const vmm_cpumask_t *mask, uint32_t cpu)
 #endif
 
 /**
- * @brief 设置指定CPU在possible掩码中的状态
- * @param cpu CPU编号
- * @param possible 是否可能出现
+ * @brief          设置指定 CPU 在 possible 掩码中的状态
+ *
+ * @param[in]      cpu      CPU 编号
+ * @param[in]      possible true 表示置位，false 表示清除
  */
 void vmm_set_cpu_possible(uint32_t cpu, bool possible)
 {
@@ -123,9 +128,10 @@ void vmm_set_cpu_possible(uint32_t cpu, bool possible)
 }
 
 /**
- * @brief 设置指定CPU在present掩码中的状态
- * @param cpu CPU编号
- * @param present 是否在线（已安装）
+ * @brief          设置指定 CPU 在 present 掩码中的状态
+ *
+ * @param[in]      cpu     CPU 编号
+ * @param[in]      present true 表示置位（已安装），false 表示清除
  */
 void vmm_set_cpu_present(uint32_t cpu, bool present)
 {
@@ -137,9 +143,10 @@ void vmm_set_cpu_present(uint32_t cpu, bool present)
 }
 
 /**
- * @brief 设置指定CPU在online掩码中的状态
- * @param cpu CPU编号
- * @param online 是否在线
+ * @brief          设置指定 CPU 在 online 掩码中的状态
+ *
+ * @param[in]      cpu    CPU 编号
+ * @param[in]      online true 表示置位（在线），false 表示清除
  */
 void vmm_set_cpu_online(uint32_t cpu, bool online)
 {
@@ -151,9 +158,10 @@ void vmm_set_cpu_online(uint32_t cpu, bool online)
 }
 
 /**
- * @brief 设置指定CPU在active掩码中的状态
- * @param cpu CPU编号
- * @param active 是否处于活动状态
+ * @brief          设置指定 CPU 在 active 掩码中的状态
+ *
+ * @param[in]      cpu    CPU 编号
+ * @param[in]      active true 表示置位（活动），false 表示清除
  */
 void vmm_set_cpu_active(uint32_t cpu, bool active)
 {
@@ -165,8 +173,9 @@ void vmm_set_cpu_active(uint32_t cpu, bool active)
 }
 
 /**
- * @brief 用指定掩码初始化CPU present掩码
- * @param src CPU亲和性掩码
+ * @brief          用指定掩码初始化 CPU present 掩码
+ *
+ * @param[in]      src 源 CPU 掩码
  */
 void vmm_init_cpu_present(const vmm_cpumask_t *src)
 {
@@ -174,8 +183,9 @@ void vmm_init_cpu_present(const vmm_cpumask_t *src)
 }
 
 /**
- * @brief 用指定掩码初始化CPU possible掩码
- * @param src CPU亲和性掩码
+ * @brief          用指定掩码初始化 CPU possible 掩码
+ *
+ * @param[in]      src 源 CPU 掩码
  */
 void vmm_init_cpu_possible(const vmm_cpumask_t *src)
 {
@@ -183,8 +193,9 @@ void vmm_init_cpu_possible(const vmm_cpumask_t *src)
 }
 
 /**
- * @brief 用指定掩码初始化CPU online掩码
- * @param src CPU亲和性掩码
+ * @brief          用指定掩码初始化 CPU online 掩码
+ *
+ * @param[in]      src 源 CPU 掩码
  */
 void vmm_init_cpu_online(const vmm_cpumask_t *src)
 {

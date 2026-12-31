@@ -1,3 +1,13 @@
+/**
+ * @file swab.h
+ * @brief 字节序交换助手（用户可见部分）
+ *
+ * 提供 16、32、64 位整数的整字反转、32 位内高低半字交换以及奇偶字节成对交换三族运算，
+ * 每族都有常量折叠宏、按指针读取和就地改写三种形态。
+ * 实际运算优先用编译器内建函数，其次用 asm/swab.h 提供的体系结构专用实现，
+ * 两者都没有时退回本头里的纯移位表达式。
+ */
+
 #ifndef _UAPI_LINUX_SWAB_H
 #define _UAPI_LINUX_SWAB_H
 
@@ -31,6 +41,15 @@
  * ___swab16, ___swab32, ___swab64, ___swahw32, ___swahb32
  */
 
+/**
+ * @brief 交换 16 位值的高低字节
+ *
+ * 编译期常量由 __swab16() 宏负责常量折叠，本函数处理运行期取值。
+ *
+ * @param[in] val 待交换的值
+ *
+ * @return 字节序反转后的值
+ */
 static inline __attribute_const__ uint16_t __fswab16(uint16_t val)
 {
 #ifdef __HAVE_BUILTIN_BSWAP16__
@@ -42,6 +61,13 @@ static inline __attribute_const__ uint16_t __fswab16(uint16_t val)
 #endif
 }
 
+/**
+ * @brief 反转 32 位值的四个字节
+ *
+ * @param[in] val 待交换的值
+ *
+ * @return 字节序反转后的值
+ */
 static inline __attribute_const__ uint32_t __fswab32(uint32_t val)
 {
 #ifdef __HAVE_BUILTIN_BSWAP32__
@@ -53,6 +79,15 @@ static inline __attribute_const__ uint32_t __fswab32(uint32_t val)
 #endif
 }
 
+/**
+ * @brief 反转 64 位值的八个字节
+ *
+ * 有体系结构专用实现时直接调用；若声明了借助 32 位实现，则拆成高低两个半字分别反转再拼回。
+ *
+ * @param[in] val 待交换的值
+ *
+ * @return 字节序反转后的值
+ */
 static inline __attribute_const__ uint64_t __fswab64(uint64_t val)
 {
 #ifdef __HAVE_BUILTIN_BSWAP64__
@@ -68,6 +103,15 @@ static inline __attribute_const__ uint64_t __fswab64(uint64_t val)
 #endif
 }
 
+/**
+ * @brief 交换 32 位值内部的高半字与低半字
+ *
+ * 例如把 0x12340000 变成 0x00001234，半字内部的字节顺序不变。
+ *
+ * @param[in] val 待交换的值
+ *
+ * @return 半字交换后的值
+ */
 static inline __attribute_const__ uint32_t __fswahw32(uint32_t val)
 {
 #ifdef __arch_swahw32
@@ -77,6 +121,15 @@ static inline __attribute_const__ uint32_t __fswahw32(uint32_t val)
 #endif
 }
 
+/**
+ * @brief 成对交换 32 位值的奇偶字节
+ *
+ * 例如 0x12345678 变成 0x34127856，两个半字之间不做交换。
+ *
+ * @param[in] val 待交换的值
+ *
+ * @return 成对字节交换后的值
+ */
 static inline __attribute_const__ uint32_t __fswahb32(uint32_t val)
 {
 #ifdef __arch_swahb32
@@ -87,42 +140,71 @@ static inline __attribute_const__ uint32_t __fswahb32(uint32_t val)
 }
 
 /**
- * __swab16 - return a byteswapped 16-bit value
- * @x: value to byteswap
+ * @brief 16 位值字节序反转的常量折叠入口
+ *
+ * 入参是编译期常量时直接展开成移位表达式，让编译器算出结果；
+ * 否则退回同名的内联函数在运行期完成字节序反转。
+ *
+ * @param[in] x 待交换的值
+ *
+ * @return 交换后的值
  */
 #define __swab16(x)  (__builtin_constant_p((uint16_t)(x)) ? ___constant_swab16(x) : __fswab16(x))
 
 /**
- * __swab32 - return a byteswapped 32-bit value
- * @x: value to byteswap
+ * @brief 32 位值字节序反转的常量折叠入口
+ *
+ * 入参是编译期常量时直接展开成移位表达式，让编译器算出结果；
+ * 否则退回同名的内联函数在运行期完成字节序反转。
+ *
+ * @param[in] x 待交换的值
+ *
+ * @return 交换后的值
  */
 #define __swab32(x)  (__builtin_constant_p((uint32_t)(x)) ? ___constant_swab32(x) : __fswab32(x))
 
 /**
- * __swab64 - return a byteswapped 64-bit value
- * @x: value to byteswap
+ * @brief 64 位值字节序反转的常量折叠入口
+ *
+ * 入参是编译期常量时直接展开成移位表达式，让编译器算出结果；
+ * 否则退回同名的内联函数在运行期完成字节序反转。
+ *
+ * @param[in] x 待交换的值
+ *
+ * @return 交换后的值
  */
 #define __swab64(x)  (__builtin_constant_p((uint64_t)(x)) ? ___constant_swab64(x) : __fswab64(x))
 
 /**
- * __swahw32 - return a word-swapped 32-bit value
- * @x: value to wordswap
+ * @brief 32 位值高低半字交换的常量折叠入口
  *
- * __swahw32(0x12340000) is 0x00001234
+ * 入参是编译期常量时直接展开成移位表达式，让编译器算出结果；
+ * 否则退回同名的内联函数在运行期完成高低半字交换。
+ *
+ * @param[in] x 待交换的值
+ *
+ * @return 交换后的值
  */
 #define __swahw32(x) (__builtin_constant_p((uint32_t)(x)) ? ___constant_swahw32(x) : __fswahw32(x))
 
 /**
- * __swahb32 - return a high and low byte-swapped 32-bit value
- * @x: value to byteswap
+ * @brief 32 位值奇偶字节成对交换的常量折叠入口
  *
- * __swahb32(0x12345678) is 0x34127856
+ * 入参是编译期常量时直接展开成移位表达式，让编译器算出结果；
+ * 否则退回同名的内联函数在运行期完成奇偶字节成对交换。
+ *
+ * @param[in] x 待交换的值
+ *
+ * @return 交换后的值
  */
 #define __swahb32(x) (__builtin_constant_p((uint32_t)(x)) ? ___constant_swahb32(x) : __fswahb32(x))
 
 /**
- * __swab16p - return a byteswapped 16-bit value from a pointer
- * @p: pointer to a naturally-aligned 16-bit value
+ * @brief 读取一个自然对齐的 16 位值并返回其字节序反转结果
+ *
+ * @param[in] p 指向 16 位值的指针
+ *
+ * @return 字节序反转后的值
  */
 static inline uint16_t __swab16p(const uint16_t *p)
 {
@@ -134,8 +216,11 @@ static inline uint16_t __swab16p(const uint16_t *p)
 }
 
 /**
- * __swab32p - return a byteswapped 32-bit value from a pointer
- * @p: pointer to a naturally-aligned 32-bit value
+ * @brief 读取一个自然对齐的 32 位值并返回其字节序反转结果
+ *
+ * @param[in] p 指向 32 位值的指针
+ *
+ * @return 字节序反转后的值
  */
 static inline uint32_t __swab32p(const uint32_t *p)
 {
@@ -147,8 +232,11 @@ static inline uint32_t __swab32p(const uint32_t *p)
 }
 
 /**
- * __swab64p - return a byteswapped 64-bit value from a pointer
- * @p: pointer to a naturally-aligned 64-bit value
+ * @brief 读取一个自然对齐的 64 位值并返回其字节序反转结果
+ *
+ * @param[in] p 指向 64 位值的指针
+ *
+ * @return 字节序反转后的值
  */
 static inline uint64_t __swab64p(const uint64_t *p)
 {
@@ -160,10 +248,13 @@ static inline uint64_t __swab64p(const uint64_t *p)
 }
 
 /**
- * __swahw32p - return a wordswapped 32-bit value from a pointer
- * @p: pointer to a naturally-aligned 32-bit value
+ * @brief 读取一个自然对齐的 32 位值并返回其半字交换结果
  *
- * See __swahw32() for details of wordswapping.
+ * 半字交换的含义见 __fswahw32()。
+ *
+ * @param[in] p 指向 32 位值的指针
+ *
+ * @return 半字交换后的值
  */
 static inline uint32_t __swahw32p(const uint32_t *p)
 {
@@ -175,10 +266,13 @@ static inline uint32_t __swahw32p(const uint32_t *p)
 }
 
 /**
- * __swahb32p - return a high and low byteswapped 32-bit value from a pointer
- * @p: pointer to a naturally-aligned 32-bit value
+ * @brief 读取一个自然对齐的 32 位值并返回其成对字节交换结果
  *
- * See __swahb32() for details of high/low byteswapping.
+ * 成对字节交换的含义见 __fswahb32()。
+ *
+ * @param[in] p 指向 32 位值的指针
+ *
+ * @return 成对字节交换后的值
  */
 static inline uint32_t __swahb32p(const uint32_t *p)
 {
@@ -190,8 +284,9 @@ static inline uint32_t __swahb32p(const uint32_t *p)
 }
 
 /**
- * __swab16s - byteswap a 16-bit value in-place
- * @p: pointer to a naturally-aligned 16-bit value
+ * @brief 就地反转一个 16 位值的字节序
+ *
+ * @param[in,out] p 指向待改写值的指针
  */
 static inline void __swab16s(uint16_t *p)
 {
@@ -203,8 +298,9 @@ static inline void __swab16s(uint16_t *p)
 }
 
 /**
- * __swab32s - byteswap a 32-bit value in-place
- * @p: pointer to a naturally-aligned 32-bit value
+ * @brief 就地反转一个 32 位值的字节序
+ *
+ * @param[in,out] p 指向待改写值的指针
  */
 static inline void __swab32s(uint32_t *p)
 {
@@ -216,8 +312,9 @@ static inline void __swab32s(uint32_t *p)
 }
 
 /**
- * __swab64s - byteswap a 64-bit value in-place
- * @p: pointer to a naturally-aligned 64-bit value
+ * @brief 就地反转一个 64 位值的字节序
+ *
+ * @param[in,out] p 指向待改写值的指针
  */
 static inline void __swab64s(uint64_t *p)
 {
@@ -229,10 +326,9 @@ static inline void __swab64s(uint64_t *p)
 }
 
 /**
- * __swahw32s - wordswap a 32-bit value in-place
- * @p: pointer to a naturally-aligned 32-bit value
+ * @brief 就地交换一个 32 位值的高低半字
  *
- * See __swahw32() for details of wordswapping
+ * @param[in,out] p 指向待改写值的指针
  */
 static inline void __swahw32s(uint32_t *p)
 {
@@ -244,10 +340,9 @@ static inline void __swahw32s(uint32_t *p)
 }
 
 /**
- * __swahb32s - high and low byteswap a 32-bit value in-place
- * @p: pointer to a naturally-aligned 32-bit value
+ * @brief 就地成对交换一个 32 位值的奇偶字节
  *
- * See __swahb32() for details of high and low byte swapping
+ * @param[in,out] p 指向待改写值的指针
  */
 static inline void __swahb32s(uint32_t *p)
 {

@@ -9,6 +9,15 @@
  * warranty of any kind, whether express or implied.
  */
 
+/**
+ * @file linux/amba/sp810.h
+ * @brief ARM PrimeXsys SP810 系统控制器寄存器定义
+ *
+ * 给出 SCCTRL、SCCNT、SCSYSSTAT 与 peripheral/cell ID 寄存器偏移，
+ * 并保留定时器使能选择位的移位宏；`sysctl_soft_reset()` 是在本头内
+ * 直接写寄存器触发复位的唯一辅助函数。
+ */
+
 #ifndef __AMBA_SP810_H
 #define __AMBA_SP810_H
 
@@ -50,6 +59,14 @@
 
 #define SCCTRL_TIMERENnSEL_SHIFT(n) (15 + ((n) * 2))
 
+/**
+ * @brief 通过 SP810 系统控制器触发整机软复位
+ *
+ * 先把 SCCTRL 写入 0x2 切到慢速时钟模式，随后对 SCSYSSTAT 写任意值，
+ * 该写操作本身就是复位触发条件，函数返回后系统已不复存在。
+ *
+ * @param[in] base SP810 系统控制器寄存器基地址
+ */
 static inline void sysctl_soft_reset(void __iomem *base)
 {
     /* switch to slow mode */

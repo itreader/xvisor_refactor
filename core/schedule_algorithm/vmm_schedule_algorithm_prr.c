@@ -51,7 +51,7 @@ int vmm_schedule_algorithm_vcpu_setup(vmm_vcpu_t *vcpu)
     struct vmm_schedule_algorithm_rq_entry *rq_entry;
 
     if (!vcpu) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     rq_entry = vmm_malloc(sizeof(struct vmm_schedule_algorithm_rq_entry));
@@ -78,7 +78,7 @@ int vmm_schedule_algorithm_vcpu_cleanup(vmm_vcpu_t *vcpu)
         return VMM_ERR_FAIL;
     }
 
-    if (vcpu->sched_private) {
+    if (vcpu->sched_private != NULL) {
         vmm_free(vcpu->sched_private);
         vcpu->sched_private = NULL;
     }
@@ -99,7 +99,7 @@ int vmm_schedule_algorithm_ready_queue_length(void *rq, uint8_t priority)
     int                                     count = 0;
 
     if (!rq) {
-        return -1; /**< -1 */
+        return -1;
     }
 
     rqi = rq;
@@ -124,7 +124,7 @@ int vmm_schedule_algorithm_ready_queue_enqueue(void *rq, vmm_vcpu_t *vcpu)
     struct vmm_schedule_algorithm_rq       *rqi;
 
     if (!rq || !vcpu) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     rqi      = rq;
@@ -153,14 +153,14 @@ int vmm_schedule_algorithm_ready_queue_dequeue(void *rq, vmm_vcpu_t **next, uint
     struct vmm_schedule_algorithm_rq       *rqi;
 
     if (!rq) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     rqi = rq;
 
     p   = VMM_VCPU_MAX_PRIORITY + 1;
 
-    while (p) {
+    while (p != 0) {
         if (!list_empty(&rqi->list[p - 1])) {
             break;
         }
@@ -176,11 +176,11 @@ int vmm_schedule_algorithm_ready_queue_dequeue(void *rq, vmm_vcpu_t **next, uint
     rq_entry = list_first_entry(&rqi->list[p], struct vmm_schedule_algorithm_rq_entry, head);
     list_del_init(&rq_entry->head);
 
-    if (next) {
+    if (next != NULL) {
         *next = rq_entry->vcpu;
     }
 
-    if (next_time_slice) {
+    if (next_time_slice != NULL) {
         *next_time_slice = rq_entry->vcpu->time_slice;
     }
 
@@ -198,7 +198,7 @@ int vmm_schedule_algorithm_ready_queue_detach(void *rq, vmm_vcpu_t *vcpu)
     struct vmm_schedule_algorithm_rq_entry *rq_entry;
 
     if (!vcpu) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     rq_entry = vcpu->sched_private;
@@ -225,7 +225,7 @@ bool vmm_schedule_algorithm_ready_queue_prempt_needed(void *rq, vmm_vcpu_t *curr
     struct vmm_schedule_algorithm_rq *rqi;
 
     if (!rq || !current) {
-        return FALSE; /**< FALSE成员 */
+        return FALSE;
     }
 
     rqi = rq;
@@ -253,7 +253,7 @@ void *vmm_schedule_algorithm_ready_queue_create(void)
     int                               p;
     struct vmm_schedule_algorithm_rq *rq = vmm_malloc(sizeof(struct vmm_schedule_algorithm_rq));
 
-    if (rq) {
+    if (rq != NULL) {
         for (p = 0; p <= VMM_VCPU_MAX_PRIORITY; p++) {
             INIT_LIST_HEAD(&rq->list[p]); /**< 链表 */
         }
@@ -269,7 +269,7 @@ void *vmm_schedule_algorithm_ready_queue_create(void)
  */
 int vmm_schedule_algorithm_ready_queue_destroy(void *rq)
 {
-    if (rq) {
+    if (rq != NULL) {
         vmm_free(rq);
         return VMM_OK;
     }

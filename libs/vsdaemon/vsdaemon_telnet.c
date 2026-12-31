@@ -18,7 +18,7 @@
  *
  * @file vsdaemon_telnet.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief vserial daemon telnet transport implementation
+ * @brief vserial 守护进程 telnet 传输实现
  */
 
 #include <libs/netstack.h>
@@ -60,6 +60,16 @@ struct vsdaemon_telnet {
     vmm_spinlock_t tx_buf_lock;
 };
 
+/**
+ * @brief 校验 TCP 端口号是否可用
+ *
+ * @details 拒绝 1024 以下的知名端口以及大于 65535 的端口。
+ *
+ * @param[in] port 待校验的端口号
+ *
+ * @return 端口合法返回 TRUE，否则返回 FALSE
+ */
+
 static bool vsdaemon_valid_port(uint32_t port)
 {
     if (port < 1024) {
@@ -75,6 +85,15 @@ static bool vsdaemon_valid_port(uint32_t port)
     return TRUE;
 }
 
+/**
+ * @brief 把发送缓冲区中的数据冲刷到当前 TCP 连接
+ *
+ * @details 在自旋锁保护下每次最多取出 128 字节，解锁后通过活动套接字
+ *          发送；循环直到缓冲区为空、没有活动连接或发送失败。
+ *
+ * @param[in] tnet telnet 传输私有数据
+ */
+
 static void vsdaemon_flush_tx_buffer(struct vsdaemon_telnet *tnet)
 {
     int         rc;
@@ -82,7 +101,7 @@ static void vsdaemon_flush_tx_buffer(struct vsdaemon_telnet *tnet)
     irq_flags_t flags;
     uint8_t     tx_buf[VSDAEMON_MAX_FLUSH_SIZE];
 
-    while (1) {
+    for (;;) {
         /* Lock connection state */
         vmm_spin_lock_irq_save(&tnet->tx_buf_lock, flags);
 
@@ -117,6 +136,16 @@ static void vsdaemon_flush_tx_buffer(struct vsdaemon_telnet *tnet)
     }
 }
 
+/**
+ * @brief telnet 传输的字符接收回调
+ *
+ * @details 把字符追加到发送环形缓冲区；缓冲区已满时先丢弃最旧的字符再
+ *          追加。使用自旋锁保护，可在中断上下文调用。
+ *
+ * @param[in] vsd vsdaemon 实例
+ * @param[in] ch 收到的字符
+ */
+
 static void vsdaemon_telnet_receive_char(struct vsdaemon *vsd, uint8_t ch)
 {
     irq_flags_t             flags;
@@ -147,13 +176,28 @@ static void vsdaemon_telnet_receive_char(struct vsdaemon *vsd, uint8_t ch)
     vmm_spin_unlock_irq_restore(&tnet->tx_buf_lock, flags);
 }
 
+/**
+ * @brief telnet 传输的主循环
+ *
+ * @details 循环接受 TCP 连接；连接建立后先冲刷发送缓冲区，再以 400ms
+ *          超时接收数据，超时继续等待、其他错误则断开连接，收到的数据
+ *          逐块送入虚拟串口。连接释放后继续接受新连接。
+ *
+ * @param[in] vsd vsdaemon 实例
+ *
+ * @return 接受连接失败时返回该错误码；循环正常不会退出
+ *
+ * @note vmm_vserial_send() 的返回值被忽略，虚拟串口缓冲区满时部分数据会
+ *       被静默丢弃。属代码现状，本批仅登记不改。
+ */
+
 static int vsdaemon_telnet_main_loop(struct vsdaemon *vsd)
 {
     int                        rc;
     struct netstack_socket_buf buf;
     struct vsdaemon_telnet    *tnet = vsdaemon_transport_get_data(vsd);
 
-    while (1) {
+    for (;;) {
         rc = netstack_socket_accept(tnet->sk, &tnet->active_sk);
 
         if (rc) {
@@ -185,6 +229,21 @@ static int vsdaemon_telnet_main_loop(struct vsdaemon *vsd)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化 telnet 传输
+ *
+ * @details 解析并校验端口号（argv[0]），分配传输私有数据与 TCP 套接字，
+ *          绑定到所有地址的指定端口并进入监听，初始化发送环形缓冲区与
+ *          自旋锁。
+ *
+ * @param[in] vsd vsdaemon 实例
+ * @param[in] argc 参数个数，至少为 1
+ * @param[in] argv 参数数组，argv[0] 为端口号字符串
+ *
+ * @return VMM_OK 表示成功；参数不足或端口非法返回 VMM_ERR_INVALID；
+ *         内存不足返回 VMM_ERR_NOMEM；其余为套接字绑定或监听错误码
+ */
 
 static int vsdaemon_telnet_setup(struct vsdaemon *vsd, int argc, char **argv)
 {
@@ -247,6 +306,15 @@ fail1:
     return rc;
 }
 
+/**
+ * @brief 释放 telnet 传输资源
+ *
+ * @details 清空传输私有数据，关闭并释放活动连接与监听套接字，最后释放
+ *          私有数据内存。
+ *
+ * @param[in] vsd vsdaemon 实例
+ */
+
 static void vsdaemon_telnet_cleanup(struct vsdaemon *vsd)
 {
     struct vsdaemon_telnet *tnet = vsdaemon_transport_get_data(vsd);
@@ -274,10 +342,22 @@ static struct vsdaemon_transport telnet = {
     .receive_char = vsdaemon_telnet_receive_char,
 };
 
+/**
+ * @brief telnet 传输模块初始化
+ *
+ * @return 注册 telnet 传输实现的返回值
+ */
+
 static int __init vsdaemon_telnet_init(void)
 {
     return vsdaemon_transport_register(&telnet);
 }
+
+/**
+ * @brief telnet 传输模块退出清理
+ *
+ * @details 注销 telnet 传输实现。
+ */
 
 static void __exit vsdaemon_telnet_exit(void)
 {

@@ -69,6 +69,16 @@ static struct _cache_table cache_table[] = {
     {0x00, 0,          0   }
 };
 
+/**
+ * @brief 收集 CPU 家族信息：家族、型号、步进与处理器品牌字符串
+ *
+ * @param cpu_info 输出参数，写入解析出的 family/model/stepping 和
+ *                 name_string 字段
+ *
+ * @details 从扩展特征叶解析：基础家族为 0xF 时叠加扩展家族位；型号由
+ *          基础型号左移 4 位后并入扩展型号位；随后以三个扩展品牌字符串
+ *          CPUID 叶直接填入 name_string。
+ */
 static inline void gather_cpu_brandinfo(struct cpuinfo_x86 *cpu_info)
 {
     uint32_t a, b, c, d;
@@ -100,6 +110,16 @@ static inline void gather_cpu_brandinfo(struct cpuinfo_x86 *cpu_info)
         (uint32_t *)&cpu_info->name_string[40], (uint32_t *)&cpu_info->name_string[44]);
 }
 
+/**
+ * @brief 收集 AMD CPU 特征：缓存参数与 SVM 硬件虚拟化能力
+ *
+ * @param cpu_info 输出参数，先由 gather_cpu_brandinfo() 填入家族信息，
+ *                 再写入 L1/L2 缓存大小与行大小、虚拟化相关位
+ *
+ * @details 依次读取 AMD L1、扩展 L2 缓存/TLB 识别叶与扩展特征叶（位 2 为
+ *          SVM 使能）；SVM 可用且厂商为 AMD 时再读 SVM 识别叶，取得嵌套
+ *          分页支持位、ASID 数量与 decode assist 位。
+ */
 static inline void gather_amd_features(struct cpuinfo_x86 *cpu_info)
 {
     uint32_t a, b, c, d;
@@ -130,6 +150,16 @@ static inline void gather_amd_features(struct cpuinfo_x86 *cpu_info)
     }
 }
 
+/**
+ * @brief 收集 Intel CPU 缓存信息：按缓存描述符表累加各级缓存大小
+ *
+ * @param cpu_info 输出参数，写入 l1_icache_size、l1_dcache_size、
+ *                 l2_cache_size、l3_cache_size 字段
+ *
+ * @details 先读缓存描述符个数，再逐项读取描述符字节并在 cache_table 中
+ *          查表，按类型分别累加一级指令/一级数据/L2/L3 缓存大小；
+ *          跟踪缓存（LVL_TRACE）虽被累加但未写回 cpu_info。
+ */
 static inline void gather_intel_cacheinfo(struct cpuinfo_x86 *cpu_info)
 {
     int            regs[4];
@@ -177,6 +207,8 @@ static inline void gather_intel_cacheinfo(struct cpuinfo_x86 *cpu_info)
                         case LVL_TRACE:
                             trace += cache_table[k].size;
                             break;
+                        default:
+                            break;
                     }
 
                     break;
@@ -193,6 +225,15 @@ static inline void gather_intel_cacheinfo(struct cpuinfo_x86 *cpu_info)
     cpu_info->l1_dcache_size = l1d;
 }
 
+/**
+ * @brief 收集 Intel CPU 特征：家族信息、缓存与 VMX 硬件虚拟化能力
+ *
+ * @param cpu_info 输出参数，先经 gather_cpu_brandinfo() 与
+ *                 gather_intel_cacheinfo() 填充，再写入虚拟化与地址位宽
+ *
+ * @details 基础特征叶 ECX 位 5 为 VMX 使能标志；扩展地址位叶给出物理
+ *          与虚拟地址位宽（phys_bits、virt_bits）。
+ */
 static inline void gather_intel_features(struct cpuinfo_x86 *cpu_info)
 {
     uint32_t a, b, c, d;
@@ -208,6 +249,14 @@ static inline void gather_intel_features(struct cpuinfo_x86 *cpu_info)
     cpu_info->virt_bits = ((a >> 8) & 0xfful);
 }
 
+/**
+ * @brief 识别 CPU 厂商并收集处理器特性
+ *
+ * @details 执行 CPUID 叶 0 取得厂商字符串，匹配 AuthenticAMD/GenuineIntel 后
+ *          设置 cpu_info.vendor；厂商未知时 vmm_panic() 终止启动。随后按厂商
+ *          调用 gather_amd_features()/gather_intel_features() 收集品牌信息、
+ *          cache 信息、硬件虚拟化支持与物理/虚拟地址位宽。
+ */
 void indentify_cpu(void)
 {
     uint32_t tmp;
@@ -231,6 +280,8 @@ void indentify_cpu(void)
 
         case x86_VENDOR_INTEL:
             gather_intel_features(&cpu_info);
+            break;
+        default:
             break;
     }
 }

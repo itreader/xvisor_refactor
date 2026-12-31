@@ -35,9 +35,12 @@
 
 extern struct pci_bus *pcibios_scan_root(int);
 
-/*
- * Discover remaining PCI buses in case there are peer host bridges.
- * We use the number of last PCI bus provided by the PCI BIOS.
+/**
+ * @brief 传统探测方式下补扫对等主桥所在的总线
+ *
+ * @details 当 PCI BIOS 上报的末总线号 pcibios_last_bus 落在 1-0xff 时，对
+ *          0 到该编号的每条总线调用 pcibios_scan_specific_bus()，以发现
+ *          路由表未覆盖的对等主桥；总线号非法时直接返回。
  */
 static void pcibios_fixup_peer_bridges(void)
 {
@@ -54,6 +57,14 @@ static void pcibios_fixup_peer_bridges(void)
     }
 }
 
+/**
+ * @brief 传统方式探测 PCI 硬件
+ *
+ * @details 在缺少 PCI BIOS 或平台不支持 PCI 时打印提示并直接返回；
+ *          否则扫描根总线 0、初始化资源并挂载总线上的设备。
+ *
+ * @return 恒返回 0，表示不向上层报告错误
+ */
 int __init pci_legacy_init(void)
 {
     struct pci_bus *root_bus;
@@ -74,6 +85,15 @@ int __init pci_legacy_init(void)
     return 0;
 }
 
+/**
+ * @brief 扫描指定编号的 PCI 总线以发现对等主机桥下的设备
+ *
+ * @details 若该总线已被扫描过则直接返回；否则遍历该总线上的设备
+ *          功能号，读取厂商 ID，一旦发现有效设备即调用 pcibios_scan_root
+ *          完成总线扫描并返回。
+ *
+ * @param busn 待扫描的 PCI 总线编号
+ */
 void pcibios_scan_specific_bus(int busn)
 {
     int      devfn;
@@ -95,6 +115,15 @@ void pcibios_scan_specific_bus(int busn)
 
 EXPORT_SYMBOL_GPL(pcibios_scan_specific_bus);
 
+/**
+ * @brief 子系统初始化入口：探测传统 PCI 并修正对等主机桥
+ *
+ * @details 先调用 pci_legacy_init 完成根总线探测，再通过
+ *          pcibios_fixup_peer_bridges 扫描其余对等总线。
+ *          被注释掉的 x86_init.pci 回调为 Linux 原始实现，此处未启用。
+ *
+ * @return 恒返回 0
+ */
 int __init pci_subsys_init(void)
 {
 #if 0

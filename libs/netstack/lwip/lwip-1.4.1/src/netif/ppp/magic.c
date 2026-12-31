@@ -1,4 +1,8 @@
-/*****************************************************************************
+/**
+ * @file magic.c
+ * @brief PPP 魔数（Magic Number）生成接口实现。
+ *
+ *****************************************************************************
  * magic.c - Network Random Number Generator program file.
  *
  * Copyright (c) 2003 by Marc Boucher, Services Informatiques (MBSI) inc.
@@ -57,19 +61,24 @@
 #include "ppp_impl.h"
 #include "randm.h"
 
-/*
- * magicInit - Initialize the magic number generator.
+/**
+ * @brief 初始化 PPP 魔数生成器
  *
- * Since we use another random number generator that has its own
- * initialization, we do nothing here.
+ * @details 魔数由 randm 模块的随机数发生器 avRandom() 提供，该发生器自带初始化
+ *          流程（avRandomInit()），因此这里不需要做任何工作。
  */
 void magicInit()
 {
     return;
 }
 
-/*
- * magic - Returns the next magic number.
+/**
+ * @brief 取下一个 PPP 魔数
+ *
+ * @details 魔数用于 LCP 的 Magic-Number 选项，供对端检测链路是否被环回；
+ *          本函数只是转发到随机数发生器 avRandom()。
+ *
+ * @return 新生成的 32 位魔数
  */
 u32_t magic()
 {

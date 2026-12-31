@@ -49,10 +49,14 @@
  * Internal helper functions
  */
 
-/*
- * Read the status register, returning its value in the location
- * Return the status register value.
- * Returns negative if error occurred.
+/**
+ * @brief 读取 SPI NOR  flash 的状态寄存器
+ *
+ * @details 通过 spi_write_then_read 先发 OPCODE_RDSR，再读回 1 字节状态值。
+ *
+ * @param[in] flash m25p 私有结构，使用其中的 spi 设备
+ *
+ * @return 状态寄存器值（非负）；SPI 传输失败时返回负错误码并打印日志
  */
 static int read_sr(struct m25p *flash)
 {
@@ -70,9 +74,17 @@ static int read_sr(struct m25p *flash)
     return val;
 }
 
-/*
- * Write status register 1 byte
- * Returns negative if error occurred.
+/**
+ * @brief 写 SPI NOR flash 的状态寄存器（1 字节）
+ *
+ * @details 在命令缓冲区中依次填入 OPCODE_WRSR 与待写值，然后一次性发出 2 字节。
+ *
+ * @param[in] flash m25p 私有结构，其 command 缓冲区至少 2 字节
+ * @param[in] val 要写入的状态寄存器值
+ *
+ * @return spi_write 的返回值，负值表示失败
+ *
+ * @note 调用前芯片的写使能锁存器应已置位。
  */
 static int write_sr(struct m25p *flash, uint8_t val)
 {
@@ -82,9 +94,15 @@ static int write_sr(struct m25p *flash, uint8_t val)
     return spi_write(flash->spi, flash->command, 2);
 }
 
-/*
- * Set write enable latch with Write Enable command.
- * Returns negative if error occurred.
+/**
+ * @brief 发送写使能（WREN）命令置位写使能锁存器
+ *
+ * @details 只发送 1 字节命令、不接收数据；后续的写状态寄存器、页编程、擦除
+ *          命令都依赖该锁存器处于置位状态。
+ *
+ * @param[in] flash m25p 私有结构
+ *
+ * @return SPI 传输返回值，负值表示失败
  */
 static inline int write_enable(struct m25p *flash)
 {
@@ -93,8 +111,12 @@ static inline int write_enable(struct m25p *flash)
     return spi_write_then_read(flash->spi, &code, 1, NULL, 0);
 }
 
-/*
- * Send write disble instruction to the chip.
+/**
+ * @brief 发送写禁止（WRDI）命令清除写使能锁存器
+ *
+ * @param[in] flash m25p 私有结构
+ *
+ * @return SPI 传输返回值，负值表示失败
  */
 static inline int write_disable(struct m25p *flash)
 {
@@ -103,8 +125,19 @@ static inline int write_disable(struct m25p *flash)
     return spi_write_then_read(flash->spi, &code, 1, NULL, 0);
 }
 
-/*
- * Enable/disable 4-byte addressing mode.
+/**
+ * @brief 进入或退出 4 字节地址模式
+ *
+ * @details 按厂商区分处理：Micron（ST）芯片在发送 EN4B/EX4B 前后分别补发
+ *          WREN 与 WRDI；Macronix 与 Winbond 直接发送 1 字节 EN4B/EX4B；
+ *          其余厂商（Spansion 风格）发送 BRWR 命令，用第 2 字节的 bit7 表示
+ *          进入还是退出。
+ *
+ * @param[in] flash m25p 私有结构
+ * @param[in] jedec_id JEDEC 厂商/器件号，仅使用厂商字节
+ * @param[in] enable 非 0 表示进入 4 字节模式，0 表示退出
+ *
+ * @return spi_write 的返回值，负值表示失败
  */
 static inline int set_4byte(struct m25p *flash, uint32_t jedec_id, int enable)
 {
@@ -139,9 +172,15 @@ static inline int set_4byte(struct m25p *flash, uint32_t jedec_id, int enable)
     }
 }
 
-/*
- * Service routine to read status register until ready, or timeout occurs.
- * Returns non-zero if error.
+/**
+ * @brief 轮询状态寄存器直到芯片空闲或超时
+ *
+ * @details 以 jiffies + MAX_READY_WAIT_JIFFIES 为截止时间循环读取状态寄存器：
+ *          读失败或 SR_WIP 位仍置位时让出调度器后重试，WIP 清零即返回。
+ *
+ * @param[in] flash m25p 私有结构
+ *
+ * @return 0 表示芯片已就绪；1 表示读状态失败或等待超时
  */
 static int wait_till_ready(struct m25p *flash)
 {
@@ -164,10 +203,15 @@ static int wait_till_ready(struct m25p *flash)
     return 1;
 }
 
-/*
- * Erase the whole flash memory
+/**
+ * @brief 擦除整片 flash
  *
- * Returns 0 if successful, non-zero otherwise.
+ * @details 先等待芯片空闲，再发写使能，最后发送 OPCODE_CHIP_ERASE 单字节命令；
+ *          命令发出后并不等待擦除完成。
+ *
+ * @param[in] flash m25p 私有结构
+ *
+ * @return 0 表示命令已发出；1 表示擦除前等待就绪失败
  */
 static int erase_chip(struct m25p *flash)
 {
@@ -189,6 +233,20 @@ static int erase_chip(struct m25p *flash)
     return 0;
 }
 
+/**
+ * @brief 把地址按地址宽度以大端序填入命令缓冲区
+ *
+ * @details cmd[0] 已由调用者填入操作码，本函数从 cmd[1] 起依次写入地址的
+ *          高字节到低字节，地址字节数由 flash->addr_width 决定（3 或 4）。
+ *
+ * @param[in] flash m25p 私有结构，提供 addr_width
+ * @param[in] addr 目标地址，仅低 32 位有效
+ * @param[out] cmd 命令缓冲区，至少 m25p_cmdsz(flash) 字节
+ *
+ * @note 属代码现状，本批仅登记不改：当 addr_width 为 3 时写入 cmd[4] 的右移
+ *       位数为负（24 - 32），属于未定义行为，只是该字节不会被发送。
+ */
+
 static void m25p_addr2cmd(struct m25p *flash, uint32_t addr, uint8_t *cmd)
 {
     /* opcode is in cmd[0] */
@@ -198,16 +256,31 @@ static void m25p_addr2cmd(struct m25p *flash, uint32_t addr, uint8_t *cmd)
     cmd[4] = addr >> (flash->addr_width * 8 - 32);
 }
 
+/**
+ * @brief 计算一次命令的总字节数
+ *
+ * @details 由 1 字节操作码加 addr_width 字节地址组成。
+ *
+ * @param[in] flash m25p 私有结构
+ *
+ * @return 命令字节数
+ */
+
 static int m25p_cmdsz(struct m25p *flash)
 {
     return 1 + flash->addr_width;
 }
 
-/*
- * Erase one sector of flash memory at offset ``offset'' which is any
- * address within the sector which should be erased.
+/**
+ * @brief 擦除包含指定地址的一个擦除扇区
  *
- * Returns 0 if successful, non-zero otherwise.
+ * @details 先等待芯片空闲并发送写使能，然后把 erase_opcode 与地址填入命令
+ *          缓冲区并按 m25p_cmdsz 长度发出；命令发出后不等待擦除完成。
+ *
+ * @param[in] flash m25p 私有结构
+ * @param[in] offset 扇区内任意地址
+ *
+ * @return 0 表示命令已发出；1 表示擦除前等待就绪失败
  */
 static int erase_sector(struct m25p *flash, uint32_t offset)
 {
@@ -236,9 +309,18 @@ static int erase_sector(struct m25p *flash, uint32_t offset)
  * MTD implementation
  */
 
-/*
- * Erase an address range on the flash chip.  The address range may extend
- * one or more erase sectors.  Return an error is there is a problem erasing.
+/**
+ * @brief MTD 擦除回调：按范围擦除 flash
+ *
+ * @details 先要求 instr->len 是 erase_size 的整数倍，否则返回 -EINVAL。
+ *          持锁后若长度等于整片大小则用整片擦除命令，否则逐扇区擦除；任一
+ *          扇区失败即把 state 置为 MTD_ERASE_FAILED 并返回 -EIO。成功后置
+ *          state 为 MTD_ERASE_DONE 并调用 mtd_erase_callback 通知调用者。
+ *
+ * @param[in] mtd 对应的 MTD 设备
+ * @param[in,out] instr 擦除请求，读取 addr/len，写回 state/fail_addr 等字段
+ *
+ * @return 0 表示成功；-EINVAL 表示长度未按擦除块对齐；-EIO 表示擦除失败
  */
 static int m25p80_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
@@ -294,9 +376,20 @@ static int m25p80_erase(struct mtd_info *mtd, struct erase_info *instr)
     return 0;
 }
 
-/*
- * Read an address range from the flash chip.  The address range
- * may be any size provided it is within the physical boundaries.
+/**
+ * @brief MTD 读回调：从 flash 指定偏移读取数据
+ *
+ * @details 组装两条 SPI 传输（命令 + 数据），持锁并等待芯片空闲后填入读命令
+ *          与地址，快速读模式下额外带 1 个空字节；spi_sync 完成后用消息实际
+ *          传输长度减去命令长度得到 retlen。
+ *
+ * @param[in] mtd 对应的 MTD 设备
+ * @param[in] from 读取起始偏移
+ * @param[in] len 读取字节数
+ * @param[out] retlen 实际读取字节数
+ * @param[out] buf 接收缓冲区
+ *
+ * @return 0 表示成功；1 表示等待芯片就绪失败
  */
 static int m25p80_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, uint8_t *buf)
 {
@@ -341,10 +434,22 @@ static int m25p80_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *re
     return 0;
 }
 
-/*
- * Write an address range to the flash chip.  Data must be written in
- * FLASH_PAGESIZE chunks.  The address range may be any size provided
- * it is within the physical boundaries.
+/**
+ * @brief MTD 写回调：按页编程方式写入数据
+ *
+ * @details 先等待空闲并写使能，再根据起始地址在页内的偏移把数据拆成若干页：
+ *          首段写满当前页剩余空间，后续每页最多 page_size 字节，每段发送前
+ *          重新等待就绪并写使能，最后累加各段实际传输长度到 retlen。
+ *
+ * @param[in] mtd 对应的 MTD 设备
+ * @param[in] to 写入起始偏移
+ * @param[in] len 写入字节数
+ * @param[out] retlen 实际写入字节数
+ * @param[in] buf 待写入数据
+ *
+ * @return 0 表示成功；1 表示首次等待芯片就绪失败
+ *
+ * @note 多页循环内的 wait_till_ready 返回值未被检查。
  */
 static int m25p80_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const uint8_t *buf)
 {
@@ -427,6 +532,23 @@ static int m25p80_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *ret
 
     return 0;
 }
+
+/**
+ * @brief SST 芯片专用的 MTD 写回调，使用字节编程与 AAI 字编程
+ *
+ * @details 起始地址为奇数时先用 OPCODE_BP 单独写 1 字节对齐到偶数地址；随后
+ *          用 OPCODE_AAI_WP 每次写 2 字节（首条命令带完整地址，后续命令仅 1
+ *          字节操作码），末尾若剩 1 字节再用字节编程补写，并在结束后发送写
+ *          禁止、等待就绪。任一步等待失败即跳到退出路径。
+ *
+ * @param[in] mtd 对应的 MTD 设备
+ * @param[in] to 写入起始偏移
+ * @param[in] len 写入字节数
+ * @param[out] retlen 实际写入字节数，在各段成功后累加
+ * @param[in] buf 待写入数据
+ *
+ * @return 0 表示成功；1 表示等待芯片就绪失败
+ */
 
 static int sst_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const uint8_t *buf)
 {
@@ -536,6 +658,20 @@ time_out:
     return ret;
 }
 
+/**
+ * @brief MTD 加锁回调：通过状态寄存器 BP 位保护从 ofs 起的区域
+ *
+ * @details 读取当前状态寄存器，按 ofs 落在容量前 1/2、1/4 ... 1/64 的哪一段
+ *          计算新的 BP2..BP0 组合；仅当新组合比原组合保护更强时才写使能并
+ *          回写状态寄存器，避免误放开其它区域。
+ *
+ * @param[in] mtd 对应的 MTD 设备
+ * @param[in] ofs 需保护区域的起始偏移
+ * @param[in] len 未使用，保护粒度由 BP 位决定的整段容量表示
+ *
+ * @return 0 表示成功；1 表示等待就绪或写状态寄存器失败
+ */
+
 static int m25p80_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
     struct m25p *flash  = mtd_to_m25p(mtd);
@@ -583,6 +719,19 @@ err:
     mutex_unlock(&flash->lock);
     return res;
 }
+
+/**
+ * @brief MTD 解锁回调：按范围放宽状态寄存器 BP 位
+ *
+ * @details 按 ofs + len 落在容量末尾的哪一档计算新的 BP2..BP0 组合；仅当新组合
+ *          比原组合保护更弱时才写使能并回写状态寄存器，避免误锁其它区域。
+ *
+ * @param[in] mtd 对应的 MTD 设备
+ * @param[in] ofs 需解锁区域的起始偏移
+ * @param[in] len 需解锁区域的长度
+ *
+ * @return 0 表示成功；1 表示等待就绪或写状态寄存器失败
+ */
 
 static int m25p80_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 {
@@ -846,6 +995,19 @@ static const struct spi_device_id m25p_ids[] = {
 };
 MODULE_DEVICE_TABLE(spi, m25p_ids);
 
+/**
+ * @brief 通过 JEDEC ID 识别 flash 型号
+ *
+ * @details 发送 OPCODE_RDID 并读回 5 字节：前 3 字节组成 jedec_id，后 2 字节
+ *          组成扩展 ID。在 m25p_ids 表中查找 jedec_id 相同、且表项未限定扩展
+ *          ID 或扩展 ID 也相同的条目。
+ *
+ * @param[in] spi 目标 SPI 设备
+ *
+ * @return 匹配到的设备 ID 表项指针；传输失败时返回 ERR_PTR(负错误码)，
+ *         无匹配时返回 ERR_PTR(-ENODEV)
+ */
+
 static const struct spi_device_id *jedec_probe(struct spi_device *spi)
 {
     int                      tmp;
@@ -890,10 +1052,19 @@ static const struct spi_device_id *jedec_probe(struct spi_device *spi)
     return ERR_PTR(-ENODEV);
 }
 
-/*
- * board specific setup should have ensured the SPI clock used here
- * matches what the READ command supports, at least until this driver
- * understands FAST_READ (for clocks over 25 MHz).
+/**
+ * @brief SPI flash 设备探测与初始化
+ *
+ * @details 优先用设备树 compatible 匹配表项，表项带 JEDEC ID 时再调用
+ *          jedec_probe 校验并以实际芯片为准；随后分配 m25p 结构与命令缓冲区，
+ *          对 Atmel/Intel/SST 芯片清零状态寄存器，填写 mtd_info 的容量、
+ *          读写擦回调、擦除粒度（SECT_4K/SECT_4K_PMC 用 4KiB，否则用扇区
+ *          大小）、快速读标志与地址宽度（超过 16MiB 时切到 4 字节地址，
+ *          AMD 芯片改用 4 字节命令集），最后注册 MTD 设备并解析分区。
+ *
+ * @param[in] spi 已匹配驱动的 SPI 设备
+ *
+ * @return 0 表示注册成功；负错误码表示内存分配、JEDEC 识别或 MTD 注册失败
  */
 static int m25p_probe(struct spi_device *spi)
 {
@@ -1119,6 +1290,17 @@ out_flash_free:
     return err;
 }
 
+/**
+ * @brief SPI flash 设备移除处理
+ *
+ * @details 注销 mtd_info，释放命令缓冲区与 m25p 结构，并调用 spi_dev_put
+ *          释放 SPI 设备引用。
+ *
+ * @param[in] spi 要移除的 SPI 设备
+ *
+ * @return mtd_device_unregister 的返回值
+ */
+
 static int m25p_remove(struct spi_device *spi)
 {
     int          err   = VMM_OK;
@@ -1150,6 +1332,15 @@ struct spi_driver m25p80_driver = {
      * And also when they're otherwise idle...
      */
 };
+
+/**
+ * @brief m25p80 驱动模块初始化
+ *
+ * @details 向 SPI 总线注册 m25p80_driver，由 SPI 核心在匹配到设备后回调
+ *          m25p_probe。
+ *
+ * @return spi_register_driver 的返回值，0 表示成功
+ */
 
 static int __init m25p80_init(void)
 {

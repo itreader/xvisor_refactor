@@ -211,26 +211,62 @@ static const struct of_device_id imx_esdhc_device_tree_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, imx_esdhc_device_tree_ids);
 
+/**
+ * @brief 判断当前控制器是否为 i.MX25 的 eSDHC
+ * @details 通过比较 socdata 指针与 esdhc_imx25_data 的地址来识别。
+ * @param[in] data 平台私有数据
+ * @return 非 0 表示是 i.MX25
+ */
 static inline int is_imx25_esdhc(struct pltfm_imx_data *data)
 {
     return data->socdata == &esdhc_imx25_data;
 }
 
+/**
+ * @brief 判断当前控制器是否为 i.MX53 的 eSDHC
+ * @details 通过比较 socdata 指针与 esdhc_imx53_data 的地址来识别。
+ * @param[in] data 平台私有数据
+ * @return 非 0 表示是 i.MX53
+ */
 static inline int is_imx53_esdhc(struct pltfm_imx_data *data)
 {
     return data->socdata == &esdhc_imx53_data;
 }
 
+/**
+ * @brief 判断当前控制器是否为 i.MX6Q 的 uSDHC
+ * @details 通过比较 socdata 指针与 usdhc_imx6q_data 的地址来识别。
+ * @param[in] data 平台私有数据
+ * @return 非 0 表示是 i.MX6Q
+ */
 static inline int is_imx6q_usdhc(struct pltfm_imx_data *data)
 {
     return data->socdata == &usdhc_imx6q_data;
 }
 
+/**
+ * @brief 判断控制器是否为 uSDHC 类型
+ * @details 检查 SoC 数据中的 ESDHC_FLAG_USDHC 标志，uSDHC 具有与普通
+ *          eSDHC 不同的寄存器布局与调优机制。
+ * @param[in] data 平台私有数据
+ * @return 非 0 表示是 uSDHC
+ */
 static inline int esdhc_is_usdhc(struct pltfm_imx_data *data)
 {
     return !!(data->socdata->flags & ESDHC_FLAG_USDHC);
 }
 
+/**
+ * @brief 在 32 位寄存器中按字节通道清除并置位
+ * @details 以 reg 对齐到 4 字节得到基址、以 reg 的低 2 位乘以 8 得到移位，
+ *          读改写该 32 位寄存器：先清除 mask 左移后的位，再置入 val
+ *          左移后的值。用于以 8 位或 16 位语义访问宽寄存器中的一段。
+ * @param[in] host SDHCI 主机
+ * @param[in] mask 待清除的位掩码（尚未移位）
+ * @param[in] val 待置入的值（尚未移位）
+ * @param[in] reg 寄存器偏移
+ * @return 无
+ */
 static inline void esdhc_clrset_le(struct sdhci_host *host, uint32_t mask, uint32_t val, int reg)
 {
     void __iomem *base  = host->ioaddr + (reg & ~0x3);
@@ -239,6 +275,20 @@ static inline void esdhc_clrset_le(struct sdhci_host *host, uint32_t mask, uint3
     writel(((readl(base) & ~(mask << shift)) | (val << shift)), base);
 }
 
+/**
+ * @brief 读取 32 位控制器寄存器并做平台适配
+ * @details 先直接读寄存器，再按地址做特殊处理：PRESENT_STATE 把数据线
+ *          状态位、命令线状态位与时钟稳定位搬到 SDHCI 标准位置；带
+ *          HAVE_CAP1 的芯片在 CAPABILITIES 中忽略低 16 位（那里存放的是
+ *          能力寄存器 1）；用 ADMA1 能力位伪装 ADMA2 能力；uSDHC 的
+ *          CAPABILITIES_1 依据芯片特性读取真实低 16 位或伪造 SDR50/SDR104/
+ *          DDR50 支持；uSDHC 的最大电流寄存器固定返回三个 0xFF；中断
+ *          状态寄存器把厂商定义的 bit28 DMA 错误映射为标准 ADMA 错误，
+ *          并在手工发送 CMD12 后屏蔽其响应中断。
+ * @param[in] host SDHCI 主机
+ * @param[in] reg 寄存器偏移
+ * @return 读取并适配后的值
+ */
 static uint32_t esdhc_readl_le(struct sdhci_host *host, int reg)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -312,6 +362,19 @@ static uint32_t esdhc_readl_le(struct sdhci_host *host, int reg)
     return val;
 }
 
+/**
+ * @brief 写入 32 位控制器寄存器并做平台适配
+ * @details 写 HOST_CONTROL 时把 DMA 选择位整体左移 5 位以匹配厂商布局；
+ *          写中断使能或信号使能且包含卡中断位时，通过先清后置 D3CD 位
+ *          让控制器重新采样卡中断；在带 MULTIBLK_NO_INT 标志的芯片上写
+ *          中断状态且包含数据传输完成位时清除厂商寄存器的 SDIO 怪癖位；
+ *          写中断使能或信号使能时把标准 ADMA 错误位替换为厂商的 bit28。
+ *          最后执行实际写入。
+ * @param[in] host SDHCI 主机
+ * @param[in] val 要写入的值
+ * @param[in] reg 寄存器偏移
+ * @return 无
+ */
 static void esdhc_writel_le(struct sdhci_host *host, uint32_t val, int reg)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -358,6 +421,17 @@ static void esdhc_writel_le(struct sdhci_host *host, uint32_t val, int reg)
     writel(val, host->ioaddr + reg);
 }
 
+/**
+ * @brief 读取 16 位控制器寄存器并做平台适配
+ * @details 读 HOST_VERSION 时先交换字节序；uSDHC 的版本寄存器返回值有误，
+ *          直接报告 SDHCI 3.00。读 HOST_CONTROL2 时不直接读硬件，而是由
+ *          厂商寄存器中的 1.8 V 选择位、调优状态位（按芯片取自 MIX_CTRL
+ *          或 ACMD12_ERR）、已调优时钟位与内部记录的 uhs_mode 组合而成，
+ *          并清除预置值使能位。其余寄存器按 16 位直接读取。
+ * @param[in] host SDHCI 主机
+ * @param[in] reg 寄存器偏移
+ * @return 读取并适配后的值
+ */
 static uint16_t esdhc_readw_le(struct sdhci_host *host, int reg)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -409,6 +483,23 @@ static uint16_t esdhc_readw_le(struct sdhci_host *host, int reg)
     return readw(host->ioaddr + reg);
 }
 
+/**
+ * @brief 写入 16 位控制器寄存器并做平台适配
+ * @details CLOCK_CONTROL：仅根据卡时钟使能位维护厂商寄存器的强制时钟位；
+ *          HOST_CONTROL2：维护 1.8 V 选择位与记录的 uhs_mode，并按芯片
+ *          类型在 MIX_CTRL 或 ACMD12_ERR/TUNING_CTRL 中更新调优使能、
+ *          采样时钟选择与反馈时钟选择；TRANSFER_MODE：uSDHC 下与
+ *          MIX_CTRL 合并写入并转换 ACMD23 位、按多块与 DMA 置位对应
+ *          使能位，非 uSDHC 则暂存到 scratchpad 等待随命令一起写入；
+ *          COMMAND：停止传输命令附加中止标志，uSDHC 把命令值左移 16 位
+ *          写入传输模式寄存器，否则把命令与暂存的传输模式合并写入；
+ *          BLOCK_SIZE：清除块大小字段后按通用路径写回。其余寄存器走
+ *          esdhc_clrset_le 的 16 位通道。
+ * @param[in] host SDHCI 主机
+ * @param[in] val 要写入的值
+ * @param[in] reg 寄存器偏移
+ * @return 无
+ */
 static void esdhc_writew_le(struct sdhci_host *host, uint16_t val, int reg)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -524,11 +615,26 @@ static void esdhc_writew_le(struct sdhci_host *host, uint16_t val, int reg)
         case SDHCI_BLOCK_SIZE:
             val &= ~SDHCI_MAKE_BLKSZ(0x7, 0);
             break;
+        default:
+            break;
     }
 
     esdhc_clrset_le(host, 0xffff, val, reg);
 }
 
+/**
+ * @brief 写入 8 位控制器寄存器并做平台适配
+ * @details POWER_CONTROL 被厂商占用，直接忽略。HOST_CONTROL 需要手工
+ *          组装：保留 LED 与 4 位总线位、把 8 位总线编码为 0x4、强制小端
+ *          位，非 i.MX25 还要把 DMA 选择位左移 5 位，并在清除时避开
+ *          D3CD 位。其余寄存器按 8 位通道写入；若写的是软件复位且置位
+ *          复位位，则重新打开系统控制中的时钟，以保持卡检测电路工作，
+ *          uSDHC 还会在保留调优位的前提下清除 MIX_CTRL 并复位 DDR 标志。
+ * @param[in] host SDHCI 主机
+ * @param[in] val 要写入的值
+ * @param[in] reg 寄存器偏移
+ * @return 无
+ */
 static void esdhc_writeb_le(struct sdhci_host *host, uint8_t val, int reg)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -568,6 +674,8 @@ static void esdhc_writeb_le(struct sdhci_host *host, uint8_t val, int reg)
 
             esdhc_clrset_le(host, mask, new_val, reg);
             return;
+        default:
+            break;
     }
 
     esdhc_clrset_le(host, 0xff, val, reg);
@@ -597,6 +705,13 @@ static void esdhc_writeb_le(struct sdhci_host *host, uint8_t val, int reg)
 }
 
 #if 0
+/**
+ * @brief 取得控制器支持的最高时钟
+ * @details 板级配置了 f_max 且小于外设时钟时返回该值，否则返回外设时钟
+ *          频率。该函数位于条件编译块中，当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @return 最高时钟频率
+ */
 static uint32_t esdhc_pltfm_get_max_clock(struct sdhci_host *host)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -609,6 +724,13 @@ static uint32_t esdhc_pltfm_get_max_clock(struct sdhci_host *host)
         return clock_get_rate(imx_data->clock_per);
 }
 
+/**
+ * @brief 取得控制器支持的最低时钟
+ * @details 返回外设时钟频率除以 256 再除以 16 的结果（最大分频）。
+ *          该函数位于条件编译块中，当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @return 最低时钟频率
+ */
 static uint32_t esdhc_pltfm_get_min_clock(struct sdhci_host *host)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -617,6 +739,21 @@ static uint32_t esdhc_pltfm_get_min_clock(struct sdhci_host *host)
 }
 #endif /* 0 */
 
+/**
+ * @brief 设置 eSDHC 的 SD 时钟
+ * @details clock 为 0 时关闭 uSDHC 的强制时钟位并结束。否则先忙等
+ *          PRESENT_STATE 的时钟稳定位；uSDHC 且非 DDR 模式时预分频初值
+ *          取 1。清空系统控制中的时钟使能位与分频字段后，先按 16 倍
+ *          外设时钟关系倍增预分频（上限 256），再递增分频值（上限 16）
+ *          直到不超过目标频率；记录实际频率，按 DDR/非 DDR 折算预分频
+ *          编码并写回系统控制寄存器，uSDHC 再打开强制时钟位，最后再次
+ *          忙等时钟稳定。
+ * @param[in] host SDHCI 主机
+ * @param[in] clock 目标时钟频率，0 表示关闭时钟
+ * @return 无
+ * @note 两处等待时钟稳定的循环没有超时，异常时可能永久阻塞，
+ *       属代码现状，本批仅登记不改。
+ */
 static inline void esdhc_pltfm_set_clock(struct sdhci_host *host, uint32_t clock)
 {
     struct pltfm_imx_data *imx_data   = sdhci_private(host);
@@ -681,6 +818,14 @@ out:
 }
 
 #if 0
+/**
+ * @brief 取得卡写保护状态
+ * @details 按板级配置的写保护类型处理：GPIO 类型读取插槽 GPIO，控制器
+ *          类型读取 PRESENT_STATE 的写保护位并取反，未配置时返回
+ *          -ENOSYS。该函数位于条件编译块中，当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @return 非 0 表示只读
+ */
 static uint32_t esdhc_pltfm_get_ro(struct sdhci_host *host)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -696,11 +841,22 @@ static uint32_t esdhc_pltfm_get_ro(struct sdhci_host *host)
 
     case ESDHC_WP_NONE:
         break;
-    }
+    default:
+break;
+}
 
     return -ENOSYS;
 }
 
+/**
+ * @brief 设置控制器的总线位宽
+ * @details 把 8 位、4 位或 1 位位宽换算为寄存器编码，在 HOST_CONTROL 的
+ *          位宽字段中完成清除与置位。该函数位于条件编译块中，当前未被
+ *          编译。
+ * @param[in] host SDHCI 主机
+ * @param[in] width 总线位宽
+ * @return 始终返回 0
+ */
 static int esdhc_pltfm_bus_width(struct sdhci_host *host, int width)
 {
     uint32_t ctrl;
@@ -725,6 +881,15 @@ static int esdhc_pltfm_bus_width(struct sdhci_host *host, int width)
     return 0;
 }
 
+/**
+ * @brief 以指定延时值准备一次调优
+ * @details 先延时 1 ms 让卡准备好，再在 MIX_CTRL 中置位执行调优、采样时钟
+ *          选择与反馈时钟选择位，最后把延时值左移 8 位写入调优控制状态
+ *          寄存器。该函数位于条件编译块中，当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @param[in] val 调优延时抽头值
+ * @return 无
+ */
 static void esdhc_prepare_tuning(struct sdhci_host *host, uint32_t val)
 {
     uint32_t reg;
@@ -742,11 +907,31 @@ static void esdhc_prepare_tuning(struct sdhci_host *host, uint32_t val)
             val, readl(host->ioaddr + ESDHC_TUNE_CTRL_STATUS));
 }
 
+/**
+ * @brief 调优请求完成回调
+ * @details 完成请求中的完成量，唤醒等待调优命令结束的线程。该函数位于
+ *          条件编译块中，当前未被编译。
+ * @param[in] mrq 已完成的 MMC 请求
+ * @return 无
+ */
 static void esdhc_request_done(struct mmc_request *mrq)
 {
     complete(&mrq->completion);
 }
 
+/**
+ * @brief 同步发送一条调优命令
+ * @details 组装使用 64 字节调优块、单块读的请求，初始化完成量与回调，
+ *          在关闭中断并持有主机锁的情况下交给 sdhci_send_command，随后
+ *          恢复中断并等待完成；最后依次返回命令错误或数据错误。该函数
+ *          位于条件编译块中，当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @param[in] opcode 调优命令号
+ * @return 0 表示成功，否则返回命令或数据阶段的错误码
+ * @note 零初始化时把 struct mmc_request 的大小用于 struct mmc_data，
+ *       存在越界写；同时持有自旋锁调用会等待完成的发送函数，属代码
+ *       现状，本批仅登记不改。
+ */
 static int esdhc_send_tuning_cmd(struct sdhci_host *host, uint32_t opcode)
 {
     struct mmc_cmd cmd = {0};
@@ -797,6 +982,13 @@ static int esdhc_send_tuning_cmd(struct sdhci_host *host, uint32_t opcode)
     return 0;
 }
 
+/**
+ * @brief 结束调优并清除执行调优标志
+ * @details 读取 MIX_CTRL，清除执行调优位后写回。该函数位于条件编译块中，
+ *          当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @return 无
+ */
 static void esdhc_post_tuning(struct sdhci_host *host)
 {
     uint32_t reg;
@@ -806,6 +998,16 @@ static void esdhc_post_tuning(struct sdhci_host *host)
     writel(reg, host->ioaddr + ESDHC_MIX_CTRL);
 }
 
+/**
+ * @brief 通过扫描延时抽头执行调优
+ * @details 先从最小值向上寻找首个能通过调优的抽头；再从该值向上寻找首个
+ *          失败点并回退一步得到可用的最大抽头；最后取二者中值作为最佳
+ *          延时，重新发送一次调优命令确认后清除调优标志并返回结果。
+ *          该函数位于条件编译块中，当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @param[in] opcode 调优命令号
+ * @return 0 表示调优通过，否则返回错误码
+ */
 static int esdhc_executing_tuning(struct sdhci_host *host, uint32_t opcode)
 {
     int min, max, avg, ret;
@@ -848,6 +1050,16 @@ static int esdhc_executing_tuning(struct sdhci_host *host, uint32_t opcode)
     return ret;
 }
 
+/**
+ * @brief 按总线时序切换引脚复用状态
+ * @details 若 pinctrl 或任一引脚状态无效则返回 -EINVAL；SDR50 选择
+ *          100 MHz 状态、SDR104 选择 200 MHz 状态，其余时序回到默认状态，
+ *          最后调用 pinctrl_select_state 切换。该函数位于条件编译块中，
+ *          当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @param[in] uhs 总线时序模式
+ * @return 0 表示成功，否则返回错误码
+ */
 static int esdhc_change_pinstate(struct sdhci_host *host,
                                  uint32_t uhs)
 {
@@ -879,6 +1091,17 @@ static int esdhc_change_pinstate(struct sdhci_host *host,
     return pinctrl_select_state(imx_data->pinctrl, pinctrl);
 }
 
+/**
+ * @brief 设置高速（UHS）信号模式
+ * @details 把 uhs 映射为控制器内部记录的 uhs_mode；DDR50 模式还会在
+ *          MIX_CTRL 中置 DDR 使能位、记录 DDR 标志，并在板级配置了延时线
+ *          时按 i.MX53 与否写入 DLL 控制寄存器的覆盖值与使能位。最后
+ *          调用 esdhc_change_pinstate 切换引脚状态。该函数位于条件编译
+ *          块中，当前未被编译。
+ * @param[in] host SDHCI 主机
+ * @param[in] uhs 总线时序模式
+ * @return 引脚切换结果
+ */
 static int esdhc_set_uhs_signaling(struct sdhci_host *host, uint32_t uhs)
 {
     struct pltfm_imx_data *imx_data = sdhci_private(host);
@@ -921,13 +1144,25 @@ static int esdhc_set_uhs_signaling(struct sdhci_host *host, uint32_t uhs)
         }
 
         break;
-    }
+    default:
+break;
+}
 
     return esdhc_change_pinstate(host, uhs);
 }
 #endif /* 0 */
 
 #ifdef CONFIG_OF
+/**
+ * @brief 从设备树解析板级配置
+ * @details 依次检查 non-removable、fsl,cd-controller、fsl,wp-controller
+ *          属性确定卡检测与写保护方式，读取 cd-gpios 与 wp-gpios，若为
+ *          有效 GPIO 则覆盖前述方式；再读取 bus-width、max-frequency、
+ *          no-1-8-v 与 fsl,delay-line 属性。未提供延时线属性时置 0。
+ * @param[in] np 设备树节点
+ * @param[out] boarddata 待填充的板级配置
+ * @return 0 表示成功，节点为空时返回 -ENODEV
+ */
 static int sdhci_esdhc_imx_probe_dt(struct device_node *np, struct esdhc_platform_data *boarddata)
 {
     int len = 0;
@@ -977,12 +1212,35 @@ static int sdhci_esdhc_imx_probe_dt(struct device_node *np, struct esdhc_platfor
     return 0;
 }
 #else
+/**
+ * @brief 未启用设备树时的板级配置桩函数
+ * @details 直接从设备树读取配置不可用，返回 -ENODEV，使探测流程失败。
+ * @param[in] pdev 平台设备，本实现未使用
+ * @param[out] boarddata 板级配置，本实现未使用
+ * @return 始终返回 -ENODEV
+ */
 static inline int sdhci_esdhc_imx_probe_dt(struct platform_device *pdev, struct esdhc_platform_data *boarddata)
 {
     return -ENODEV;
 }
 #endif
 
+/**
+ * @brief i.MX eSDHC 控制器探测入口
+ * @details 校验匹配到的节点 ID 与设备可用性后分配 SDHCI 主机，映射寄存器、
+ *          解析中断、获取 ipg/ahb/per 三个时钟并使能，填充读写寄存器
+ *          回调与 set_clock 回调、设置一组默认怪癖；获取 pinctrl 与默认
+ *          引脚状态，按 SoC 标志补充 ENGCM07207 怪癖，uSDHC 还要修正
+ *          水印并禁用预置值。随后解析板级配置，按需申请写保护与卡检测
+ *          GPIO 并调整怪癖与能力，按总线位宽设置能力，启用自动 CMD12，
+ *          在支持 1.8 V 时查找高速引脚状态，确定最高时钟后注册主机；任一
+ *          失败按已完成的步骤关闭时钟、解除映射并释放主机。
+ * @param[in] dev 平台设备
+ * @return 0 表示成功，否则返回相应错误码
+ * @note 多处 mmc->caps 的置位发生在 sdhci_add_host 之前，而后者会整体
+ *       重新赋值 caps，导致这些能力位实际不生效；探测过程也没有把 host
+ *       保存到 dev->private，属代码现状，本批仅登记不改。
+ */
 static int sdhci_esdhc_imx_probe(vmm_device_t *dev)
 {
     struct sdhci_host                   *host;
@@ -1146,6 +1404,8 @@ static int sdhci_esdhc_imx_probe(vmm_device_t *dev)
 
         case ESDHC_CD_NONE:
             break;
+        default:
+            break;
     }
 
     switch (boarddata->max_bus_width) {
@@ -1207,6 +1467,15 @@ free_nothing:
     return err;
 }
 
+/**
+ * @brief i.MX eSDHC 控制器移除入口
+ * @details 读取中断状态判断控制器是否已失效，调用 sdhci_remove_host，
+ *          随后关闭三个时钟、解除寄存器映射并释放主机。
+ * @param[in] dev 平台设备
+ * @return 始终返回 0
+ * @note 直接从 dev->private 取主机指针，而探测流程从未设置该字段，
+ *       属代码现状，本批仅登记不改。
+ */
 static int sdhci_esdhc_imx_remove(vmm_device_t *dev)
 {
     struct sdhci_host     *host     = dev->private;
@@ -1232,11 +1501,21 @@ static vmm_driver_t sdhci_esdhc_imx_driver = {
     .remove      = sdhci_esdhc_imx_remove,
 };
 
+/**
+ * @brief 驱动模块初始化入口
+ * @details 向设备驱动框架注册 i.MX eSDHC 平台驱动。
+ * @return 注册结果
+ */
 static int __init sdhci_esdhc_imx_init(void)
 {
     return vmm_device_driver_register_driver(&sdhci_esdhc_imx_driver);
 }
 
+/**
+ * @brief 驱动模块卸载入口
+ * @details 从设备驱动框架注销 i.MX eSDHC 平台驱动。
+ * @return 无
+ */
 static void __exit sdhci_esdhc_imx_exit(void)
 {
     vmm_device_driver_unregister_driver(&sdhci_esdhc_imx_driver);

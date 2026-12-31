@@ -13,6 +13,14 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rk3128.c
+ * @brief Rockchip RK3126/RK3128 时钟控制器（CRU）的时钟表与初始化。
+ *
+ * RK3126 与 RK3128 共用同一套 PLL、CPU 频率与公共分支时钟表，再按型号追加
+ * 各自的专属分支表；文件还导出一个供 CPU 调频使用的核心分频设置接口。
+ */
+
 #include <dt-bindings/clock/rk3128-cru.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
@@ -26,6 +34,15 @@
 #define RK3128_I2S_FRAC_MAX_PRATE   600000000
 #define RK3128_SPDIF_FRAC_MAX_PRATE 600000000
 
+/**
+ * @enum rk3128_plls
+ * @brief RK3126/RK3128 各路 PLL 在 rk3128_pll_clocks 数组中的下标。
+ *
+ * - apll：应用处理器 PLL，ARMCLK 主源。
+ * - dpll：DDR PLL，速率表为空。
+ * - cpll：通用 PLL，可作外设与显示源。
+ * - gpll：通用 PLL，总线与外设主源，带速率同步标志。
+ */
 enum rk3128_plls {
     apll,
     dpll,
@@ -33,6 +50,11 @@ enum rk3128_plls {
     gpll,
 };
 
+/*
+ * RK3128 的 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。每项由
+ * RK3036_PLL_RATE 展开为 rate、refdiv、fbdiv、postdiv1、postdiv2、dsmpd 与
+ * frac：输出频率等于 24MHz 乘 fbdiv，再除以 refdiv 与两级后分频之积。
+ */
 static struct rockchip_pll_rate_table rk3128_pll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(1608000000, 1, 67, 1, 1, 1, 0),
@@ -80,6 +102,12 @@ static struct rockchip_pll_rate_table rk3128_pll_rates[] = {
     {/* sentinel */},
 };
 
+/*
+ * CLKSEL_CON(0) 与 CLKSEL_CON(1) 的分频位段：CPU 分频位于 CLKSEL_CON(0) 第
+ * 12 到 8 位；PERI 位于 CLKSEL_CON(1) 第 3 到 0 位，ACLK 位于第 6 到 4 位，
+ * HCLK 位于第 9 到 8 位，PCLK 位于第 14 到 12 位。写入时需配合高 16 位写
+ * 使能掩码。
+ */
 #define RK3128_DIV_CPU_MASK   0x1f
 #define RK3128_DIV_CPU_SHIFT  8
 
@@ -92,6 +120,11 @@ static struct rockchip_pll_rate_table rk3128_pll_rates[] = {
 #define RK3128_DIV_PCLK_MASK  0x7
 #define RK3128_DIV_PCLK_SHIFT 12
 
+/*
+ * 构造 CPU 频率表的一条分频设置：reg 指向 CLKSEL_CON(1)，val 由两次
+ * HIWORD_UPDATE 相或，分别覆盖 PERI 与 ACLK 位段；pclock_dbg_div 实际写入
+ * 的是 PERI 位段，命名与位段含义不一致。
+ */
 #define RK3128_CLKSEL1(_core_aclock_div, _pclock_dbg_div)                                                                                            \
     {                                                                                                                                                \
         .reg = RK2928_CLKSEL_CON(1),                                                                                                                 \
@@ -99,6 +132,10 @@ static struct rockchip_pll_rate_table rk3128_pll_rates[] = {
                HIWORD_UPDATE(_core_aclock_div, RK3128_DIV_ACLK_MASK, RK3128_DIV_ACLK_SHIFT),                                                         \
     }
 
+/*
+ * 构造 CPU 频率表条目：prate 为目标主频，divs 数组保存该频率下要同步写入的
+ * 分频寄存器与值，RK3128 只有一项。
+ */
 #define RK3128_CPUCLK_RATE(_prate, _core_aclock_div, _pclock_dbg_div)                                                                                \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -107,6 +144,10 @@ static struct rockchip_pll_rate_table rk3128_pll_rates[] = {
         },                                                                                                                                          \
     }
 
+/*
+ * RK3128 的 CPU 频率与配套分频表，按频率降序排列；切换主频时按 prate 查表并
+ * 写入对应分频值，使各总线分频随主频同步调整。
+ */
 static struct rockchip_cpuclock_rate_table rk3128_cpuclock_rates[] __initdata = {
     RK3128_CPUCLK_RATE(1800000000, 1, 7), RK3128_CPUCLK_RATE(1704000000, 1, 7), RK3128_CPUCLK_RATE(1608000000, 1, 7),
     RK3128_CPUCLK_RATE(1512000000, 1, 7), RK3128_CPUCLK_RATE(1488000000, 1, 5), RK3128_CPUCLK_RATE(1416000000, 1, 5),
@@ -117,6 +158,10 @@ static struct rockchip_cpuclock_rate_table rk3128_cpuclock_rates[] __initdata = 
     RK3128_CPUCLK_RATE(96000000, 1, 1),
 };
 
+/*
+ * ARMCLK 的寄存器布局：core_reg 指向 CLKSEL_CON(0)；核心分频在第 0 位起、掩码
+ * 0x1f；复用器在第 7 位起取 1 位。
+ */
 static const struct rockchip_cpuclock_reg_data rk3128_cpuclock_data = {
     .core_reg       = RK2928_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -127,6 +172,10 @@ static const struct rockchip_cpuclock_reg_data rk3128_cpuclock_data = {
     .mux_core_mask  = 0x1,
 };
 
+/*
+ * 各时钟的父时钟名数组，数组下标就是复用器寄存器中的取值；PNAME 宏把它定义
+ * 为 init 段中的静态常量字符指针数组，供分支描述符按下标引用。
+ */
 PNAME(mux_pll_p)                                                = {"clock_24m", "xin24m"};
 
 PNAME(mux_ddrphy_p)                                             = {"dpll_ddr", "gpll_div2_ddr"};
@@ -155,6 +204,11 @@ PNAME(mux_uart2_p)                                              = {"uart2_src", 
 PNAME(mux_sclock_gmac_p)                                        = {"sclock_gmac_src", "gmac_clockin"};
 PNAME(mux_sclock_sfc_src_p)                                     = {"cpll", "gpll", "gpll_div2", "xin24m"};
 
+/*
+ * 四路 PLL 描述符，类型 pll_rk3036，PLL_CON 偏移按 0x10 递增，模式位落在
+ * MODE_CON 的第 0、4、8、12 位，锁定状态位从第 1 位起递增；DPLL 速率表为空，
+ * GPLL 带速率同步标志。
+ */
 static struct rockchip_pll_clock rk3128_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3036, PLL_APLL, "apll", mux_pll_p, 0, RK2928_PLL_CON(0), RK2928_MODE_CON, 0, 1, 0, rk3128_pll_rates),
     [dpll] = PLL(pll_rk3036, PLL_DPLL, "dpll", mux_pll_p, 0, RK2928_PLL_CON(4), RK2928_MODE_CON, 4, 0, 0, NULL),
@@ -162,10 +216,21 @@ static struct rockchip_pll_clock rk3128_pll_clocks[] __initdata = {
     [gpll] = PLL(pll_rk3036, PLL_GPLL, "gpll", mux_pll_p, 0, RK2928_PLL_CON(12), RK2928_MODE_CON, 12, 3, ROCKCHIP_PLL_SYNC_RATE, rk3128_pll_rates),
 };
 
+/*
+ * 分支时钟通用标志：
+ * - MFLAGS 为复用器高位掩码写，只改目标位段。
+ * - DFLAGS 为分频器高位掩码写，只改目标位段。
+ * - GFLAGS 为门控高位掩码写加“写 1 关闭门控”极性。
+ */
 #define MFLAGS CLK_MUX_HIWORD_MASK
 #define DFLAGS CLK_DIVIDER_HIWORD_MASK
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在源
+ * 时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT 允许向上游传播
+ * 改频请求。
+ */
 static struct rockchip_clock_branch rk3128_i2s0_fracmux __initdata =
     MUX(0, "i2s0_pre", mux_i2s0_p, CLK_SET_RATE_PARENT, RK2928_CLKSEL_CON(9), 8, 2, MFLAGS);
 
@@ -184,6 +249,13 @@ static struct rockchip_clock_branch rk3128_uart1_fracmux __initdata =
 static struct rockchip_clock_branch rk3128_uart2_fracmux __initdata =
     MUX(SCLK_UART2, "sclock_uart2", mux_uart2_p, CLK_SET_RATE_PARENT, RK2928_CLKSEL_CON(15), 8, 2, MFLAGS);
 
+/*
+ * RK3126/RK3128 共用的分支时钟表，按时钟架构图分组：先给出 GPLL 的二分频
+ * 与三分频、24MHz 分频、DDR 与核心时钟，再覆盖视频、外设、音频、显示、
+ * UART、以太网、NAND 与各模块门控。条目类型包括 GATE、COMPOSITE、
+ * COMPOSITE_NOMUX、COMPOSITE_NODIV、COMPOSITE_DDRCLK、COMPOSITE_FRACMUX、
+ * DIV、FACTOR、FACTOR_GATE 与 MMC。
+ */
 static struct rockchip_clock_branch common_clock_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 1
@@ -432,12 +504,20 @@ static struct rockchip_clock_branch common_clock_branches[] __initdata = {
     MMC(SCLK_EMMC_SAMPLE, "emmc_sample", "sclock_emmc", RK3228_EMMC_CON1, 0),
 };
 
+/*
+ * RK3126 专属分支表：只补充 STIMER、安全 EFUSE 与 SGRF 三个门控，父时钟均为
+ * pclock_cpu。
+ */
 static struct rockchip_clock_branch rk3126_clock_branches[] __initdata = {
     GATE(0, "pclock_stimer", "pclock_cpu", CLK_IGNORE_UNUSED, RK2928_CLKGATE_CON(3), 15, GFLAGS),
     GATE(0, "pclock_s_efuse", "pclock_cpu", CLK_IGNORE_UNUSED, RK2928_CLKGATE_CON(3), 14, GFLAGS),
     GATE(0, "pclock_sgrf", "pclock_cpu", CLK_IGNORE_UNUSED, RK2928_CLKGATE_CON(3), 8, GFLAGS),
 };
 
+/*
+ * RK3128 专属分支表：补充 SFC 复合时钟（含复用、分频与门控）、GPS 总线门控
+ * 与 HDMI 的 PCLK 门控。
+ */
 static struct rockchip_clock_branch rk3128_clock_branches[] __initdata = {
     COMPOSITE(SCLK_SFC, "sclock_sfc", mux_sclock_sfc_src_p, 0, RK2928_CLKSEL_CON(11), 14, 2, MFLAGS, 8, 5, DFLAGS, RK2928_CLKGATE_CON(3), 15, GFLAGS),
 
@@ -445,12 +525,33 @@ static struct rockchip_clock_branch rk3128_clock_branches[] __initdata = {
     GATE(PCLK_HDMI, "pclock_hdmi", "pclock_cpu", 0, RK2928_CLKGATE_CON(3), 8, GFLAGS),
 };
 
+/*
+ * 关键时钟名单：包含总线、外设与 DDR 相关时钟。注册后统一提升引用计数并
+ * 禁止关闭，避免时钟框架在晚期初始化时误关这些常开时钟。
+ */
 static const char *const rk3128_critical_clocks[] __initconst = {
     "aclock_cpu", "hclock_cpu", "pclock_cpu", "aclock_peri", "hclock_peri", "pclock_peri", "pclock_pmu", "sclock_timer5", "hclock_vio_niu",
 };
 
+/*
+ * 缓存 RK3126/RK3128 CRU 的映射基址，供 rkclock_cpuclock_div_setting 在
+ * CPU 调频时直接写寄存器；初始化失败时不会清空该指针。
+ */
 static void __iomem *rk312x_reg_base;
 
+/**
+ * @brief 直接改写 RK312x 的核心分频位段。
+ *
+ * 仅当运行在 RK312x 上时生效：把 0x001f0000 与 div 减 1 相或后写入
+ * CLKSEL_CON(0)。高 16 位的 0x001f 是写使能掩码，低 16 位的 div 减 1 填入
+ * 核心分频位段；其他平台静默返回，不做任何写入。
+ *
+ * @param[in] div 目标核心分频值，函数内部写入的是减 1 后的编码。
+ *
+ * @note 入参未做下界检查，div 为 0 时减 1 会下溢为全 1，与掩码相或后写入值
+ *       全为 1，会连带改写该寄存器低位上的其他字段。属代码现状，本批仅
+ *       登记不改。
+ */
 void rkclock_cpuclock_div_setting(int div)
 {
     if (cpu_is_rk312x()) {
@@ -458,6 +559,21 @@ void rkclock_cpuclock_div_setting(int div)
     }
 }
 
+/**
+ * @brief RK3126/RK3128 共用的 CRU 初始化。
+ *
+ * 映射 CRU 寄存器区并保存到全局基址，建立提供者上下文后注册共用的 PLL
+ * 表（GRF 状态偏移 0x14c）、公共分支表与 ARMCLK，再挂上 9 组软复位
+ * （基址偏移 0x110）与 0x100 的重启通知。型号专属分支表、关键时钟保护与
+ * 时钟提供者登记由调用者完成。
+ *
+ * 映射失败或上下文初始化失败都会打印错误并返回 ERR_PTR(-ENOMEM)；上下文
+ * 失败时还会解除映射，但不会清空已保存的全局基址。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ *
+ * @return 成功时返回时钟提供者上下文，失败时返回 -ENOMEM 的错误指针。
+ */
 static struct rockchip_clock_provider *__init rk3128_common_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;
@@ -493,6 +609,14 @@ static struct rockchip_clock_provider *__init rk3128_common_clock_init(struct de
     return ctx;
 }
 
+/**
+ * @brief 初始化 RK3126 时钟并注册型号专属表。
+ *
+ * 先调用公共初始化取得上下文，失败则直接返回；成功后追加 RK3126 专属分支
+ * 表、保护关键时钟并登记时钟提供者。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3126_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;
@@ -511,6 +635,14 @@ static void __init rk3126_clock_init(struct device_node *np)
 
 CLK_OF_DECLARE(rk3126_cru, "rockchip,rk3126-cru", rk3126_clock_init);
 
+/**
+ * @brief 初始化 RK3128 时钟并注册型号专属表。
+ *
+ * 先调用公共初始化取得上下文，失败则直接返回；成功后追加 RK3128 专属分支
+ * 表、保护关键时钟并登记时钟提供者。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3128_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

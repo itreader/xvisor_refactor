@@ -18,6 +18,7 @@
  *
  * @file rom.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
+ * @brief PCI 设备 ROM 的使能、映射与长度解析
  *
  * All the work under drivers/pci/ is a derived work from Linux's
  * PCI Framework. The following is the commit ID from which it has
@@ -41,13 +42,18 @@
 #include "pci.h"
 
 /**
- * pci_enable_rom - enable ROM decoding for a PCI device
- * @pdev: PCI device to enable
+ * @brief 打开设备 ROM 的地址译码
  *
- * Enable ROM decoding on @dev.  This involves simply turning on the last
- * bit of the PCI ROM BAR.  Note that some cards may share address decoders
- * between the ROM and other resources, so enabling it may disable access
- * to MMIO registers or other card memory.
+ * @details 取 ROM 资源换算成总线地址，读回 ROM BAR，清掉地址掩码位后写入
+ *          总线地址并置使能位。某些设备让 ROM 与其他资源共用译码器，打开
+ *          ROM 可能同时影响 MMIO 或其他存储访问。
+ *
+ * @param[in] pdev 目标设备
+ * @return 0 表示写入完成；ROM 资源未设置时返回 -1
+ *
+ * @note ROM 资源为空时用 -1 而不是标准错误码，配置空间读写结果也未检查；
+ *       总线地址直接或进 32 位寄存器，高位会被截断。
+ *       属代码现状，本批仅登记不改。
  */
 int pci_enable_rom(struct pci_dev *pdev)
 {
@@ -70,11 +76,11 @@ int pci_enable_rom(struct pci_dev *pdev)
 EXPORT_SYMBOL_GPL(pci_enable_rom);
 
 /**
- * pci_disable_rom - disable ROM decoding for a PCI device
- * @pdev: PCI device to disable
+ * @brief 关闭设备 ROM 的地址译码
  *
- * Disable ROM decoding on a PCI device by turning off the last bit in the
- * ROM BAR.
+ * @details 读回 ROM BAR，清除使能位后再写回，地址字段保持不变。
+ *
+ * @param[in] pdev 目标设备
  */
 void pci_disable_rom(struct pci_dev *pdev)
 {
@@ -87,15 +93,19 @@ void pci_disable_rom(struct pci_dev *pdev)
 EXPORT_SYMBOL_GPL(pci_disable_rom);
 
 /**
- * pci_get_rom_size - obtain the actual size of the ROM image
- * @pdev: target PCI device
- * @rom: kernel virtual pointer to image of ROM
- * @size: size of PCI window
- *  return: size of actual ROM image
+ * @brief 解析 ROM 镜像头，算出真实镜像长度
  *
- * Determine the actual length of the ROM image.
- * The PCI window size could be much larger than the
- * actual image size.
+ * @details 逐个镜像检查 55 AA 标识，按偏移 24 处的指针找到 PCI 数据
+ *          结构并校验 PCIR 签名，读取镜像长度（以 512 字节为单位）与
+ *          最后一镜像标志，直到遇到最后一块；最终长度被限制在窗口大小内。
+ *
+ * @param[in] pdev 目标设备，仅用于打印错误
+ * @param[in] rom  已映射的 ROM 首地址
+ * @param[in] size PCI 窗口大小
+ * @return 不超过窗口大小的真实镜像长度
+ *
+ * @note 指针与长度字段都未按 size 做边界检查，畸形 ROM 可让循环读出
+ *       映射范围之外。属代码现状，本批仅登记不改。
  */
 size_t pci_get_rom_size(struct pci_dev *pdev, void __iomem *rom, size_t size)
 {
@@ -147,15 +157,16 @@ size_t pci_get_rom_size(struct pci_dev *pdev, void __iomem *rom, size_t size)
 }
 
 /**
- * pci_map_rom - map a PCI ROM to kernel space
- * @pdev: pointer to pci device struct
- * @size: pointer to receive size of pci window over ROM
+ * @brief 把设备 ROM 映射到内核虚拟地址空间
  *
- * Return: kernel virtual pointer to image of ROM
+ * @details 影子 ROM 固定映射到 0xC0000、长度 0x20000；已复制的 ROM 直接
+ *          返回保存的地址；其余情况先确保资源有地址，再打开 ROM 译码并
+ *          ioremap，最后用 pci_get_rom_size 修正实际长度。映射失败时会
+ *          视标志恢复译码状态。
  *
- * Map a PCI ROM into kernel space. If ROM is boot video ROM,
- * the shadow BIOS copy will be returned instead of the
- * actual ROM.
+ * @param[in]  pdev 目标设备
+ * @param[out] size 接收窗口大小，成功时改为真实镜像长度
+ * @return 映射后的虚拟地址；无法映射时返回 NULL
  */
 void __iomem *pci_map_rom(struct pci_dev *pdev, size_t *size)
 {
@@ -219,11 +230,13 @@ void __iomem *pci_map_rom(struct pci_dev *pdev, size_t *size)
 EXPORT_SYMBOL(pci_map_rom);
 
 /**
- * pci_unmap_rom - unmap the ROM from kernel space
- * @pdev: pointer to pci device struct
- * @rom: virtual address of the previous mapping
+ * @brief 解除 ROM 映射并按需关闭译码
  *
- * Remove a mapping of a previously mapped ROM
+ * @details 复制型 ROM 不对应 ioremap，直接返回；其他情况先 iounmap，再在
+ *          资源未标记为常开或影子 ROM 时关闭 ROM 译码。
+ *
+ * @param[in] pdev 目标设备
+ * @param[in] rom  之前由 pci_map_rom 返回的地址
  */
 void pci_unmap_rom(struct pci_dev *pdev, void __iomem *rom)
 {
@@ -244,10 +257,12 @@ void pci_unmap_rom(struct pci_dev *pdev, void __iomem *rom)
 EXPORT_SYMBOL(pci_unmap_rom);
 
 /**
- * pci_cleanup_rom - free the ROM copy created by pci_map_rom_copy
- * @pdev: pointer to pci device struct
+ * @brief 释放 ROM 副本并复位相关资源标志
  *
- * Free the copied ROM if we allocated one.
+ * @details 仅当资源标记为复制型 ROM 时释放保存的缓冲区，并清掉复制标志、
+ *          置未分配标志，把起止地址归零。
+ *
+ * @param[in] pdev 目标设备
  */
 void pci_cleanup_rom(struct pci_dev *pdev)
 {
@@ -263,10 +278,14 @@ void pci_cleanup_rom(struct pci_dev *pdev)
 }
 
 /**
- * pci_platform_rom - provides a pointer to any ROM image provided by the
- * platform
- * @pdev: pointer to pci device struct
- * @size: pointer to receive size of pci window over ROM
+ * @brief 返回平台预先提供的 ROM 镜像
+ *
+ * @details pdev 的 rom/romlen 都非 0 时，把物理地址转换为虚拟地址返回，
+ *          并把长度写回 size。
+ *
+ * @param[in]  pdev 目标设备
+ * @param[out] size 接收镜像长度
+ * @return 平台 ROM 的虚拟地址；平台未提供时返回 NULL
  */
 void __iomem *pci_platform_rom(struct pci_dev *pdev, size_t *size)
 {

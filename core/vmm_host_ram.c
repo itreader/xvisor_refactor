@@ -36,14 +36,14 @@
  * @brief 主机内存段结构，描述一段连续的物理内存区域
  */
 struct vmm_host_ram_bank {
-    physical_addr_t start; /**< 起始 */
-    physical_size_t size; /**< 大小 */
+    physical_addr_t start;       /**< 起始 */
+    physical_size_t size;        /**< 大小 */
     uint32_t        frame_count; /**< 帧计数 */
 
-    vmm_spinlock_t bmap_lock; /**< bmap_lock成员 */
-    uint64_t      *bmap; /**< bmap成员 */
-    uint32_t       bmap_sz; /**< bmap_sz成员 */
-    uint32_t       bmap_free; /**< bmap_free成员 */
+    vmm_spinlock_t bmap_lock;
+    uint64_t      *bmap;
+    uint32_t       bmap_sz;
+    uint32_t       bmap_free;
 
     vmm_resource_t res; /**< 保留/结果 */
 };
@@ -53,9 +53,9 @@ struct vmm_host_ram_bank {
  */
 struct vmm_host_ram_ctrl {
     struct vmm_host_ram_color_ops *ops; /**< 操作集 */
-    void                          *ops_private; /**< ops_private成员 */
-    uint32_t                       bank_count; /**< bank_count成员 */
-    struct vmm_host_ram_bank       banks[CONFIG_MAX_RAM_BANK_COUNT]; /**< banks成员 */
+    void                          *ops_private;
+    uint32_t                       bank_count;
+    struct vmm_host_ram_bank       banks[CONFIG_MAX_RAM_BANK_COUNT];
 };
 
 static struct vmm_host_ram_ctrl rctrl;
@@ -75,16 +75,16 @@ static physical_size_t __host_ram_alloc(
 {
     irq_flags_t               f;
     physical_addr_t           p;
-    uint32_t i;
-    uint32_t bn;
-    uint32_t binc;
-    uint32_t bcnt;
-    uint32_t bpos;
-    uint32_t bfree;
+    uint32_t                  i;
+    uint32_t                  bn;
+    uint32_t                  binc;
+    uint32_t                  bcnt;
+    uint32_t                  bpos;
+    uint32_t                  bfree;
     struct vmm_host_ram_bank *bank;
 
     if ((size == 0) || (align_order < VMM_PAGE_SHIFT) || (BITS_PER_LONG <= align_order)) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     size = roundup2_order_size(size, align_order);
@@ -103,7 +103,7 @@ static physical_size_t __host_ram_alloc(
         binc = order_size(align_order) >> VMM_PAGE_SHIFT;
         bpos = bank->start & order_mask(align_order);
 
-        if (bpos) {
+        if (bpos != 0U) {
             bpos = VMM_SIZE_TO_PAGE(order_size(align_order) - bpos);
         }
 
@@ -111,7 +111,7 @@ static physical_size_t __host_ram_alloc(
             bfree = 0;
 
             for (i = bpos; i < (bpos + bcnt); i++) {
-                if (bitmap_isset(bank->bmap, i)) {
+                if (bitmap_isset(bank->bmap, i) != 0U) {
                     break;
                 }
 
@@ -190,7 +190,7 @@ static struct vmm_host_ram_color_ops default_ops = {
  */
 void vmm_host_ram_set_color_ops(struct vmm_host_ram_color_ops *ops, void *private)
 {
-    if (ops) {
+    if (ops != NULL) {
         if (!ops->num_colors || !ops->color_order || !ops->color_match) {
             return;
         }
@@ -272,41 +272,41 @@ physical_size_t vmm_host_ram_alloc(physical_addr_t *pa, physical_size_t size, ui
 int vmm_host_ram_reserve(physical_addr_t pa, physical_size_t size)
 {
     int                       rc = VMM_ERR_INVALID;
-    uint32_t i;
-    uint32_t bn;
-    uint32_t bcnt;
-    uint32_t bpos;
-    uint32_t bfree;
-    uint64_t bank_end;
-    uint64_t pa_end;
+    uint32_t                  i;
+    uint32_t                  bn;
+    uint32_t                  bcnt;
+    uint32_t                  bpos;
+    uint32_t                  bfree;
+    uint64_t                  bank_end;
+    uint64_t                  pa_end;
     irq_flags_t               flags;
     struct vmm_host_ram_bank *bank;
 
     for (bn = 0; bn < rctrl.bank_count; bn++) {
-        bank     = &rctrl.banks[bn]; /**< banks成员 */
+        bank     = &rctrl.banks[bn];
 
-        bank_end = (uint64_t)bank->start + (uint64_t)bank->size; /**< (uint64_t)bank->size成员 */
-        pa_end   = (uint64_t)pa + (uint64_t)size; /**< (uint64_t)size成员 */
+        bank_end = (uint64_t)bank->start + (uint64_t)bank->size;
+        pa_end   = (uint64_t)pa + (uint64_t)size;
 
         if ((pa < bank->start) || (bank_end < pa_end)) {
             continue;
         }
 
-        bpos = (pa - bank->start) >> VMM_PAGE_SHIFT; /**< VMM_PAGE_SHIFT成员 */
-        bcnt = VMM_SIZE_TO_PAGE(size); /**< VMM_SIZE_TO_PAGE(size)成员 */
+        bpos = (pa - bank->start) >> VMM_PAGE_SHIFT;
+        bcnt = VMM_SIZE_TO_PAGE(size);
 
-        vmm_spin_lock_irq_save_lite(&bank->bmap_lock, flags); /**< flags)成员 */
+        vmm_spin_lock_irq_save_lite(&bank->bmap_lock, flags);
 
         if (bank->bmap_free < bcnt) {
-            vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags); /**< flags)成员 */
-            rc = VMM_ERR_NOSPC; /**< VMM_ERR_NOSPC成员 */
+            vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags);
+            rc = VMM_ERR_NOSPC;
             break;
         }
 
-        bfree = 0; /**< 0 */
+        bfree = 0;
 
         for (i = bpos; i < (bpos + bcnt); i++) {
-            if (bitmap_isset(bank->bmap, i)) {
+            if (bitmap_isset(bank->bmap, i) != 0U) {
                 break;
             }
 
@@ -314,17 +314,17 @@ int vmm_host_ram_reserve(physical_addr_t pa, physical_size_t size)
         }
 
         if (bfree != bcnt) {
-            vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags); /**< flags)成员 */
-            rc = VMM_ERR_NOSPC; /**< VMM_ERR_NOSPC成员 */
+            vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags);
+            rc = VMM_ERR_NOSPC;
             break;
         }
 
-        bitmap_set(bank->bmap, bpos, bcnt); /**< bcnt)成员 */
-        bank->bmap_free -= bcnt; /**< bcnt成员 */
+        bitmap_set(bank->bmap, bpos, bcnt);
+        bank->bmap_free -= bcnt;
 
-        vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags); /**< flags)成员 */
+        vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags);
 
-        rc = VMM_OK; /**< VMM_OK成员 */
+        rc = VMM_OK;
         break;
     }
 
@@ -340,35 +340,35 @@ int vmm_host_ram_reserve(physical_addr_t pa, physical_size_t size)
 int vmm_host_ram_free(physical_addr_t pa, physical_size_t size)
 {
     int                       rc = VMM_ERR_INVALID;
-    uint32_t bn;
-    uint32_t bcnt;
-    uint32_t bpos;
-    uint64_t bank_end;
-    uint64_t pa_end;
+    uint32_t                  bn;
+    uint32_t                  bcnt;
+    uint32_t                  bpos;
+    uint64_t                  bank_end;
+    uint64_t                  pa_end;
     irq_flags_t               flags;
     struct vmm_host_ram_bank *bank;
 
     for (bn = 0; bn < rctrl.bank_count; bn++) {
-        bank     = &rctrl.banks[bn]; /**< banks成员 */
+        bank     = &rctrl.banks[bn];
 
-        bank_end = (uint64_t)bank->start + (uint64_t)bank->size; /**< (uint64_t)bank->size成员 */
-        pa_end   = (uint64_t)pa + (uint64_t)size; /**< (uint64_t)size成员 */
+        bank_end = (uint64_t)bank->start + (uint64_t)bank->size;
+        pa_end   = (uint64_t)pa + (uint64_t)size;
 
         if ((pa < bank->start) || (bank_end < pa_end)) {
             continue;
         }
 
-        bpos = (pa - bank->start) >> VMM_PAGE_SHIFT; /**< VMM_PAGE_SHIFT成员 */
-        bcnt = VMM_SIZE_TO_PAGE(size); /**< VMM_SIZE_TO_PAGE(size)成员 */
+        bpos = (pa - bank->start) >> VMM_PAGE_SHIFT;
+        bcnt = VMM_SIZE_TO_PAGE(size);
 
-        vmm_spin_lock_irq_save_lite(&bank->bmap_lock, flags); /**< flags)成员 */
+        vmm_spin_lock_irq_save_lite(&bank->bmap_lock, flags);
 
-        bitmap_clear(bank->bmap, bpos, bcnt); /**< bcnt)成员 */
-        bank->bmap_free += bcnt; /**< bcnt成员 */
+        bitmap_clear(bank->bmap, bpos, bcnt);
+        bank->bmap_free += bcnt;
 
-        vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags); /**< flags)成员 */
+        vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags);
 
-        rc = VMM_OK; /**< VMM_OK成员 */
+        rc = VMM_OK;
         break;
     }
 
@@ -382,31 +382,31 @@ int vmm_host_ram_free(physical_addr_t pa, physical_size_t size)
  */
 bool vmm_host_ram_frame_isfree(physical_addr_t pa)
 {
-    uint32_t bn;
-    uint32_t bpos;
+    uint32_t                  bn;
+    uint32_t                  bpos;
     uint64_t                  bank_end;
     bool                      ret = FALSE;
     irq_flags_t               flags;
     struct vmm_host_ram_bank *bank;
 
     for (bn = 0; bn < rctrl.bank_count; bn++) {
-        bank     = &rctrl.banks[bn]; /**< banks成员 */
+        bank     = &rctrl.banks[bn];
 
-        bank_end = (uint64_t)bank->start + (uint64_t)bank->size; /**< (uint64_t)bank->size成员 */
+        bank_end = (uint64_t)bank->start + (uint64_t)bank->size;
 
         if ((pa < bank->start) || (bank_end <= pa)) {
             continue;
         }
 
-        bpos = (pa - bank->start) >> VMM_PAGE_SHIFT; /**< VMM_PAGE_SHIFT成员 */
+        bpos = (pa - bank->start) >> VMM_PAGE_SHIFT;
 
-        vmm_spin_lock_irq_save_lite(&bank->bmap_lock, flags); /**< flags)成员 */
+        vmm_spin_lock_irq_save_lite(&bank->bmap_lock, flags);
 
         if (!bitmap_isset(bank->bmap, bpos)) {
-            ret = TRUE; /**< TRUE成员 */
+            ret = TRUE;
         }
 
-        vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags); /**< flags)成员 */
+        vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags);
 
         break;
     }
@@ -420,17 +420,17 @@ bool vmm_host_ram_frame_isfree(physical_addr_t pa)
  */
 uint32_t vmm_host_ram_total_free_frames(void)
 {
-    uint32_t bn;
-    uint32_t ret = 0;
+    uint32_t                  bn;
+    uint32_t                  ret = 0;
     irq_flags_t               flags;
     struct vmm_host_ram_bank *bank;
 
     for (bn = 0; bn < rctrl.bank_count; bn++) {
-        bank = &rctrl.banks[bn]; /**< banks成员 */
+        bank = &rctrl.banks[bn];
 
-        vmm_spin_lock_irq_save_lite(&bank->bmap_lock, flags); /**< flags)成员 */
-        ret += bank->bmap_free; /**< bank->bmap_free成员 */
-        vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags); /**< flags)成员 */
+        vmm_spin_lock_irq_save_lite(&bank->bmap_lock, flags);
+        ret += bank->bmap_free;
+        vmm_spin_unlock_irq_restore_lite(&bank->bmap_lock, flags);
     }
 
     return ret;
@@ -564,7 +564,7 @@ uint32_t vmm_host_ram_bank_free_frames(uint32_t bank)
     struct vmm_host_ram_bank *bankp;
 
     if (bank >= rctrl.bank_count) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     bankp = &rctrl.banks[bank];
@@ -583,8 +583,8 @@ uint32_t vmm_host_ram_bank_free_frames(uint32_t bank)
 virtual_size_t __init vmm_host_ram_estimate_hksize(void)
 {
     int             rc;
-    uint32_t bn;
-    uint32_t count;
+    uint32_t        bn;
+    uint32_t        count;
     virtual_size_t  ret;
     physical_size_t size;
 
@@ -672,7 +672,7 @@ int __init vmm_host_ram_init(virtual_addr_t hkbase)
         bank->res.flags = VMM_IORESOURCE_MEM | VMM_IORESOURCE_BUSY;
         rc              = vmm_request_resource(&vmm_hostmem_resource, &bank->res);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
 

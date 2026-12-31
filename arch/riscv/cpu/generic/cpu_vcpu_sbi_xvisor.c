@@ -18,7 +18,10 @@
  *
  * @file cpu_vcpu_sbi_xvisor.c
  * @author Anup Patel (apatel@ventanamicro.com)
- * @brief source of SBI Xvisor extension
+ * @brief SBI Xvisor 厂商扩展的实现
+ *
+ * @details 实现 Xvisor 私有的 SBI 扩展（扩展 ID 位于固件扩展区间），
+ *          目前仅提供查询虚拟 CPU 是否支持指定 ISA 扩展的功能。
  */
 
 #include <vmm_error.h>
@@ -30,10 +33,22 @@
 #include <cpu_vcpu_sbi.h>
 #include <riscv_sbi.h>
 
+/** @brief Xvisor 私有 SBI 扩展的扩展 ID */
 #define SBI_EXT_XVISOR         (SBI_EXT_FIRMWARE_START + CPU_VCPU_SBI_IMPID)
 
+/** @brief 查询虚拟 CPU 是否支持指定 ISA 扩展的功能号 */
 #define SBI_EXT_XVISOR_ISA_EXT 0x0
 
+/**
+ * @brief 处理 SBI Xvisor 扩展的 ECALL 请求
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param ext_id SBI 扩展 ID（当前未使用）
+ * @param func_id Xvisor 扩展内的功能号
+ * @param args 指向 SBI 调用参数的数组，args[0] 为 ISA 扩展的逻辑 ID
+ * @param out 指向 SBI 返回值结构的指针，返回值为扩展可用性
+ * @return 成功返回 0，功能号不受支持或参数非法时返回相应的 SBI 错误码
+ */
 static int vcpu_sbi_xvisor_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t func_id, uint64_t *args, struct cpu_vcpu_sbi_return *out)
 {
     switch (func_id) {
@@ -53,7 +68,9 @@ static int vcpu_sbi_xvisor_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t fun
     return 0;
 }
 
+/** @brief SBI Xvisor 扩展的操作集定义 */
 const struct cpu_vcpu_sbi_extension vcpu_sbi_xvisor = {
+    .name        = "xvisor",
     .extid_start = SBI_EXT_XVISOR,
     .extid_end   = SBI_EXT_XVISOR,
     .handle      = vcpu_sbi_xvisor_ecall,

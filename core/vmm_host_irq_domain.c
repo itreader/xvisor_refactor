@@ -37,7 +37,7 @@
  */
 struct vmm_host_irq_domain_ctrl {
     vmm_rwlock_t  lock; /**< 自旋锁 */
-    double_list_t domains; /**< domains成员 */
+    double_list_t domains;
 };
 
 static struct vmm_host_irq_domain_ctrl idctrl;
@@ -96,32 +96,39 @@ int vmm_host_irq_domain_find_mapping(struct vmm_host_irq_domain *domain, uint32_
         return VMM_ERR_RANGE;
     }
 
-    if (vmm_host_irq_get(domain->base + hw_irq_num)) {
+    if (vmm_host_irq_get(domain->base + hw_irq_num) != NULL) {
         return domain->base + hw_irq_num;
     }
 
     return VMM_ERR_NOTAVAIL;
 }
 
+/**
+ * @brief 遍历主机中断域并返回首个匹配的中断域
+ *
+ * @param data 回调私有数据
+ * @param fn 匹配回调函数
+ * @return 匹配的中断域指针，未找到返回 NULL
+ */
 struct vmm_host_irq_domain *vmm_host_irq_domain_match(void *data, int (*fn)(struct vmm_host_irq_domain *, void *))
 {
     irq_flags_t                 flags; /**< 标志位 */
-    struct vmm_host_irq_domain *domain = NULL; /**< NULL成员 */
-    struct vmm_host_irq_domain *found  = NULL; /**< NULL成员 */
+    struct vmm_host_irq_domain *domain = NULL;
+    struct vmm_host_irq_domain *found  = NULL;
 
-    vmm_read_lock_irq_save_lite(&idctrl.lock, flags); /**< flags)成员 */
+    vmm_read_lock_irq_save_lite(&idctrl.lock, flags);
 
     list_for_each_entry(domain, &idctrl.domains, head)
     {
-        if (fn(domain, data)) {
+        if (fn(domain, data) != 0) {
             found = domain; /**< 域 */
             break;
         }
     }
 
-    vmm_read_unlock_irq_restore_lite(&idctrl.lock, flags); /**< flags)成员 */
+    vmm_read_unlock_irq_restore_lite(&idctrl.lock, flags);
 
-    return found; /**< found成员 */
+    return found;
 }
 
 /**
@@ -132,7 +139,7 @@ void vmm_host_irq_domain_debug_dump(vmm_char_device_t *cdev)
 {
     int                         idx = 0;
     irq_flags_t                 flags;
-    vmm_host_irq_t        *irq    = NULL;
+    vmm_host_irq_t             *irq    = NULL;
     struct vmm_host_irq_domain *domain = NULL;
 
     vmm_read_lock_irq_save_lite(&idctrl.lock, flags);
@@ -167,24 +174,30 @@ void vmm_host_irq_domain_debug_dump(vmm_char_device_t *cdev)
     vmm_read_unlock_irq_restore_lite(&idctrl.lock, flags);
 }
 
+/**
+ * @brief 根据主机中断号查找所属的主机中断域
+ *
+ * @param hirq 主机中断号
+ * @return 中断域指针，未找到返回 NULL
+ */
 struct vmm_host_irq_domain *vmm_host_irq_domain_get(uint32_t hirq)
 {
     irq_flags_t                 flags; /**< 标志位 */
-    struct vmm_host_irq_domain *domain = NULL; /**< NULL成员 */
+    struct vmm_host_irq_domain *domain = NULL;
 
-    vmm_read_lock_irq_save_lite(&idctrl.lock, flags); /**< flags)成员 */
+    vmm_read_lock_irq_save_lite(&idctrl.lock, flags);
 
     list_for_each_entry(domain, &idctrl.domains, head)
     {
         if ((hirq >= domain->base) && (hirq < domain->end)) {
-            vmm_read_unlock_irq_restore_lite(&idctrl.lock, flags); /**< flags)成员 */
+            vmm_read_unlock_irq_restore_lite(&idctrl.lock, flags);
             return domain; /**< 域 */
         }
     }
 
-    vmm_read_unlock_irq_restore_lite(&idctrl.lock, flags); /**< flags)成员 */
+    vmm_read_unlock_irq_restore_lite(&idctrl.lock, flags);
 
-    return NULL; /**< NULL成员 */
+    return NULL;
 }
 
 /**
@@ -204,14 +217,14 @@ static int __irq_domain_create_mapping(struct vmm_host_irq_domain *domain, uint3
         rc = vmm_host_extend_irq_create_mapping(hirq, hw_irq_num);
     }
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
     if (domain->ops && domain->ops->map) {
         rc = domain->ops->map(domain, hirq, hw_irq_num);
 
-        if (rc) {
+        if (rc != 0) {
             if (hirq < CONFIG_HOST_IRQ_COUNT) {
                 __vmm_host_irq_set_hw_irq(hirq, hirq);
             } else {
@@ -267,7 +280,7 @@ int vmm_host_irq_domain_create_mapping(struct vmm_host_irq_domain *domain, uint3
 
     vmm_spin_lock_irq_save_lite(&domain->bmap_lock, flags);
 
-    if (bitmap_isset(domain->bmap, hw_irq_num)) {
+    if (bitmap_isset(domain->bmap, hw_irq_num) != 0U) {
         vmm_spin_unlock_irq_restore_lite(&domain->bmap_lock, flags);
         return hirq;
     }
@@ -277,7 +290,7 @@ int vmm_host_irq_domain_create_mapping(struct vmm_host_irq_domain *domain, uint3
 
     rc = __irq_domain_create_mapping(domain, hirq, hw_irq_num);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_spin_lock_irq_save_lite(&domain->bmap_lock, flags);
         bitmap_clear(domain->bmap, hw_irq_num, 1);
         vmm_spin_unlock_irq_restore_lite(&domain->bmap_lock, flags);
@@ -332,17 +345,17 @@ int vmm_host_irq_domain_alloc(struct vmm_host_irq_domain *domain, uint32_t irq_c
     int         rc;
     irq_flags_t flags;
     bool        found = false;
-    uint32_t i;
-    uint32_t j;
-    uint32_t hirq;
-    uint32_t hw_irq_num;
-    uint32_t count;
+    uint32_t    i;
+    uint32_t    j;
+    uint32_t    hirq;
+    uint32_t    hw_irq_num;
+    uint32_t    count;
 
     if (!domain || !irq_count || (domain->count < irq_count)) {
         return VMM_ERR_INVALID;
     }
 
-    if (domain->ops->alloc) {
+    if (domain->ops->alloc != NULL) {
         rc = domain->ops->alloc(domain, irq_count, arg);
 
         if (rc < 0) {
@@ -360,14 +373,14 @@ int vmm_host_irq_domain_alloc(struct vmm_host_irq_domain *domain, uint32_t irq_c
             count = 0;
 
             for (hw_irq_num = 0; hw_irq_num < domain->count; hw_irq_num++) {
-                if (bitmap_isset(domain->bmap, hw_irq_num)) {
+                if (bitmap_isset(domain->bmap, hw_irq_num) != 0U) {
                     count = 0;
                 } else {
                     count++;
                 }
 
                 if (count == irq_count) {
-                    found = true;
+                    found      = true;
                     hw_irq_num = hw_irq_num - (count - 1);
                     break;
                 }
@@ -388,7 +401,7 @@ int vmm_host_irq_domain_alloc(struct vmm_host_irq_domain *domain, uint32_t irq_c
     for (i = 0; i < irq_count; i++) {
         rc = __irq_domain_create_mapping(domain, hirq + i, hw_irq_num + i);
 
-        if (rc) {
+        if (rc != 0) {
             for (j = 0; j < i; j++) {
                 __irq_domain_dispose_mapping(domain, hirq + j);
             }
@@ -397,7 +410,7 @@ int vmm_host_irq_domain_alloc(struct vmm_host_irq_domain *domain, uint32_t irq_c
             bitmap_clear(domain->bmap, hw_irq_num, irq_count);
             vmm_spin_unlock_irq_restore_lite(&domain->bmap_lock, flags);
 
-            if (domain->ops->free) {
+            if (domain->ops->free != NULL) {
                 domain->ops->free(domain, hw_irq_num, irq_count);
             }
 
@@ -417,8 +430,8 @@ int vmm_host_irq_domain_alloc(struct vmm_host_irq_domain *domain, uint32_t irq_c
 void vmm_host_irq_domain_free(struct vmm_host_irq_domain *domain, uint32_t hirq, uint32_t irq_count)
 {
     irq_flags_t flags;
-    uint32_t i;
-    uint32_t hw_irq_num;
+    uint32_t    i;
+    uint32_t    hw_irq_num;
 
     if (!domain || (hirq < domain->base) || ((hirq + irq_count) < domain->base) || ((domain->base + domain->count) <= hirq) ||
         ((domain->base + domain->count) <= (hirq + irq_count))) {
@@ -434,7 +447,7 @@ void vmm_host_irq_domain_free(struct vmm_host_irq_domain *domain, uint32_t hirq,
     bitmap_clear(domain->bmap, hw_irq_num, irq_count);
     vmm_spin_unlock_irq_restore_lite(&domain->bmap_lock, flags);
 
-    if (domain->ops->free) {
+    if (domain->ops->free != NULL) {
         domain->ops->free(domain, hw_irq_num, irq_count);
     }
 }
@@ -466,6 +479,12 @@ int vmm_host_irq_domain_xlate(struct vmm_host_irq_domain *domain, const uint32_t
 
 /**
  * @brief 使用单单元格格式翻译设备树中断描述
+ * @param domain 中断域
+ * @param node 中断控制器对应的设备树节点
+ * @param intspec 设备树中断描述的单元格数组
+ * @param intsize intspec 的单元格数量
+ * @param out_hw_irq 输出翻译得到的硬件中断号
+ * @param out_type 输出中断触发类型
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_host_irq_domain_xlate_onecell(
@@ -473,17 +492,23 @@ int vmm_host_irq_domain_xlate_onecell(
     uint32_t *out_type)
 {
     if (WARN_ON(intsize != 1)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     *out_hw_irq = intspec[0];
-    *out_type  = VMM_IRQ_TYPE_NONE;
+    *out_type   = VMM_IRQ_TYPE_NONE;
 
-    return VMM_OK; /**< VMM_OK成员 */
+    return VMM_OK;
 }
 
 /**
  * @brief 使用双单元格格式翻译设备树中断描述
+ * @param domain 中断域
+ * @param node 中断控制器对应的设备树节点
+ * @param intspec 设备树中断描述的单元格数组
+ * @param intsize intspec 的单元格数量
+ * @param out_hw_irq 输出翻译得到的硬件中断号
+ * @param out_type 输出中断触发类型
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_host_irq_domain_xlate_twocells(
@@ -491,80 +516,96 @@ int vmm_host_irq_domain_xlate_twocells(
     uint32_t *out_type)
 {
     if (WARN_ON(intsize != 2)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     *out_hw_irq = intspec[0];
-    *out_type  = intspec[1] & VMM_IRQ_TYPE_SENSE_MASK;
+    *out_type   = intspec[1] & VMM_IRQ_TYPE_SENSE_MASK;
 
-    return VMM_OK; /**< VMM_OK成员 */
+    return VMM_OK;
 }
 
+/**
+ * @brief 创建并注册一个主机中断域
+ *
+ * @details 先校验中断数量与操作集，并对显式基址检查是否越过 CONFIG_HOST_IRQ_COUNT
+ *          或与其他域重叠；随后分配域内中断位图和域结构。base 为负时从扩展中断区
+ *          申请一段空闲中断号作为基址，否则直接使用 base。初始化完成后把域挂到
+ *          全局 idctrl.domains 链表并返回。
+ *
+ * @param[in] of_node 中断控制器对应的设备树节点，可为 NULL（非 NULL 时增加节点引用）
+ * @param[in] base 域内首个硬件中断号，负值表示由系统自动分配
+ * @param[in] size 域管理的中断数量
+ * @param[in] ops 中断域操作集
+ * @param[in] host_data 调用者私有数据，原样保存到域中
+ *
+ * @return 成功返回新建中断域指针，参数非法、地址冲突或内存不足时返回 NULL
+ */
 struct vmm_host_irq_domain *vmm_host_irq_domain_add(
     vmm_device_tree_node_t *of_node, int base, uint32_t size, const struct vmm_host_irq_domain_ops *ops, void *host_data)
 {
-    int                         pos = 0; /**< 0 */
+    int                         pos = 0;
     irq_flags_t                 flags; /**< 标志位 */
-    uint64_t                   *bmap; /**< bmap成员 */
-    struct vmm_host_irq_domain *newdomain = NULL; /**< NULL成员 */
+    uint64_t                   *bmap;
+    struct vmm_host_irq_domain *newdomain = NULL;
 
     if (!size || !ops) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     if ((base >= 0) && ((CONFIG_HOST_IRQ_COUNT <= base) || (CONFIG_HOST_IRQ_COUNT <= (base + size)))) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     if ((base >= 0) && (vmm_host_irq_domain_get(base) || vmm_host_irq_domain_get(base + size - 1))) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    bmap = vmm_zalloc(bitmap_estimate_size(size)); /**< vmm_zalloc(bitmap_estimate_size(size))成员 */
+    bmap = vmm_zalloc(bitmap_estimate_size(size));
 
     if (!bmap) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    newdomain = vmm_zalloc(sizeof(struct vmm_host_irq_domain)); /**< vmm_host_irq_domain))成员 */
+    newdomain = vmm_zalloc(sizeof(struct vmm_host_irq_domain));
 
     if (!newdomain) {
         vmm_free(bmap);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     if (base < 0) {
         if ((pos = vmm_host_extend_irq_alloc_region(size)) < 0) {
-            vmm_printf("%s: Failed to find available slot for IRQ\n", __func__); /**< __func__)成员 */
+            vmm_printf("%s: Failed to find available slot for IRQ\n", __func__);
             vmm_free(bmap);
             vmm_free(newdomain);
-            return NULL; /**< NULL成员 */
+            return NULL;
         }
     } else {
         pos = base; /**< 基址 */
     }
 
     INIT_LIST_HEAD(&newdomain->head);
-    newdomain->uses_extend_irq = (base < 0) ? TRUE : FALSE; /**< FALSE成员 */
-    newdomain->base            = pos; /**< pos成员 */
-    newdomain->count           = size; /**< 大小 */
+    newdomain->uses_extend_irq = (base < 0) ? TRUE : FALSE;
+    newdomain->base            = pos;
+    newdomain->count           = size;                   /**< 大小 */
     newdomain->end             = newdomain->base + size; /**< 大小 */
-    newdomain->host_data       = host_data; /**< host_data成员 */
+    newdomain->host_data       = host_data;
 
-    if (of_node) {
+    if (of_node != NULL) {
         vmm_device_tree_ref_node(of_node);
-        newdomain->of_node = of_node; /**< of_node成员 */
+        newdomain->of_node = of_node;
     }
 
     newdomain->ops = ops; /**< 操作集 */
     INIT_SPIN_LOCK(&newdomain->bmap_lock);
-    newdomain->bmap = bmap; /**< bmap成员 */
+    newdomain->bmap = bmap;
 
-    vmm_write_lock_irq_save_lite(&idctrl.lock, flags); /**< flags)成员 */
-    list_add_tail(&newdomain->head, &idctrl.domains); /**< &idctrl.domains)成员 */
-    vmm_write_unlock_irq_restore_lite(&idctrl.lock, flags); /**< flags)成员 */
+    vmm_write_lock_irq_save_lite(&idctrl.lock, flags);
+    list_add_tail(&newdomain->head, &idctrl.domains);
+    vmm_write_unlock_irq_restore_lite(&idctrl.lock, flags);
 
-    return newdomain; /**< newdomain成员 */
+    return newdomain;
 }
 
 /**
@@ -592,7 +633,7 @@ void vmm_host_irq_domain_remove(struct vmm_host_irq_domain *domain)
         vmm_host_extend_irq_free_region(domain->base, domain->count);
     }
 
-    if (domain->of_node) {
+    if (domain->of_node != NULL) {
         vmm_device_tree_dref_node(domain->of_node);
     }
 

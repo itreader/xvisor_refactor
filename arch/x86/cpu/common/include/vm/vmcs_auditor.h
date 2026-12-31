@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2009-2019 Stanislav Shwartsman
  * Copyright (c) 2021 Himanshu Chauhan.
  * All rights reserved.
@@ -16,43 +16,73 @@
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ *
+ * @file vmcs_auditor.h
+ * @brief VMCS 审计器：Bochs 风格的 VMX 结构、VMCS 字段编码与校验常量定义
+ *
+ * @details 本头文件源自 Bochs 模拟器（Stanislav Shwartsman 的 vmx.h）中
+ *          与 VMCS 校验相关的类型与宏定义：Bochs 风格基础类型别名、
+ *          VMX 错误码/退出码/进入失败码枚举、全部 VMCS 字段编码、
+ *          VMCS 缓存结构 VMCS_CACHE、客户机/宿主状态结构、各 VMX 能力
+ *          MSR（BASIC/控制类/MISC/CR 固定位/VMCS_ENUM/EPT_VPID_CAP 等）
+ *          的取值组装宏，以及 CheckVMXState()/audit_vmcs() 接口声明。
+ *          位定义与编码规则以 Intel SDM 附录的 VMCS 字段编码表为准，
+ *          原始英文注释保留以便对照。
  */
 #ifndef __VMCS_AUDITOR_H
 #define __VMCS_AUDITOR_H
 
-#define BX_SUPPORT_X86_64 1
-#define BX_SUPPORT_VMX    2
+/**
+ * @name Bochs 移植配置与格式化常量
+ * @{
+ *
+ * 沿用 Bochs 源码中的同名宏：BX_SUPPORT_* 控制 VMX 特性版本裁剪，
+ * BX_CPU_ID 为单 CPU 编译下的 CPU 编号，FMT_* 为打印用格式串
+ * （FMT_LL/FMT_TICK/FMT_ADDRX64/FMT_PHY_ADDRX64 中的 %I64u/%I64x
+ * 为 MSVC 风格 64 位格式，在 gcc 下仅作字符串保留）。
+ */
+#define BX_SUPPORT_X86_64 1  /**< 启用 x86-64 长模式支持（Bochs 风格开关）*/
+#define BX_SUPPORT_VMX    2  /**< VMX 支持版本：2 表示含 EPT/VPID 等二级控制 */
 
-#define BX_CPU_ID         (0)
+#define BX_CPU_ID         (0) /**< 单 CPU 编译下的 CPU 编号 */
 
-#define FMT_LL            "%I64"
-#define FMT_TICK          "%011I64u"
-#define FMT_ADDRX64       "%016I64x"
-#define FMT_PHY_ADDRX64   "%012I64x"
+#define FMT_LL            "%I64"     /**< 64 位整数字符串前缀（Bochs 风格）*/
+#define FMT_TICK          "%011I64u" /**< 时间戳打印格式 */
+#define FMT_ADDRX64       "%016I64x" /**< 64 位地址十六进制打印格式 */
+#define FMT_PHY_ADDRX64   "%012I64x" /**< 物理地址十六进制打印格式 */
+/** @} */
 
-typedef unsigned char  Bit8u;
-typedef signed char    Bit8s;
-typedef unsigned short Bit16u;
-typedef signed short   Bit16s;
-typedef uint32_t       Bit32u;
-typedef signed int     Bit32s;
-typedef uint64_t       Bit64u;
-typedef signed long    Bit64s;
-typedef uint64_t       uint64_t;
+/**
+ * @name Bochs 风格基础类型别名
+ * @{
+ *
+ * 对应 Bochs 位宽类型命名习惯；注意最后一行 typedef 与 stdint 的
+ * uint64_t 同名，属于可疑写法（见仓库审阅记录），此处仅按现状注释。
+ */
+typedef unsigned char  Bit8u;  /**< 8 位无符号 */
+typedef signed char    Bit8s;  /**< 8 位有符号 */
+typedef unsigned short Bit16u; /**< 16 位无符号 */
+typedef signed short   Bit16s; /**< 16 位有符号 */
+typedef uint32_t       Bit32u; /**< 32 位无符号 */
+typedef signed int     Bit32s; /**< 32 位有符号 */
+typedef uint64_t       Bit64u; /**< 64 位无符号 */
+typedef signed long    Bit64s; /**< 64 位有符号 */
+typedef uint64_t       uint64_t; /**< 与标准 uint64_t 同名的重复定义（疑点）*/
 
-typedef Bit64u bx_phy_address;
-typedef Bit32u bx_bool;
+typedef Bit64u bx_phy_address; /**< 物理地址类型 */
+typedef Bit32u bx_bool;        /**< 布尔类型（按 32 位存储）*/
 
 #if BX_SUPPORT_X86_64
-typedef Bit64u bx_address;
+typedef Bit64u bx_address; /**< 线性地址类型（长模式下 64 位）*/
 #else
-typedef Bit32u bx_address;
+typedef Bit32u bx_address; /**< 线性地址类型（32 位模式）*/
 #endif
 
-typedef unsigned char BOOLEAN;
-typedef uint64_t      UINT64;
-typedef Bit32u        UINT32;
-typedef Bit32s        INT32;
+typedef unsigned char BOOLEAN; /**< VMCS 审计接口使用的布尔类型 */
+typedef uint64_t      UINT64;  /**< 64 位无符号别名 */
+typedef Bit32u        UINT32;  /**< 32 位无符号别名 */
+typedef Bit32s        INT32;   /**< 32 位有符号别名 */
+/** @} */
 
 /////////////////////////////////////////////////////////////////////////
 // $Id: vmx.h 13126 2017-03-17 17:35:15Z sshwarts $
@@ -80,37 +110,55 @@ typedef Bit32s        INT32;
 #ifndef _BX_VMX_INTEL_H_
 #define _BX_VMX_INTEL_H_
 
-#define VMX_VMCS_AREA_SIZE 4096
+#define VMX_VMCS_AREA_SIZE 4096 /**< VMCS/VMXON 区域大小（Intel 规定不超过 4KB）*/
 
+/**
+ * @brief VMX 能力缓存：各控制字段允许的'1'位集合
+ *
+ * @details 由 IA32_VMX_* 能力 MSR 的 HI 半部解出，供 VMCS 审计时判定
+ *          控制位是否可设置；supported_bits 成员对应的能力宏在
+ *          CheckVMXState() 中由入参初始化。
+ */
 typedef struct bx_VMX_Cap {
     //
     // VMX Capabilities
     //
 
-    Bit32u vmx_pin_vmexec_ctrl_supported_bits;
-    Bit32u vmx_proc_vmexec_ctrl_supported_bits;
-    Bit32u vmx_vmexec_ctrl2_supported_bits;
-    Bit32u vmx_vmexit_ctrl_supported_bits;
-    Bit32u vmx_vmentry_ctrl_supported_bits;
+    Bit32u vmx_pin_vmexec_ctrl_supported_bits;   /**< pin-based 执行控制允许位 */
+    Bit32u vmx_proc_vmexec_ctrl_supported_bits;  /**< primary CPU-based 执行控制允许位 */
+    Bit32u vmx_vmexec_ctrl2_supported_bits;      /**< secondary 执行控制允许位 */
+    Bit32u vmx_vmexit_ctrl_supported_bits;       /**< VM-exit 控制允许位 */
+    Bit32u vmx_vmentry_ctrl_supported_bits;      /**< VM-entry 控制允许位 */
 #if BX_SUPPORT_VMX >= 2
-    Bit64u vmx_ept_vpid_cap_supported_bits;
-    Bit64u vmx_vmfunc_supported_bits;
+    Bit64u vmx_ept_vpid_cap_supported_bits;      /**< EPT/VPID 能力 MSR 值 */
+    Bit64u vmx_vmfunc_supported_bits;            /**< VMFUNC 能力位 */
 #endif
 } VMX_CAP;
 
-#define BX_CONST64(x) (x##ULL)
+#define BX_CONST64(x) (x##ULL) /**< 将字面量拼成 64 位常量（Bochs 风格）*/
 
 // VMCS pointer is always 64-bit variable
-static const Bit64u BX_INVALID_VMCSPTR = BX_CONST64(0xFFFFFFFFFFFFFFFF);
+static const Bit64u BX_INVALID_VMCSPTR = BX_CONST64(0xFFFFFFFFFFFFFFFF); /**< 无效 VMCS 指针哨兵值 */
 
 #define POOLTAG                                0x48564653  // [H]yper[V]isor [F]rom [S]cratch (HVFS)
 
-// bits supported in IA32_FEATURE_CONTROL MSR
-#define BX_IA32_FEATURE_CONTROL_LOCK_BIT       0x1
-#define BX_IA32_FEATURE_CONTROL_VMX_ENABLE_BIT 0x4
+/**
+ * @name IA32_FEATURE_CONTROL MSR 中受审计的位
+ * @{
+ */
+#define BX_IA32_FEATURE_CONTROL_LOCK_BIT       0x1        /**< 锁定位：为 0 时禁止进入 VMX 操作 */
+#define BX_IA32_FEATURE_CONTROL_VMX_ENABLE_BIT 0x4        /**< VMXON 允许位 */
 
-#define BX_IA32_FEATURE_CONTROL_BITS           (BX_IA32_FEATURE_CONTROL_LOCK_BIT | BX_IA32_FEATURE_CONTROL_VMX_ENABLE_BIT)
+#define BX_IA32_FEATURE_CONTROL_BITS           (BX_IA32_FEATURE_CONTROL_LOCK_BIT | BX_IA32_FEATURE_CONTROL_VMX_ENABLE_BIT) /**< 上述两位的组合掩码 */
+/** @} */
 
+/**
+ * @name VMX 指令错误码（Intel SDM 的 VMX 指令参考章节）
+ * @{
+ *
+ * VMREAD/VMWRITE/VMCLEAR 等指令失败时写入 RFLAGS.ZF/CF 组合所对应的
+ * 错误编号，条目含义与名字一致；RESERVED* 为保留值。
+ */
 // VMX error codes
 typedef enum {
     VMXERR_NO_ERROR                                           = 0,
@@ -143,7 +191,15 @@ typedef enum {
     VMXERR_RESERVED27                                         = 27,
     VMXERR_INVALID_INVEPT_INVVPID                             = 28
 } VMX_error_code;
+/** @} */
 
+/**
+ * @name VM-exit 原因编码（VMCS exit reason 字段）
+ * @{
+ *
+ * 与 vmx.h 中 EXIT_REASON_* 同一套 Intel 编码；RESERVED* 为保留值，
+ * VMX_VMEXIT_LAST_REASON 仅作条目计数哨兵。
+ */
 enum VMX_vmexit_reason {
     VMX_VMEXIT_EXCEPTION_NMI                = 0,
     VMX_VMEXIT_EXTERNAL_INTERRUPT           = 1,
@@ -212,25 +268,43 @@ enum VMX_vmexit_reason {
     VMX_VMEXIT_XRSTORS                      = 64,
     VMX_VMEXIT_LAST_REASON
 };
+/** @} */
 
+/**
+ * @brief 判定某退出原因是否为陷阱类（trap-like）
+ *
+ * TPR 阈值、虚拟 EOI 与 APIC 写三种退出按陷阱类处理（返回地址即下一条
+ * 指令，无需抑制中断）。
+ */
 #define IS_TRAP_LIKE_VMEXIT(reason) (reason == VMX_VMEXIT_TPR_THRESHOLD || reason == VMX_VMEXIT_VIRTUALIZED_EOI || reason == VMX_VMEXIT_APIC_WRITE)
 
+/**
+ * @name CR 访问退出的类型编码（exit qualification 低 4 位，Intel SDM）
+ * @{
+ */
 // VMexit on CR register access
 enum {
-    VMX_VMEXIT_CR_ACCESS_CR_WRITE = 0,
-    VMX_VMEXIT_CR_ACCESS_CR_READ,
-    VMX_VMEXIT_CR_ACCESS_CLTS,
-    VMX_VMEXIT_CR_ACCESS_LMSW
+    VMX_VMEXIT_CR_ACCESS_CR_WRITE = 0, /**< MOV 写 CR */
+    VMX_VMEXIT_CR_ACCESS_CR_READ,      /**< MOV 读 CR */
+    VMX_VMEXIT_CR_ACCESS_CLTS,         /**< CLTS 指令 */
+    VMX_VMEXIT_CR_ACCESS_LMSW          /**< LMSW 指令 */
 };
+/** @} */
 
+/** @brief VM-entry 装载客户机状态失败时的限定码（Intel SDM）*/
 // VMENTRY error on loading guest state qualification
 enum VMX_vmentry_error {
-    VMENTER_ERR_NO_ERROR                               = 0,
-    VMENTER_ERR_GUEST_STATE_PDPTR_LOADING              = 2,
-    VMENTER_ERR_GUEST_STATE_INJECT_NMI_BLOCKING_EVENTS = 3,
-    VMENTER_ERR_GUEST_STATE_LINK_POINTER               = 4
+    VMENTER_ERR_NO_ERROR                               = 0, /**< 无错误 */
+    VMENTER_ERR_GUEST_STATE_PDPTR_LOADING              = 2, /**< PDPTE 装载失败 */
+    VMENTER_ERR_GUEST_STATE_INJECT_NMI_BLOCKING_EVENTS = 3, /**< 注入 NMI 与被阻塞事件冲突 */
+    VMENTER_ERR_GUEST_STATE_LINK_POINTER               = 4  /**< VMCS link pointer 无效 */
 };
-
+/**
+ * @brief VM-abort 原因码（写入 VMCS abort 字段）
+ *
+ * @details 依次为：保存客户机 MSR 失败、宿主 PDPTR 损坏、VM-exit 时
+ *          VMCS 损坏、装载宿主 MSR 失败、VM-exit 中发生机器检查。
+ */
 // VMABORT error code
 enum VMX_vmabort_code {
     VMABORT_SAVING_GUEST_MSRS_FAILURE,
@@ -240,23 +314,41 @@ enum VMX_vmabort_code {
     VMABORT_VMEXIT_MACHINE_CHECK_ERROR
 };
 
+/**
+ * @name APIC 访问退出的资格码访问类型（exit qualification 13:12 位）
+ * @{
+ */
 // VMX APIC ACCESS VMEXIT qualification
-#define VMX_APIC_READ_INSTRUCTION_EXECUTION   0x0000
-#define VMX_APIC_WRITE_INSTRUCTION_EXECUTION  0x1000
+#define VMX_APIC_READ_INSTRUCTION_EXECUTION   0x0000         /**< 读指令访问 APIC */
+#define VMX_APIC_WRITE_INSTRUCTION_EXECUTION  0x1000         /**< 写指令访问 APIC */
 #define VMX_APIC_INSTRUCTION_FETCH            0x2000 /* won't happen because cpu::prefetch will crash */
-#define VMX_APIC_ACCESS_DURING_EVENT_DELIVERY 0x3000
+#define VMX_APIC_ACCESS_DURING_EVENT_DELIVERY 0x3000         /**< 事件投递期间访问 APIC */
+/** @} */
 
+/** @name VM Functions（VMCS_64BIT_CONTROL_VMFUNC_CTRLS 各位）*/
+/** @{ */
 // VM Functions List
 enum VMFunctions {
-    VMX_VMFUNC_EPTP_SWITCHING = 0
+    VMX_VMFUNC_EPTP_SWITCHING = 0 /**< VMFUNC 功能 0：EPTP 切换 */
 };
 
-#define VMX_VMFUNC_EPTP_SWITCHING_MASK                     (BX_CONST64(1) << VMX_VMFUNC_EPTP_SWITCHING)
+#define VMX_VMFUNC_EPTP_SWITCHING_MASK                     (BX_CONST64(1) << VMX_VMFUNC_EPTP_SWITCHING) /**< EPTP 切换允许位掩码 */
+/** @} */
 
 // =============
 //  VMCS fields
 // =============
 
+/**
+ * @name VMCS 字段编码总表（Intel SDM 的 VMCS 字段编码规则）
+ * @{
+ *
+ * 编码规则：bit 11:10 为字段类型（00 控制 / 01 只读 / 10 客户机状态 /
+ * 11 宿主状态），bit 14:13 为宽度（00 16 位、01 64 位、10 32 位、
+ * 11 natural 宽度），bit 0 为 1 的奇数编码表示 64 位字段的高半部
+ * （_HI）。每个分节前的注释行给出了节内字段的编码区间与 binary
+ * 模式，部分字段行尾保留英文特性注释（TPR shadow、EPT、VPID 等）。
+ */
 /* VMCS 16-bit control fields */
 /* binary 0000_00xx_xxxx_xxx0 */
 #define VMCS_16BIT_CONTROL_VPID                            0x00000000 /* VPID */
@@ -496,12 +588,20 @@ enum VMFunctions {
 #define VMCS_HOST_RSP                                      0x00006C14
 #define VMCS_HOST_RIP                                      0x00006C16
 
-#define VMX_HIGHEST_VMCS_ENCODING                          (0x34)
+#define VMX_HIGHEST_VMCS_ENCODING                          (0x34) /**< 本实现用到的最大字段索引（供 VMCS_ENUM 上报）*/
+/** @} */
 
 // ===============================
 //  VMCS fields encoding/decoding
 // ===============================
 
+/**
+ * @name VMCS 字段编码的拆分/判定宏
+ * @{
+ *
+ * 从编码中提取字段索引、判定高半部、字段类型与位宽；类型/宽度取值
+ * 即上文编码规则中 bit 11:10、bit 14:13 的编码值。
+ */
 // extract VMCS field using its encoding
 #define VMCS_FIELD(encoding)                               ((encoding) & 0x3ff)
 
@@ -511,55 +611,73 @@ enum VMFunctions {
 // bits 11:10 of VMCS field encoding indicate field's type
 #define VMCS_FIELD_TYPE(encoding)                          (((encoding) >> 10) & 3)
 
-#define VMCS_FIELD_TYPE_CONTROL                            0x0
-#define VMCS_FIELD_TYPE_READ_ONLY                          0x1
-#define VMCS_FIELD_TYPE_GUEST_STATE                        0x2
-#define VMCS_FIELD_TYPE_HOST_STATE                         0x3
+#define VMCS_FIELD_TYPE_CONTROL                            0x0 /**< 类型值：控制字段 */
+#define VMCS_FIELD_TYPE_READ_ONLY                          0x1 /**< 类型值：只读数据字段 */
+#define VMCS_FIELD_TYPE_GUEST_STATE                        0x2 /**< 类型值：客户机状态字段 */
+#define VMCS_FIELD_TYPE_HOST_STATE                         0x3 /**< 类型值：宿主状态字段 */
 
 // bits 14:13 of VMCS field encoding indicate field's width
 #define VMCS_FIELD_WIDTH(encoding)                         (((encoding) >> 13) & 3)
 
-#define VMCS_FIELD_WIDTH_16BIT                             0x0
-#define VMCS_FIELD_WIDTH_64BIT                             0x1
-#define VMCS_FIELD_WIDTH_32BIT                             0x2
-#define VMCS_FIELD_WIDTH_NATURAL_WIDTH                     0x3
+#define VMCS_FIELD_WIDTH_16BIT                             0x0 /**< 宽度值：16 位字段 */
+#define VMCS_FIELD_WIDTH_64BIT                             0x1 /**< 宽度值：64 位字段 */
+#define VMCS_FIELD_WIDTH_32BIT                             0x2 /**< 宽度值：32 位字段 */
+#define VMCS_FIELD_WIDTH_NATURAL_WIDTH                     0x3 /**< 宽度值：natural 宽度字段 */
 
-#define VMCS_FIELD_INDEX(encoding)                         ((VMCS_FIELD_WIDTH(encoding) << 2) + VMCS_FIELD_TYPE(encoding))
+#define VMCS_FIELD_INDEX(encoding)                         ((VMCS_FIELD_WIDTH(encoding) << 2) + VMCS_FIELD_TYPE(encoding)) /**< 类型+宽度合成审计表索引 */
 
-#define VMCS_ENCODING_RESERVED_BITS                        (0xffff9000)
+#define VMCS_ENCODING_RESERVED_BITS                        (0xffff9000) /**< 编码中保留必须为 0 的位 */
+/** @} */
 
 // =============
 //  VMCS layout
 // =============
 
+/**
+ * @name VMCS 区域头部布局与伪编码
+ * @{
+ *
+ * VMCS 区域起始 16 字节为修订标识、VMX-abort 指示与启动状态（launch
+ * state）三个隐藏字段，它们使用 0xfffffffe/0xfc/0xfa 这类保留编码
+ * 供 VMread/VMwrite 伪访问；数据区自 VMCS_DATA_OFFSET 起。编译期
+ * 检查数据区不超出 VMX_VMCS_AREA_SIZE。
+ */
 #define BX_VMX_VMCS_REVISION_ID                            0x2B /* better to be unique bochs VMCS revision id */
 
-#define VMCS_LAUNCH_STATE_FIELD_ENCODING                   (0xfffffffe)
-#define VMCS_VMX_ABORT_FIELD_ENCODING                      (0xfffffffc)
-#define VMCS_REVISION_ID_FIELD_ENCODING                    (0xfffffffa)
+#define VMCS_LAUNCH_STATE_FIELD_ENCODING                   (0xfffffffe) /**< 启动状态字段的伪编码 */
+#define VMCS_VMX_ABORT_FIELD_ENCODING                      (0xfffffffc) /**< VMX-abort 字段的伪编码 */
+#define VMCS_REVISION_ID_FIELD_ENCODING                    (0xfffffffa) /**< 修订标识字段的伪编码 */
 
-#define VMCS_REVISION_ID_FIELD_ADDR                        (0x0000)
-#define VMCS_VMX_ABORT_FIELD_ADDR                          (0x0004)
-#define VMCS_LAUNCH_STATE_FIELD_ADDR                       (0x0008)
+#define VMCS_REVISION_ID_FIELD_ADDR                        (0x0000) /**< 修订标识在 VMCS 区域内偏移 */
+#define VMCS_VMX_ABORT_FIELD_ADDR                          (0x0004) /**< VMX-abort 指示偏移 */
+#define VMCS_LAUNCH_STATE_FIELD_ADDR                       (0x0008) /**< 启动状态偏移 */
 
-#define VMCS_DATA_OFFSET                                   (0x0010)
+#define VMCS_DATA_OFFSET                                   (0x0010) /**< 数据区起始偏移 */
 
 #if ((VMCS_DATA_OFFSET + 4 * (64 * 15 + VMX_HIGHEST_VMCS_ENCODING)) > VMX_VMCS_AREA_SIZE)
 #error "VMCS area size exceeded !"
 #endif
+/** @} */
 
 // =============
 //  VMCS state
 // =============
 
+/** @brief VMCS 启动状态（本审计实现仅使用 CLEAR 态）*/
 enum VMX_state {
-    VMCS_STATE_CLEAR = 0,
+    VMCS_STATE_CLEAR = 0, /**< 未启动（已 VMCLEAR）状态 */
 };
 
 // ================
 //  VMCS structure
 // ================
 
+/**
+ * @brief 段选择子及其分解缓存（Bochs 风格）
+ *
+ * @details index/ti/rpl 仅在保护模式下从 value 分解缓存，供审计时
+ *          避免重复拆位。
+ */
 typedef struct {  /* bx_selector_t */
     Bit16u value; /* the 16bit value of the selector */
     /* the following fields are extracted from the value field in protected
@@ -569,6 +687,15 @@ typedef struct {  /* bx_selector_t */
     Bit8u  rpl;   /* RPL extracted from value */
 } bx_selector_t;
 
+/**
+ * @brief 段描述符（含缓存有效性标志与按类型分支的描述符内容）
+ *
+ * @details 结构体内嵌的 BX_GATE_TYPE 系列、BX_DATA 系列与 BX_CODE 系列
+ *          宏定义 type 字段的取值表（含义见结构体内保留的英文列表），其中
+ *          数据/代码与门类型两组宏在文件后部再次定义（取值一致）；
+ *          u.segment 描述普通段，u.gate 描述调用门，u.taskgate 描述
+ *          任务门。
+ */
 typedef struct {
 
 #define SegValidCache  (0x01)
@@ -1764,12 +1891,49 @@ typedef union bx_packed_reg_t {
     //  bx_packed_reg_t(Bit64s val) : _s64(val) {}
 } BxPackedRegister;
 
+/**
+ * @brief 对 VMCS 缓存副本执行完整的 VM-entry 前状态校验
+ *
+ * 先用能力 MSR 值初始化全局支持位掩码与 CR0/CR4 固定位掩码，按
+ * VMLAUNCH/VMRESUME 语义校验 VMCS 启动状态字段，再依次调用控制字段、
+ * 宿主状态与客户机状态检查；各项失败仅通过 VMfail/VMexit 打印诊断。
+ *
+ * @param pVm 待校验的 VMCS 缓存副本指针
+ * @param IsVMResume 进入方式标志：非零按 VMLAUNCH 分支、为零按 VMRESUME 分支校验
+ *                   （注意：实现中的命名与分支语义相反）
+ * @param VMXON_Pointer 当前处理器的 VMXON 区域物理地址，传递给客户机状态检查
+ * @param RevisionID VMCS 修订标识符
+ * @param _vmx_pin_vmexec_ctrl_supported_bits IA32_VMX_PINBASED_CTLS 支持的引脚级执行控制位
+ * @param _vmx_proc_vmexec_ctrl_supported_bits IA32_VMX_PROCBASED_CTLS 支持的处理器级执行控制位
+ * @param _vmx_vmexec_ctrl2_supported_bits IA32_VMX_PROCBASED_CTLS2 支持的二级执行控制位
+ * @param _vmx_vmexit_ctrl_supported_bits IA32_VMX_EXIT_CTLS 支持的 VM-exit 控制位
+ * @param _vmx_vmentry_ctrl_supported_bits IA32_VMX_ENTRY_CTLS 支持的 VM-entry 控制位
+ * @param _vmx_ept_vpid_cap_supported_bits IA32_VMX_EPT_VPID_CAP 支持的 EPT/VPID 能力位
+ * @param _vmx_vmfunc_supported_bits IA32_VMX_VMFUNC 支持的 VMFUNC 位（实现中被 ept/vpid 值覆盖，未生效）
+ * @param _cr0_suppmask_0 IA32_VMX_CR0_FIXED0：VMX 模式下 CR0 必须置 1 的位掩码
+ * @param _cr0_suppmask_1 IA32_VMX_CR0_FIXED1：VMX 模式下 CR0 允许置 1 的位掩码
+ * @param _cr4_suppmask_0 IA32_VMX_CR4_FIXED0：VMX 模式下 CR4 必须置 1 的位掩码
+ * @param _cr4_suppmask_1 IA32_VMX_CR4_FIXED1：VMX 模式下 CR4 允许置 1 的位掩码
+ * @return 校验流程执行完毕恒返回 TRUE（失败信息仅打印，不改变返回值）
+ */
 BOOLEAN CheckVMXState(
     VMCS_CACHE *pVm, BOOLEAN IsVMResume, UINT64 VMXON_Pointer, INT32 RevisionID, UINT32 _vmx_pin_vmexec_ctrl_supported_bits,
     UINT32 _vmx_proc_vmexec_ctrl_supported_bits, UINT32 _vmx_vmexec_ctrl2_supported_bits, UINT32 _vmx_vmexit_ctrl_supported_bits,
     UINT32 _vmx_vmentry_ctrl_supported_bits, UINT64 _vmx_ept_vpid_cap_supported_bits, UINT64 _vmx_vmfunc_supported_bits, UINT32 _cr0_suppmask_0,
     UINT32 _cr0_suppmask_1, UINT32 _cr4_suppmask_0, UINT32 _cr4_suppmask_1);
 
+/**
+ * @brief 审计当前 VMCS 配置是否可用于 VM 进入
+ *
+ * 从 VMX 能力 MSR 读取各执行/退出/进入控制支持位与 CR0/CR4 固定位
+ * 掩码，分配 VMCS 缓存副本并读入宿主状态，最后调用 CheckVMXState()
+ * 完成字段校验。
+ *
+ * @param IsVMResume 指示校验的进入方式（VMLAUNCH 或 VMRESUME）语义的标志
+ * @param RevisionID VMCS 修订标识符
+ * @param VMXON_Pointer 当前处理器的 VMXON 区域物理地址
+ * @return 校验通过时返回 CheckVMXState() 的结果；VMCS 缓存分配失败返回 VMM_ERR_FAIL
+ */
 int audit_vmcs(BOOLEAN IsVMResume, UINT64 RevisionID, UINT64 VMXON_Pointer);
 
 #endif /* __VMCS_AUDITOR_H */

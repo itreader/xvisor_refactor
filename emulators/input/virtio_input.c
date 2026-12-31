@@ -18,7 +18,7 @@
  *
  * @file virtio_input.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief VirtIO based input device emulator.
+ * @brief 基于VirtIO的虚拟输入设备模拟器，向客户机提供键盘与鼠标事件。
  */
 
 #include <libs/stringlib.h>
@@ -53,29 +53,43 @@
 #define MODULE_INIT               virtio_input_init
 #define MODULE_EXIT               virtio_input_exit
 
+/** @brief 虚拟队列深度（每队列描述符数） */
 #define VIRTIO_INPUT_QUEUE_SIZE   128
-#define VIRTIO_INPUT_EVENT_QUEUE  0
-#define VIRTIO_INPUT_STATUS_QUEUE 1
-#define VIRTIO_INPUT_NUM_QUEUES   2
+/** @name 虚拟队列索引
+ * @{
+ */
+#define VIRTIO_INPUT_EVENT_QUEUE  0   /**< 事件队列：宿主向客户机投递输入事件 */
+#define VIRTIO_INPUT_STATUS_QUEUE 1   /**< 状态队列：客户机向宿主发送LED等状态事件 */
+#define VIRTIO_INPUT_NUM_QUEUES   2   /**< 队列总数 */
+/** @} */
 
+/**
+ * @brief VirtIO输入设备私有数据
+ */
 struct virtio_input_device {
-    struct vmm_virtio_device *vdev;
+    struct vmm_virtio_device *vdev; /**< 对应的VirtIO设备实例 */
 
-    struct vmm_virtio_queue vqs[VIRTIO_INPUT_NUM_QUEUES];
-    struct vmm_virtio_iovec event_iov[VIRTIO_INPUT_QUEUE_SIZE];
-    struct vmm_virtio_iovec status_iov[VIRTIO_INPUT_QUEUE_SIZE];
-    uint64_t                features;
+    struct vmm_virtio_queue vqs[VIRTIO_INPUT_NUM_QUEUES]; /**< 事件/状态两个虚拟队列 */
+    struct vmm_virtio_iovec event_iov[VIRTIO_INPUT_QUEUE_SIZE];  /**< 事件队列描述符散聚段缓存 */
+    struct vmm_virtio_iovec status_iov[VIRTIO_INPUT_QUEUE_SIZE]; /**< 状态队列描述符散聚段缓存 */
+    uint64_t                features; /**< 客户机已协商特性位图 */
 
-    struct vmm_virtio_input_config config;
+    struct vmm_virtio_input_config config; /**< 对客户机可见的配置空间 */
 
-    vmm_spinlock_t event_lock;
-    int            event_vkeycode_offset;
-    int            event_buttons_state;
+    vmm_spinlock_t event_lock;             /**< 保护事件构造与投递的自旋锁 */
+    int            event_vkeycode_offset;  /**< 扩展扫描码（EMUL0前缀）键码偏移 */
+    int            event_buttons_state;    /**< 鼠标按键上次状态掩码 */
 
-    struct vmm_vkeyboard *vkbd;
-    struct vmm_vmouse    *vmou;
+    struct vmm_vkeyboard *vkbd; /**< 关联的虚拟键盘设备 */
+    struct vmm_vmouse    *vmou; /**< 关联的虚拟鼠标设备 */
 };
 
+/**
+ * @brief 获取宿主端（虚拟后端）支持的特性位
+ * @param dev VirtIO设备指针（未使用）
+ * @return 64位特性掩码，包含VIRTIO_F_VERSION_1与RING_F_EVENT_IDX
+ * @details RING_F_INDIRECT_DESC暂未启用（位于禁用分支中）。
+ */
 static uint64_t virtio_input_get_host_features(struct vmm_virtio_device *dev)
 {
     return 1ULL << VMM_VIRTIO_F_VERSION_1 | 1UL << VMM_VIRTIO_RING_F_EVENT_IDX;
@@ -84,6 +98,12 @@ static uint64_t virtio_input_get_host_features(struct vmm_virtio_device *dev)
 #endif
 }
 
+/**
+ * @brief 记录客户机驱动协商的特性位
+ * @param dev      VirtIO设备指针
+ * @param select   特性字序号（0或1，选择64位特性的低/高32位；更大值直接返回）
+ * @param features 该32位字的客户机特性位
+ */
 static void virtio_input_set_guest_features(struct vmm_virtio_device *dev, uint32_t select, uint32_t features)
 {
     struct virtio_input_device *videv = dev->emu_data;
@@ -98,6 +118,15 @@ static void virtio_input_set_guest_features(struct vmm_virtio_device *dev, uint3
     videv->features |= ((uint64_t)features << (select * 32));
 }
 
+/**
+ * @brief 建立（初始化）指定虚拟队列
+ * @param dev       VirtIO设备指针
+ * @param vq        虚拟队列索引（仅事件队列0或状态队列1有效）
+ * @param page_size 客户机页大小
+ * @param align     环形缓冲对齐要求
+ * @param pfn       队列环形缓冲所在客户机物理页号
+ * @return 成功返回VMM_OK；队列索引非法返回VMM_ERR_INVALID，否则为建立错误码
+ */
 static int virtio_input_init_vq(struct vmm_virtio_device *dev, uint32_t vq, uint32_t page_size, uint32_t align, uint32_t pfn)
 {
     int                         rc;
@@ -119,6 +148,12 @@ static int virtio_input_init_vq(struct vmm_virtio_device *dev, uint32_t vq, uint
     return rc;
 }
 
+/**
+ * @brief 获取虚拟队列环形缓冲的客户机物理页号
+ * @param dev VirtIO设备指针
+ * @param vq  虚拟队列索引
+ * @return 队列索引合法时返回该队列的PFN（或错误码）；非法索引返回VMM_ERR_INVALID
+ */
 static int virtio_input_get_pfn_vq(struct vmm_virtio_device *dev, uint32_t vq)
 {
     int                         rc;
@@ -140,6 +175,12 @@ static int virtio_input_get_pfn_vq(struct vmm_virtio_device *dev, uint32_t vq)
     return rc;
 }
 
+/**
+ * @brief 获取虚拟队列深度
+ * @param dev VirtIO设备指针（未使用）
+ * @param vq  虚拟队列索引
+ * @return 合法索引返回VIRTIO_INPUT_QUEUE_SIZE，非法索引返回0
+ */
 static int virtio_input_get_size_vq(struct vmm_virtio_device *dev, uint32_t vq)
 {
     int rc;
@@ -160,6 +201,13 @@ static int virtio_input_get_size_vq(struct vmm_virtio_device *dev, uint32_t vq)
     return rc;
 }
 
+/**
+ * @brief 设置虚拟队列深度
+ * @param dev  VirtIO设备指针（未使用）
+ * @param vq   虚拟队列索引（未使用）
+ * @param size 请求的队列深度
+ * @return 直接返回传入的size（不支持动态调整，队列深度固定）
+ */
 static int virtio_input_set_size_vq(struct vmm_virtio_device *dev, uint32_t vq, int size)
 {
     DPRINTF("%s: dev=%s vq=%d size=%d\n", __func__, dev->name, vq, size);
@@ -168,7 +216,15 @@ static int virtio_input_set_size_vq(struct vmm_virtio_device *dev, uint32_t vq, 
     return size;
 }
 
-/* NOTE: This must be called with videv->event_lock held */
+/**
+ * @brief 将输入事件数组逐条写入客户机事件队列
+ * @param videv        VirtIO输入设备私有数据
+ * @param events       待写入的输入事件数组
+ * @param events_count 事件条数
+ * @details 逐条取出可用描述符并写入一个事件，取iovec失败、描述符为空或
+ *          写入长度不足时提前返回；循环结束后若队列要求信号则通知客户机。
+ * @note 调用前必须持有videv->event_lock。
+ */
 static void __virtio_input_do_events(struct virtio_input_device *videv, struct vmm_virtio_input_event *events, int events_count)
 {
     uint16_t                  head;
@@ -217,6 +273,14 @@ static void __virtio_input_do_events(struct virtio_input_device *videv, struct v
     }
 }
 
+/**
+ * @brief 键盘事件回调（注册给虚拟键盘设备）
+ * @param vkbd     虚拟键盘指针
+ * @param vkeycode 扫描码（含SCANCODE_EMUL0扩展前缀与SCANCODE_UP释放位）
+ * @param vkey     虚拟键值（仅用于调试输出，不参与事件构造）
+ * @details 将扫描码折算为EV_KEY事件（按下置1、释放置0）并追加EV_SYN事件后
+ *          写入事件队列；遇到EMUL0前缀时仅记录扩展键码偏移。
+ */
 static void virtio_input_keyboard_event(struct vmm_vkeyboard *vkbd, int vkeycode, int vkey)
 {
     irq_flags_t                   flags;
@@ -254,6 +318,17 @@ done:
     vmm_spin_unlock_irq_restore(&videv->event_lock, flags);
 }
 
+/**
+ * @brief 鼠标事件回调（注册给虚拟鼠标设备）
+ * @param vmou          虚拟鼠标指针
+ * @param dx            水平位移
+ * @param dy            垂直位移
+ * @param dz            滚轮位移
+ * @param buttons_state 当前按键状态掩码
+ * @details 先按dx/dy/dz生成EV_REL位移事件；与上次状态比较，对发生变化的
+ *          左/中/右键分别生成EV_KEY事件并记录新按键状态；最后追加EV_SYN
+ *          事件统一写入事件队列。
+ */
 static void virtio_input_mouse_event(struct vmm_vmouse *vmou, int dx, int dy, int dz, int buttons_state)
 {
     uint32_t                      value;
@@ -321,6 +396,14 @@ static void virtio_input_mouse_event(struct vmm_vmouse *vmou, int dx, int dy, in
     vmm_spin_unlock_irq_restore(&videv->event_lock, flags);
 }
 
+/**
+ * @brief 处理客户机经状态队列发来的输入状态事件
+ * @param dev    VirtIO设备指针
+ * @param videv  VirtIO输入设备私有数据
+ * @details 逐个读取状态队列描述符中的事件；对EV_LED事件按LED_NUML/CAPSL/SCROLLL
+ *          映射到数字/大写/滚动锁定LED掩码并置位或清零，结束时更新虚拟键盘
+ *          LED状态，回填已用链并在需要时通知客户机。
+ */
 static void virtio_input_do_status(struct vmm_virtio_device *dev, struct virtio_input_device *videv)
 {
     uint16_t                      head;
@@ -395,6 +478,12 @@ static void virtio_input_do_status(struct vmm_virtio_device *dev, struct virtio_
     vmm_vkeyboard_set_ledstate(videv->vkbd, ledstate);
 }
 
+/**
+ * @brief 客户机敲击（kick）指定虚拟队列的处理入口
+ * @param dev VirtIO设备指针
+ * @param vq  虚拟队列索引
+ * @return 状态队列索引返回VMM_OK（已处理状态事件）；其余索引（含事件队列）返回VMM_ERR_INVALID
+ */
 static int virtio_input_notify_vq(struct vmm_virtio_device *dev, uint32_t vq)
 {
     int                         rc    = VMM_OK;
@@ -415,11 +504,24 @@ static int virtio_input_notify_vq(struct vmm_virtio_device *dev, uint32_t vq)
     return rc;
 }
 
+/**
+ * @brief 设备状态变更回调
+ * @param dev        VirtIO设备指针（未使用）
+ * @param new_status 新设备状态（未使用）
+ * @details 本模拟器无需响应状态变更。
+ */
 static void virtio_input_status_changed(struct vmm_virtio_device *dev, uint32_t new_status)
 {
     /* Nothing to do here. */
 }
 
+/**
+ * @brief 按配置选择项刷新输入设备配置空间
+ * @param videv VirtIO输入设备私有数据
+ * @details 先清空cfg->u与size，再按select/subsel填充：ID_NAME填设备名、
+ *          ID_SERIAL填序列号（二者subsel非0时不填）；EV_BITS按subsel填充
+ *          EV_KEY/EV_REL/EV_LED支持的事件位图；DEVIDS/PROP_BITS/ABS_INFO暂不支持。
+ */
 static void virtio_input_update_config(struct virtio_input_device *videv)
 {
     uint32_t                        i;
@@ -491,6 +593,14 @@ static void virtio_input_update_config(struct virtio_input_device *videv)
     }
 }
 
+/**
+ * @brief 读取设备配置空间（virtio_input_config）
+ * @param dev     VirtIO设备指针
+ * @param offset  配置空间起始偏移
+ * @param dst     输出缓冲区
+ * @param dst_len 读取长度
+ * @return 成功返回VMM_OK；读取范围超出配置长度返回VMM_ERR_INVALID
+ */
 static int virtio_input_read_config(struct vmm_virtio_device *dev, uint32_t offset, void *dst, uint32_t dst_len)
 {
     struct virtio_input_device *videv = dev->emu_data;
@@ -510,6 +620,14 @@ static int virtio_input_read_config(struct vmm_virtio_device *dev, uint32_t offs
     return VMM_OK;
 }
 
+/**
+ * @brief 写入设备配置空间（仅支持单字节写select/subsel字段）
+ * @param dev     VirtIO设备指针
+ * @param offset  写入偏移（仅select或subsel字段合法）
+ * @param src     源数据指针
+ * @param src_len 写入长度（必须为1字节）
+ * @return 成功返回VMM_OK并刷新配置；长度非1或偏移非法返回VMM_ERR_INVALID
+ */
 static int virtio_input_write_config(struct vmm_virtio_device *dev, uint32_t offset, void *src, uint32_t src_len)
 {
     uint8_t                     data8;
@@ -541,6 +659,13 @@ static int virtio_input_write_config(struct vmm_virtio_device *dev, uint32_t off
     return VMM_OK;
 }
 
+/**
+ * @brief 复位设备
+ * @param dev VirtIO设备指针
+ * @return 成功返回VMM_OK；事件或状态队列清理失败时返回其错误码
+ * @details 重置配置选择项并刷新配置，清理事件/状态两个队列，
+ *          并在自旋锁保护下清零扩展键码偏移与鼠标按键状态。
+ */
 static int virtio_input_reset(struct vmm_virtio_device *dev)
 {
     int                         rc;
@@ -572,6 +697,15 @@ static int virtio_input_reset(struct vmm_virtio_device *dev)
     return VMM_OK;
 }
 
+/**
+ * @brief 创建VirtIO输入设备时的连接回调
+ * @param dev VirtIO设备指针
+ * @param emu VirtIO模拟器（驱动侧ops）指针（仅调试输出使用）
+ * @return 成功返回VMM_OK；私有数据分配失败返回VMM_ERR_NOMEM，
+ *         键盘或鼠标设备创建失败返回VMM_ERR_FAIL（并回滚已创建资源）
+ * @details 分配私有数据并初始化事件锁，按"设备名/keyboard"与"设备名/mouse"
+ *          分别创建虚拟键盘和虚拟鼠标，回调指向本模拟器的按键/鼠标事件函数。
+ */
 static int virtio_input_connect(struct vmm_virtio_device *dev, struct vmm_virtio_emulator *emu)
 {
     char                        name[VMM_FIELD_NAME_SIZE];
@@ -614,6 +748,11 @@ static int virtio_input_connect(struct vmm_virtio_device *dev, struct vmm_virtio
     return VMM_OK;
 }
 
+/**
+ * @brief 销毁VirtIO输入设备时的断开回调
+ * @param dev VirtIO设备指针
+ * @details 销毁虚拟鼠标与虚拟键盘并释放私有数据。
+ */
 static void virtio_input_disconnect(struct vmm_virtio_device *dev)
 {
     struct virtio_input_device *videv = dev->emu_data;
@@ -625,11 +764,13 @@ static void virtio_input_disconnect(struct vmm_virtio_device *dev)
     vmm_free(videv);
 }
 
+/** @brief 本模拟器匹配的设备ID表（仅VirtIO输入设备） */
 struct vmm_virtio_device_id virtio_input_emu_id[] = {
     {.type = VMM_VIRTIO_ID_INPUT},
     {},
 };
 
+/** @brief VirtIO输入模拟器操作表，注册到VirtIO核心 */
 struct vmm_virtio_emulator virtio_input = {
     .name               = "virtio_input",
     .id_table           = virtio_input_emu_id,
@@ -652,11 +793,18 @@ struct vmm_virtio_emulator virtio_input = {
     .disconnect         = virtio_input_disconnect,
 };
 
+/**
+ * @brief 模块初始化：注册VirtIO输入模拟器
+ * @return vmm_virtio_register_emulator的注册结果（成功为VMM_OK）
+ */
 static int __init virtio_input_init(void)
 {
     return vmm_virtio_register_emulator(&virtio_input);
 }
 
+/**
+ * @brief 模块退出：注销VirtIO输入模拟器
+ */
 static void __exit virtio_input_exit(void)
 {
     vmm_virtio_unregister_emulator(&virtio_input);

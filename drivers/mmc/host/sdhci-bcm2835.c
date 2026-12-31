@@ -77,6 +77,18 @@ struct bcm2835_sdhci_host {
  */
 #define BCM2835_SDHCI_WRITE_DELAY (((2 * 1000000) / MIN_FREQ) + 1)
 
+/**
+ * @brief 带延时的 32 位寄存器写
+ *
+ * @details BCM2835 的 Arasan 控制器在两次相邻寄存器写之间若不足两个
+ *          SD 时钟周期，可能丢失后一次写入（跨时钟域问题）。此处写完
+ *          后固定延时 BCM2835_SDHCI_WRITE_DELAY 微秒（按最低频率
+ *          400kHz 计算两个时钟周期并加 1 取整），作为规避手段。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] val 要写入的值
+ * @param[in] reg 寄存器偏移
+ */
 static inline void bcm2835_sdhci_raw_writel(struct sdhci_host *host, uint32_t val, int reg)
 {
     vmm_writel(val, host->ioaddr + reg);
@@ -84,16 +96,51 @@ static inline void bcm2835_sdhci_raw_writel(struct sdhci_host *host, uint32_t va
     vmm_udelay(BCM2835_SDHCI_WRITE_DELAY);
 }
 
+/**
+ * @brief 读取 32 位寄存器
+ *
+ * @details 直接对 ioaddr 加上偏移做 32 位读，读操作不存在写丢失问题，
+ *          因此不需要插入延时。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] reg 寄存器偏移
+ *
+ * @return 该寄存器的 32 位内容
+ */
 static inline uint32_t bcm2835_sdhci_raw_readl(struct sdhci_host *host, int reg)
 {
     return vmm_readl(host->ioaddr + reg);
 }
 
+/**
+ * @brief 32 位寄存器写回调
+ *
+ * @details 转调带延时的 raw 写，保证与后续寄存器访问之间有足够间隔。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] val 要写入的值
+ * @param[in] reg 寄存器偏移
+ */
 static void bcm2835_sdhci_writel(struct sdhci_host *host, uint32_t val, int reg)
 {
     bcm2835_sdhci_raw_writel(host, val, reg);
 }
 
+/**
+ * @brief 16 位寄存器写回调（读改写实现）
+ *
+ * @details 控制器只支持 32 位访问，因此先把半字 定位到 32 位对齐的
+ *          字内（reg 的 bit1 选择高/低半字），读回原值后替换对应
+ *          16 位再整体写回。写 SDHCI_TRANSFER_MODE 时不立即下发，
+ *          而是暂存到静态 shadow，待随后写 SDHCI_COMMAND 时以 shadow
+ *          的旧值为基础合并，从而把传输模式与命令一次性写入。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] val 要写入的 16 位值
+ * @param[in] reg 寄存器偏移
+ *
+ * @note shadow 为文件级静态变量，多实例并存时可能互相覆盖。
+ */
 static void bcm2835_sdhci_writew(struct sdhci_host *host, uint16_t val, int reg)
 {
     static uint32_t shadow;
@@ -110,6 +157,16 @@ static void bcm2835_sdhci_writew(struct sdhci_host *host, uint16_t val, int reg)
     }
 }
 
+/**
+ * @brief 8 位寄存器写回调（读改写实现）
+ *
+ * @details 由 reg 的低 2 位确定字节位置，读回所属 32 位字后将目标
+ *          字节替换为 val 再写回，其余字节保持不变。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] val 要写入的 8 位值
+ * @param[in] reg 寄存器偏移
+ */
 static void bcm2835_sdhci_writeb(struct sdhci_host *host, uint8_t val, int reg)
 {
     uint32_t oldval     = bcm2835_sdhci_raw_readl(host, reg & ~3);
@@ -121,11 +178,32 @@ static void bcm2835_sdhci_writeb(struct sdhci_host *host, uint8_t val, int reg)
     bcm2835_sdhci_raw_writel(host, newval, reg & ~3);
 }
 
+/**
+ * @brief 32 位寄存器读回调
+ *
+ * @details 转调 raw 读。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] reg 寄存器偏移
+ *
+ * @return 该寄存器的 32 位内容
+ */
 static uint32_t bcm2835_sdhci_readl(struct sdhci_host *host, int reg)
 {
     return bcm2835_sdhci_raw_readl(host, reg);
 }
 
+/**
+ * @brief 16 位寄存器读回调
+ *
+ * @details 读 32 位对齐的字后，按 reg 的 bit1 选择高/低 16 位并屏蔽
+ *          出半字返回。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] reg 寄存器偏移
+ *
+ * @return 该寄存器偏移处的 16 位值
+ */
 static uint16_t bcm2835_sdhci_readw(struct sdhci_host *host, int reg)
 {
     uint32_t val        = bcm2835_sdhci_raw_readl(host, (reg & ~3));
@@ -136,6 +214,16 @@ static uint16_t bcm2835_sdhci_readw(struct sdhci_host *host, int reg)
     return word;
 }
 
+/**
+ * @brief 8 位寄存器读回调
+ *
+ * @details 读 32 位对齐的字后，按 reg 的低 2 位右移并屏蔽出一个字节。
+ *
+ * @param[in] host SDHCI 主机控制器
+ * @param[in] reg 寄存器偏移
+ *
+ * @return 该寄存器偏移处的 8 位值
+ */
 static uint8_t bcm2835_sdhci_readb(struct sdhci_host *host, int reg)
 {
     uint32_t val        = bcm2835_sdhci_raw_readl(host, (reg & ~3));
@@ -146,6 +234,21 @@ static uint8_t bcm2835_sdhci_readb(struct sdhci_host *host, int reg)
     return byte;
 }
 
+/**
+ * @brief 探测并注册 BCM2835 SDHCI 主机控制器
+ *
+ * @details 依次分配 sdhci_host（私有区容纳 bcm2835_sdhci_host）、映射
+ *          寄存器、解析中断、获取并读取时钟频率；然后填充主机参数：
+ *          使用与硬件缺陷相关的 quirk 集合（电压不可配、无卡检测、
+ *          不支持 R1B、命令后需等待、无高速位），并把六个字节宽度
+ *          访问回调替换为本文件的读改写实现。注册成功后将 host 存入
+ *          dev->private。
+ *
+ * @param[in] dev 匹配 "brcm,bcm2835-sdhci" 的设备
+ *
+ * @return VMM_OK 表示成功；否则返回分配、映射、中断解析、时钟获取或
+ *         注册失败的对应错误码
+ */
 static int bcm2835_sdhci_driver_probe(vmm_device_t *dev)
 {
     int                        rc;
@@ -219,6 +322,16 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief 卸载 BCM2835 SDHCI 主机控制器
+ *
+ * @details 当 host 与私有数据均有效时，先移除主机（通知卡层并关闭
+ *          中断），再释放寄存器映射与 host 内存，最后清空 dev->private。
+ *
+ * @param[in] dev 已绑定的设备
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int bcm2835_sdhci_driver_remove(vmm_device_t *dev)
 {
     struct sdhci_host         *host     = dev->private;
@@ -249,11 +362,23 @@ static vmm_driver_t bcm2835_sdhci_driver = {
     .remove      = bcm2835_sdhci_driver_remove,
 };
 
+/**
+ * @brief 驱动模块初始化入口
+ *
+ * @details 向设备模型注册 bcm2835_sdhci_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
 static int __init bcm2835_sdhci_driver_init(void)
 {
     return vmm_device_driver_register_driver(&bcm2835_sdhci_driver);
 }
 
+/**
+ * @brief 驱动模块卸载入口
+ *
+ * @details 从设备模型注销 bcm2835_sdhci_driver。
+ */
 static void __exit bcm2835_sdhci_driver_exit(void)
 {
     vmm_device_driver_unregister_driver(&bcm2835_sdhci_driver);

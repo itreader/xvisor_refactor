@@ -19,7 +19,10 @@
  * @file imx_anatop.c
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
  * @author Jean Guyomarc'h (jean.guyomarch@openwide.fr)
- * @brief i.MX6 anatop emulator.
+ * @brief i.MX6 ANATOP（模拟电源/收发器模块）模拟器
+ * @details 以只读方式向客户机模拟 ANATOP 寄存器空间：多数寄存器返回固定的
+ *          复位/默认值，DIGPROG 寄存器在原生 i.MX6 上读取真实硬件值，
+ *          否则返回伪造值；所有写操作被忽略。
  */
 
 #include <vmm_device_emulate.h>
@@ -37,16 +40,33 @@
 #define MODULE_INIT           imx_anatop_emulator_init
 #define MODULE_EXIT           imx_anatop_emulator_exit
 
+/** @name ANADIG 寄存器偏移与伪造值
+ * @{ */
 #define ANADIG_DIGPROG        0x260
 #define ANADIG_DIGPROG_IMX6SL 0x280
 #define ANADIG_DIGPROG_FAKE   0x00630002
+/** @} */
 
+/**
+ * @brief ANATOP 设备私有状态
+ */
 struct anatop_priv_state {
-    struct vmm_guest *guest;
-    uint16_t          digprog_offset;
-    uint32_t          digprog;
+    struct vmm_guest *guest;         /**< 关联的客户机实例 */
+    uint16_t          digprog_offset; /**< DIGPROG 寄存器偏移（按型号区分） */
+    uint32_t          digprog;        /**< 缓存的 DIGPROG 寄存器值 */
 };
 
+/**
+ * @brief ANATOP 寄存器读回调
+ * @details 先按 4 字节对齐取寄存器号：若命中 DIGPROG 偏移则返回缓存值，
+ *          否则按寄存器号返回硬编码的默认值；未知寄存器打印告警并返回 0。
+ *          最后按 offset 的低 2 位右移，模拟字节级读取。
+ * @param edev 模拟设备实例指针（in：取其 private 状态）
+ * @param offset 寄存器字节偏移（in）
+ * @param dst 读取结果输出缓冲区（out）
+ * @param size 访问宽度（未使用）
+ * @return 恒为 VMM_OK
+ */
 static int imx_anatop_emulator_read(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst, uint32_t size)
 {
     struct anatop_priv_state *private = edev->private;
@@ -187,6 +207,16 @@ static int imx_anatop_emulator_read(vmm_emulate_device_t *edev, physical_addr_t 
     return VMM_OK;
 }
 
+/**
+ * @brief ANATOP 寄存器写回调
+ * @details 本模型将 ANATOP 视为只读设备，写操作被静默忽略。
+ * @param edev 模拟设备实例指针（未使用）
+ * @param offset 寄存器字节偏移（未使用）
+ * @param regmask 写掩码（未使用）
+ * @param regval 待写入值（未使用）
+ * @param size 访问宽度（未使用）
+ * @return 恒为 VMM_OK
+ */
 static int imx_anatop_emulator_write(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t regmask, uint32_t regval, uint32_t size)
 {
     /* struct anatop_priv_state *private = arg; */
@@ -197,12 +227,28 @@ static int imx_anatop_emulator_write(vmm_emulate_device_t *edev, physical_addr_t
     return VMM_OK;
 }
 
+/**
+ * @brief ANATOP 复位回调
+ * @details 仅打印复位信息，寄存器默认值无需恢复（读逻辑为常量表）。
+ * @param edev 模拟设备实例指针（未使用）
+ * @return 恒为 VMM_OK
+ */
 static int imx_anatop_emulator_reset(vmm_emulate_device_t *edev)
 {
     vmm_printf("i.MX ANATOP reset\n");
     return VMM_OK;
 }
 
+/**
+ * @brief 获取（或伪造）ANATOP DIGPROG 寄存器值
+ * @details 从设备树根节点判断本机是否为原生 i.MX6：
+ *          - 非 i.MX6：直接返回伪造值 ANADIG_DIGPROG_FAKE；
+ *          - i.MX6：映射 fsl,imx6q-anatop 节点寄存器空间，按是否兼容
+ *            fsl,imx6sl-anatop 选择偏移读取真实 DIGPROG，再解除映射。
+ * @note 函数开头对尚未赋值的 node 做判空检查，该分支恒为真，
+ *       导致 i.MX6 原生读取路径实际不可达（疑似应为 root）。
+ * @return DIGPROG 寄存器值（伪造或真实）
+ */
 static uint32_t imx_anatop_digprog(void)
 {
     virtual_addr_t          anatop;
@@ -251,6 +297,15 @@ out:
     return val;
 }
 
+/**
+ * @brief ANATOP 设备探测回调
+ * @details 分配私有状态，按设备树兼容性（fsl,imx6sl-anatop 与否）选择
+ *          DIGPROG 偏移，并调用 imx_anatop_digprog() 缓存 DIGPROG 值。
+ * @param guest 关联的客户机实例（in：写入私有状态的 guest 字段）
+ * @param edev 模拟设备实例指针（out：绑定 private）
+ * @param eid 匹配的设备树节点 ID（未使用）
+ * @return 成功返回 VMM_OK；私有状态分配失败返回 VMM_ERR_NOMEM
+ */
 static int imx_anatop_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     struct anatop_priv_state *private = NULL;
@@ -276,6 +331,12 @@ static int imx_anatop_emulator_probe(struct vmm_guest *guest, vmm_emulate_device
     return VMM_OK;
 }
 
+/**
+ * @brief ANATOP 设备移除回调
+ * @note 未释放 probe 分配的私有状态（疑似资源泄漏），此处仅如实描述行为。
+ * @param edev 模拟设备实例指针（未使用）
+ * @return 恒为 VMM_OK
+ */
 static int imx_anatop_emulator_remove(vmm_emulate_device_t *edev)
 {
     return VMM_OK;
@@ -293,11 +354,18 @@ VMM_DECLARE_EMULATOR_SIMPLE(
     imx_anatop_emulator, "imx_anatop", imx_anatop_emuid_table, VMM_DEVICE_EMULATE_LITTLE_ENDIAN, imx_anatop_emulator_probe,
     imx_anatop_emulator_remove, imx_anatop_emulator_reset, NULL, imx_anatop_emulator_read, imx_anatop_emulator_write);
 
+/**
+ * @brief 模块初始化：注册 ANATOP 模拟器
+ * @return 返回 vmm_device_emulate_register_emulator() 的结果
+ */
 static int __init imx_anatop_emulator_init(void)
 {
     return vmm_device_emulate_register_emulator(&imx_anatop_emulator);
 }
 
+/**
+ * @brief 模块退出：注销 ANATOP 模拟器
+ */
 static void __exit imx_anatop_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&imx_anatop_emulator);

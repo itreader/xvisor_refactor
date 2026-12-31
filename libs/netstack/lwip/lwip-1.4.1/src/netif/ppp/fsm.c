@@ -1,4 +1,8 @@
-/*****************************************************************************
+/**
+ * @file fsm.c
+ * @brief PPP 链路控制协议（LCP）与网络控制协议（IPCP 等）共用的有限状态机。
+ *
+ *****************************************************************************
  * fsm.c - Network Control Protocol Finite State Machine program file.
  *
  * Copyright (c) 2003 by Marc Boucher, Services Informatiques (MBSI) inc.
@@ -94,10 +98,14 @@ static void fsm_sconfreq(fsm *, int);
 
 int peer_mru[NUM_PPP];
 
-/*
- * fsm_init - Initialize fsm.
+/**
+ * @brief 初始化有限状态机。
  *
- * Initialize fsm state.
+ * @details 把状态置为 LS_INITIAL，清零标志、报文 id 和终止原因长度，
+ *          并恢复默认的重传超时、最大 Configure-Request/Terminate-Request
+ *          重传次数及最大 Nak 循环次数。
+ *
+ * @param[out] f 待初始化的 FSM。
  */
 void fsm_init(fsm *f)
 {
@@ -111,8 +119,14 @@ void fsm_init(fsm *f)
     f->term_reason_len     = 0;
 }
 
-/*
- * fsm_lowerup - The lower layer is up.
+/**
+ * @brief 通知 FSM 底层链路已就绪。
+ *
+ * @details LS_INITIAL 直接进入 LS_CLOSED；LS_STARTING 时若设置 OPT_SILENT
+ *          则进入 LS_STOPPED，否则发送初始 Configure-Request 并进入
+ *          LS_REQSENT；其余状态只记录调试日志。
+ *
+ * @param[in,out] f FSM 实例。
  */
 void fsm_lowerup(fsm *f)
 {
@@ -144,10 +158,15 @@ void fsm_lowerup(fsm *f)
         LOG_INFO, ("%s: lowerup state %d (%s) -> %d (%s)\n", PROTO_NAME(f), oldState, ppperr_strerr[oldState], f->state, ppperr_strerr[f->state]));
 }
 
-/*
- * fsm_lowerdown - The lower layer is down.
+/**
+ * @brief 通知 FSM 底层链路已关闭。
  *
- * Cancel all timeouts and inform upper layers.
+ * @details 按当前状态迁移：LS_CLOSED→LS_INITIAL；LS_STOPPED→LS_STARTING
+ *          并回调 starting；LS_CLOSING→LS_INITIAL 并取消定时器；
+ *          LS_STOPPING/REQSENT/ACKRCVD/ACKSENT→LS_STARTING 并取消定时器；
+ *          LS_OPENED 先回调 down 再进入 LS_STARTING。
+ *
+ * @param[in,out] f FSM 实例。
  */
 void fsm_lowerdown(fsm *f)
 {
@@ -198,8 +217,15 @@ void fsm_lowerdown(fsm *f)
         LOG_INFO, ("%s: lowerdown state %d (%s) -> %d (%s)\n", PROTO_NAME(f), oldState, ppperr_strerr[oldState], f->state, ppperr_strerr[f->state]));
 }
 
-/*
- * fsm_open - Link is allowed to come up.
+/**
+ * @brief 上层允许链路建立时启动 FSM。
+ *
+ * @details LS_INITIAL→LS_STARTING 并回调 starting；LS_CLOSED 时按
+ *          OPT_SILENT 进入 LS_STOPPED 或发送 Configure-Request 后进入
+ *          LS_REQSENT；LS_CLOSING 先转 LS_STOPPING，随后与 LS_STOPPED/
+ *          LS_OPENED 一样在设置 OPT_RESTART 时通过 lowerdown+lowerup 重启。
+ *
+ * @param[in,out] f FSM 实例。
  */
 void fsm_open(fsm *f)
 {
@@ -240,6 +266,8 @@ void fsm_open(fsm *f)
             }
 
             break;
+        default:
+            break;
     }
 
     FSMDEBUG(LOG_INFO, ("%s: open state %d (%s) -> %d (%s)\n", PROTO_NAME(f), oldState, ppperr_strerr[oldState], f->state, ppperr_strerr[f->state]));
@@ -259,11 +287,16 @@ terminate_layer(fsm *f, int nextstate)
 }
 #endif
 
-/*
- * fsm_close - Start closing connection.
+/**
+ * @brief 开始关闭链路。
  *
- * Cancel timeouts and either initiate close or possibly go directly to
- * the LS_CLOSED state.
+ * @details 保存终止原因及其长度：LS_STARTING→LS_INITIAL，LS_STOPPED→
+ *          LS_CLOSED，LS_STOPPING→LS_CLOSING；在 REQSENT/ACKRCVD/ACKSENT/
+ *          OPENED 状态下取消定时器（OPENED 还回调 down）、初始化重传计数、
+ *          发送 Terminate-Request、启动定时器并进入 LS_CLOSING。
+ *
+ * @param[in,out] f      FSM 实例。
+ * @param[in]     reason 终止原因字符串，可为 NULL；仅保存指针。
  */
 void fsm_close(fsm *f, char *reason)
 {
@@ -305,6 +338,8 @@ void fsm_close(fsm *f, char *reason)
 
             f->state = LS_CLOSING;
             break;
+        default:
+            break;
     }
 
     FSMDEBUG(
@@ -312,8 +347,16 @@ void fsm_close(fsm *f, char *reason)
                    ppperr_strerr[f->state]));
 }
 
-/*
- * fsm_timeout - Timeout expired.
+/**
+ * @brief FSM 重传定时器回调。
+ *
+ * @details 在 LS_CLOSING/LS_STOPPING 状态下，重传耗尽则迁移到
+ *          LS_CLOSED/LS_STOPPED 并回调 finished，否则重发 Terminate-Request；
+ *          在 LS_REQSENT/ACKRCVD/ACKSENT 状态下，重传耗尽则进入 LS_STOPPED
+ *          （非被动模式回调 finished），否则回调 retransmit 并重发
+ *          Configure-Request，若原状态为 LS_ACKRCVD 则退回 LS_REQSENT。
+ *
+ * @param[in] arg 指向 fsm 的指针。
  */
 static void fsm_timeout(void *arg)
 {
@@ -374,8 +417,17 @@ static void fsm_timeout(void *arg)
     }
 }
 
-/*
- * fsm_input - Input packet.
+/**
+ * @brief 处理收到的 FSM 报文。
+ *
+ * @details 解析并校验 code、id、length 头部；处于 LS_INITIAL/LS_STARTING
+ *          时丢弃报文。随后按 code 分派给 Configure-Request/Ack/Nak/Reject、
+ *          Terminate-Request/Ack、Code-Reject 处理函数；未知 code 先交给
+ *          extcode 回调，未被处理时回复 Code-Reject。
+ *
+ * @param[in,out] f        FSM 实例。
+ * @param[in]     inpacket 报文起始地址。
+ * @param[in]     l        报文总长度。
  */
 void fsm_input(fsm *f, uint8_t *inpacket, int l)
 {
@@ -455,8 +507,21 @@ void fsm_input(fsm *f, uint8_t *inpacket, int l)
     }
 }
 
-/*
- * fsm_rconfreq - Receive Configure-Request.
+/**
+ * @brief 处理 Configure-Request。
+ *
+ * @details 按状态响应：LS_CLOSED 回复 Terminate-Ack；LS_CLOSING/
+ *          LS_STOPPING 忽略；LS_OPENED 回调 down 后重发 Configure-Request；
+ *          LS_STOPPED 发送 Configure-Request 并进入 LS_REQSENT。随后把选项
+ *          交给 reqci 回调检查（无回调时按是否有选项决定全部 Ack 或 Rej），
+ *          发送 Ack/Nak/Rej；Ack 且原状态为 LS_ACKRCVD 时进入 LS_OPENED 并
+ *          回调 up，否则进入 LS_ACKSENT 并清零 nakloops；非 Ack 时除
+ *          LS_ACKRCVD 外退回 LS_REQSENT，Nak 时递增 nakloops。
+ *
+ * @param[in,out] f   FSM 实例。
+ * @param[in]     id  请求报文 id。
+ * @param[in,out] inp 选项数据，可能被 reqci 就地修改。
+ * @param[in]     len 选项数据长度。
  */
 static void fsm_rconfreq(fsm *f, uint8_t id, uint8_t *inp, int len)
 {
@@ -488,6 +553,8 @@ static void fsm_rconfreq(fsm *f, uint8_t id, uint8_t *inp, int len)
             /* Negotiation started by our peer */
             fsm_sconfreq(f, 0); /* Send initial Configure-Request */
             f->state = LS_REQSENT;
+            break;
+        default:
             break;
     }
 
@@ -521,7 +588,7 @@ static void fsm_rconfreq(fsm *f, uint8_t id, uint8_t *inp, int len)
 
         f->nakloops = 0;
     } else {
-        /* we sent CONFACK or CONFREJ */
+        /* we sent CONFNAK or CONFREJ */
         if (f->state != LS_ACKRCVD) {
             f->state = LS_REQSENT;
         }
@@ -532,8 +599,19 @@ static void fsm_rconfreq(fsm *f, uint8_t id, uint8_t *inp, int len)
     }
 }
 
-/*
- * fsm_rconfack - Receive Configure-Ack.
+/**
+ * @brief 处理 Configure-Ack。
+ *
+ * @details id 与 reqid 不匹配或已见过 Ack 时丢弃；ackci 回调校验失败也
+ *          丢弃。通过后置 seen_ack：LS_CLOSED/LS_STOPPED 回复 Terminate-Ack；
+ *          LS_REQSENT→LS_ACKRCVD 并重置重传计数；LS_ACKRCVD 取消定时器、
+ *          重发 Configure-Request 并回到 LS_REQSENT；LS_ACKSENT→LS_OPENED
+ *          并回调 up；LS_OPENED 回调 down 后重新协商。
+ *
+ * @param[in,out] f   FSM 实例。
+ * @param[in]     id  应答报文 id。
+ * @param[in]     inp 选项数据。
+ * @param[in]     len 选项数据长度。
  */
 static void fsm_rconfack(fsm *f, int id, uint8_t *inp, int len)
 {
@@ -590,11 +668,26 @@ static void fsm_rconfack(fsm *f, int id, uint8_t *inp, int len)
             fsm_sconfreq(f, 0);           /* Send initial Configure-Request */
             f->state = LS_REQSENT;
             break;
+        default:
+            break;
     }
 }
 
-/*
- * fsm_rconfnakrej - Receive Configure-Nak or Configure-Reject.
+/**
+ * @brief 处理 Configure-Nak 或 Configure-Reject。
+ *
+ * @details 校验 id 与 seen_ack，并按 code 选择 nakci 或 rejci 回调；回调
+ *          缺失或返回 0 时丢弃报文。通过后置 seen_ack：LS_CLOSED/
+ *          LS_STOPPED 回复 Terminate-Ack；LS_REQSENT/LS_ACKSENT 取消定时器，
+ *          回调返回负值时进入 LS_STOPPED（用于停止 CCP），否则重发
+ *          Configure-Request；LS_ACKRCVD 取消定时器、重发请求并回到
+ *          LS_REQSENT；LS_OPENED 回调 down 后重新协商。
+ *
+ * @param[in,out] f    FSM 实例。
+ * @param[in]     code CONFNAK 或 CONFREJ。
+ * @param[in]     id   报文 id。
+ * @param[in]     inp  选项数据。
+ * @param[in]     len  选项数据长度。
  */
 static void fsm_rconfnakrej(fsm *f, int code, int id, uint8_t *inp, int len)
 {
@@ -653,11 +746,22 @@ static void fsm_rconfnakrej(fsm *f, int code, int id, uint8_t *inp, int len)
             fsm_sconfreq(f, 0);           /* Send initial Configure-Request */
             f->state = LS_REQSENT;
             break;
+        default:
+            break;
     }
 }
 
-/*
- * fsm_rtermreq - Receive Terminate-Req.
+/**
+ * @brief 处理 Terminate-Request。
+ *
+ * @details LS_ACKRCVD/LS_ACKSENT 退回 LS_REQSENT 继续尝试；LS_OPENED 时
+ *          打印终止原因、回调 down、把重传计数清零、进入 LS_STOPPING 并
+ *          启动定时器。无论处于何种状态，最后都回复 Terminate-Ack。
+ *
+ * @param[in,out] f   FSM 实例。
+ * @param[in]     id  请求报文 id。
+ * @param[in]     p   终止原因数据，仅用于调试打印。
+ * @param[in]     len 终止原因长度。
  */
 static void fsm_rtermreq(fsm *f, int id, uint8_t *p, int len)
 {
@@ -686,13 +790,22 @@ static void fsm_rtermreq(fsm *f, int id, uint8_t *p, int len)
             f->state       = LS_STOPPING;
             TIMEOUT(fsm_timeout, f, f->timeouttime);
             break;
+        default:
+            break;
     }
 
     fsm_sdata(f, TERMACK, (uint8_t)id, NULL, 0);
 }
 
-/*
- * fsm_rtermack - Receive Terminate-Ack.
+/**
+ * @brief 处理 Terminate-Ack。
+ *
+ * @details LS_CLOSING 取消定时器、进入 LS_CLOSED 并回调 finished；
+ *          LS_STOPPING 取消定时器、进入 LS_STOPPED 并回调 finished；
+ *          LS_ACKRCVD 退回 LS_REQSENT；LS_OPENED 回调 down 后重发
+ *          Configure-Request。
+ *
+ * @param[in,out] f FSM 实例。
  */
 static void fsm_rtermack(fsm *f)
 {
@@ -736,8 +849,15 @@ static void fsm_rtermack(fsm *f)
     }
 }
 
-/*
- * fsm_rcoderej - Receive an Code-Reject.
+/**
+ * @brief 处理 Code-Reject。
+ *
+ * @details 长度不足时丢弃；否则解析被拒绝的 code 和 id 并记录日志；
+ *          若当前处于 LS_ACKRCVD 则退回 LS_REQSENT 重新协商。
+ *
+ * @param[in,out] f   FSM 实例。
+ * @param[in]     inp 被拒绝报文的起始地址。
+ * @param[in]     len 报文长度。
  */
 static void fsm_rcoderej(fsm *f, uint8_t *inp, int len)
 {
@@ -759,10 +879,15 @@ static void fsm_rcoderej(fsm *f, uint8_t *inp, int len)
     }
 }
 
-/*
- * fsm_protreject - Peer doesn't speak this protocol.
+/**
+ * @brief 处理 Protocol-Reject（对端不支持本协议）。
  *
- * Treat this as a catastrophic error (RXJ-).
+ * @details 视为严重错误：LS_CLOSING 取消定时器后落入 LS_CLOSED；
+ *          LS_STOPPING/REQSENT/ACKRCVD/ACKSENT 取消定时器后落入
+ *          LS_STOPPED，以上两种情况都会回调 finished。LS_OPENED 则回调
+ *          down、发送 Terminate-Request 并进入 LS_STOPPING。
+ *
+ * @param[in,out] f FSM 实例。
  */
 void fsm_protreject(fsm *f)
 {
@@ -815,8 +940,16 @@ void fsm_protreject(fsm *f)
     }
 }
 
-/*
- * fsm_sconfreq - Send a Configure-Request.
+/**
+ * @brief 构造并发送 Configure-Request。
+ *
+ * @details 若当前不在 LS_REQSENT/LS_ACKRCVD/LS_ACKSENT，则调用 resetci
+ *          重置选项并清零 nakloops；非重传时重置重传计数并分配新 reqid；
+ *          清零 seen_ack 后通过 cilen/addci 回调生成选项（长度不超过对端
+ *          MRU），调用 fsm_sdata 发送，并启动重传定时器、递减计数。
+ *
+ * @param[in,out] f          FSM 实例。
+ * @param[in]     retransmit 非 0 表示重传，沿用当前 reqid。
  */
 static void fsm_sconfreq(fsm *f, int retransmit)
 {
@@ -869,10 +1002,18 @@ static void fsm_sconfreq(fsm *f, int retransmit)
     FSMDEBUG(LOG_INFO, ("%s: sending Configure-Request, id %d\n", PROTO_NAME(f), f->reqid));
 }
 
-/*
- * fsm_sdata - Send some data.
+/**
+ * @brief 通过 PPP 链路发送一个 FSM 报文。
  *
- * Used for all packets sent to our peer by this module.
+ * @details 按对端 MRU 截断数据长度；若数据不在 outpacket_buf 的预期位置
+ *          则先复制到协议头之后，然后填写 code、id、长度并调用 pppWrite()
+ *          发送。
+ *
+ * @param[in] f       FSM 实例。
+ * @param[in] code    报文 code。
+ * @param[in] id      报文 id。
+ * @param[in] data    数据区，可为 NULL。
+ * @param[in] datalen 数据长度。
  */
 void fsm_sdata(fsm *f, uint8_t code, uint8_t id, uint8_t *data, int datalen)
 {

@@ -43,6 +43,15 @@
 #include <cpu_vcpu_vfp.h>
 #include <generic_timer.h>
 
+/**
+ * @brief 挂起指定 VCPU
+ *
+ * @param vcpu 待挂起的 VCPU
+ * @param regs 触发挂起时的客户机寄存器上下文，用于转储
+ *
+ * @details 若 VCPU 尚未处于挂起状态，先打印并转储用户寄存器，
+ *          再调用 vmm_manager_vcpu_halt() 将其挂起。
+ */
 void cpu_vcpu_halt(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     if (vmm_manager_vcpu_get_state(vcpu) != VMM_VCPU_STATE_HALTED) {
@@ -52,6 +61,20 @@ void cpu_vcpu_halt(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     }
 }
 
+/**
+ * @brief 按处理器模式读取 VCPU 的 banked 通用寄存器
+ *
+ * @param vcpu 目标 VCPU，用于访问其私有 banked 上下文
+ * @param regs 通用寄存器上下文，提供 R0-R12、USER/SYSTEM 模式的 LR 与 PC
+ * @param mode 目标 CPSR 模式（USER/SYSTEM/FIQ/IRQ/SUPERVISOR/ABORT/UNDEFINED）
+ * @param reg_num 寄存器编号：13 为 SP、14 为 LR、15 为 PC，其余为 R0-R12
+ * @return 读取到的寄存器值；模式或编号不匹配（含 SP/LR 的 USER/SYSTEM
+ *         以外未覆盖组合）时返回 0
+ *
+ * @details 对 FIQ 等模式的 R8-R14 及 SP 通过 mrs 指令读取硬件寄存器并
+ *          同步刷新到私有 banked 副本；R0-R7、用户模式的 LR 与 PC 直接
+ *          从 regs 读取。仅适用于当前正在运行的 VCPU。
+ */
 uint32_t cpu_vcpu_regmode_read(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t mode, uint32_t reg_num)
 {
     uint32_t hwreg;
@@ -198,6 +221,19 @@ uint32_t cpu_vcpu_regmode_read(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t mod
     return 0x0;
 }
 
+/**
+ * @brief 按处理器模式写入 VCPU 的 banked 通用寄存器
+ *
+ * @param vcpu 目标 VCPU，用于更新其私有 banked 上下文
+ * @param regs 通用寄存器上下文，接收 R0-R12、USER/SYSTEM 模式的 LR 与 PC
+ * @param mode 目标 CPSR 模式（USER/SYSTEM/FIQ/IRQ/SUPERVISOR/ABORT/UNDEFINED）
+ * @param reg_num 寄存器编号：13 为 SP、14 为 LR、15 为 PC，其余为 R0-R12
+ * @param reg_val 写入的寄存器值
+ *
+ * @details 与 cpu_vcpu_regmode_read() 对称：对 FIQ 等模式的 R8-R14 及
+ *          SP 通过 msr 指令写入硬件寄存器并同步更新私有 banked 副本；
+ *          未匹配的模式或编号不做任何操作。仅适用于当前正在运行的 VCPU。
+ */
 void cpu_vcpu_regmode_write(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t mode, uint32_t reg_num, uint32_t reg_val)
 {
     switch (reg_num) {
@@ -348,16 +384,45 @@ void cpu_vcpu_regmode_write(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t mode, 
     };
 }
 
+/**
+ * @brief 按当前 CPSR 模式读取 VCPU 通用寄存器
+ *
+ * @param vcpu 目标 VCPU
+ * @param regs 通用寄存器上下文，其 cpsr 字段决定读取模式
+ * @param reg_num 寄存器编号（见 cpu_vcpu_regmode_read()）
+ * @return 读取到的寄存器值；编号或模式不匹配时返回 0
+ *
+ * @details 从 regs->cpsr 提取模式位后转调 cpu_vcpu_regmode_read()。
+ */
 uint32_t cpu_vcpu_reg_read(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t reg_num)
 {
     return cpu_vcpu_regmode_read(vcpu, regs, regs->cpsr & CPSR_MODE_MASK, reg_num);
 }
 
+/**
+ * @brief 按当前 CPSR 模式写入 VCPU 通用寄存器
+ *
+ * @param vcpu 目标 VCPU
+ * @param regs 通用寄存器上下文，其 cpsr 字段决定写入模式
+ * @param reg_num 寄存器编号（见 cpu_vcpu_regmode_write()）
+ * @param reg_val 写入的寄存器值
+ *
+ * @details 从 regs->cpsr 提取模式位后转调 cpu_vcpu_regmode_write()。
+ */
 void cpu_vcpu_reg_write(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t reg_num, uint32_t reg_val)
 {
     cpu_vcpu_regmode_write(vcpu, regs, regs->cpsr & CPSR_MODE_MASK, reg_num, reg_val);
 }
 
+/**
+ * @brief 读取指定异常模式的 SPSR
+ *
+ * @param vcpu 目标 VCPU，必须为当前调度的 VCPU，否则触发 vmm_panic
+ * @param mode 目标 CPSR 模式（ABORT/UNDEFINED/SUPERVISOR/IRQ/FIQ）
+ * @return 对应模式的 SPSR 值；模式不匹配时返回 0
+ *
+ * @details 通过 mrs 指令读取硬件 SPSR_xxx，并同步刷新到私有 banked 副本。
+ */
 uint32_t cpu_vcpu_spsr_retrieve(vmm_vcpu_t *vcpu, uint32_t mode)
 {
     uint32_t hwreg;
@@ -401,6 +466,17 @@ uint32_t cpu_vcpu_spsr_retrieve(vmm_vcpu_t *vcpu, uint32_t mode)
     return 0;
 }
 
+/**
+ * @brief 更新指定异常模式的 SPSR
+ *
+ * @param vcpu 目标 VCPU，须为非空的 Normal VCPU 且为当前调度的 VCPU
+ * @param mode 目标 CPSR 模式（ABORT/UNDEFINED/SUPERVISOR/IRQ/FIQ）
+ * @param new_spsr 写入的新 SPSR 值
+ * @return 成功返回 VMM_OK；vcpu 为空或非 Normal VCPU 返回 VMM_ERR_FAIL
+ *
+ * @details 通过 msr 指令写入硬件 SPSR_xxx，并同步更新私有 banked 副本；
+ *          vcpu 不是当前调度的 VCPU 时触发 vmm_panic。
+ */
 int cpu_vcpu_spsr_update(vmm_vcpu_t *vcpu, uint32_t mode, uint32_t new_spsr)
 {
     /* Sanity check */
@@ -448,6 +524,16 @@ int cpu_vcpu_spsr_update(vmm_vcpu_t *vcpu, uint32_t mode, uint32_t new_spsr)
     return VMM_OK;
 }
 
+/**
+ * @brief 初始化客户机的 ARM 架构私有数据
+ *
+ * @param guest 目标客户机
+ * @return 成功返回 VMM_OK；分配私有数据或 Stage2 页表失败返回 VMM_ERR_NOMEM
+ *
+ * @details 仅在首次复位（reset_count 为 0）时执行：分配
+ *          arm_guest_private，分配带远程 TLB 刷新属性的 MMU_STAGE2
+ *          页表，并从设备树读取 psci_version（缺省按 PSCI v0.1 处理）。
+ */
 int arch_guest_init(struct vmm_guest *guest)
 {
     uint32_t page_table_attr;
@@ -478,6 +564,14 @@ int arch_guest_init(struct vmm_guest *guest)
     return VMM_OK;
 }
 
+/**
+ * @brief 销毁客户机的 ARM 架构私有数据
+ *
+ * @param guest 目标客户机
+ * @return 成功返回 VMM_OK；Stage2 页表释放失败时返回其错误码
+ *
+ * @details 先释放 Stage2 页表，再释放 arm_guest_private 内存。
+ */
 int arch_guest_deinit(struct vmm_guest *guest)
 {
     int rc;
@@ -493,16 +587,47 @@ int arch_guest_deinit(struct vmm_guest *guest)
     return VMM_OK;
 }
 
+/**
+ * @brief 客户机新增内存区域时的架构侧回调
+ *
+ * @param guest 目标客户机（当前未使用）
+ * @param region 新增的内存区域（当前未使用）
+ * @return 恒返回 VMM_OK（ARM32VE 无需架构侧处理）
+ */
 int arch_guest_add_region(struct vmm_guest *guest, struct vmm_region *region)
 {
     return VMM_OK;
 }
 
+/**
+ * @brief 客户机删除内存区域时的架构侧回调
+ *
+ * @param guest 目标客户机（当前未使用）
+ * @param region 删除的内存区域（当前未使用）
+ * @return 恒返回 VMM_OK（ARM32VE 无需架构侧处理）
+ */
 int arch_guest_del_region(struct vmm_guest *guest, struct vmm_region *region)
 {
     return VMM_OK;
 }
 
+/**
+ * @brief 初始化 VCPU 的 ARM 架构上下文
+ *
+ * @param vcpu 待初始化的 VCPU（Orphan 与 Normal 均会调用）
+ * @return 成功返回 VMM_OK；设备树缺 compatible、compatible 不认识、
+ *         私有上下文分配失败或 VFP/CP14/CP15/通用定时器初始化失败时
+ *         返回相应错误码
+ *
+ * @details 对 Orphan 与 Normal VCPU 清零寄存器组并设置 PC、按 AAPCS
+ *          8 字节对齐的栈顶指针及 CPSR（Normal 进 Supervisor 并屏蔽
+ *          IRQ/FIQ，Orphan 进 Hypervisor 模式）后即返回。Normal VCPU
+ *          还会：临时关闭 HCPTR/HSTR 陷入，按 compatible 字符串确定
+ *          虚拟 CPUID 并设置特性位，首次复位时分配 arm_private、
+ *          初始化 Hypervisor 配置（HCR/HCPTR/HSTR）并清理 VGIC，
+ *          随后清零 banked 寄存器并依次初始化 VFP、CP14、CP15 与
+ *          通用定时器上下文；任一步失败会按逆序回滚后恢复 HCPTR/HSTR。
+ */
 int arch_vcpu_init(vmm_vcpu_t *vcpu)
 {
     int                 rc    = VMM_OK, ite;
@@ -835,6 +960,17 @@ done:
     return rc;
 }
 
+/**
+ * @brief 销毁 VCPU 的 ARM 架构上下文
+ *
+ * @param vcpu 待销毁的 VCPU（Orphan 与 Normal 均会调用）
+ * @return 成功返回 VMM_OK；通用定时器、CP15、CP14 或 VFP 上下文清理
+ *         失败时返回相应错误码
+ *
+ * @details 先清零寄存器组；Orphan VCPU 到此为止。Normal VCPU 在临时
+ *          关闭 HCPTR/HSTR 陷入后依次清理通用定时器、CP15、CP14、VFP
+ *          上下文并释放 arm_private，最后恢复 HCPTR/HSTR。
+ */
 int arch_vcpu_deinit(vmm_vcpu_t *vcpu)
 {
     int      rc = VMM_OK;
@@ -891,6 +1027,23 @@ done:
     return rc;
 }
 
+/**
+ * @brief 在硬件上下文与目标 VCPU 之间切换体系结构状态
+ *
+ * @param vcpu_on_thread 被换出的 VCPU（本线程上一个运行的 VCPU），为空时跳过保存
+ * @param vcpu 要切换到的目标 VCPU
+ * @param regs 宿主栈上的寄存器帧，用于保存旧 VCPU 并装载新 VCPU 的
+ *             PC/LR/SP/CPSR 与 R0-R14
+ *
+ * @details 先将 HCR/HCPTR/HSTR 清为默认值；若 vcpu_on_thread 非空则把
+ *          regs 中的通用寄存器写回其上下文，Normal VCPU 还保存 VGIC、
+ *          banked 寄存器、VFP、CP14、CP15 与通用定时器上下文并记录
+ *          最后所在宿主 CPU。随后把目标 VCPU 的对应状态恢复进 regs 与
+ *          硬件：Normal VCPU 依次恢复定时器、CP15、CP14、VFP、banked
+ *          寄存器、VGIC，加锁写回 HCR/HCPTR/HSTR，切换 Stage2 页表；
+ *          若宿主 CPU 变化则失效客户机 TLB 与指令缓存。最后用 clrex()
+ *          清除独占监视器。
+ */
 void arch_vcpu_switch(vmm_vcpu_t *vcpu_on_thread, vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     uint32_t    ite;
@@ -991,6 +1144,15 @@ void arch_vcpu_switch(vmm_vcpu_t *vcpu_on_thread, vmm_vcpu_t *vcpu, arch_regs_t 
     clrex();
 }
 
+/**
+ * @brief VCPU 上下文切换完成后的架构侧善后处理
+ *
+ * @param vcpu 刚被切换到的 VCPU
+ * @param regs 当前寄存器帧（当前未使用）
+ *
+ * @details Orphan VCPU 直接返回；具备通用定时器特性的 Normal VCPU
+ *          执行通用定时器上下文的 post-restore。
+ */
 void arch_vcpu_post_switch(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     /* Nothing to do here for Orphan VCPUs */
@@ -1004,6 +1166,13 @@ void arch_vcpu_post_switch(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     }
 }
 
+/**
+ * @brief 触发一次 HVC 调用以抢占孤儿 VCPU
+ *
+ * @details 在 hypervisor 模式下执行 HVC #0 人为制造一次软中断，
+ *          do_soft_irq() 随后会调用 vmm_scheduler_preempt_orphan()，
+ *          把当前 CPU 从孤儿 VCPU 上切回调度器。
+ */
 void arch_vcpu_preempt_orphan(void)
 {
     /* Trigger HVC call from hypervisor mode. This will cause
@@ -1012,6 +1181,12 @@ void arch_vcpu_preempt_orphan(void)
     asm volatile("hvc #0\t\n");
 }
 
+/**
+ * @brief 向字符设备转储 VCPU 核心与通用寄存器
+ *
+ * @param cdev 输出用的字符设备，NULL 表示输出到默认控制台
+ * @param regs 待转储的寄存器上下文（SP/LR/PC/CPSR 与 R0-R14）
+ */
 static void __cpu_vcpu_dump_user_reg(vmm_char_device_t *cdev, arch_regs_t *regs)
 {
     uint32_t i;
@@ -1032,11 +1207,29 @@ static void __cpu_vcpu_dump_user_reg(vmm_char_device_t *cdev, arch_regs_t *regs)
     vmm_cdev_printf(cdev, "\n");
 }
 
+/**
+ * @brief 转储 VCPU 核心与通用寄存器到默认控制台
+ *
+ * @param regs 待转储的寄存器上下文
+ *
+ * @details 以 cdev 为 NULL 调用 __cpu_vcpu_dump_user_reg()。
+ */
 void cpu_vcpu_dump_user_reg(arch_regs_t *regs)
 {
     __cpu_vcpu_dump_user_reg(NULL, regs);
 }
 
+/**
+ * @brief 转储 VCPU 的完整 ARM 体系结构寄存器状态
+ *
+ * @param cdev 输出用的字符设备，NULL 表示输出到默认控制台
+ * @param vcpu 待转储的 VCPU
+ *
+ * @details 先转储核心与通用寄存器；Orphan VCPU 到此为止。Normal VCPU
+ *          还转储 Hypervisor 寄存器（HCR/HCPTR/HSTR/VTTBR）、各异常
+ *          模式的 banked 寄存器（SP/LR/SPSR 与 FIQ 的 R8-R12），以及
+ *          VFP、CP14、CP15 上下文。
+ */
 void arch_vcpu_regs_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
 {
     uint32_t            i;
@@ -1092,6 +1285,14 @@ void arch_vcpu_regs_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
     cpu_vcpu_cp15_dump(cdev, vcpu);
 }
 
+/**
+ * @brief 转储 VCPU 的架构统计信息
+ *
+ * @param cdev 输出用的字符设备（当前未使用）
+ * @param vcpu 待转储的 VCPU（当前未使用）
+ *
+ * @details ARM32VE 目前无架构特定统计信息，本函数为空实现。
+ */
 void arch_vcpu_stat_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
 {
     /* For now no arch specific stats */

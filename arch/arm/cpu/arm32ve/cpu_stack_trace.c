@@ -56,6 +56,13 @@ struct stackframe {
  * Note that with framepointer enabled, even the leaf functions have the same
  * prologue and epilogue, therefore we can ignore the LR value in this case.
  */
+/**
+ * @brief 沿帧指针链回退一帧
+ *
+ * @param frame 栈帧描述，输入当前帧，输出上一帧的 fp/sp/pc
+ * @return 成功返回 0；帧指针越界（不在 [sp+12, 按 4096 对齐的上界) 内）时
+ *         返回 VMM_ERR_FAIL
+ */
 int unwind_frame(struct stackframe *frame)
 {
     uint64_t high, low;
@@ -78,9 +85,18 @@ int unwind_frame(struct stackframe *frame)
     return 0;
 }
 
+/**
+ * @brief 遍历栈帧并对每一帧调用回调
+ *
+ * @param frame 初始栈帧描述
+ * @param fn 帧处理回调，返回非 0 时停止遍历
+ * @param data 传递给回调的私有数据
+ *
+ * @details 只要回调未要求停止且帧回退成功，就继续向上一帧回溯。
+ */
 void walk_stackframe(struct stackframe *frame, int (*fn)(struct stackframe *, void *), void *data)
 {
-    while (1) {
+    for (;;) {
         int ret;
 
         if (fn(frame, data)) {
@@ -100,6 +116,16 @@ struct stack_trace_data {
     uint32_t            skip;
 };
 
+/**
+ * @brief 栈帧遍历回调：把当前帧 PC 保存到 stack_trace 中
+ *
+ * @param frame 当前栈帧
+ * @param d 指向 struct stack_trace_data 的上下文
+ * @return 已收集足够帧时返回非 0 以停止遍历，否则返回 0
+ *
+ * @details ARM32 回溯直接使用帧中保存的 PC 作为调用点地址；
+ *          先跳过指定数量的帧后再记录。
+ */
 static int save_trace(struct stackframe *frame, void *d)
 {
     struct stack_trace_data *data  = d;
@@ -116,6 +142,14 @@ static int save_trace(struct stackframe *frame, void *d)
     return trace->nr_entries >= trace->max_entries;
 }
 
+/**
+ * @brief 保存当前调用栈的栈回溯信息
+ *
+ * @param trace 输出栈回溯结构
+ *
+ * @details 以当前栈指针、帧地址、返回地址和本函数地址初始化起始帧，
+ *          然后遍历栈帧并记录各帧 PC。
+ */
 void arch_save_stack_trace(struct stack_trace *trace)
 {
     struct stack_trace_data data;

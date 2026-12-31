@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file pbuf.c
+ * @brief 报文缓冲区（pbuf）管理实现。
+ *
  * Packet buffer management
  *
  * Packets are built from the pbuf data structure. It supports dynamic
@@ -116,6 +118,16 @@ volatile u8_t pbuf_free_ooseq_pending;
 #if !NO_SYS
 static
 #endif /* !NO_SYS */
+
+    /**
+     * @brief 释放某一个 TCP 控制块缓存的乱序段，以回收 pbuf。
+     *
+     * @details 先清除 pbuf_free_ooseq_pending 标志（SYS_ARCH 保护），然后遍历
+     *          tcp_active_pcbs，找到第一个 ooseq 非空的 pcb，调用 tcp_segs_free()
+     *          释放其乱序队列并置空，随即返回（每次只回收一个 pcb）。该函数必须
+     *          在协议栈线程上下文中执行，非 NO_SYS 模式下只能经 tcpip_callback
+     *          调用。
+     */
     void
     pbuf_free_ooseq(void)
 {
@@ -139,7 +151,12 @@ static
 
 #if !NO_SYS
 /**
- * Just a callback function for tcpip_timeout() that calls pbuf_free_ooseq().
+ * @brief tcpip 超时/回调封装：调用 pbuf_free_ooseq()。
+ *
+ * @details 仅在非 NO_SYS 模式下编译，作为 tcpip 回调在协议栈线程上下文中
+ *          释放乱序 TCP 段占用的 pbuf。
+ *
+ * @param[in] arg 未使用
  */
 static void pbuf_free_ooseq_callback(void *arg)
 {
@@ -148,7 +165,14 @@ static void pbuf_free_ooseq_callback(void *arg)
 }
 #endif /* !NO_SYS */
 
-/** Queue a call to pbuf_free_ooseq if not already queued. */
+/**
+ * @brief 在 pbuf 池耗尽时请求释放乱序 TCP 段占用的 pbuf。
+ *
+ * @details 置位 pbuf_free_ooseq_pending；若配置了
+ *          PBUF_POOL_FREE_OOSEQ_QUEUE_CALL，则在 pending 由 0 变 1 时通过该
+ *          宏把 pbuf_free_ooseq_callback 排入 tcpip 消息队列；否则仅置标志，
+ *          由主循环稍后处理。整个模块未启用乱序队列回收时该函数为空。
+ */
 static void pbuf_pool_is_empty(void)
 {
 #ifndef PBUF_POOL_FREE_OOSEQ_QUEUE_CALL
@@ -174,35 +198,24 @@ static void pbuf_pool_is_empty(void)
 #endif /* !LWIP_TCP || !TCP_QUEUE_OOSEQ || !PBUF_POOL_FREE_OOSEQ */
 
 /**
- * Allocates a pbuf of the given type (possibly a chain for PBUF_POOL type).
+ * @brief 按指定的层、长度和类型分配 pbuf。
  *
- * The actual memory allocated for the pbuf is determined by the
- * layer at which the pbuf is allocated and the requested size
- * (from the size parameter).
+ * @details 先根据 layer 计算需要预留的协议头空间：PBUF_TRANSPORT 预留链路 +
+ *          IP + 传输层头，PBUF_IP 预留链路 + IP 头，PBUF_LINK 预留链路头，
+ *          PBUF_RAW 不预留。然后按 type 分配：
+ *          - PBUF_POOL：从 MEMP_PBUF_POOL 池分配首块，并按剩余长度继续分配后
+ *            续块组成 pbuf 链，每块长度取池块大小与剩余长度的较小值；
+ *            某块分配失败时释放已分配的链并返回 NULL。
+ *          - PBUF_RAM：用 mem_malloc() 一次分配结构体、头空间和负载。
+ *          - PBUF_ROM/PBUF_REF：只从 MEMP_PBUF 池分配 pbuf 结构，payload 由
+ *            调用者随后设置。
+ *          所有类型的 ref 均初始化为 1、flags 清零。
  *
- * @param layer flag to define header size
- * @param length size of the pbuf's payload
- * @param type this parameter decides how and where the pbuf
- * should be allocated as follows:
+ * @param[in] layer  决定预留多少协议头空间
+ * @param[in] length pbuf 负载长度
+ * @param[in] type   分配方式：PBUF_RAM、PBUF_ROM、PBUF_REF 或 PBUF_POOL
  *
- * - PBUF_RAM: buffer memory for pbuf is allocated as one large
- *             chunk. This includes protocol headers as well.
- * - PBUF_ROM: no buffer memory is allocated for the pbuf, even for
- *             protocol headers. Additional headers must be prepended
- *             by allocating another pbuf and chain in to the front of
- *             the ROM pbuf. It is assumed that the memory used is really
- *             similar to ROM in that it is immutable and will not be
- *             changed. Memory which is dynamic should generally not
- *             be attached to PBUF_ROM pbufs. Use PBUF_REF instead.
- * - PBUF_REF: no buffer memory is allocated for the pbuf, even for
- *             protocol headers. It is assumed that the pbuf is only
- *             being used in a single thread. If the pbuf gets queued,
- *             then pbuf_take should be called to copy the buffer.
- * - PBUF_POOL: the pbuf is allocated as a pbuf chain, with pbufs from
- *              the pbuf pool that is allocated during pbuf_init().
- *
- * @return the allocated pbuf. If multiple pbufs where allocated, this
- * is the first pbuf of a pbuf chain.
+ * @return 分配到的 pbuf；PBUF_POOL 可能返回一条链的首块；失败返回 NULL
  */
 struct pbuf *pbuf_alloc(pbuf_layer layer, u16_t length, pbuf_type type)
 {
@@ -364,19 +377,23 @@ struct pbuf *pbuf_alloc(pbuf_layer layer, u16_t length, pbuf_type type)
 }
 
 #if LWIP_SUPPORT_CUSTOM_PBUF
-/** Initialize a custom pbuf (already allocated).
+/**
+ * @brief 初始化一个由调用者预先分配的自定义 pbuf。
  *
- * @param layer flag to define header size
- * @param length size of the pbuf's payload
- * @param type type of the pbuf (only used to treat the pbuf accordingly, as
- *        this function allocates no memory)
- * @param p pointer to the custom pbuf to initialize (already allocated)
- * @param payload_mem pointer to the buffer that is used for payload and headers,
- *        must be at least big enough to hold 'length' plus the header size,
- *        may be NULL if set later.
- *        ATTENTION: The caller is responsible for correct alignment of this buffer!!
- * @param payload_mem_len the size of the 'payload_mem' buffer, must be at least
- *        big enough to hold 'length' plus the header size
+ * @details 不分配任何内存，只按 layer 计算头部偏移并填充已分配的
+ *          struct pbuf_custom：检查 payload_mem 是否足以容纳对齐后的头空间
+ *          加负载，payload 指向 payload_mem 偏移处（payload_mem 为 NULL 时
+ *          置 NULL），置位 PBUF_FLAG_IS_CUSTOM，len/tot_len/type/ref 初始化。
+ *
+ * @param[in]  l               决定预留多少协议头空间
+ * @param[in]  length          pbuf 负载长度
+ * @param[in]  type            pbuf 类型，仅用于后续按类型处理
+ * @param[out] p               待初始化的自定义 pbuf
+ * @param[in]  payload_mem     存放头与负载的缓冲区，可为 NULL
+ * @param[in]  payload_mem_len payload_mem 的字节长度
+ *
+ * @return 初始化后的 pbuf（即 &p->pbuf）；缓冲区不够大或 layer 非法时返回
+ *         NULL
  */
 struct pbuf *pbuf_alloced_custom(pbuf_layer l, u16_t length, pbuf_type type, struct pbuf_custom *p, void *payload_mem, u16_t payload_mem_len)
 {
@@ -431,19 +448,18 @@ struct pbuf *pbuf_alloced_custom(pbuf_layer l, u16_t length, pbuf_type type, str
 #endif /* LWIP_SUPPORT_CUSTOM_PBUF */
 
 /**
- * Shrink a pbuf chain to a desired length.
+ * @brief 把 pbuf 链收缩到指定长度。
  *
- * @param p pbuf to shrink.
- * @param new_len desired new length of pbuf chain
+ * @details 新长度不小于当前 tot_len 时直接返回（本函数不能扩大 pbuf）。否则
+ *          逐块减去多余长度并更新 tot_len，定位到新的最后一块：若该块是
+ *          PBUF_RAM 且长度变化，则用 mem_trim() 缩小其内存；随后更新
+ *          len/tot_len，释放链上剩余的 pbuf，并把最后一块的 next 置 NULL。
+ *          对 PBUF_ROM/PBUF_REF 只调整长度字段。
  *
- * Depending on the desired length, the first few pbufs in a chain might
- * be skipped and left unchanged. The new last pbuf in the chain will be
- * resized, and any remaining pbufs will be freed.
+ * @param[in,out] p       要收缩的 pbuf 链
+ * @param[in]     new_len 期望的新长度
  *
- * @note If the pbuf is ROM/REF, only the ->tot_len and ->len fields are adjusted.
- * @note May not be called on a packet queue.
- *
- * @note Despite its name, pbuf_realloc cannot grow the size of a pbuf (chain).
+ * @note 不得对报文队列调用；名字虽为 realloc，但不能增大 pbuf。
  */
 void pbuf_realloc(struct pbuf *p, u16_t new_len)
 {
@@ -506,24 +522,18 @@ void pbuf_realloc(struct pbuf *p, u16_t new_len)
 }
 
 /**
- * Adjusts the payload pointer to hide or reveal headers in the payload.
+ * @brief 调整 payload 指针以在数据前隐藏或显露协议头空间。
  *
- * Adjusts the ->payload pointer so that space for a header
- * (dis)appears in the pbuf payload.
+ * @details header_size_increment 为正时在 payload 前新增空间（payload 前移、
+ *          len/tot_len 增大）；为负时移除前部空间（payload 后移、len/tot_len
+ *          减小）。PBUF_RAM/PBUF_POOL 会检查新 payload 不得越过 pbuf 结构体
+ *          末尾；PBUF_ROM/PBUF_REF 只允许缩小（隐藏头部），不允许扩大。增量
+ *          为 0 时直接返回成功。
  *
- * The ->payload, ->tot_len and ->len fields are adjusted.
+ * @param[in,out] p                    要调整的 pbuf
+ * @param[in]     header_size_increment 头部空间增量，可为负
  *
- * @param p pbuf to change the header size.
- * @param header_size_increment Number of bytes to increment header size which
- * increases the size of the pbuf. New space is on the front.
- * (Using a negative value decreases the header size.)
- * If hdr_size_inc is 0, this function does nothing and returns succesful.
- *
- * PBUF_ROM and PBUF_REF type buffers cannot have their sizes increased, so
- * the call will fail. A check is made that the increase in header size does
- * not move the payload pointer in front of the start of the buffer.
- * @return non-zero on failure, zero on success.
- *
+ * @return 0 表示成功，非 0 表示失败（空间不足或类型不支持）
  */
 u8_t pbuf_header(struct pbuf *p, s16_t header_size_increment)
 {
@@ -603,37 +613,19 @@ u8_t pbuf_header(struct pbuf *p, s16_t header_size_increment)
 }
 
 /**
- * Dereference a pbuf chain or queue and deallocate any no-longer-used
- * pbufs at the head of this chain or queue.
+ * @brief 递减 pbuf 链的引用计数并释放引用归零的 pbuf。
  *
- * Decrements the pbuf reference count. If it reaches zero, the pbuf is
- * deallocated.
+ * @details 从链头开始逐块递减 ref（在 SYS_ARCH 保护下进行），只要某块递减后
+ *          归零就继续处理下一块，直到遇到仍被引用的块为止。归零的 pbuf 按
+ *          类型释放：自定义 pbuf 调用其 custom_free_function；PBUF_POOL 归还
+ *          MEMP_PBUF_POOL；PBUF_ROM/PBUF_REF 归还 MEMP_PBUF；PBUF_RAM 用
+ *          mem_free() 释放。
  *
- * For a pbuf chain, this is repeated for each pbuf in the chain,
- * up to the first pbuf which has a non-zero reference count after
- * decrementing. So, when all reference counts are one, the whole
- * chain is free'd.
+ * @param[in] p 要解除引用的 pbuf 链，可为 NULL
  *
- * @param p The pbuf (chain) to be dereferenced.
+ * @return 从链头起被实际释放的 pbuf 数量
  *
- * @return the number of pbufs that were de-allocated
- * from the head of the chain.
- *
- * @note MUST NOT be called on a packet queue (Not verified to work yet).
- * @note the reference counter of a pbuf equals the number of pointers
- * that refer to the pbuf (or into the pbuf).
- *
- * @internal examples:
- *
- * Assuming existing chains a->b->c with the following reference
- * counts, calling pbuf_free(a) results in:
- *
- * 1->2->3 becomes ...1->3
- * 3->3->3 becomes 2->3->3
- * 1->1->2 becomes ......1
- * 2->1->1 becomes 1->1->1
- * 1->1->1 becomes .......
- *
+ * @note 不得对报文队列调用。
  */
 u8_t pbuf_free(struct pbuf *p)
 {
@@ -717,12 +709,12 @@ u8_t pbuf_free(struct pbuf *p)
 }
 
 /**
- * Count number of pbufs in a chain
+ * @brief 统计 pbuf 链中的 pbuf 个数。
  *
- * @param p first pbuf of chain
- * @return the number of pbufs in a chain
+ * @param[in] p 链首 pbuf
+ *
+ * @return 链中 pbuf 的个数；p 为 NULL 时返回 0
  */
-
 u8_t pbuf_clen(struct pbuf *p)
 {
     u8_t len;
@@ -738,10 +730,11 @@ u8_t pbuf_clen(struct pbuf *p)
 }
 
 /**
- * Increment the reference count of the pbuf.
+ * @brief 递增 pbuf 的引用计数。
  *
- * @param p pbuf to increase reference counter of
+ * @details 在 SYS_ARCH 保护下自增 ref；p 为 NULL 时不做任何事。
  *
+ * @param[in,out] p 要增加引用的 pbuf
  */
 void pbuf_ref(struct pbuf *p)
 {
@@ -756,15 +749,17 @@ void pbuf_ref(struct pbuf *p)
 }
 
 /**
- * Concatenate two pbufs (each may be a pbuf chain) and take over
- * the caller's reference of the tail pbuf.
+ * @brief 把尾 pbuf 链接到头 pbuf 链之后，并接管调用者对尾链的引用。
  *
- * @note The caller MAY NOT reference the tail pbuf afterwards.
- * Use pbuf_chain() for that purpose.
+ * @details 遍历头链，把尾链的 tot_len 累加到途经的每个 pbuf 上，最后把头链
+ *          末块的 next 指向尾链首块。调用者不得再引用尾链（引用计数不发生
+ *          净变化，因为调用者的引用被转交给头链）。
  *
- * @see pbuf_chain()
+ * @param[in,out] h 头 pbuf 链
+ * @param[in]     t 尾 pbuf 链
+ *
+ * @note 两条链必须属于同一个报文；不得用于报文队列。
  */
-
 void pbuf_cat(struct pbuf *h, struct pbuf *t)
 {
     struct pbuf *p;
@@ -790,20 +785,15 @@ void pbuf_cat(struct pbuf *h, struct pbuf *t)
 }
 
 /**
- * Chain two pbufs (or pbuf chains) together.
+ * @brief 把尾 pbuf 链接到头 pbuf 链之后，并增加尾链的引用计数。
  *
- * The caller MUST call pbuf_free(t) once it has stopped
- * using it. Use pbuf_cat() instead if you no longer use t.
+ * @details 先调用 pbuf_cat() 完成链接，再对尾链首块调用 pbuf_ref()，因此
+ *          调用者在用完后仍须自行 pbuf_free(t)。
  *
- * @param h head pbuf (chain)
- * @param t tail pbuf (chain)
- * @note The pbufs MUST belong to the same packet.
- * @note MAY NOT be called on a packet queue.
+ * @param[in,out] h 头 pbuf 链
+ * @param[in,out] t 尾 pbuf 链
  *
- * The ->tot_len fields of all pbufs of the head chain are adjusted.
- * The ->next field of the last pbuf of the head chain is adjusted.
- * The ->ref field of the first pbuf of the tail chain is adjusted.
- *
+ * @note 两条链必须属于同一个报文；不得用于报文队列。
  */
 void pbuf_chain(struct pbuf *h, struct pbuf *t)
 {
@@ -814,12 +804,17 @@ void pbuf_chain(struct pbuf *h, struct pbuf *t)
 }
 
 /**
- * Dechains the first pbuf from its succeeding pbufs in the chain.
+ * @brief 把 pbuf 链的首块与后续块分离。
  *
- * Makes p->tot_len field equal to p->len.
- * @param p pbuf to dechain
- * @return remainder of the pbuf chain, or NULL if it was de-allocated.
- * @note May not be called on a packet queue.
+ * @details 若有后继，则按 tot_len 不变式修正后继的 tot_len，断开首块的
+ *          next，把首块 tot_len 设为自身 len，并对后继链调用 pbuf_free()；
+ *          若后继引用归零被释放则返回 NULL，否则返回剩余链。
+ *
+ * @param[in,out] p 要拆链的 pbuf
+ *
+ * @return 剩余的后继链；后继不存在或已被释放时返回 NULL
+ *
+ * @note 不得对报文队列调用。
  */
 struct pbuf *pbuf_dechain(struct pbuf *p)
 {
@@ -855,22 +850,18 @@ struct pbuf *pbuf_dechain(struct pbuf *p)
 }
 
 /**
+ * @brief 把一个报文的所有内容复制到另一个 pbuf 链。
  *
- * Create PBUF_RAM copies of pbufs.
+ * @details 要求目标链的 tot_len 不小于源链，逐块计算本次可拷贝长度并
+ *          MEMCPY，跨越块边界时推进源/目标指针，直到源链复制完毕。若源或
+ *          目标实际是报文队列（某块 len == tot_len 但仍有 next），返回
+ *          ERR_VAL。
  *
- * Used to queue packets on behalf of the lwIP stack, such as
- * ARP based queueing.
+ * @param[in,out] p_to   目标 pbuf 链
+ * @param[in]     p_from 源 pbuf 链
  *
- * @note You MUST explicitly use p = pbuf_take(p);
- *
- * @note Only one packet is copied, no packet queue!
- *
- * @param p_to pbuf destination of the copy
- * @param p_from pbuf source of the copy
- *
- * @return ERR_OK if pbuf was copied
- *         ERR_ARG if one of the pbufs is NULL or p_to is not big
- *                 enough to hold p_from
+ * @return ERR_OK 表示复制成功；ERR_ARG 表示参数为 NULL 或目标容量不足；
+ *         ERR_VAL 表示遇到报文队列
  */
 err_t pbuf_copy(struct pbuf *p_to, struct pbuf *p_from)
 {
@@ -928,15 +919,17 @@ err_t pbuf_copy(struct pbuf *p_to, struct pbuf *p_from)
 }
 
 /**
- * Copy (part of) the contents of a packet buffer
- * to an application supplied buffer.
+ * @brief 从 pbuf 链的指定偏移处复制部分内容到应用缓冲区。
  *
- * @param buf the pbuf from which to copy data
- * @param dataptr the application supplied buffer
- * @param len length of data to copy (dataptr must be big enough). No more
- * than buf->tot_len will be copied, irrespective of len
- * @param offset offset into the packet buffer from where to begin copying len bytes
- * @return the number of bytes copied, or 0 on failure
+ * @details 跳过偏移之前的 pbuf，从目标位置起逐块复制，最多复制 len 字节，
+ *          也不会超过链中剩余的数据量。
+ *
+ * @param[in]  buf    源 pbuf 链
+ * @param[out] dataptr 应用提供的目标缓冲区
+ * @param[in]  len    最多复制的字节数
+ * @param[in]  offset 从 pbuf 负载起始处开始的偏移
+ *
+ * @return 实际复制的字节数；参数非法时返回 0
  */
 u16_t pbuf_copy_partial(struct pbuf *buf, void *dataptr, u16_t len, u16_t offset)
 {
@@ -980,14 +973,21 @@ u16_t pbuf_copy_partial(struct pbuf *buf, void *dataptr, u16_t len, u16_t offset
 }
 
 /**
- * Copy application supplied data into a pbuf.
- * This function can only be used to copy the equivalent of buf->tot_len data.
+ * @brief 把应用数据复制进 pbuf 链。
  *
- * @param buf pbuf to fill with data
- * @param dataptr application supplied data buffer
- * @param len length of the application supplied data buffer
+ * @details 要求 buf 的 tot_len 不小于 len，逐块把 dataptr 中的数据拷入
+ *          payload，直到 len 字节全部复制完。
  *
- * @return ERR_OK if successful, ERR_MEM if the pbuf is not big enough
+ * @param[in,out] buf     目标 pbuf 链
+ * @param[in]     dataptr 应用数据缓冲区
+ * @param[in]     len     要复制的字节数
+ *
+ * @return ERR_OK 表示成功；buf/dataptr 为 NULL 或 pbuf 容量不足时返回
+ *         ERR_ARG
+ *
+ * @note 参数非法时 LWIP_ERROR 分支执行 `return 0`，而 err_t 的 0 正是
+ *       ERR_OK，断言不终止时调用者会把失败误判为成功。属代码现状，本批仅
+ *       登记不改。
  */
 err_t pbuf_take(struct pbuf *buf, const void *dataptr, u16_t len)
 {
@@ -1024,16 +1024,17 @@ err_t pbuf_take(struct pbuf *buf, const void *dataptr, u16_t len)
 }
 
 /**
- * Creates a single pbuf out of a queue of pbufs.
+ * @brief 把 pbuf 队列合并成单个 pbuf。
  *
- * @remark: Either the source pbuf 'p' is freed by this function or the original
- *          pbuf 'p' is returned, therefore the caller has to check the result!
+ * @details 若 p 只有一块则直接返回；否则按 p->tot_len 分配一个 PBUF_RAM
+ *          pbuf，复制全部内容后释放原链并返回新 pbuf。分配失败时返回原 pbuf。
  *
- * @param p the source pbuf
- * @param layer pbuf_layer of the new pbuf
+ * @param[in] p     源 pbuf
+ * @param[in] layer 新 pbuf 的层
  *
- * @return a new, single pbuf (p->next is NULL)
- *         or the old pbuf if allocation fails
+ * @return 合并后的单块 pbuf；分配失败时返回原 pbuf
+ *
+ * @note 成功时原 pbuf 已被释放，调用者必须使用返回值。
  */
 struct pbuf *pbuf_coalesce(struct pbuf *p, pbuf_layer layer)
 {
@@ -1059,16 +1060,19 @@ struct pbuf *pbuf_coalesce(struct pbuf *p, pbuf_layer layer)
 
 #if LWIP_CHECKSUM_ON_COPY
 /**
- * Copies data into a single pbuf (*not* into a pbuf queue!) and updates
- * the checksum while copying
+ * @brief 把数据复制进单个 pbuf，并在复制过程中累加校验和。
  *
- * @param p the pbuf to copy data into
- * @param start_offset offset of p->payload where to copy the data to
- * @param dataptr data to copy into the pbuf
- * @param len length of data to copy into the pbuf
- * @param chksum pointer to the checksum which is updated
- * @return ERR_OK if successful, another error if the data does not fit
- *         within the (first) pbuf (no pbuf queues!)
+ * @details 仅在开启 LWIP_CHECKSUM_ON_COPY 时编译。要求复制范围完全落在首个
+ *          pbuf 内；用 LWIP_CHKSUM_COPY() 边复制边计算，起始偏移为奇数时
+ *          交换字节序，再把结果累加到 *chksum 并折叠为 16 位。
+ *
+ * @param[in,out] p            目标 pbuf（不能是队列）
+ * @param[in]     start_offset 从 p->payload 起算的复制偏移
+ * @param[in]     dataptr      要复制的数据
+ * @param[in]     len          要复制的字节数
+ * @param[in,out] chksum       累加校验和
+ *
+ * @return ERR_OK 表示成功；数据超出首个 pbuf 范围时返回 ERR_ARG
  */
 err_t pbuf_fill_chksum(struct pbuf *p, u16_t start_offset, const void *dataptr, u16_t len, u16_t *chksum)
 {
@@ -1098,12 +1102,15 @@ err_t pbuf_fill_chksum(struct pbuf *p, u16_t start_offset, const void *dataptr, 
 }
 #endif /* LWIP_CHECKSUM_ON_COPY */
 
-/** Get one byte from the specified position in a pbuf
- * WARNING: returns zero for offset >= p->tot_len
+/**
+ * @brief 读取 pbuf 链中指定偏移处的 1 个字节。
  *
- * @param p pbuf to parse
- * @param offset offset into p of the byte to return
- * @return byte at an offset into p OR ZERO IF 'offset' >= p->tot_len
+ * @details 逐块跳过偏移之前的 pbuf，定位到目标块后返回对应字节。
+ *
+ * @param[in] p      源 pbuf
+ * @param[in] offset 相对负载起始处的偏移
+ *
+ * @return 该偏移处的字节；offset 超出 p->tot_len 时返回 0
  */
 u8_t pbuf_get_at(struct pbuf *p, u16_t offset)
 {
@@ -1124,14 +1131,19 @@ u8_t pbuf_get_at(struct pbuf *p, u16_t offset)
     return 0;
 }
 
-/** Compare pbuf contents at specified offset with memory s2, both of length n
+/**
+ * @brief 比较 pbuf 中指定偏移处的内容与内存缓冲区。
  *
- * @param p pbuf to compare
- * @param offset offset into p at wich to start comparing
- * @param s2 buffer to compare
- * @param n length of buffer to compare
- * @return zero if equal, nonzero otherwise
- *         (0xffff if p is too short, diffoffset+1 otherwise)
+ * @details 先定位到 offset 所在的 pbuf，再逐字节比较 n 个字节，任一字节不同
+ *          即返回其位置信息。
+ *
+ * @param[in] p      源 pbuf
+ * @param[in] offset 比较起始偏移
+ * @param[in] s2     待比较的内存缓冲区
+ * @param[in] n      比较长度
+ *
+ * @return 0 表示内容相同；否则返回首个不同字节的位置加 1；pbuf 长度不足时
+ *         返回 0xffff
  */
 u16_t pbuf_memcmp(struct pbuf *p, u16_t offset, const void *s2, u16_t n)
 {
@@ -1163,15 +1175,18 @@ u16_t pbuf_memcmp(struct pbuf *p, u16_t offset, const void *s2, u16_t n)
     return 0xffff;
 }
 
-/** Find occurrence of mem (with length mem_len) in pbuf p, starting at offset
- * start_offset.
+/**
+ * @brief 在 pbuf 中从指定偏移开始查找一段内存内容。
  *
- * @param p pbuf to search, maximum length is 0xFFFE since 0xFFFF is used as
- *        return value 'not found'
- * @param mem search for the contents of this buffer
- * @param mem_len length of 'mem'
- * @param start_offset offset into p at which to start searching
- * @return 0xFFFF if substr was not found in p or the index where it was found
+ * @details 只在 tot_len 足够容纳 mem_len + start_offset 时搜索，逐位置调用
+ *          pbuf_memcmp()，不匹配时按返回的差异位置跳跃前进。
+ *
+ * @param[in] p            要搜索的 pbuf，最大长度 0xFFFE
+ * @param[in] mem          要查找的内容
+ * @param[in] mem_len      mem 的长度
+ * @param[in] start_offset 搜索起始偏移
+ *
+ * @return 找到时返回首次出现的偏移；未找到返回 0xFFFF
  */
 u16_t pbuf_memfind(struct pbuf *p, const void *mem, u16_t mem_len, u16_t start_offset)
 {
@@ -1193,15 +1208,17 @@ u16_t pbuf_memfind(struct pbuf *p, const void *mem, u16_t mem_len, u16_t start_o
     return 0xFFFF;
 }
 
-/** Find occurrence of substr with length substr_len in pbuf p, start at offset
- * start_offset
- * WARNING: in contrast to strstr(), this one does not stop at the first \0 in
- * the pbuf/source string!
+/**
+ * @brief 在 pbuf 中查找以 NUL 结尾的子串。
  *
- * @param p pbuf to search, maximum length is 0xFFFE since 0xFFFF is used as
- *        return value 'not found'
- * @param substr string to search for in p, maximum length is 0xFFFE
- * @return 0xFFFF if substr was not found in p or the index where it was found
+ * @details 与 strstr() 不同，本函数不因 pbuf 中的 '\0' 而停止。substr 为
+ *          NULL 或空串、pbuf 总长为 0xFFFF、子串长度达到 0xFFFF 时返回
+ *          0xFFFF，否则转调 pbuf_memfind() 从偏移 0 开始查找。
+ *
+ * @param[in] p      要搜索的 pbuf，最大长度 0xFFFE
+ * @param[in] substr 要查找的 NUL 结尾字符串
+ *
+ * @return 找到时返回首次出现的偏移；未找到返回 0xFFFF
  */
 u16_t pbuf_strstr(struct pbuf *p, const char *substr)
 {

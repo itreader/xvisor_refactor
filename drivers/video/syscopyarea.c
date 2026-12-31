@@ -43,8 +43,25 @@
 
 #include "fb_draw.h"
 
-/*
- *  Generic bitwise copy algorithm
+/**
+ * @brief 正向逐字按位拷贝系统内存中的一段像素数据
+ *
+ * @details 与 @c cfbcopyarea.c 中的同名函数算法一致，区别在于源数据位于
+ *          普通系统内存（可直接解引用），因此无需 @c FB_READL 一类的
+ *          帧缓冲访问宏。复制以机器字 @p bits 为单位，只改写目标字中
+ *          由掩码选中的位。根据源、目标对齐是否相同选择不同的处理路径；
+ *          对齐不同时用相邻两字移位拼接，并保证重叠区域（目标在前）不会
+ *          读到已被覆盖的数据。
+ *
+ * @param[in] p 帧缓冲信息，用于获取像素序相关的移位/掩码规则
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 目标区域在 @p dst 首字内的起始位偏移
+ * @param[in] src 源区域所在的字对齐基址（只读）
+ * @param[in] src_idx 源区域在 @p src 首字内的起始位偏移
+ * @param[in] bits 机器字长度（位），通常为 @c BITS_PER_LONG
+ * @param[in] n 需要拷贝的位数
+ *
+ * @return 无
  */
 
 static void bitcpy(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, const uint64_t *src, int src_idx, int bits, unsigned n)
@@ -191,8 +208,22 @@ static void bitcpy(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, cons
     }
 }
 
-/*
- *  Generic bitwise copy algorithm, operating backward
+/**
+ * @brief 反向逐字按位拷贝系统内存中的一段像素数据
+ *
+ * @details 与 @c bitcpy 语义相同，但从区间末端向起始端写回，用于源与
+ *          目标重叠且目标位于源之后的情形。函数先按第 (n-1) 位定位末字
+ *          并重新计算两个位偏移，再以字为单位逆序拼装、逆序写回。
+ *
+ * @param[in] p 帧缓冲信息，用于获取像素序相关的移位/掩码规则
+ * @param[in,out] dst 目标区域末字所在的字对齐基址
+ * @param[in] dst_idx 目标区域末位在对应字内的位偏移
+ * @param[in] src 源区域末字所在的字对齐基址（只读）
+ * @param[in] src_idx 源区域末位在对应字内的位偏移
+ * @param[in] bits 机器字长度（位），通常为 @c BITS_PER_LONG
+ * @param[in] n 需要拷贝的位数，必须大于 0
+ *
+ * @return 无
  */
 
 static void bitcpy_rev(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, const uint64_t *src, int src_idx, int bits, unsigned n)
@@ -350,6 +381,22 @@ static void bitcpy_rev(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, 
         }
     }
 }
+
+/**
+ * @brief 在系统内存型帧缓冲中复制一块矩形像素区域
+ *
+ * @details 按行把 @p area 描述的源矩形复制到目标矩形。目标行号大于源
+ *          行号，或同行且目标列更靠右时按行逆序使用 @c bitcpy_rev，
+ *          以规避重叠覆盖；否则正序使用 @c bitcpy。帧缓冲状态非
+ *          RUNNING 时不做任何事；每行搬运前会调用驱动可选的
+ *          @c fb_sync 回调。
+ *
+ * @param[in] p 目标帧缓冲信息，要求 @c screen_base、@c fix.line_length、
+ *              @c var.bits_per_pixel 与 @c fbops 均已初始化
+ * @param[in] area 复制区域描述，坐标与宽高均以像素为单位
+ *
+ * @return 无
+ */
 
 void sys_copyarea(struct frame_buffer_info *p, const struct frame_buffer_copyarea *area)
 {

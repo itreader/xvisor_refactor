@@ -18,7 +18,7 @@
  *
  * @file vsdaemon.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief vserial daemon library interface
+ * @brief vserial 守护进程库接口
  */
 
 #ifndef __VSDAEMON_H__
@@ -71,7 +71,12 @@ struct vsdaemon {
     void *trans_data;
 };
 
-/** Set vsdaemon transport data */
+/**
+ * @brief 设置 vsdaemon 的传输层私有数据
+ *
+ * @param[out] vsd  守护进程实例，为 NULL 时直接返回
+ * @param[in]  data 传输层私有数据指针
+ */
 static inline void vsdaemon_transport_set_data(struct vsdaemon *vsd, void *data)
 {
     if (vsd) {
@@ -79,7 +84,13 @@ static inline void vsdaemon_transport_set_data(struct vsdaemon *vsd, void *data)
     }
 }
 
-/** Get vsdaemon transport data */
+/**
+ * @brief 获取 vsdaemon 的传输层私有数据
+ *
+ * @param[in] vsd 守护进程实例
+ *
+ * @return 传输层私有数据指针；vsd 为 NULL 时返回 NULL
+ */
 static inline void *vsdaemon_transport_get_data(struct vsdaemon *vsd)
 {
     return (vsd) ? vsd->trans_data : NULL;

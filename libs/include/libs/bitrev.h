@@ -16,7 +16,7 @@
  *
  * @file bitrev.h
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief Bit ordering reversal functions
+ * @brief 位序反转函数
  */
 #ifndef __BITREV_H__
 #define __BITREV_H__
@@ -24,6 +24,16 @@
 #include <vmm_types.h>
 
 extern uint8_t const byte_rev_table[256];
+
+/**
+ * @brief 按位反转一个字节
+ *
+ * @param[in] byte 待反转的字节
+ *
+ * @return 反转后的字节（bit0 与 bit7 互换，其余依次类推）
+ *
+ * @details 直接查表 byte_rev_table，O(1) 完成反转。
+ */
 
 static inline uint8_t bitrev8(uint8_t byte)
 {

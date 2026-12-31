@@ -10,6 +10,21 @@
  * warranty of any kind, whether express or implied.
  */
 
+/**
+ * @file pinctrl-sunxi.h
+ * @brief Allwinner sunXi 系列 PIO 控制器的公共定义
+ *
+ * 供 pinctrl-sunxi.c 与各 SoC 的引脚描述表共用：
+ * - 按 bank 划分的引脚编号宏（PA 到 PI，每 bank 32 个引脚）与 PINCTRL_PIN 快捷宏；
+ * - 寄存器偏移、每个寄存器的引脚数、每引脚位宽等布局常量；
+ * - 引脚功能描述表、控制器运行时状态的数据结构；
+ * - SUNXI_PIN 与 SUNXI_FUNCTION 系列声明表格用的构造宏；
+ * - 由全局引脚号算出寄存器地址与位偏移的一组内联函数。
+ *
+ * @note struct sunxi_pinctrl 里的 irq_domain 分支被零恒假预处理屏蔽，改用 Xvisor 自己的
+ *       irq_start 加 vmm_host_irq_chip_t；属代码现状，本批仅登记不改。
+ */
+
 #ifndef __PINCTRL_SUNXI_H
 #define __PINCTRL_SUNXI_H
 
@@ -366,17 +381,41 @@
 #define IRQ_LEVEL_LOW          0x03
 #define IRQ_EDGE_BOTH          0x04
 
+/**
+ * @struct sunxi_desc_function
+ * @brief 某个引脚在某组 mux 值下可用的功能
+ *
+ * - name：功能名，例如 gpio、uart、mmc 或 irq
+ * - muxval：写入 mux 寄存器得到该功能的 4 位值
+ * - irqnum：该功能作为中断源时的中断号，非中断功能为 0
+ */
 struct sunxi_desc_function {
     const char *name;
     uint8_t     muxval;
     uint8_t     irqnum;
 };
 
+/**
+ * @struct sunxi_desc_pin
+ * @brief 单个引脚及其全部可选功能
+ *
+ * - pin：pin control 通用描述，含全局引脚号与引脚名
+ * - functions：以空项结尾的功能表，由 SUNXI_PIN 宏构造
+ */
 struct sunxi_desc_pin {
     struct pinctrl_pin_desc     pin;
     struct sunxi_desc_function *functions;
 };
 
+/**
+ * @struct sunxi_pinctrl_desc
+ * @brief 某个 SoC 的引脚静态描述表
+ *
+ * - pins：引脚数组
+ * - npins：引脚数量
+ * - ranges：该控制器负责的 GPIO 范围表
+ * - nranges：GPIO 范围条目数
+ */
 struct sunxi_pinctrl_desc {
     const struct sunxi_desc_pin *pins;
     int                          npins;
@@ -384,18 +423,53 @@ struct sunxi_pinctrl_desc {
     int                          nranges;
 };
 
+/**
+ * @struct sunxi_pinctrl_function
+ * @brief 运行期注册到 pin control 的一个 mux 功能
+ *
+ * - name：功能名
+ * - groups：该功能涉及的引脚分组名数组
+ * - ngroups：分组数量
+ */
 struct sunxi_pinctrl_function {
     const char  *name;
     const char **groups;
     unsigned     ngroups;
 };
 
+/**
+ * @struct sunxi_pinctrl_group
+ * @brief 运行期注册的一个引脚分组
+ *
+ * - name：分组名，与引脚名一致
+ * - config：该分组当前的 pin config 值
+ * - pin：分组内唯一的引脚编号（sunXi 每组一个引脚）
+ */
 struct sunxi_pinctrl_group {
     const char *name;
     uint64_t    config;
     unsigned    pin;
 };
 
+/**
+ * @struct sunxi_pinctrl
+ * @brief sunXi PIO 控制器的运行期实例
+ *
+ * - membase：PIO 寄存器块映射后的基地址
+ * - chip：绑定的 gpio_chip
+ * - desc：本 SoC 的引脚静态描述表
+ * - dev：设备模型节点
+ * - irq_start：本控制器分配到的首个 Linux 侧中断号
+ * - irq_chip：Xvisor 宿主中断芯片对象，用于登记级联中断
+ * - functions：去重后的功能表
+ * - nfunctions：功能数量
+ * - groups：引脚分组表
+ * - ngroups：分组数量
+ * - irq：级联到父控制器的中断线
+ * - irq_array：按描述表中断号索引的虚拟中断号表
+ * - lock：保护读改写寄存器位段的自旋锁
+ * - pctl_dev：注册得到的 pin controller 句柄
+ */
 struct sunxi_pinctrl {
     void __iomem              *membase;
     struct gpio_chip          *chip;
@@ -404,7 +478,7 @@ struct sunxi_pinctrl {
 #if 0
     struct irq_domain       *domain;
 #else
-    uint32_t                  irq_start;
+    uint32_t             irq_start;
     vmm_host_irq_chip_t *irq_chip;
 #endif
     struct sunxi_pinctrl_function *functions;
@@ -449,6 +523,16 @@ struct sunxi_pinctrl {
  * The following functions calculate from the pin number the register
  * and the bit offset that we should access.
  */
+/**
+ * @brief 算出某引脚 mux 值所在寄存器相对 PIO 基地址的偏移
+ *
+ * 先加上所属 bank 的整数倍块偏移，再加 mux 段起始偏移，最后按每寄存器
+ * MUX_PINS_PER_REG 个引脚定位到具体的那个字。
+ *
+ * @param[in] pin 全局引脚编号
+ *
+ * @return 寄存器偏移，已按 4 字节向下取整
+ */
 static inline uint32_t sunxi_mux_reg(uint16_t pin)
 {
     uint8_t  bank   = pin / PINS_PER_BANK;
@@ -458,12 +542,29 @@ static inline uint32_t sunxi_mux_reg(uint16_t pin)
     return round_down(offset, 4);
 }
 
+/**
+ * @brief 算出某引脚 mux 值在其寄存器内的位偏移
+ *
+ * @param[in] pin 全局引脚编号
+ *
+ * @return 位偏移，等于本寄存器内第几个引脚乘以每引脚位数
+ */
 static inline uint32_t sunxi_mux_offset(uint16_t pin)
 {
     uint32_t pin_num = pin % MUX_PINS_PER_REG;
     return pin_num * MUX_PINS_BITS;
 }
 
+/**
+ * @brief 算出某引脚电平值所在寄存器相对 PIO 基地址的偏移
+ *
+ * 算法与 sunxi_mux_reg() 相同，只是改用 data 段的起始偏移与每寄存器引脚数；
+ * 一个寄存器内 32 个引脚各占 1 位。
+ *
+ * @param[in] pin 全局引脚编号
+ *
+ * @return 寄存器偏移，已按 4 字节向下取整
+ */
 static inline uint32_t sunxi_data_reg(uint16_t pin)
 {
     uint8_t  bank   = pin / PINS_PER_BANK;
@@ -473,12 +574,28 @@ static inline uint32_t sunxi_data_reg(uint16_t pin)
     return round_down(offset, 4);
 }
 
+/**
+ * @brief 算出某引脚电平值在其寄存器内的位偏移
+ *
+ * @param[in] pin 全局引脚编号
+ *
+ * @return 位偏移，每引脚占 DATA_PINS_BITS 位
+ */
 static inline uint32_t sunxi_data_offset(uint16_t pin)
 {
     uint32_t pin_num = pin % DATA_PINS_PER_REG;
     return pin_num * DATA_PINS_BITS;
 }
 
+/**
+ * @brief 算出某引脚驱动档位所在寄存器相对 PIO 基地址的偏移
+ *
+ * @param[in] pin 全局引脚编号
+ *
+ * @return 寄存器偏移，已按 4 字节向下取整
+ *
+ * @note 每寄存器 16 个引脚、每引脚 2 位，因此奇数引脚的整字偏移依赖末尾的向下取整。
+ */
 static inline uint32_t sunxi_dlevel_reg(uint16_t pin)
 {
     uint8_t  bank   = pin / PINS_PER_BANK;
@@ -488,12 +605,26 @@ static inline uint32_t sunxi_dlevel_reg(uint16_t pin)
     return round_down(offset, 4);
 }
 
+/**
+ * @brief 算出某引脚驱动档位在其寄存器内的位偏移
+ *
+ * @param[in] pin 全局引脚编号
+ *
+ * @return 位偏移，每引脚占 DLEVEL_PINS_BITS 位
+ */
 static inline uint32_t sunxi_dlevel_offset(uint16_t pin)
 {
     uint32_t pin_num = pin % DLEVEL_PINS_PER_REG;
     return pin_num * DLEVEL_PINS_BITS;
 }
 
+/**
+ * @brief 算出某引脚上下拉配置所在寄存器相对 PIO 基地址的偏移
+ *
+ * @param[in] pin 全局引脚编号
+ *
+ * @return 寄存器偏移，已按 4 字节向下取整
+ */
 static inline uint32_t sunxi_pull_reg(uint16_t pin)
 {
     uint8_t  bank   = pin / PINS_PER_BANK;
@@ -503,42 +634,91 @@ static inline uint32_t sunxi_pull_reg(uint16_t pin)
     return round_down(offset, 4);
 }
 
+/**
+ * @brief 算出某引脚上下拉配置在其寄存器内的位偏移
+ *
+ * @param[in] pin 全局引脚编号
+ *
+ * @return 位偏移，每引脚占 PULL_PINS_BITS 位
+ */
 static inline uint32_t sunxi_pull_offset(uint16_t pin)
 {
     uint32_t pin_num = pin % PULL_PINS_PER_REG;
     return pin_num * PULL_PINS_BITS;
 }
 
+/**
+ * @brief 算出某中断的触发类型配置寄存器绝对偏移
+ *
+ * @param[in] irq 控制器内部中断编号
+ *
+ * @return 相对 PIO 基地址的寄存器偏移
+ */
 static inline uint32_t sunxi_irq_cfg_reg(uint16_t irq)
 {
     uint8_t reg = irq / IRQ_CFG_IRQ_PER_REG;
     return reg + IRQ_CFG_REG;
 }
 
+/**
+ * @brief 算出某中断的触发类型字段在配置寄存器内的位偏移
+ *
+ * @param[in] irq 控制器内部中断编号
+ *
+ * @return 位偏移，每中断占 IRQ_CFG_IRQ_BITS 位
+ */
 static inline uint32_t sunxi_irq_cfg_offset(uint16_t irq)
 {
     uint32_t irq_num = irq % IRQ_CFG_IRQ_PER_REG;
     return irq_num * IRQ_CFG_IRQ_BITS;
 }
 
+/**
+ * @brief 算出某中断使能位所在控制寄存器的绝对偏移
+ *
+ * @param[in] irq 控制器内部中断编号
+ *
+ * @return 相对 PIO 基地址的寄存器偏移
+ */
 static inline uint32_t sunxi_irq_ctrl_reg(uint16_t irq)
 {
     uint8_t reg = irq / IRQ_CTRL_IRQ_PER_REG;
     return reg + IRQ_CTRL_REG;
 }
 
+/**
+ * @brief 算出某中断使能位在控制寄存器内的位偏移
+ *
+ * @param[in] irq 控制器内部中断编号
+ *
+ * @return 位偏移，每中断占 IRQ_CTRL_IRQ_BITS 位
+ */
 static inline uint32_t sunxi_irq_ctrl_offset(uint16_t irq)
 {
     uint32_t irq_num = irq % IRQ_CTRL_IRQ_PER_REG;
     return irq_num * IRQ_CTRL_IRQ_BITS;
 }
 
+/**
+ * @brief 算出某中断状态位所在状态寄存器的绝对偏移
+ *
+ * @param[in] irq 控制器内部中断编号
+ *
+ * @return 相对 PIO 基地址的寄存器偏移
+ */
 static inline uint32_t sunxi_irq_status_reg(uint16_t irq)
 {
     uint8_t reg = irq / IRQ_STATUS_IRQ_PER_REG;
     return reg + IRQ_STATUS_REG;
 }
 
+/**
+ * @brief 算出某中断状态位在状态寄存器内的位偏移
+ *
+ * @param[in] irq 控制器内部中断编号
+ *
+ * @return 位偏移，每中断占 IRQ_STATUS_IRQ_BITS 位
+ */
 static inline uint32_t sunxi_irq_status_offset(uint16_t irq)
 {
     uint32_t irq_num = irq % IRQ_STATUS_IRQ_PER_REG;

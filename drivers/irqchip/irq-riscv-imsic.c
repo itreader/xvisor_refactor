@@ -121,6 +121,12 @@ static bool imsic_init_done;
 static int imsic_parent_irq;
 static DEFINE_PER_CPU(struct imsic_handler, imsic_handlers);
 
+/**
+ * @brief 取得 IMSIC 的全局配置
+ * @details 返回当前 CPU 处理器对象中指向的私有数据的全局配置部分；
+ *          当前 CPU 尚未初始化时返回 NULL。
+ * @return 全局配置指针或 NULL
+ */
 const struct imsic_global_config *imsic_get_global_config(void)
 {
     struct imsic_handler *handler = &this_cpu(imsic_handlers);
@@ -134,6 +140,13 @@ const struct imsic_global_config *imsic_get_global_config(void)
 
 VMM_ERR_XPORT_SYMBOL_GPL(imsic_get_global_config);
 
+/**
+ * @brief 取得指定 CPU 的 IMSIC 本地配置
+ * @details 返回该 CPU 处理器对象中记录的本地配置（MSI 页物理地址与虚拟
+ *          地址）；该 CPU 尚未初始化时返回 NULL。
+ * @param[in] cpu 目标 CPU 号
+ * @return 本地配置指针或 NULL
+ */
 const struct imsic_local_config *imsic_get_local_config(uint32_t cpu)
 {
     struct imsic_handler *handler = &per_cpu(imsic_handlers, cpu);
@@ -147,6 +160,16 @@ const struct imsic_local_config *imsic_get_local_config(uint32_t cpu)
 
 VMM_ERR_XPORT_SYMBOL_GPL(imsic_get_local_config);
 
+/**
+ * @brief 计算指定 CPU 的 MSI 页物理地址
+ * @details 校验该 CPU 已完成初始化，并检查 guest_index 不超过
+ *          guest_index_bits 能表示的范围；通过后以本地 MSI 页基址加上
+ *          guest_index 个页大小得到目标物理地址。
+ * @param[in] cpu 目标 CPU 号
+ * @param[in] guest_index 客户机页索引
+ * @param[out] out_msi_pa 非 NULL 时返回计算得到的物理地址
+ * @return 0 表示成功，否则返回 VMM_ERR_NODEV 或 VMM_ERR_INVALID
+ */
 static int imsic_cpu_page_phys(uint32_t cpu, uint32_t guest_index, physical_addr_t *out_msi_pa)
 {
     struct imsic_handler       *handler = &per_cpu(imsic_handlers, cpu);
@@ -171,6 +194,18 @@ static int imsic_cpu_page_phys(uint32_t cpu, uint32_t guest_index, physical_addr
     return 0;
 }
 
+/**
+ * @brief 从候选掩码中选出一个可用的 IMSIC 目标 CPU
+ * @details 先把 IMSIC 已连接的 CPU 掩码与调用者给出的掩码求交。force 为真
+ *          时直接取交集中第一个 CPU，否则在交集与在线 CPU 掩码中取任一
+ *          CPU。结果超过 CPU 总数时返回 VMM_ERR_INVALID，否则通过
+ *          out_target_cpu 返回。
+ * @param[in] private IMSIC 私有数据
+ * @param[in] mask_val 候选 CPU 掩码
+ * @param[in] force 是否强制在候选掩码内选择
+ * @param[out] out_target_cpu 非 NULL 时返回选中的 CPU 号
+ * @return 0 表示成功，否则返回 VMM_ERR_INVALID
+ */
 static int imsic_get_cpu(struct imsic_priv *private, const vmm_cpumask_t *mask_val, bool force, uint32_t *out_target_cpu)
 {
     vmm_cpumask_t amask;
@@ -195,6 +230,15 @@ static int imsic_get_cpu(struct imsic_priv *private, const vmm_cpumask_t *mask_v
     return 0;
 }
 
+/**
+ * @brief 组装发往指定 CPU 的 MSI 消息
+ * @details 取得该 CPU 第 0 个客户机页的物理地址，把高 32 位与低 32 位分别
+ *          填入地址字段，中断标识填入数据字段。
+ * @param[in] cpu 目标 CPU 号
+ * @param[in] id 中断标识
+ * @param[out] msg 待填充的 MSI 消息
+ * @return 0 表示成功，否则返回地址计算错误
+ */
 static int imsic_get_cpu_msi_msg(uint32_t cpu, uint32_t id, struct vmm_msi_msg *msg)
 {
     physical_addr_t msi_addr;
@@ -213,6 +257,14 @@ static int imsic_get_cpu_msi_msg(uint32_t cpu, uint32_t id, struct vmm_msi_msg *
     return err;
 }
 
+/**
+ * @brief 记录某个中断标识的目标 CPU
+ * @details 在 ids_lock 自旋锁保护下写入 ids_target_cpu[id]。
+ * @param[in] private IMSIC 私有数据
+ * @param[in] id 中断标识
+ * @param[in] target_cpu 目标 CPU 号
+ * @return 无
+ */
 static void imsic_id_set_target(struct imsic_priv *private, uint32_t id, uint32_t target_cpu)
 {
     irq_flags_t flags;
@@ -222,6 +274,13 @@ static void imsic_id_set_target(struct imsic_priv *private, uint32_t id, uint32_
     vmm_spin_unlock_irq_restore_lite(&private->ids_lock, flags);
 }
 
+/**
+ * @brief 查询某个中断标识的目标 CPU
+ * @details 在 ids_lock 自旋锁保护下读取 ids_target_cpu[id]。
+ * @param[in] private IMSIC 私有数据
+ * @param[in] id 中断标识
+ * @return 目标 CPU 号，未设置时为 UINT_MAX
+ */
 static uint32_t imsic_id_get_target(struct imsic_priv *private, uint32_t id)
 {
     uint32_t    ret;
@@ -234,16 +293,43 @@ static uint32_t imsic_id_get_target(struct imsic_priv *private, uint32_t id)
     return ret;
 }
 
+/**
+ * @brief 使能一个中断标识
+ * @details 向 CSR_SSETEIENUM 写入标识号，请求置位对应 EIE 位。注意文件
+ *          后续用同名宏重新定义了该名字，宏版本通过 __imsic_eix_update
+ *          完成同样的操作，因此本函数实际不会被调用。
+ * @param[in] id 中断标识
+ * @return 无
+ */
 static inline void __imsic_id_enable(uint32_t id)
 {
     csr_write(CSR_SSETEIENUM, id);
 }
 
+/**
+ * @brief 禁用一个中断标识
+ * @details 向 CSR_SCLREIENUM 写入标识号，请求清除对应 EIE 位。注意文件
+ *          后续用同名宏重新定义了该名字，因此本函数实际不会被调用。
+ * @param[in] id 中断标识
+ * @return 无
+ */
 static inline void __imsic_id_disable(uint32_t id)
 {
     csr_write(CSR_SCLREIENUM, id);
 }
 
+/**
+ * @brief 批量更新一段中断标识的 EIP 或 EIE 位
+ * @details 按寄存器位宽把 [base_id, base_id+num_id) 分段，每段选择
+ *          IMSIC_EIP0 或 IMSIC_EIE0 作为间接寄存器号，拼出本段对应的
+ *          位图，然后在关闭本地中断的情况下通过 ISELECT/IREG 置位或
+ *          清除这些位，最后恢复本地中断状态。
+ * @param[in] base_id 起始中断标识
+ * @param[in] num_id 标识个数
+ * @param[in] pend 非 0 表示操作 EIP（挂起）寄存器，0 表示操作 EIE（使能）
+ * @param[in] val 非 0 表示置位，0 表示清除
+ * @return 无
+ */
 static void __imsic_eix_update(uint64_t base_id, uint64_t num_id, bool pend, bool val)
 {
     irq_flags_t flags;
@@ -284,6 +370,15 @@ static void __imsic_eix_update(uint64_t base_id, uint64_t num_id, bool pend, boo
 #define __imsic_id_disable(__id) __imsic_eix_update((__id), 1, false, false)
 
 #ifdef CONFIG_SMP
+/**
+ * @brief 通知其他 CPU 同步本地中断使能状态
+ * @details 遍历已连接且在线的 CPU（跳过自身），检查其处理器对象是否
+ *          已初始化，未初始化时打印告警并跳过；已初始化则向其 MSI 页
+ *          写入本地同步中断标识，触发对端执行状态同步。多核配置关闭时
+ *          该函数被替换为空宏。
+ * @param[in] private IMSIC 私有数据
+ * @return 无
+ */
 static void __imsic_id_smp_sync(struct imsic_priv *private)
 {
     struct imsic_handler *handler;
@@ -311,6 +406,14 @@ static void __imsic_id_smp_sync(struct imsic_priv *private)
 #define __imsic_id_smp_sync(__private)
 #endif
 
+/**
+ * @brief 使能一个中断标识并通知其他 CPU
+ * @details 在 ids_lock 保护下把标识记录到已使能位图并置位对应 EIE 位，
+ *          解锁后通过 __imsic_id_smp_sync 通知其他 CPU 同步。
+ * @param[in] private IMSIC 私有数据
+ * @param[in] id 中断标识
+ * @return 无
+ */
 static void imsic_id_enable(struct imsic_priv *private, uint32_t id)
 {
     irq_flags_t flags;
@@ -323,6 +426,16 @@ static void imsic_id_enable(struct imsic_priv *private, uint32_t id)
     __imsic_id_smp_sync(private);
 }
 
+/**
+ * @brief 禁用一个中断标识并通知其他 CPU
+ * @details 在 ids_lock 保护下更新已使能位图并清除对应 EIE 位，解锁后
+ *          通知其他 CPU 同步。
+ * @param[in] private IMSIC 私有数据
+ * @param[in] id 中断标识
+ * @return 无
+ * @note 本应清除已使能位图中的对应位，却调用了 bitmap_set 置位，
+ *       导致已使能记录无法反映实际状态，属代码现状，本批仅登记不改。
+ */
 static void imsic_id_disable(struct imsic_priv *private, uint32_t id)
 {
     irq_flags_t flags;
@@ -335,6 +448,13 @@ static void imsic_id_disable(struct imsic_priv *private, uint32_t id)
     __imsic_id_smp_sync(private);
 }
 
+/**
+ * @brief 把全局使能状态同步到当前 CPU
+ * @details 在 ids_lock 保护下遍历全部中断标识（跳过 IPI 与同步标识），
+ *          依据已使能位图逐个置位或清除本 CPU 的 EIE 位。
+ * @param[in] private IMSIC 私有数据
+ * @return 无
+ */
 static void imsic_ids_local_sync(struct imsic_priv *private)
 {
     int         i;
@@ -357,6 +477,14 @@ static void imsic_ids_local_sync(struct imsic_priv *private)
     vmm_spin_unlock_irq_restore_lite(&private->ids_lock, flags);
 }
 
+/**
+ * @brief 打开或关闭当前 CPU 的中断投递
+ * @details 使能时先把阈值设为 0，再把 EIDELIVERY 设为 1；关闭时先把
+ *          EIDELIVERY 设为 0，再把阈值设为 1。
+ * @param[in] private IMSIC 私有数据，本实现未使用
+ * @param[in] enable 非 0 表示打开投递
+ * @return 无
+ */
 static void imsic_ids_local_delivery(struct imsic_priv *private, bool enable)
 {
     if (enable) {
@@ -368,6 +496,16 @@ static void imsic_ids_local_delivery(struct imsic_priv *private, bool enable)
     }
 }
 
+/**
+ * @brief 在中断标识空间中分配一段连续标识
+ * @details 校验控制器标识总数不小于 max_id 且 max_id 不小于 2 的 order
+ *          次方，然后在锁保护下用 bitmap_find_free_region 在
+ *          ids_used_bimap 中查找空闲区域。
+ * @param[in] private IMSIC 私有数据
+ * @param[in] max_id 可搜索的最大标识号
+ * @param[in] order 分配区域大小的以 2 为底的阶
+ * @return 成功返回起始标识号，失败返回 VMM_ERR_INVALID 或底层错误码
+ */
 static int imsic_ids_alloc(struct imsic_priv *private, uint32_t max_id, uint32_t order)
 {
     int         ret;
@@ -384,6 +522,15 @@ static int imsic_ids_alloc(struct imsic_priv *private, uint32_t max_id, uint32_t
     return ret;
 }
 
+/**
+ * @brief 释放一段中断标识
+ * @details 在 ids_lock 保护下把 [base_id, base_id+2^order) 归还到
+ *          ids_used_bimap。
+ * @param[in] private IMSIC 私有数据
+ * @param[in] base_id 起始标识号
+ * @param[in] order 区域大小的以 2 为底的阶
+ * @return 无
+ */
 static void imsic_ids_free(struct imsic_priv *private, uint32_t base_id, uint32_t order)
 {
     irq_flags_t flags;
@@ -393,6 +540,15 @@ static void imsic_ids_free(struct imsic_priv *private, uint32_t base_id, uint32_
     vmm_spin_unlock_irq_restore_lite(&private->ids_lock, flags);
 }
 
+/**
+ * @brief 初始化中断标识管理数据结构
+ * @details 初始化 ids_lock，依次分配已用位图、已使能位图与目标 CPU 数组
+ *          （长度为标识总数加 1），任一分配失败时释放已分配的内存并返回
+ *          VMM_ERR_NOMEM。随后把目标 CPU 全部初始化为 UINT_MAX，并保留
+ *          标识 0（该标识按规范不使用）。
+ * @param[in,out] private IMSIC 私有数据
+ * @return 0 表示成功，否则返回 VMM_ERR_NOMEM
+ */
 static int __init imsic_ids_init(struct imsic_priv *private)
 {
     int                         i;
@@ -434,6 +590,12 @@ static int __init imsic_ids_init(struct imsic_priv *private)
     return 0;
 }
 
+/**
+ * @brief 释放中断标识管理数据结构
+ * @details 依次释放目标 CPU 数组、已使能位图与已用位图。
+ * @param[in] private IMSIC 私有数据
+ * @return 无
+ */
 static void __init imsic_ids_cleanup(struct imsic_priv *private)
 {
     vmm_free(private->ids_target_cpu);
@@ -442,6 +604,12 @@ static void __init imsic_ids_cleanup(struct imsic_priv *private)
 }
 
 #ifdef CONFIG_SMP
+/**
+ * @brief 屏蔽 IMSIC 的核间中断
+ * @details 从芯片数据取得私有数据并清除 IPI 标识对应的 EIE 位。
+ * @param[in] d 主机中断描述
+ * @return 无
+ */
 static void imsic_ipi_mask(vmm_host_irq_t *d)
 {
     struct imsic_priv *private = vmm_host_irq_get_chip_data(d);
@@ -449,6 +617,12 @@ static void imsic_ipi_mask(vmm_host_irq_t *d)
     __imsic_id_disable(private->ipi_id);
 }
 
+/**
+ * @brief 解除 IMSIC 核间中断的屏蔽
+ * @details 从芯片数据取得私有数据并置位 IPI 标识对应的 EIE 位。
+ * @param[in] d 主机中断描述
+ * @return 无
+ */
 static void imsic_ipi_unmask(vmm_host_irq_t *d)
 {
     struct imsic_priv *private = vmm_host_irq_get_chip_data(d);
@@ -456,6 +630,14 @@ static void imsic_ipi_unmask(vmm_host_irq_t *d)
     __imsic_id_enable(private->ipi_id);
 }
 
+/**
+ * @brief 向一组 CPU 发送 IMSIC 核间中断
+ * @details 遍历目标 CPU 掩码，检查其处理器对象是否已初始化，未初始化时
+ *          打印告警并跳过；已初始化则向其 MSI 页地址写入 IPI 标识。
+ * @param[in] d 主机中断描述，本实现未使用
+ * @param[in] mask 目标 CPU 掩码
+ * @return 无
+ */
 static void imsic_ipi_send_mask(vmm_host_irq_t *d, const vmm_cpumask_t *mask)
 {
     int                   cpu;
@@ -481,6 +663,15 @@ static vmm_host_irq_chip_t imsic_ipi_chip = {
     .irq_raise  = imsic_ipi_send_mask,
 };
 
+/**
+ * @brief 把 IPI 域的硬件中断映射到主机中断
+ * @details 把主机中断标记为每 CPU 中断与 IPI，绑定 imsic_ipi_chip 芯片、
+ *          私有芯片数据与每 CPU 中断处理流程。
+ * @param[in] dom IPI 域
+ * @param[in] hirq 主机中断号
+ * @param[in] hw_irq_num 域内硬件中断号，本实现未使用
+ * @return 始终返回 VMM_OK
+ */
 static int imsic_ipi_domain_map(struct vmm_host_irq_domain *dom, uint32_t hirq, uint32_t hw_irq_num)
 {
     struct imsic_priv *private = dom->host_data;
@@ -498,18 +689,41 @@ static const struct vmm_host_irq_domain_ops imsic_ipi_domain_ops = {
     .map = imsic_ipi_domain_map,
 };
 
+/**
+ * @brief 使能 IPI 标识与本地同步标识
+ * @details 依次置位 ipi_id 与 ipi_lsync_id 对应的 EIE 位。
+ * @param[in] private IMSIC 私有数据
+ * @return 无
+ */
 static void imsic_ipi_enable(struct imsic_priv *private)
 {
     __imsic_id_enable(private->ipi_id);
     __imsic_id_enable(private->ipi_lsync_id);
 }
 
+/**
+ * @brief 禁用本地同步标识与 IPI 标识
+ * @details 依次清除 ipi_lsync_id 与 ipi_id 对应的 EIE 位。
+ * @param[in] private IMSIC 私有数据
+ * @return 无
+ */
 static void imsic_ipi_disable(struct imsic_priv *private)
 {
     __imsic_id_disable(private->ipi_lsync_id);
     __imsic_id_disable(private->ipi_id);
 }
 
+/**
+ * @brief 初始化 IMSIC 的 IPI 域
+ * @details 配置为慢速 IPI 时跳过 IPI 域的创建。否则先分配一个中断标识
+ *          作为 IPI 标识并保留，创建只含 1 个硬件中断的 IPI 域，再预建
+ *          第 0 号映射；随后另行分配一个标识用于本地使能/禁用的跨 CPU
+ *          同步。任一失败路径会回滚已创建的域与已分配的标识。
+ * @param[in,out] private IMSIC 私有数据
+ * @return VMM_OK 表示成功，否则返回分配或建域错误码
+ * @note 慢速 IPI 分支在同步标识分配失败时会尝试移除尚未创建的域并
+ *       释放标识 0，属代码现状，本批仅登记不改。
+ */
 static int __init imsic_ipi_domain_init(struct imsic_priv *private)
 {
     int virq;
@@ -564,6 +778,12 @@ skip_ipi:
     return VMM_OK;
 }
 
+/**
+ * @brief 清理 IMSIC 的 IPI 域
+ * @details 依次释放同步标识、移除 IPI 域、释放 IPI 标识。
+ * @param[in] private IMSIC 私有数据
+ * @return 无
+ */
 static void __init imsic_ipi_domain_cleanup(struct imsic_priv *private)
 {
     imsic_ids_free(private, private->ipi_lsync_id, get_count_order(1));
@@ -571,10 +791,29 @@ static void __init imsic_ipi_domain_cleanup(struct imsic_priv *private)
     imsic_ids_free(private, private->ipi_id, get_count_order(1));
 }
 #else
+/**
+ * @brief 非多核配置下的 IPI 使能空实现
+ * @details 未启用多核支持时没有 IPI，本函数不做任何事。
+ * @param[in] private IMSIC 私有数据，本实现未使用
+ * @return 无
+ */
 static void imsic_ipi_enable(struct imsic_priv *private) {}
 
+/**
+ * @brief 非多核配置下的 IPI 禁用空实现
+ * @details 未启用多核支持时没有 IPI，本函数不做任何事。
+ * @param[in] private IMSIC 私有数据，本实现未使用
+ * @return 无
+ */
 static void imsic_ipi_disable(struct imsic_priv *private) {}
 
+/**
+ * @brief 非多核配置下的 IPI 域初始化
+ * @details 不使用 IPI，因此把 ipi_id 与 ipi_lsync_id 都清零后直接返回
+ *          成功。
+ * @param[in,out] private IMSIC 私有数据
+ * @return 始终返回 VMM_OK
+ */
 static int __init imsic_ipi_domain_init(struct imsic_priv *private)
 {
     /* Clear the IPI ids because we are not using IPIs */
@@ -583,19 +822,45 @@ static int __init imsic_ipi_domain_init(struct imsic_priv *private)
     return VMM_OK;
 }
 
+/**
+ * @brief 非多核配置下的 IPI 域清理空实现
+ * @details 由于没有创建 IPI 域，本函数不做任何事。
+ * @param[in] private IMSIC 私有数据，本实现未使用
+ * @return 无
+ */
 static void __init imsic_ipi_domain_cleanup(struct imsic_priv *private) {}
 #endif
 
+/**
+ * @brief 屏蔽一个 IMSIC 主机中断
+ * @details 以中断的硬件中断号作为标识调用 imsic_id_disable。
+ * @param[in] d 主机中断描述
+ * @return 无
+ */
 static void imsic_irq_mask(vmm_host_irq_t *d)
 {
     imsic_id_disable(vmm_host_irq_get_chip_data(d), d->hw_irq_num);
 }
 
+/**
+ * @brief 解除一个 IMSIC 主机中断的屏蔽
+ * @details 以中断的硬件中断号作为标识调用 imsic_id_enable。
+ * @param[in] d 主机中断描述
+ * @return 无
+ */
 static void imsic_irq_unmask(vmm_host_irq_t *d)
 {
     imsic_id_enable(vmm_host_irq_get_chip_data(d), d->hw_irq_num);
 }
 
+/**
+ * @brief 为某个主机中断组装 MSI 消息
+ * @details 查询该中断标识记录的目标 CPU，未设置时告警；随后按该 CPU 与
+ *          标识组装消息，失败时告警。函数没有返回值，错误仅以告警体现。
+ * @param[in] d 主机中断描述
+ * @param[out] msg 待填充的 MSI 消息
+ * @return 无
+ */
 static void imsic_irq_compose_msi_msg(vmm_host_irq_t *d, struct vmm_msi_msg *msg)
 {
     struct imsic_priv *private = vmm_host_irq_get_chip_data(d);
@@ -610,6 +875,15 @@ static void imsic_irq_compose_msi_msg(vmm_host_irq_t *d, struct vmm_msi_msg *msg
 }
 
 #ifdef CONFIG_SMP
+/**
+ * @brief 设置 IMSIC 中断的目标 CPU
+ * @details 按掩码与 force 选出目标 CPU，记录到该标识的目标 CPU 表中，并
+ *          调用 vmm_msi_domain_write_msg 让上层重新下发 MSI 消息。
+ * @param[in] d 主机中断描述
+ * @param[in] mask_val 候选 CPU 掩码
+ * @param[in] force 是否强制在候选掩码内选择
+ * @return VMM_OK 表示成功，否则返回选 CPU 的错误码
+ */
 static int imsic_irq_set_affinity(vmm_host_irq_t *d, const vmm_cpumask_t *mask_val, bool force)
 {
     struct imsic_priv *private = vmm_host_irq_get_chip_data(d);
@@ -640,6 +914,15 @@ static vmm_host_irq_chip_t imsic_irq_base_chip = {
     .irq_compose_msi_msg = imsic_irq_compose_msi_msg,
 };
 
+/**
+ * @brief 把基础域的硬件中断映射到主机中断
+ * @details 为主机中断绑定 imsic_irq_base_chip、私有芯片数据以及简单中断
+ *          处理流程。
+ * @param[in] dom 基础中断域
+ * @param[in] hirq 主机中断号
+ * @param[in] hw_irq_num 域内硬件中断号，本实现未使用
+ * @return 始终返回 VMM_OK
+ */
 static int imsic_irq_domain_map(struct vmm_host_irq_domain *dom, uint32_t hirq, uint32_t hw_irq_num)
 {
     struct imsic_priv *private = dom->host_data;
@@ -651,6 +934,17 @@ static int imsic_irq_domain_map(struct vmm_host_irq_domain *dom, uint32_t hirq, 
     return VMM_OK;
 }
 
+/**
+ * @brief 为中断域分配一段中断标识
+ * @details 先选出目标 CPU 并计算其 MSI 页物理地址，再按 nr_irqs 的阶在
+ *          标识空间中分配连续标识，最后把这段标识的每个目标 CPU 都记为
+ *          该 CPU。分配失败时直接返回错误码。
+ * @param[in] dom 基础中断域
+ * @param[in] nr_irqs 需要的中断个数
+ * @param[in] arg 分配参数，本实现未使用
+ * @return 成功返回起始硬件中断号，否则返回错误码
+ * @note 计算出的 MSI 页物理地址未被使用，属代码现状，本批仅登记不改。
+ */
 static int imsic_irq_domain_alloc(struct vmm_host_irq_domain *dom, uint32_t nr_irqs, void *arg)
 {
     struct imsic_priv *private = dom->host_data;
@@ -685,6 +979,14 @@ static int imsic_irq_domain_alloc(struct vmm_host_irq_domain *dom, uint32_t nr_i
     return hw_irq_num;
 }
 
+/**
+ * @brief 释放中断域分配的中断标识
+ * @details 按 nr_irqs 的阶把从 hw_irq_num 开始的标识归还到标识空间。
+ * @param[in] dom 基础中断域
+ * @param[in] hw_irq_num 起始硬件中断号
+ * @param[in] nr_irqs 中断个数
+ * @return 无
+ */
 static void imsic_irq_domain_free(struct vmm_host_irq_domain *dom, uint32_t hw_irq_num, uint32_t nr_irqs)
 {
     struct imsic_priv *private = dom->host_data;
@@ -700,6 +1002,14 @@ static const struct vmm_host_irq_domain_ops imsic_base_domain_ops = {
 
 static struct vmm_msi_domain_ops imsic_plat_domain_ops = {};
 
+/**
+ * @brief 创建 IMSIC 的基础中断域与平台 MSI 域
+ * @details 先以标识总数加 1 为规模创建基础域，失败返回 VMM_ERR_NOMEM；
+ *          再基于基础域创建平台 MSI 域，失败时移除基础域并返回错误。
+ * @param[in,out] private IMSIC 私有数据
+ * @param[in] node 设备树节点
+ * @return VMM_OK 表示成功，否则返回 VMM_ERR_NOMEM
+ */
 static int __init imsic_irq_domains_init(struct imsic_priv *private, vmm_device_tree_node_t *node)
 {
     /* Create Base IRQ domain */
@@ -723,10 +1033,15 @@ static int __init imsic_irq_domains_init(struct imsic_priv *private, vmm_device_
     return VMM_OK;
 }
 
-/*
- * To handle an interrupt, we read the TOPEI CSR and write zero in one
- * instruction. If TOPEI CSR is non-zero then we translate TOPEI.ID to
- * Xvisor interrupt number and let Xvisor IRQ subsystem handle it.
+/**
+ * @brief IMSIC 父中断处理函数
+ * @details 循环用 CSR_STOPEI 读清零取出最高优先级的中断标识：若为 IPI 标识
+ *          则改用 IPI 域查找映射，若为本地同步标识则执行本 CPU 的状态
+ *          同步后继续，其余情况在基础域中按标识查找主机中断并交给通用
+ *          中断执行流程。处理过任一中断则返回已处理。
+ * @param[in] irq 父中断号，本实现未使用
+ * @param[in] dev 注册父中断时传入的设备指针，即当前 CPU 的处理器对象
+ * @return VMM_IRQ_HANDLED 或 VMM_IRQ_NONE
  */
 static vmm_irq_return_t imsic_handle_irq(int irq, void *dev)
 {
@@ -739,12 +1054,12 @@ static vmm_irq_return_t imsic_handle_irq(int irq, void *dev)
     WARN_ON(!handler->private);
 
     while ((hw_irq_num = csr_swap(CSR_STOPEI, 0))) {
-        hw_irq_num      = hw_irq_num >> TOPEI_ID_SHIFT;
-        domain     = private->base_domain;
+        hw_irq_num  = hw_irq_num >> TOPEI_ID_SHIFT;
+        domain      = private->base_domain;
         base_hw_irq = 0;
 
         if (hw_irq_num == private->ipi_id) {
-            domain     = private->ipi_domain;
+            domain      = private->ipi_domain;
             base_hw_irq = hw_irq_num;
         } else if (hw_irq_num == private->ipi_lsync_id) {
             imsic_ids_local_sync(private);
@@ -759,6 +1074,13 @@ static vmm_irq_return_t imsic_handle_irq(int irq, void *dev)
     return (have_irq) ? VMM_IRQ_HANDLED : VMM_IRQ_NONE;
 }
 
+/**
+ * @brief CPU 下线回调
+ * @details 无需关闭每 CPU 的父中断，仅关闭本 CPU 的中断投递并禁用 IPI。
+ * @param[in] cpu_hotplug 热插拔通知对象，本实现未使用
+ * @param[in] cpu 下线的 CPU 号，本实现未使用（使用当前执行 CPU）
+ * @return 始终返回 VMM_OK
+ */
 static int imsic_dying_cpu(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     struct imsic_handler *handler = &this_cpu(imsic_handlers);
@@ -775,6 +1097,17 @@ static int imsic_dying_cpu(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
     return VMM_OK;
 }
 
+/**
+ * @brief CPU 上线回调
+ * @details 若已有父中断号则为本 CPU 注册父中断处理函数，否则打印告警；
+ *          随后使能 IPI、把全局使能状态同步到本 CPU，最后打开本 CPU 的
+ *          中断投递。
+ * @param[in] cpu_hotplug 热插拔通知对象，本实现未使用
+ * @param[in] cpu 上线的 CPU 号
+ * @return 始终返回 VMM_OK
+ * @note 直接使用当前 CPU 处理器对象中的 private 指针而未判空，未配置
+ *       处理器的 CPU 上线时会解引用空指针，属代码现状，本批仅登记不改。
+ */
 static int imsic_starting_cpu(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     struct imsic_handler *handler = &this_cpu(imsic_handlers);
@@ -809,6 +1142,22 @@ static vmm_cpu_hotplug_notify_t imsic_cpu_hotplug = {
     .teardown = imsic_dying_cpu,
 };
 
+/**
+ * @brief RISC-V IMSIC 的设备树初始化入口
+ * @details 校验是否重复初始化以及是否具备 SxAIA 扩展，随后分配私有数据并
+ *          从设备树读取父中断数量、客户机/HART/组索引位宽及其偏移、
+ *          中断标识数量与起始地址，并对各字段做范围校验；其中
+ *          group-index-shift 不得小于两页大小。接着统计并映射全部 MMIO
+ *          寄存器组，校验各组基址与大小是否一致，初始化标识管理，解析
+ *          每个父中断以确定其所属 CPU、MSI 页位置并登记处理器对象；最后
+ *          初始化 IPI 域、中断域与 MSI 域并注册 CPU 热插拔通知，打印
+ *          配置摘要。失败路径按已完成步骤回滚。
+ * @param[in] node IMSIC 设备树节点
+ * @return VMM_OK 表示成功，否则返回相应错误码
+ * @note 查找 MSI 页的循环条件写作 num_mmios 而非 j 小于 num_mmios，
+ *       且多处早期错误返回未释放已分配的私有数据，属代码现状，
+ *       本批仅登记不改。
+ */
 static int __init imsic_init(vmm_device_tree_node_t *node)
 {
     int                rc;
@@ -950,7 +1299,7 @@ static int __init imsic_init(vmm_device_tree_node_t *node)
 
     if (!private->mmios) {
         rc = VMM_ERR_NOMEM;
-        goto out_free_private;
+        goto out_free_priv;
     }
 
     /* Parse and map MMIO register sets */
@@ -1078,6 +1427,12 @@ static int __init imsic_init(vmm_device_tree_node_t *node)
 
     done:
         nr_handlers++;
+    }
+
+    if (nr_handlers == 0) {
+        vmm_lerror(node->name, "Found no suitable handler\n");
+        rc = VMM_ERR_NODEV;
+        goto out_ids_cleanup;
     }
 
     /* Initialize IPI domain */

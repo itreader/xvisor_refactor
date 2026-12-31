@@ -16,15 +16,29 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file cpu_vcpu_unprivate.S
+ * @file cpu_vcpu_unpriv.S
  * @author Anup Patel (anup.patel@wdc.com)
- * @brief RISC-V low-level unpriv access functions
+ * @brief RISC-V 非特权内存访问的底层实现
+ *
+ * @details 使用 HLV/HSV 系列指令在客户机地址空间中读取指令或数据。
+ *          访问前临时替换 STVEC 指向本文件的陷阱处理器，访问失败时
+ *          把 sepc/scause/stval/htval/htinst 记录到 VCPU 陷阱帧中。
  */
 
 #include <cpu_vcpu_trap.h>
 #include <riscv_asm.h>
 #include <riscv_encoding.h>
 
+	/**
+	 * @brief 记录陷阱信息并跳过触发陷阱的指令
+	 *
+	 * @param __insn_len 触发陷阱指令的长度（2 或 4 字节）
+	 * @param __ttmp 临时寄存器
+	 * @param __taddr 指向 VCPU 陷阱帧的寄存器
+	 *
+	 * @details 保存 SEPC、SCAUSE、STVAL、HTVAL、HTINST 到陷阱帧，
+	 *          将 SEPC 前移指令长度后执行 sret 返回。
+	 */
 .macro TRAP_HANDLER __insn_len __ttmp, __taddr
 	csrr	\__ttmp, CSR_SEPC
 	REG_S	\__ttmp, RISCV_VCPU_TRAP_SEPC(\__taddr)
@@ -41,95 +55,130 @@
 	sret
 .endm
 
+	/**
+	 * @brief 安装临时陷阱处理器
+	 *
+	 * @param __insn_len 触发陷阱指令的长度
+	 * @param __stvec 用于保存原 STVEC 的寄存器
+	 * @param __ttmp 临时寄存器
+	 * @param __taddr 指向 VCPU 陷阱帧的寄存器
+	 */
 .macro SETUP_TRAP __insn_len, __stvec, __ttmp, __taddr
-	/* Change to Temporary exception handler */
+	/* 切换到临时异常处理器 */
 	la	\__stvec, 998f
 	csrrw	\__stvec, CSR_STVEC, \__stvec
 	j	999f
 
-	/* Temporary exception handler */
+	/* 临时异常处理器 */
 	.align 2
 998:
 	TRAP_HANDLER \__insn_len, \__ttmp, \__taddr
 999:
 .endm
 
+	/**
+	 * @brief 恢复原来的陷阱处理器
+	 *
+	 * @param __stvec 保存原 STVEC 的寄存器
+	 */
 .macro RESTORE_TRAP __stvec
-	/* Restore exception handler */
+	/* 恢复异常处理器 */
 	csrw	CSR_STVEC, \__stvec
 .endm
 
+	/**
+	 * @brief 建立非特权访问环境
+	 *
+	 * @param __insn_len 访问指令的长度
+	 * @param __stvec 用于保存原 STVEC 的寄存器
+	 * @param __ttmp 临时寄存器
+	 * @param __taddr 指向 VCPU 陷阱帧的寄存器
+	 */
 .macro SETUP_UNPRIV __insn_len, __stvec, __ttmp, __taddr
-	/* Setup Trap */
+	/* 设置陷阱处理器 */
 	SETUP_TRAP \__insn_len, \__stvec, \__ttmp, \__taddr
 .endm
 
+	/**
+	 * @brief 清理非特权访问环境
+	 *
+	 * @param __stvec 保存原 STVEC 的寄存器
+	 */
 .macro CLEANUP_UNPRIV __stvec
-	/* Restore Trap */
+	/* 恢复陷阱处理器 */
 	RESTORE_TRAP \__stvec
 .endm
 
+	/**
+	 * @brief 非特权访问的通用陷阱处理入口
+	 */
 	.align 3
 	.global __cpu_vcpu_unpriv_trap_handler
 __cpu_vcpu_unpriv_trap_handler:
 	TRAP_HANDLER 4, t0, t1
 
+	/**
+	 * @brief 从客户机内存读取一条指令
+	 *
+	 * @param a0 客户机虚拟地址；返回读取到的指令
+	 * @param a1 指向 VCPU 陷阱帧的指针
+	 * @return a0 返回指令内容（16 位或 32 位）
+	 *
+	 * @details 先读取半字并检查低两位判断指令长度；若为 32 位
+	 *          指令，再读取高半字并拼接。仅使用 t2-t6 临时寄存器。
+	 */
 	.align 3
 	.global __cpu_vcpu_unpriv_read_insn
 __cpu_vcpu_unpriv_read_insn:
-	/* Setup unprivilege access */
+	/* 建立非特权访问环境 */
 	SETUP_UNPRIV 4, t0, t1, a1
 
 	/*
-	 * Read instruction (only t2, t3, t4, t5 and t6 registers available)
-	 *
-	 * HLVX.HU instruction
-	 * 0110010 00011 rs1 100 rd 1110011
+	 * 读取指令（仅可使用 t2、t3、t4、t5、t6 寄存器）
 	 */
 	add	t5, a0, zero
-	/* HLVX.HU a0, (t5) */
-	.word	0x643f4573
+	hlvx.hu a0, (t5)
 	andi	t6, a0, 3
 	addi	t6, t6, -3
 	bne	t6, zero, 2f
 	addi	t5, t5, 2
-	/* HLVX.HU t6, (t5) */
-	.word	0x643f4ff3
+	hlvx.hu t6, (t5)
 	sll	t6, t6, 16
 	add	a0, a0, t6
 2:
 
-	/* Cleanup unprivilege access */
+	/* 清理非特权访问环境 */
 	CLEANUP_UNPRIV t0
 
-	/* Return to C code */
+	/* 返回 C 代码 */
 	ret
 
+	/**
+	 * @brief 从客户机内存读取一个机器字
+	 *
+	 * @param a0 客户机虚拟地址；返回读取到的数据
+	 * @param a1 指向 VCPU 陷阱帧的指针
+	 * @return a0 返回读取到的数据
+	 *
+	 * @details 64 位平台使用 HLV.D，32 位平台使用 HLV.W。
+	 */
 	.align 3
 	.global __cpu_vcpu_unpriv_read_ulong
 __cpu_vcpu_unpriv_read_ulong:
-	/* Setup unprivilege access */
+	/* 建立非特权访问环境 */
 	SETUP_UNPRIV 2, t0, t1, a1
 
 	/*
-	 * Read instruction (only t2, t3, t4, t5 and t6 registers available)
-	 *
-	 * HLV.D instruction
-	 * 0110110 00000 rs1 100 rd 1110011
-	 *
-	 * HLV.W instruction
-	 * 0110100 00000 rs1 100 rd 1110011
+	 * 读取数据（仅可使用 t2、t3、t4、t5、t6 寄存器）
 	 */
 #ifdef CONFIG_64BIT
-	/* HLV.D a0, (a0) */
-	.word	0x6c054573
+	hlv.d a0, (a0)
 #else
-	/* HLV.W a0, (a0) */
-	.word	0x68054573
+	hlv.w a0, (a0)
 #endif
 
-	/* Cleanup unprivilege access */
+	/* 清理非特权访问环境 */
 	CLEANUP_UNPRIV t0
 
-	/* Return to C code */
+	/* 返回 C 代码 */
 	ret

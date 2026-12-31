@@ -122,6 +122,16 @@
 #define arch_inw_p(p)     arch_inw((p))
 #define arch_inl_p(p)     arch_inl((p))
 
+/**
+ * @brief 从 IO 端口按字节宽度连续读入数据
+ *
+ * @param p IO 端口地址（ARM 无独立 IO 空间，实为内存映射的物理地址，小端访问）
+ * @param b 接收数据的缓冲区指针，内部按 uint8_t 数组逐个写入
+ * @param c 要读取的字节个数，为 0 时不做任何操作
+ *
+ * @note c 应为正数：使用 do-while 且以 --c 作为继续条件，传入负数会因符号
+ *       溢出而陷入超长循环
+ */
 static inline void arch_insb(uint64_t p, void *b, int c)
 {
     if (c) {
@@ -134,6 +144,15 @@ static inline void arch_insb(uint64_t p, void *b, int c)
     }
 }
 
+/**
+ * @brief 从 IO 端口按半字（16 位）宽度连续读入数据
+ *
+ * @param p IO 端口地址（内存映射地址，小端访问，每次读同一端口）
+ * @param b 接收数据的缓冲区指针，内部按 uint16_t 数组逐个写入
+ * @param c 要读取的半字个数，为 0 时不做任何操作
+ *
+ * @note c 应为正数，负数会因 do-while 的符号溢出而陷入超长循环
+ */
 static inline void arch_insw(uint64_t p, void *b, int c)
 {
     if (c) {
@@ -146,6 +165,15 @@ static inline void arch_insw(uint64_t p, void *b, int c)
     }
 }
 
+/**
+ * @brief 从 IO 端口按字（32 位）宽度连续读入数据
+ *
+ * @param p IO 端口地址（内存映射地址，小端访问，每次读同一端口）
+ * @param b 接收数据的缓冲区指针，内部按 uint32_t 数组逐个写入
+ * @param c 要读取的字个数，为 0 时不做任何操作
+ *
+ * @note c 应为正数，负数会因 do-while 的符号溢出而陷入超长循环
+ */
 static inline void arch_insl(uint64_t p, void *b, int c)
 {
     if (c) {
@@ -158,6 +186,16 @@ static inline void arch_insl(uint64_t p, void *b, int c)
     }
 }
 
+/**
+ * @brief 向 IO 端口按字节宽度连续写出数据
+ *
+ * @param p IO 端口地址（ARM 无独立 IO 空间，实为内存映射的物理地址，小端访问）
+ * @param b 待写出数据的缓冲区指针，内部按 uint8_t 数组逐个读取
+ * @param c 要写出的字节个数，为 0 时不做任何操作
+ *
+ * @note c 应为正数：使用 do-while 且以 --c 作为继续条件，传入负数会因符号
+ *       溢出而陷入超长循环
+ */
 static inline void arch_outsb(uint64_t p, const void *b, int c)
 {
     if (c) {
@@ -169,6 +207,15 @@ static inline void arch_outsb(uint64_t p, const void *b, int c)
     }
 }
 
+/**
+ * @brief 向 IO 端口按半字（16 位）宽度连续写出数据
+ *
+ * @param p IO 端口地址（内存映射地址，小端访问，每次写同一端口）
+ * @param b 待写出数据的缓冲区指针，内部按 uint16_t 数组逐个读取
+ * @param c 要写出的半字个数，为 0 时不做任何操作
+ *
+ * @note c 应为正数，负数会因 do-while 的符号溢出而陷入超长循环
+ */
 static inline void arch_outsw(uint64_t p, const void *b, int c)
 {
     if (c) {
@@ -180,6 +227,15 @@ static inline void arch_outsw(uint64_t p, const void *b, int c)
     }
 }
 
+/**
+ * @brief 向 IO 端口按字（32 位）宽度连续写出数据
+ *
+ * @param p IO 端口地址（内存映射地址，小端访问，每次写同一端口）
+ * @param b 待写出数据的缓冲区指针，内部按 uint32_t 数组逐个读取
+ * @param c 要写出的字个数，为 0 时不做任何操作
+ *
+ * @note c 应为正数，负数会因 do-while 的符号溢出而陷入超长循环
+ */
 static inline void arch_outsl(uint64_t p, const void *b, int c)
 {
     if (c) {

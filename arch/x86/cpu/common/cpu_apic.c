@@ -87,11 +87,29 @@ typedef struct timer_trace {
 
 static timer_trace_t timer_trace;
 
+/**
+ * @brief 初始化 LAPIC 定时器追踪环形缓冲区
+ *
+ * @details 全零清空 timer_trace（含编程追踪与中断追踪两个环形缓冲及计数字段），
+ *          启用 ENABLE_TIMER_TRACE 时由 trace_timer/trace_timer_irq 使用。
+ */
 void init_trace_timer(void)
 {
     memset(&timer_trace, 0, sizeof(timer_trace));
 }
 
+/**
+ * @brief 记录一次定时器编程（arm）过程的追踪信息
+ *
+ * @param next 下一次定时事件设置的倒计数初值
+ * @param tsc 记录时刻的 TSC 值
+ * @param cc LAPIC 定时器当前计数值（CCR）
+ * @param esr LAPIC 错误状态寄存器值（ESR）
+ * @param lvt LAPIC 定时器本地向量表寄存器值（LVTTR）
+ *
+ * @details 追踪信息写入环形缓冲区 trace_buf，缓冲区写满后
+ *          回绕并递增 wraps 计数。
+ */
 void trace_timer(uint64_t next, uint64_t tsc, uint64_t cc, uint64_t esr, uint64_t lvt)
 {
     timer_te_t *te = &timer_trace.trace_buf[timer_trace.trace_index];
@@ -110,6 +128,16 @@ void trace_timer(uint64_t next, uint64_t tsc, uint64_t cc, uint64_t esr, uint64_
     }
 }
 
+/**
+ * @brief 记录一次 LAPIC 定时器中断进入时的追踪信息
+ *
+ * @param tsc 中断进入时刻的 TSC 值
+ * @param cc 中断进入时 LAPIC 定时器当前计数值（CCR）
+ * @param init 中断进入时 LAPIC 定时器初始计数值（ICR）
+ *
+ * @details 追踪信息写入环形缓冲区 trace_irq_buf，缓冲区写满后
+ *          回绕并递增 irq_wraps 计数，同时累加 irqs 总计数。
+ */
 void trace_timer_irq(uint64_t tsc, uint64_t cc, uint64_t init)
 {
     timer_irq_te_t *tie = &timer_trace.trace_irq_buf[timer_trace.trace_irq_index];
@@ -128,10 +156,31 @@ void trace_timer_irq(uint64_t tsc, uint64_t cc, uint64_t init)
 }
 
 #else
+/**
+ * @brief 初始化 LAPIC 定时器追踪环形缓冲区（关闭 ENABLE_TIMER_TRACE 时的空实现）
+ *
+ * @details 未启用追踪时无需清理 timer_trace，函数体为空。
+ */
 void init_trace_timer(void) {}
 
+/**
+ * @brief 定时器编程追踪（关闭 ENABLE_TIMER_TRACE 时的空实现）
+ *
+ * @param next 下一次定时事件设置的倒计数初值
+ * @param tsc 记录时刻的 TSC 值
+ * @param cc LAPIC 定时器当前计数值（CCR）
+ * @param esr LAPIC 错误状态寄存器值（ESR）
+ * @param lvt LAPIC 定时器本地向量表寄存器值（LVTTR）
+ */
 void trace_timer(uint64_t next, uint64_t tsc, uint64_t cc, uint64_t esr, uint64_t lvt) {}
 
+/**
+ * @brief 定时器中断追踪（关闭 ENABLE_TIMER_TRACE 时的空实现）
+ *
+ * @param tsc 中断进入时刻的 TSC 值
+ * @param cc 中断进入时 LAPIC 定时器当前计数值（CCR）
+ * @param init 中断进入时 LAPIC 定时器初始计数值（ICR）
+ */
 void trace_timer_irq(uint64_t tsc, uint64_t cc, uint64_t init) {}
 #endif /* ENABLE_TIMER_TRACE */
 
@@ -156,7 +205,12 @@ struct cpu_ioapic io_apic[NR_IOAPIC];
 uint32_t          nioapics;
 static int        apic_setup_done = 0;
 
-/* Disable 8259 - write 0xFF in OCW1 master and slave. */
+/**
+ * @brief 屏蔽传统 8259A 中断控制器
+ *
+ * @details 向主片与从片的 OCW1（中断屏蔽寄存器，端口 INT_CTLMASK/INT2_CTLMASK）
+ *          写入 0xFF 屏蔽全部 IRQ，并对主片屏蔽寄存器回读一次以确保写入生效。
+ */
 void i8259_disable(void)
 {
     vmm_outb(0xFF, INT2_CTLMASK);
@@ -164,6 +218,11 @@ void i8259_disable(void)
     vmm_inb(INT_CTLMASK);
 }
 
+/**
+ * @brief 通过 CPUID 判断本地 APIC 是否存在
+ *
+ * @return CPUID 基础特性叶 EDX 中的 APIC 存在标志位（非 0 表示存在）
+ */
 static uint32_t is_lapic_present(void)
 {
     uint32_t a, b, c, d;
@@ -173,28 +232,60 @@ static uint32_t is_lapic_present(void)
     return (d & CPUID_BASE_FEAT_BIT(FEATURES, EDX, APIC));
 }
 
+/**
+ * @brief 读取 LAPIC 寄存器
+ *
+ * @param base LAPIC 寄存器的虚拟地址
+ * @return 该 32 位寄存器的值
+ */
 static inline uint32_t lapic_read(virtual_addr_t base)
 {
     return vmm_readl((void *)base);
 }
 
+/**
+ * @brief 写入 LAPIC 寄存器
+ *
+ * @param base LAPIC 寄存器的虚拟地址
+ * @param val 要写入的 32 位值
+ */
 static inline void lapic_write(virtual_addr_t base, uint32_t val)
 {
     vmm_writel(val, (void *)base);
 }
 
+/**
+ * @brief 读取 IOAPIC 寄存器
+ *
+ * @param ioa_base IOAPIC MMIO 基地址（虚拟地址）
+ * @param reg 寄存器偏移（仅低 8 位有效），先写入 IOREGSEL 再从 IOWIN 读出
+ * @return IOWIN 窗口返回的 32 位寄存器值
+ */
 static uint32_t ioapic_read(virtual_addr_t ioa_base, uint32_t reg)
 {
     vmm_writel((reg & 0xff), (void *)(ioa_base + IOAPIC_IOREGSEL));
     return vmm_readl((void *)(ioa_base + IOAPIC_IOWIN));
 }
 
+/**
+ * @brief 写入 IOAPIC 寄存器
+ *
+ * @param ioa_base IOAPIC MMIO 基地址（虚拟地址）
+ * @param reg 寄存器偏移，写入 IOREGSEL 选择寄存器
+ * @param val 要写入 IOWIN 窗口的 32 位值
+ */
 static void ioapic_write(virtual_addr_t ioa_base, uint8_t reg, uint32_t val)
 {
     vmm_writel(reg, (void *)(ioa_base + IOAPIC_IOREGSEL));
     vmm_writel(val, (void *)(ioa_base + IOAPIC_IOWIN));
 }
 
+/**
+ * @brief 使能 IOAPIC 的指定引脚（清除重定向表项掩码位）
+ *
+ * @param ioapic_addr IOAPIC MMIO 基地址（虚拟地址）
+ * @param pin 引脚（重定向表项）编号
+ */
 static void ioapic_enable_pin(virtual_addr_t ioapic_addr, int pin)
 {
     uint32_t lo = ioapic_read(ioapic_addr, IOAPIC_REDIR_TABLE + pin * 2);
@@ -203,6 +294,12 @@ static void ioapic_enable_pin(virtual_addr_t ioapic_addr, int pin)
     ioapic_write(ioapic_addr, IOAPIC_REDIR_TABLE + pin * 2, lo);
 }
 
+/**
+ * @brief 屏蔽 IOAPIC 的指定引脚（置位重定向表项掩码位）
+ *
+ * @param ioapic_addr IOAPIC MMIO 基地址（虚拟地址）
+ * @param pin 引脚（重定向表项）编号
+ */
 static void ioapic_disable_pin(virtual_addr_t ioapic_addr, int pin)
 {
     uint32_t lo = ioapic_read(ioapic_addr, IOAPIC_REDIR_TABLE + pin * 2);
@@ -211,6 +308,13 @@ static void ioapic_disable_pin(virtual_addr_t ioapic_addr, int pin)
     ioapic_write(ioapic_addr, IOAPIC_REDIR_TABLE + pin * 2, lo);
 }
 
+/**
+ * @brief IOAPIC 中断掩码回调（IRQ chip 的 irq_mask 操作）
+ *
+ * @param irq 宿主中断描述结构，其 chip_data 指向所属的 cpu_ioapic
+ *
+ * @details 通过屏蔽该中断对应 IOAPIC 引脚的重定向表项实现掩码。
+ */
 static void ioapic_irq_mask(vmm_host_irq_t *irq)
 {
     struct cpu_ioapic *ioapic = irq->chip_data;
@@ -218,6 +322,13 @@ static void ioapic_irq_mask(vmm_host_irq_t *irq)
     ioapic_disable_pin(ioapic->vaddr, irq->num);
 }
 
+/**
+ * @brief IOAPIC 中断解除掩码回调（IRQ chip 的 irq_unmask 操作）
+ *
+ * @param irq 宿主中断描述结构，其 chip_data 指向所属的 cpu_ioapic
+ *
+ * @details 通过使能该中断对应 IOAPIC 引脚的重定向表项解除掩码。
+ */
 static void ioapic_irq_unmask(vmm_host_irq_t *irq)
 {
     struct cpu_ioapic *ioapic = irq->chip_data;
@@ -225,12 +336,32 @@ static void ioapic_irq_unmask(vmm_host_irq_t *irq)
     ioapic_enable_pin(ioapic->vaddr, irq->num);
 }
 
+/**
+ * @brief 向本地 APIC 发送中断结束命令（EOI）
+ *
+ * @param irq 宿主中断描述结构（当前未使用）
+ *
+ * @details LAPIC 的 EOI 与具体中断号无关，直接对当前 CPU 的
+ *         LAPIC EOI 寄存器写 0 即可。
+ */
 static void lapic_irq_eoi(vmm_host_irq_t *irq)
 {
     lapic_write(LAPIC_EOI(this_cpu(lapic).vbase), 0);
 }
 
 #ifdef DEBUG_IOAPIC
+
+/**
+ * @brief 读取 IOAPIC 重定向表的 64 位表项（仅调试构建）
+ *
+ * @details 按 IOAPIC_REDIR_TABLE + pin*2 计算低/高 32 位寄存器索引，分别通过
+ *          IOREGSEL/IOWIN 间接读取出后拼成 64 位表项。
+ *
+ * @param[in] ioapic_addr IOAPIC MMIO 基地址（虚拟地址）
+ * @param[in] pin 引脚（重定向表项）编号
+ *
+ * @return 该引脚的重定向表项值
+ */
 static uint64_t ioapic_read_irt_entry(virtual_addr_t ioapic_addr, int pin)
 {
     uint8_t  hia = IOAPIC_REDIR_TABLE + pin * 2;
@@ -246,6 +377,14 @@ static uint64_t ioapic_read_irt_entry(virtual_addr_t ioapic_addr, int pin)
 }
 #endif
 
+/**
+ * @brief 写入 IOAPIC 重定向表项（64 位）
+ *
+ * @param ioapic_addr IOAPIC MMIO 基地址（虚拟地址）
+ * @param pin 引脚（重定向表项）编号
+ * @param entry 要写入的 64 位重定向表项值，按先低 32 位后高 32 位写入
+ * @return 恒返回 VMM_OK
+ */
 static int ioapic_write_irt_entry(virtual_addr_t ioapic_addr, int pin, uint64_t entry)
 {
     uint8_t  hia = IOAPIC_REDIR_TABLE + pin * 2;
@@ -260,6 +399,15 @@ static int ioapic_write_irt_entry(virtual_addr_t ioapic_addr, int pin, uint64_t 
 }
 
 #ifdef DEBUG_IOAPIC
+
+/**
+ * @brief 打印 IOAPIC 全部重定向表项（仅调试构建）
+ *
+ * @details 逐引脚读取 64 位重定向表项，按 "PIN/高 32 位/低 32 位" 的格式输出，
+ *          用于排查中断路由问题。
+ *
+ * @param[in] ioapic_addr IOAPIC MMIO 基地址（虚拟地址）
+ */
 static void ioapic_dump_redirect_table(virtual_addr_t ioapic_addr)
 {
     int      pin;
@@ -276,6 +424,16 @@ static void ioapic_dump_redirect_table(virtual_addr_t ioapic_addr)
 }
 #endif
 
+/**
+ * @brief 将指定 IOAPIC 中断路由到给定的 CPU 中断向量
+ *
+ * @param ioapic 目标 IOAPIC 结构
+ * @param irq IOAPIC 引脚/中断号
+ * @param vector 路由目标的中断向量号
+ * @return 成功返回 VMM_OK；irq 或 vector 越界、写表项失败时返回 VMM_ERR_FAIL
+ *
+ * @details 写入的表项为边沿触发、物理目标模式、初始处于掩码状态。
+ */
 static int ioapic_route_irq_to_vector(struct cpu_ioapic *ioapic, uint32_t irq, uint32_t vector)
 {
     union ioapic_irt_entry entry;
@@ -299,11 +457,23 @@ static int ioapic_route_irq_to_vector(struct cpu_ioapic *ioapic, uint32_t irq, u
     return VMM_OK;
 }
 
+/**
+ * @brief 设置 IOAPIC 的 ID
+ *
+ * @param addr IOAPIC MMIO 基地址（虚拟地址）
+ * @param id IOAPIC 编号，左移 24 位后写入 IOAPIC_ID 寄存器
+ */
 void ioapic_set_id(uint32_t addr, uint32_t id)
 {
     ioapic_write(addr, IOAPIC_ID, id << 24);
 }
 
+/**
+ * @brief 启用 IOAPIC 并断开传统 8259 中断通路
+ *
+ * @details 先调用 i8259_disable() 屏蔽 8259 全部中断，再通过 IMCR（端口 0x22
+ *          选寄存器 0x70、端口 0x23 写 0x01）把中断投递从 8259 切换到 APIC。
+ */
 void ioapic_enable(void)
 {
     i8259_disable();
@@ -313,6 +483,14 @@ void ioapic_enable(void)
     vmm_outb(0x01, 0x23);
 }
 
+/**
+ * @brief 从设备树探测 IOAPIC 并初始化其基地址、ID 与引脚数
+ *
+ * @param nr_ioapics 输出参数，返回探测到的 IOAPIC 数量
+ *                   （非 SMP 配置下强制置为 1；SMP 配置下指针可为 NULL）
+ * @return 成功返回 VMM_OK；找不到 APIC 节点返回 VMM_ERR_NODEV；
+ *         设备树读取失败时返回对应错误码
+ */
 int detect_ioapics(uint32_t *nr_ioapics)
 {
     uint32_t                val;
@@ -373,6 +551,14 @@ int detect_ioapics(uint32_t *nr_ioapics)
     return ret;
 }
 
+/**
+ * @brief 为某个 IOAPIC 引脚建立到 CPU 向量的路由并注册宿主中断芯片
+ *
+ * @param ioapic 目标 IOAPIC 结构
+ * @param irq IOAPIC 引脚/中断号
+ * @param vector 路由目标的中断向量号
+ * @return 恒返回 VMM_OK
+ */
 static int setup_ioapic_irq_route(struct cpu_ioapic *ioapic, uint32_t irq, uint32_t vector)
 {
     /* route the IOAPIC pins to vectors on CPU */
@@ -394,6 +580,11 @@ static int setup_ioapic_irq_route(struct cpu_ioapic *ioapic, uint32_t irq, uint3
 
 #define IOAPIC_IRQ_TO_VECTOR(_ioapic_id, _irq) ((IOAPIC_IRQ_BASE * (_ioapic_id + 1)) + _irq)
 
+/**
+ * @brief 探测并初始化所有 IOAPIC，完成中断路由后启用 IOAPIC
+ *
+ * @return 恒返回 VMM_OK（探测失败时由 BUG_ON 断言）
+ */
 static int setup_ioapic(void)
 {
     int i, nr;
@@ -417,6 +608,16 @@ static int setup_ioapic(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 使能当前 CPU 的本地 APIC 并完成寄存器初始配置
+ *
+ * @param cpu CPU 编号，写入逻辑目的寄存器（LDR）的高字节
+ * @return 恒返回 1，表示使能完成
+ *
+ * @details 依次配置任务优先级、使能 APIC 并设置伪中断向量、逻辑目的、
+ *          目的格式、错误向量，按版本掩码定时器/性能计数器/热传感器
+ *          等 LVT 条目，最后发送一次 EOI。
+ */
 int lapic_enable(unsigned cpu)
 {
     uint32_t val, nlvt;
@@ -470,6 +671,12 @@ int lapic_enable(unsigned cpu)
     return 1;
 }
 
+/**
+ * @brief 初始化当前 CPU 的本地 APIC（映射基地址并读取版本信息）
+ *
+ * @param cpu CPU 编号，透传给 lapic_enable()
+ * @return 恒返回 VMM_OK（APIC 不存在或映射失败时由 BUG_ON 断言）
+ */
 static int setup_lapic(int cpu)
 {
     /* Configuration says that  support APIC but its not present! */
@@ -503,6 +710,11 @@ static int setup_lapic(int cpu)
     return VMM_OK;
 }
 
+/**
+ * @brief 初始化本地 APIC 与 IO APIC（仅 BSP 调用 IOAPIC 部分）
+ *
+ * @return 恒返回 VMM_OK
+ */
 int apic_init(void)
 {
     setup_lapic(0);
@@ -520,17 +732,25 @@ static void lapic_set_timer_count(uint32_t count, int periodic);
 static void lapic_stop_timer(void);
 
 struct lapic_timer {
-    uint8_t                  timer_name[APIC_NAME_LEN];
-    uint32_t                 timer_cpu;
-    uint32_t                 freq_khz;
-    uint32_t                 armed;
-    struct cpu_lapic        *lapic;
+    uint8_t             timer_name[APIC_NAME_LEN];
+    uint32_t            timer_cpu;
+    uint32_t            freq_khz;
+    uint32_t            armed;
+    struct cpu_lapic   *lapic;
     vmm_host_irq_chip_t irq_chip;
-    vmm_clock_chip_t         clock_chip;
-    vmm_clocksource_t        clock_src;
+    vmm_clock_chip_t    clock_chip;
+    vmm_clocksource_t   clock_src;
 } lapic_sys_timer = {0};
 
 #ifdef CONFIG_USE_DEADLINE_TSC
+
+/**
+ * @brief 查询 CPU 是否支持 TSC deadline 定时器
+ *
+ * @details 执行 CPUID 基础特性叶（叶 1），检查 ECX 中的 TSC deadline 特性位。
+ *
+ * @return 特性位置位返回非 0，否则返回 0
+ */
 int is_tsc_deadline_supported(void)
 {
     uint32_t a, b, c, d;
@@ -541,6 +761,13 @@ int is_tsc_deadline_supported(void)
 }
 #endif
 
+/**
+ * @brief LAPIC 定时器中断处理函数
+ *
+ * @param irq_no 触发本次处理的中断号（当前未使用）
+ * @param dev 指向 struct lapic_timer 的私有数据指针
+ * @return 已注册事件处理器时返回 VMM_IRQ_HANDLED，否则返回 VMM_IRQ_NONE
+ */
 static vmm_irq_return_t lapic_clock_chip_irq_handler(int irq_no, void *dev)
 {
     struct lapic_timer *timer = (struct lapic_timer *)dev;
@@ -570,6 +797,13 @@ static vmm_irq_return_t lapic_clock_chip_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief 设置 LAPIC 时钟芯片的工作模式
+ *
+ * @param mode 目标时钟芯片模式；周期模式与未使用/关闭/默认模式均触发断言，
+ *             单次触发（ONESHOT）模式无需额外操作直接返回
+ * @param cc 时钟芯片结构指针（为空时断言）
+ */
 static void lapic_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *cc)
 {
     BUG_ON(cc == NULL);
@@ -593,6 +827,12 @@ static void lapic_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip
     }
 }
 
+/**
+ * @brief 装载（arm）LAPIC 定时器：清除 LVT 定时器条目的掩码位
+ *
+ * @param timer LAPIC 定时器结构，置其 armed 标志为 1
+ * @return 恒返回 VMM_OK
+ */
 static int lapic_arm_timer(struct lapic_timer *timer)
 {
     uint32_t lvt;
@@ -609,6 +849,12 @@ static int lapic_arm_timer(struct lapic_timer *timer)
     return VMM_OK;
 }
 
+/**
+ * @brief 卸载（disarm）LAPIC 定时器：置位 LVT 定时器条目的掩码位
+ *
+ * @param timer LAPIC 定时器结构，置其 armed 标志为 0
+ * @return 恒返回 VMM_OK
+ */
 static __unused int lapic_disarm_timer(struct lapic_timer *timer)
 {
     uint32_t lvt;
@@ -626,6 +872,19 @@ static __unused int lapic_disarm_timer(struct lapic_timer *timer)
 }
 
 #ifdef CONFIG_USE_DEADLINE_TSC
+
+/**
+ * @brief 以 TSC deadline 方式设置 LAPIC 定时器到期时刻
+ *
+ * @details 取当前 TSC 加上相对延时 next 写入 MSR_IA32_TSC_DEADLINE；由于写入
+ *          前可能已被中断打断导致目标时刻过期（硬件会忽略过期值），写完再次
+ *          读取 TSC 校验，若 TSC 已超过目标值则重算重试，最多 5 次，仍未成功
+ *          则 BUG_ON 断言。
+ *
+ * @param[in] next 相对当前时刻的延时（TSC 周期数）
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int lapic_set_deadline(uint64_t next)
 {
     uint64_t res;
@@ -648,6 +907,12 @@ _tryagain:
 }
 #endif
 
+/**
+ * @brief 以单次触发（one-shot）模式设置 LAPIC 定时器初始计数
+ *
+ * @param next 倒计数初值，写入定时器初始计数寄存器（ICR）
+ * @return 恒返回 VMM_OK
+ */
 static int lapic_set_icr(uint64_t next)
 {
     /* set the timer in one-shot mode. */
@@ -657,6 +922,18 @@ static int lapic_set_icr(uint64_t next)
     return VMM_OK;
 }
 
+/**
+ * @brief 时钟芯片接口：设置下一次定时器事件
+ *
+ * @param next 距下次事件的倒计数值（周期数）
+ * @param cc 时钟芯片结构指针（由 container_of 还原出 lapic_timer）
+ * @return 非 Deadline 路径返回 lapic_set_icr() 的结果（VMM_OK）；
+ *         Deadline 路径返回 lapic_set_deadline() 的结果
+ *
+ * @note 定时器未装载时先调用 lapic_arm_timer() 装载；操作前后
+ *       以当前 CPU 的 lapic 自旋锁保护（Deadline 提前返回路径
+ *       未释放该锁，见代码疑点报告）。
+ */
 static int lapic_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 {
     struct lapic_timer *timer = container_of(cc, struct lapic_timer, clock_chip);
@@ -690,6 +967,12 @@ static int lapic_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
     return rc;
 }
 
+/**
+ * @brief LAPIC 定时器中断掩码回调（IRQ chip 的 irq_mask 操作）
+ *
+ * @param irq 宿主中断描述结构，其 chip_data 指向对应的 lapic_timer；
+ *            置位其 LAPIC LVT 定时器条目的掩码位以关闭定时器中断
+ */
 static void lapic_timer_irq_mask(vmm_host_irq_t *irq)
 {
     struct lapic_timer *timer = (struct lapic_timer *)irq->chip_data;
@@ -704,6 +987,12 @@ static void lapic_timer_irq_mask(vmm_host_irq_t *irq)
     vmm_spin_unlock_irq_restore(&this_cpu(lapic).lock, flags);
 }
 
+/**
+ * @brief LAPIC 定时器中断解除掩码回调（IRQ chip 的 irq_unmask 操作）
+ *
+ * @param irq 宿主中断描述结构，其 chip_data 指向对应的 lapic_timer；
+ *            清除其 LAPIC LVT 定时器条目的掩码位以使能定时器中断
+ */
 static void lapic_timer_irq_unmask(vmm_host_irq_t *irq)
 {
     struct lapic_timer *timer = (struct lapic_timer *)irq->chip_data;
@@ -711,7 +1000,7 @@ static void lapic_timer_irq_unmask(vmm_host_irq_t *irq)
 
     vmm_spin_lock_irq_save(&this_cpu(lapic).lock, flags);
 
-    /* Disable the local APIC timer */
+    /* Enable the local APIC timer */
     lvt = lapic_read(LAPIC_LVTTR(timer->lapic->vbase));
     lvt &= ~APIC_LVT_MASKED;
     lapic_write(LAPIC_LVTTR(timer->lapic->vbase), lvt);
@@ -719,6 +1008,15 @@ static void lapic_timer_irq_unmask(vmm_host_irq_t *irq)
     vmm_spin_unlock_irq_restore(&this_cpu(lapic).lock, flags);
 }
 
+/**
+ * @brief 初始化并注册 LAPIC 时钟芯片（clock chip）及其定时器中断
+ *
+ * @return 恒返回 VMM_OK（定时器中断注册失败时由 BUG_ON 断言）
+ *
+ * @details 填充时钟芯片回调（set_mode、set_next_event）、注册 IRQ
+ *          chip 的掩码/解掩码/EOI 操作，并按校准频率计算 mult/shift
+ *          与最大间隔。
+ */
 int __cpuinit lapic_clock_chip_init(void)
 {
     int      rc, irq;
@@ -778,25 +1076,46 @@ int __cpuinit lapic_clock_chip_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 时钟源接口：读取当前计数值
+ *
+ * @param cs 时钟源结构指针（当前未使用）
+ * @return 串行化读取的 TSC 值
+ */
 static uint64_t lapic_clocksource_read(vmm_clocksource_t *cs)
 {
     return get_tsc_serialized();
 }
 
 /*
- * We use TSC Deadline mode in which clock source is the CPU's
- * timestamp counter. This can't be enabled or disabled.
+ * 时钟源即 CPU 的 TSC（TSC Deadline 模式），无法被启用或关闭。
+ */
+/**
+ * @brief 时钟源接口：启用时钟源
+ *
+ * @param cs 时钟源结构指针（当前未使用）
+ * @return 恒返回 VMM_OK
  */
 static int lapic_clocksource_enable(vmm_clocksource_t *cs)
 {
     return VMM_OK;
 }
 
+/**
+ * @brief 时钟源接口：关闭时钟源
+ *
+ * @param cs 时钟源结构指针（当前未使用；TSC 无法关闭，空操作）
+ */
 static void lapic_clocksource_disable(vmm_clocksource_t *cs)
 {
     return;
 }
 
+/**
+ * @brief 初始化并注册 LAPIC 时钟源（基于 TSC 计数）
+ *
+ * @return 返回 vmm_clocksource_register() 的执行结果
+ */
 int __cpuinit lapic_clocksource_init(void)
 {
     int rc;
@@ -817,6 +1136,11 @@ int __cpuinit lapic_clocksource_init(void)
     return rc;
 }
 
+/**
+ * @brief 利用 PIT 通道 2 门控信号校准 TSC 频率
+ *
+ * @return TSC 频率估计值，单位 kHz（PIT 计时约 50ms 期间 TSC 增量除以 50）
+ */
 static uint32_t __init pit_calibrate_tsc(void)
 {
     cycles_t start, end;
@@ -829,8 +1153,8 @@ static uint32_t __init pit_calibrate_tsc(void)
     vmm_outb((pit_tick_rate / (1000 / 50)) >> 8, 0x42);
     start = get_tsc_serialized();
 
-    while ((vmm_inb(0x61) & 0x20) == 0)
-        ;
+    while ((vmm_inb(0x61) & 0x20) == 0) {
+    }
 
     end = get_tsc_serialized();
 
@@ -838,6 +1162,14 @@ static uint32_t __init pit_calibrate_tsc(void)
 }
 
 /* NOTE: lapic lock should be held before calling this */
+/**
+ * @brief 设置 LAPIC 定时器计数并按周期/单次模式启动
+ *
+ * @param count 写入初始计数寄存器（ICR）的倒计数初值
+ * @param periodic 非 0 表示周期模式，0 表示单次触发模式
+ *
+ * @note 调用前必须持有 lapic 自旋锁。分频寄存器固定为 1（直接使用总线频率）。
+ */
 static void lapic_set_timer_count(uint32_t count, int periodic)
 {
     uint32_t lvt;
@@ -863,6 +1195,13 @@ static void lapic_set_timer_count(uint32_t count, int periodic)
     lapic_write(LAPIC_TIMER_ICR(this_cpu(lapic).vbase), count);
 }
 
+/**
+ * @brief 停止 LAPIC 定时器
+ *
+ * @details 先把初始计数寄存器 ICR 写 0 停止计数；启用 TSC deadline 且当前为
+ *          deadline 模式时，把 MSR_IA32_TSC_DEADLINE 清零以关闭定时器；最后
+ *          置位 LVT 定时器条目的屏蔽位。
+ */
 static void lapic_stop_timer(void)
 {
     uint32_t lvt;
@@ -891,6 +1230,15 @@ static void lapic_stop_timer(void)
     lapic_write(LAPIC_LVTTR(this_cpu(lapic).vbase), lvt);
 }
 
+/**
+ * @brief 以 TSC 为基准校准 LAPIC 定时器计数频率
+ *
+ * @return LAPIC 定时器频率，单位 kHz（周期模式下计数差值按
+ *         tsc_khz 折算后除以 1000）
+ *
+ * @details 启动周期模式定时器，在 TSC 或计数差达到 1 亿个 tick
+ *          后停止并计算频率。
+ */
 uint32_t __init lapic_calibrate_timer(void)
 {
     const uint32_t tick_count = 100000000;
@@ -917,6 +1265,15 @@ uint32_t __init lapic_calibrate_timer(void)
     return (apic_Hz / 1000);
 }
 
+/**
+ * @brief 初始化 LAPIC 系统定时器：校准频率并注册 x86 系统定时器操作
+ *
+ * @return APIC 尚未完成初始化时返回 VMM_ERR_FAIL，否则返回 VMM_OK
+ *
+ * @details 根据 CPUID 结果选择 TSC Deadline 或 LAPIC 内部计数模式，
+ *          依次用 PIT 校准 TSC 频率、校准 LAPIC 频率，并以 TSC 频率
+ *          作为高精度定时器频率。
+ */
 int __init lapic_timer_init(void)
 {
     struct x86_system_timer_ops lapic_sys_timer_ops;

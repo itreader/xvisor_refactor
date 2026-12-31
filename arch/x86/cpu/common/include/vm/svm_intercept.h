@@ -26,6 +26,15 @@
 
 #include <cpu_vm.h>
 
+/**
+ * @brief 处理一次 SVM #VMEXIT 陷入
+ *
+ * 预期按 VMCB 中的 exitcode 分发处理客户机陷入；实际运行路径使用的是
+ * svm/intercept.c 中的 handle_vcpuexit()。
+ *
+ * @param context 发生陷入的虚拟 CPU 硬件上下文，提供 vmcb 与 exitcode
+ * @note 当前代码树中只有声明，未找到对应实现
+ */
 extern void handle_vmexit(struct vcpu_hw_context *context);
 
 #define _INTRCPT_READ_CR0_OFFSET  0
@@ -115,6 +124,15 @@ extern void handle_vmexit(struct vcpu_hw_context *context);
 /* values which would create fault when the guest make a syscall */
 #define SYSENTER_CS_FAULT         0
 
+/**
+ * @brief 转储客户机（SVM vCPU）当前体系结构状态
+ *
+ * 打印 VMCB 与影子寄存器中的通用寄存器、CR0/CR2/CR3/CR4、RIP 及
+ * 各段寄存器（CS/DS/ES/SS/FS/GS/GDT/LDT/IDT/TR），并逐位遍历
+ * RFLAGS 低 32 位输出各标志名称（CF/ZF/SF/IF 等）。
+ *
+ * @param context 待转储的虚拟 CPU 硬件上下文，提供 vmcb 与 g_regs
+ */
 void svm_dump_guest_state(struct vcpu_hw_context *context);
 
 #endif

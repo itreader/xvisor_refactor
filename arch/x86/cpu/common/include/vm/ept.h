@@ -183,7 +183,34 @@ typedef union {
     } pe;
 } ept_pte_t;
 
+/**
+ * @brief 为 vCPU 分配扩展页表（EPT）根表 PML4 并初始化 EPTP
+ *
+ * 从页表内存池取一页清零作为 PML4，按 CPUID（vmx_ept_vpid_cap）选择
+ * 内存类型（UC/WB）、设置 4 级页表深度后写入上下文的 eptp 与 n_cr3；
+ * 随后把复位向量 0xF000 建为无权限映射，使客户机首次执行即触发 EPT
+ * 缺页，从而按需映射 BIOS。
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，成功后写入 eptp 与 n_cr3
+ * @return 成功返回 VMM_OK；根表页分配失败返回 VMM_ERR_NOMEM
+ */
 int setup_ept(struct vcpu_hw_context *context);
+
+/**
+ * @brief 在客户机 EPT 中建立或更新 gphys 到 hphys 的映射
+ *
+ * 逐级译码并按需分配 PML4E/PDPTE/PDE/PTE；pg_size 为 1G/2M 时直接在
+ * 对应大页级写入映射；映射新建或保护位变化后执行单上下文 INVEPT。
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，提供 EPT 根表（n_cr3）与页表内存池
+ * @param gphys 客户机物理地址（映射区间起始）
+ * @param hphys 宿主机物理地址（映射目标）
+ * @param pg_size 映射页大小，取 EPT_PAGE_SIZE_1G / 2M / 4K 之一
+ * @param pg_prot EPT 条目保护属性位（EPT_PROT_READ / WRITE / EXEC_S / EXEC_U 组合）
+ * @return 成功或映射无需变化返回 VMM_OK；页表内存耗尽返回 VMM_ERR_NOMEM；
+ *         下级表物理地址无法映射返回 VMM_ERR_NOENT；同一路径已存在
+ *         不同目标或不同大小的驻留映射返回 VMM_ERR_BUSY
+ */
 int ept_create_pte_map(struct vcpu_hw_context *context, physical_addr_t gphys, physical_addr_t hphys, size_t pg_size, uint32_t pg_prot);
 
 #endif /* __EPT_H */

@@ -13,6 +13,15 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-px30.c
+ * @brief Rockchip PX30/RK3326 时钟控制器（CRU 与 PMU CRU）的时钟表与初始化。
+ *
+ * 包含 PLL 速率表、CPU 频率表、主 CRU 与 PMU CRU 的分支时钟描述符，并在
+ * px30_clock_init 与 px30_pmu_clock_init 中分别注册两套时钟；同时提供
+ * panic 时的寄存器转储。
+ */
+
 #include <dt-bindings/clock/px30-cru.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
@@ -23,6 +32,16 @@
 #define PX30_GRF_SOC_STATUS0 0x480
 #define PX30_FRAC_MAX_PRATE  600000000
 
+/**
+ * @enum px30_plls
+ * @brief PX30 主 CRU 各 PLL 在数组中的下标。
+ *
+ * - apll：应用处理器 PLL，ARMCLK 主源。
+ * - dpll：DDR PLL，速率表为空。
+ * - cpll：通用 PLL，可作显示与外设源。
+ * - npll：NPU 与显示相关 PLL。
+ * - apll_b_h 与 apll_b_l：预留给大小核 APLL 的高低位描述，当前数组未使用。
+ */
 enum px30_plls {
     apll,
     dpll,
@@ -32,10 +51,21 @@ enum px30_plls {
     apll_b_l,
 };
 
+/**
+ * @enum px30_pmu_plls
+ * @brief PMU CRU 内 PLL 的数组下标。
+ *
+ * - gpll：PMU 域通用 PLL，寄存器位于 PMU 窗口。
+ */
 enum px30_pmu_plls {
     gpll,
 };
 
+/*
+ * PX30 的 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。每项由
+ * RK3036_PLL_RATE 展开为 rate、refdiv、fbdiv、postdiv1、postdiv2、dsmpd 与
+ * frac：输出频率等于 24MHz 乘 fbdiv，再除以 refdiv 与两级后分频之积。
+ */
 static struct rockchip_pll_rate_table px30_pll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(1608000000, 1, 67, 1, 1, 1, 0), RK3036_PLL_RATE(1584000000, 1, 66, 1, 1, 1, 0),
@@ -62,11 +92,20 @@ static struct rockchip_pll_rate_table px30_pll_rates[] = {
     RK3036_PLL_RATE(96000000, 1, 64, 4, 4, 1, 0),   {/* sentinel */},
 };
 
+/*
+ * CPU 频率相关分频位段：ACLKM 位于 CLKSEL_CON(0) 第 12 位起的 3 位，
+ * PCLK_DBG 位于第 8 位起的 4 位。常量只描述位段，写入时要配合高 16 位写
+ * 使能掩码。
+ */
 #define PX30_DIV_ACLKM_MASK     0x7
 #define PX30_DIV_ACLKM_SHIFT    12
 #define PX30_DIV_PCLK_DBG_MASK  0xf
 #define PX30_DIV_PCLK_DBG_SHIFT 8
 
+/*
+ * 构造 CPU 频率表中的一条分频设置：reg 指向 CLKSEL_CON(0)，val 由两次
+ * HIWORD_UPDATE 相或，一次写只改 ACLKM 与 PCLK_DBG 两个位段。
+ */
 #define PX30_CLKSEL0(_aclock_core, _pclock_dbg)                                                                                                      \
     {                                                                                                                                                \
         .reg = PX30_CLKSEL_CON(0),                                                                                                                   \
@@ -74,6 +113,10 @@ static struct rockchip_pll_rate_table px30_pll_rates[] = {
                HIWORD_UPDATE(_pclock_dbg, PX30_DIV_PCLK_DBG_MASK, PX30_DIV_PCLK_DBG_SHIFT),                                                          \
     }
 
+/*
+ * 构造 CPU 频率表条目：prate 为目标主频，divs 数组保存该频率下要同步写入的
+ * 分频寄存器与值，PX30 只有一项。
+ */
 #define PX30_CPUCLK_RATE(_prate, _aclock_core, _pclock_dbg)                                                                                          \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -82,6 +125,10 @@ static struct rockchip_pll_rate_table px30_pll_rates[] = {
         },                                                                                                                                          \
     }
 
+/*
+ * PX30 的 CPU 频率与配套分频表，按频率降序排列；切换主频时按 prate 查表并
+ * 写入对应分频值，使各总线分频随主频同步调整。
+ */
 static struct rockchip_cpuclock_rate_table px30_cpuclock_rates[] __initdata = {
     PX30_CPUCLK_RATE(1608000000, 1, 7), PX30_CPUCLK_RATE(1584000000, 1, 7), PX30_CPUCLK_RATE(1560000000, 1, 7), PX30_CPUCLK_RATE(1536000000, 1, 7),
     PX30_CPUCLK_RATE(1512000000, 1, 7), PX30_CPUCLK_RATE(1488000000, 1, 5), PX30_CPUCLK_RATE(1464000000, 1, 5), PX30_CPUCLK_RATE(1440000000, 1, 5),
@@ -92,6 +139,11 @@ static struct rockchip_cpuclock_rate_table px30_cpuclock_rates[] __initdata = {
     PX30_CPUCLK_RATE(408000000, 1, 1),  PX30_CPUCLK_RATE(312000000, 1, 1),  PX30_CPUCLK_RATE(216000000, 1, 1),  PX30_CPUCLK_RATE(96000000, 1, 1),
 };
 
+/*
+ * ARMCLK 的寄存器布局：core_reg 指向 CLKSEL_CON(0)；核心分频在第 0 位起、
+ * 掩码 0xf；复用器在第 7 位、掩码 1，0 选择 apll_core，1 选择 gpll_core；
+ * pll_name 提供 ARMCLK 绑定的 PLL 名。
+ */
 static const struct rockchip_cpuclock_reg_data px30_cpuclock_data = {
     .core_reg       = PX30_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -103,6 +155,10 @@ static const struct rockchip_cpuclock_reg_data px30_cpuclock_data = {
     .pll_name       = "pll_apll",
 };
 
+/*
+ * 各时钟的父时钟名数组，数组下标就是复用器寄存器中的取值；PNAME 宏把它定义
+ * 为 init 段中的静态常量字符指针数组，供分支描述符按下标引用。
+ */
 PNAME(mux_pll_p)                          = {"xin24m"};
 PNAME(mux_usb480m_p)                      = {"xin24m", "usb480m_phy", "clock_rtc32k_pmu"};
 PNAME(mux_armclock_p)                     = {"apll_core", "gpll_core"};
@@ -154,6 +210,11 @@ PNAME(mux_uart0_pmu_p)                                        = {"clock_uart0_pm
 PNAME(mux_usbphy_ref_p)                                       = {"xin24m", "clock_ref24m_pmu"};
 PNAME(mux_mipidsiphy_ref_p)                                   = {"xin24m", "clock_ref24m_pmu"};
 
+/*
+ * 主 CRU 的四路 PLL 描述符，类型 pll_rk3328，PLL_CON 偏移按 0x20 递增，
+ * 模式位落在 MODE_CON 的第 0、4、2、6 位，锁定状态位从第 0 位起递增；
+ * DPLL 速率表为空。
+ */
 static struct rockchip_pll_clock px30_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3328, PLL_APLL, "apll", mux_pll_p, 0, PX30_PLL_CON(0), PX30_MODE_CON, 0, 0, 0, px30_pll_rates),
     [dpll] = PLL(pll_rk3328, PLL_DPLL, "dpll", mux_pll_p, 0, PX30_PLL_CON(8), PX30_MODE_CON, 4, 1, 0, NULL),
@@ -161,14 +222,29 @@ static struct rockchip_pll_clock px30_pll_clocks[] __initdata = {
     [npll] = PLL(pll_rk3328, PLL_NPLL, "npll", mux_pll_p, 0, PX30_PLL_CON(24), PX30_MODE_CON, 6, 4, 0, px30_pll_rates),
 };
 
+/*
+ * PMU CRU 的 GPLL 描述符：寄存器位于 PMU PLL 窗口，模式寄存器为
+ * PX30_PMU_MODE，锁定状态取第 3 位，带完整速率表。
+ */
 static struct rockchip_pll_clock px30_pmu_pll_clocks[] __initdata = {
     [gpll] = PLL(pll_rk3328, PLL_GPLL, "gpll", mux_pll_p, 0, PX30_PMU_PLL_CON(0), PX30_PMU_MODE, 0, 3, 0, px30_pll_rates),
 };
 
+/*
+ * 分支时钟通用标志：
+ * - MFLAGS 为复用器高位掩码写。
+ * - DFLAGS 为分频器高位掩码写。
+ * - GFLAGS 为门控高位掩码写加“写 1 关闭门控”极性。
+ */
 #define MFLAGS CLK_MUX_HIWORD_MASK
 #define DFLAGS CLK_DIVIDER_HIWORD_MASK
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在源
+ * 时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT 允许向上游传播
+ * 改频请求。
+ */
 static struct rockchip_clock_branch px30_pdm_fracmux __initdata =
     MUX(0, "clock_pdm_mux", mux_pdm_p, CLK_SET_RATE_PARENT, PX30_CLKSEL_CON(26), 15, 1, MFLAGS);
 
@@ -211,6 +287,15 @@ static struct rockchip_clock_branch px30_rtc32k_pmu_fracmux __initdata =
 static struct rockchip_clock_branch px30_uart0_pmu_fracmux __initdata =
     MUX(0, "clock_uart0_pmu_mux", mux_uart0_pmu_p, CLK_SET_RATE_PARENT, PX30_PMU_CLKSEL_CON(4), 14, 2, MFLAGS);
 
+/*
+ * PX30 的分支时钟表，按芯片时钟架构图分组：
+ * - GATE 在 CLKGATE_CON 的指定偏移与位号建门控。
+ * - COMPOSITE 在同一 CLKSEL_CON 内组合复用器、分频器与门控。
+ * - COMPOSITE_NOMUX、COMPOSITE_NODIV 与 COMPOSITE_NOGATE 为简化组合。
+ * - COMPOSITE_FRACMUX 为小数分频器加输出复用器，末尾给出父时钟最大频率。
+ * - DIV、FACTOR、FACTOR_GATE、MMC 与 INVERTER 对应纯分频、固定比例、
+ *   带门控比例、MMC 相位与反相时钟。
+ */
 static struct rockchip_clock_branch px30_clock_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 1
@@ -647,15 +732,29 @@ static struct rockchip_clock_branch px30_clock_branches[] __initdata = {
     GATE(PCLK_GMAC, "pclock_gmac", "pclock_gmac_pre", 0, PX30_CLKGATE_CON(8), 3, GFLAGS),
 };
 
+/*
+ * PX30 的 GPU 时钟源分支：在 CLKSEL_CON(1) 第 8 到 6 位选择 GPLL、虚拟 CPLL、
+ * USB480M 或虚拟 NPLL，再做 4 位分频并挂门控；仅在设备树兼容串为
+ * rockchip,px30 时注册。
+ */
 static struct rockchip_clock_branch px30_gpu_src_clock[] __initdata = {
     COMPOSITE(
         0, "clock_gpu_src", mux_gpll_dmycpll_usb480m_dmynpll_p, 0, PX30_CLKSEL_CON(1), 6, 2, MFLAGS, 0, 4, DFLAGS, PX30_CLKGATE_CON(0), 8, GFLAGS),
 };
 
+/*
+ * RK3326 的 GPU 时钟源分支：与 PX30 版本使用同一寄存器布局，但父时钟
+ * 列表中第四项为真实 NPLL 而非虚拟 NPLL；设备树不是 rockchip,px30 时注册。
+ */
 static struct rockchip_clock_branch rk3326_gpu_src_clock[] __initdata = {
     COMPOSITE(0, "clock_gpu_src", mux_gpll_dmycpll_usb480m_npll_p, 0, PX30_CLKSEL_CON(1), 6, 2, MFLAGS, 0, 4, DFLAGS, PX30_CLKGATE_CON(0), 8, GFLAGS),
 };
 
+/*
+ * PMU CRU 的分支时钟表：包含 RTC 32kHz 小数分频、24MHz 分频、WiFi 与
+ * UART0 的 PMU 时钟源，以及 PMU 域总线门控；寄存器偏移使用 PMU 窗口的
+ * CLKSEL_CON 与 CLKGATE_CON 宏换算。
+ */
 static struct rockchip_clock_branch px30_clock_pmu_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 2
@@ -707,6 +806,10 @@ static struct rockchip_clock_branch px30_clock_pmu_branches[] __initdata = {
     GATE(0, "pclock_cru_pmu", "pclock_pmu_pre", CLK_IGNORE_UNUSED, PX30_PMU_CLKGATE_CON(0), 8, GFLAGS),
 };
 
+/*
+ * PMU CRU 的关键时钟名单：覆盖总线准备时钟、GPU 与 USB 常开时钟、PLL 与
+ * UART2 等，注册后禁止关闭。
+ */
 static const char *const px30_pmucru_critical_clocks[] __initconst = {
     "aclock_bus_pre", "pclock_bus_pre", "hclock_bus_pre", "aclock_peri_pre", "hclock_peri_pre", "aclock_gpu_niu", "pclock_top_pre",
     "pclock_pmu_pre", "hclock_usb_niu", "pll_npll",       "usb480m",         "clock_uart2",     "pclock_uart2",
@@ -715,6 +818,12 @@ static const char *const px30_pmucru_critical_clocks[] __initconst = {
 static void __iomem *px30_cru_base;
 static void __iomem *px30_pmucru_base;
 
+/**
+ * @brief 打印 PX30 主 CRU 与 PMU CRU 的寄存器快照。
+ *
+ * 主 CRU 基址非空时以 32 字节每行、4 字节分组转储起始 0x400 字节；PMU CRU
+ * 基址非空时转储起始 0x90 字节。任一基址为空则跳过对应区域。
+ */
 void px30_dump_cru(void)
 {
     if (px30_cru_base) {
@@ -730,6 +839,17 @@ void px30_dump_cru(void)
 
 EXPORT_SYMBOL_GPL(px30_dump_cru);
 
+/**
+ * @brief panic 通知回调，触发 CRU 寄存器转储。
+ *
+ * 忽略全部入参，只调用转储函数后返回 NOTIFY_DONE。
+ *
+ * @param[in] this 通知块自身，未使用。
+ * @param[in] ev 事件编号，未使用。
+ * @param[in] ptr 事件附加数据，未使用。
+ *
+ * @return 固定返回 NOTIFY_DONE。
+ */
 static int px30_clock_panic(struct notifier_block *this, uint64_t ev, void *ptr)
 {
     px30_dump_cru();
@@ -740,6 +860,23 @@ static struct notifier_block px30_clock_panic_block = {
     .notifier_call = px30_clock_panic,
 };
 
+/**
+ * @brief 初始化 PX30 主 CRU 并注册全部时钟。
+ *
+ * 步骤与失败路径：
+ * - 映射 CRU 寄存器区；失败时打印错误后返回。
+ * - 保存基址并调用 rockchip_clock_init 建立提供者上下文；失败时打印错误、
+ *   解除映射并返回。
+ * - 注册 aclock_dmac 固定比例时钟（取自 aclock_bus_pre，比例 1 比 1），成功
+ *   后按 ACLK_DMAC 建立查找项；该门控实际由 SGRF 的 soc_con1 第 11 位控制，
+ *   所以不在 CRU 门控表中。
+ * - 依次注册 PLL 表（GRF 状态偏移 0x480）与主分支表；再按设备树兼容串选择
+ *   PX30 或 RK3326 的 GPU 时钟源表。
+ * - 注册 ARMCLK、12 组软复位（基址偏移 0x300）与 0xb8 的重启通知，登记
+ *   时钟提供者，最后挂上 panic 通知块。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init px30_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;
@@ -795,6 +932,18 @@ static void __init px30_clock_init(struct device_node *np)
 
 CLK_OF_DECLARE(px30_cru, "rockchip,px30-cru", px30_clock_init);
 
+/**
+ * @brief 初始化 PX30 PMU CRU 并注册 PMU 域时钟。
+ *
+ * 映射 PMU CRU 寄存器区，失败时打印错误返回；随后建立提供者上下文并注册
+ * PMU PLL、PMU 分支表与 PMU 关键时钟，最后登记时钟提供者。本函数不注册
+ * 软复位与重启通知。
+ *
+ * @note 上下文初始化失败时直接返回，没有解除已映射的 PMU CRU 区域，造成
+ *       映射泄漏。属代码现状，本批仅登记不改。
+ *
+ * @param[in] np 设备树中 PMU CRU 控制器节点。
+ */
 static void __init px30_pmu_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

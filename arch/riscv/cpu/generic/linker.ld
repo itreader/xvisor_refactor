@@ -18,7 +18,15 @@
  *
  * @file linker.ld
  * @author Anup Patel (anup@brainfault.org)
- * @brief CPU specific linker script
+ * @brief RISC-V 通用 CPU 的链接脚本
+ * @details
+ * 定义 Hypervisor 镜像的内存布局：代码段（.text）、初始化段（.init）、
+ * CPU 初始化段（.cpuinit）、自旋锁段（.spinlock）、只读数据段
+ * （.rodata）、每 CPU 数据段（.per_cpu）、可读写数据段（.data）、
+ * BSS 段（.bss）以及 Hypervisor 栈段（.hvc_stack）。
+ *
+ * 各段之间按 4KB 页对齐，便于 MMU 建立页表并设置不同的访问权限。
+ * 链接地址由 TEXT_START 指定（默认 0x10000000）。
  */
 
 OUTPUT_ARCH(riscv)
@@ -28,11 +36,11 @@ SECTIONS
 {
 	. = TEXT_START;
 
-	. = ALIGN(0x1000); /* Need this to create proper sections */
+	. = ALIGN(0x1000); /* 需要按页对齐以生成正确的段边界 */
 	
 	PROVIDE(_code_start = .);
 
-	/* Beginning of the code section */
+	/* 代码段起始 */
 
 	.text :
  	{
@@ -43,7 +51,7 @@ SECTIONS
 		PROVIDE(_text_end = .);
 	}
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	. = ALIGN(0x1000); /* 确保下一段按页对齐 */
 
 	.init : 
 	{
@@ -76,7 +84,7 @@ SECTIONS
 		PROVIDE(_init_end = .);
 	}
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	. = ALIGN(0x1000); /* 确保下一段按页对齐 */
 
 	.cpuinit :
 	{
@@ -86,7 +94,7 @@ SECTIONS
 		PROVIDE(_cpuinit_end = .);
 	}
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	. = ALIGN(0x1000); /* 确保下一段按页对齐 */
 
 	.spinlock :
 	{
@@ -96,11 +104,11 @@ SECTIONS
 		PROVIDE(_spinlock_end = .);
 	}
 
-	/* End of the code sections */
+	/* 代码段结束 */
 
-	/* Beginning of the read-only data sections */
+	/* 只读数据段起始 */
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	. = ALIGN(0x1000); /* 确保下一段按页对齐 */
 
 	.rodata :
 	{
@@ -110,11 +118,11 @@ SECTIONS
 		PROVIDE(_rodata_end = .);
 	}
 
-	/* End of the read-only data sections */
+	/* 只读数据段结束 */
 
-	/* Beginning of the read-write data sections */
+	/* 可读写数据段起始 */
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	. = ALIGN(0x1000); /* 确保下一段按页对齐 */
 
 	.per_cpu :
 	{
@@ -124,7 +132,7 @@ SECTIONS
 		PROVIDE(_per_cpu_end = .);
 	}
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	. = ALIGN(0x1000); /* 确保下一段按页对齐 */
 
 	.data :
 	{
@@ -149,18 +157,20 @@ SECTIONS
 		PROVIDE(_data_end = .);
 	}
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	. = ALIGN(0x1000); /* 确保下一段按页对齐 */
 
 	.bss :
 	{
 		PROVIDE(_bss_start = .);
 		*(.bss)
 		*(.bss.*)
+		*(.sbss)
+		*(.sbss.*)
 		. = ALIGN(8);
 		PROVIDE(_bss_end = .);
 	}
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	. = ALIGN(0x1000); /* 确保下一段按页对齐 */
 
 	.hvc_stack :
 	{
@@ -170,9 +180,9 @@ SECTIONS
 		PROVIDE(_hvc_stack_end = .);
 	}
 
-	/* End of the read-write data sections */
+	/* 可读写数据段结束 */
 
-	. = ALIGN(0x1000); /* Need this to create proper pages */
+	. = ALIGN(0x1000); /* 需要按页对齐以生成正确的页边界 */
 	
 	PROVIDE(_code_end = .);
 }

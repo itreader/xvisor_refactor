@@ -32,6 +32,17 @@
 /* Protect struct usb_device->state and ->children members */
 static DEFINE_SPINLOCK(device_state_lock);
 
+/**
+ * @brief 读取 USB 设备的当前连接状态
+ *
+ * @details 在 device_state_lock 保护下读取 udev->state，保证读到的状态不会被
+ *      usb_set_device_state() 并发修改，返回前已释放锁。
+ *
+ * @param[in] udev 目标 USB 设备，不能为 NULL。
+ *
+ * @return 设备的枚举状态（USB_STATE_NOTATTACHED 等）。
+ */
+
 enum usb_device_state usb_get_device_state(struct usb_device *udev)
 {
     irq_flags_t           flags;
@@ -45,6 +56,17 @@ enum usb_device_state usb_get_device_state(struct usb_device *udev)
 }
 
 VMM_ERR_XPORT_SYMBOL(usb_get_device_state);
+
+/**
+ * @brief 递归地把设备及其所有子设备标记为未连接
+ *
+ * @details 先持有 udev->children_lock 遍历全部 maxchild 个端口，对每个非空子
+ *      设备释放锁后递归处理（避免持锁递归），随后重新加锁继续。子设备处理完
+ *      后，若本设备正处于挂起态，则把挂起期间累计的 active_duration 扣回，最后
+ *      把状态置为 USB_STATE_NOTATTACHED。调用者必须已持有 device_state_lock。
+ *
+ * @param[in,out] udev 起始设备，其整棵子树都会被标记。
+ */
 
 static void recursively_mark_NOTATTACHED(struct usb_device *udev)
 {
@@ -72,6 +94,19 @@ static void recursively_mark_NOTATTACHED(struct usb_device *udev)
     udev->state = USB_STATE_NOTATTACHED;
 }
 
+/**
+ * @brief 更新 USB 设备状态并维护挂起时长统计
+ *
+ * @details 在 device_state_lock 保护下分三种情况：设备已处于 NOTATTACHED 时
+ *      忽略任何更新（已断开的设备不能复活）；新状态不是 NOTATTACHED 时，若
+ *      在挂起与唤醒之间切换则相应用 vmm_timer_timestamp() 累加/扣减
+ *      active_duration，然后写入新状态；新状态是 NOTATTACHED 时改为调用
+ *      recursively_mark_NOTATTACHED()，把整棵子树一并标记。
+ *
+ * @param[in,out] udev 目标设备。
+ * @param[in] new_state 期望的新状态。
+ */
+
 void usb_set_device_state(struct usb_device *udev, enum usb_device_state new_state)
 {
     irq_flags_t flags;
@@ -96,6 +131,18 @@ void usb_set_device_state(struct usb_device *udev, enum usb_device_state new_sta
 }
 
 VMM_ERR_XPORT_SYMBOL(usb_set_device_state);
+
+/**
+ * @brief usb_device 设备类型的 release 回调
+ *
+ * @details 在设备模型引用计数归零时释放 USB 设备：先在 devicemap_lock 下清除
+ *      HCD 设备号位图中的对应位；若有父设备，再在 parent->children_lock 下把
+ *      父设备 children[portnum] 槽位置空；随后对非根 hub 调用 HCD 的
+ *      free_dev() 释放控制器侧资源，usb_dref_hcd() 递减 HCD 引用计数，最后
+ *      把设备内存归还 VMM 堆。
+ *
+ * @param[in] ddev 内嵌于 struct usb_device 的通用设备对象。
+ */
 
 static void usb_release_device(vmm_device_t *ddev)
 {
@@ -127,6 +174,15 @@ static void usb_release_device(vmm_device_t *ddev)
     vmm_free(dev);
 }
 
+/**
+ * @brief usb_interface 设备类型的 release 回调
+ *
+ * @details 接口设备没有独立分配的资源，其生命周期完全依附于父 USB 设备，
+ *      由父设备释放时一并回收，因此这里刻意什么都不做。
+ *
+ * @param[in] ddev 内嵌于 struct usb_interface 的通用设备对象，未使用。
+ */
+
 static void usb_release_interface(vmm_device_t *ddev)
 {
     /* Nothing to do here because usb interface device will
@@ -146,6 +202,29 @@ struct vmm_device_type usb_interface_type = {
     .release = usb_release_interface,
 };
 VMM_ERR_XPORT_SYMBOL(usb_interface_type);
+
+/**
+ * @brief 分配并初始化一个 USB 设备对象
+ *
+ * @details 先做冲突检查（端口号必须小于 USB_MAXCHILDREN，且父设备该端口未被
+ *      占用），再 vmm_zalloc() 出设备并初始化其设备模型上下文（总线为
+ *      usb_bus_type、类型为 usb_device_type、禁用自动 probe），递增 HCD 引用
+ *      计数；对非根设备调用 HCD 的 alloc_dev()，失败则回滚。随后把状态置为
+ *      NOTATTACHED，根设备 devpath 记为 "0" 且名字为 "usb<总线号>"，子设备按
+ *      父 devpath 拼接、按 level 与 port 计算 route 串，并登记到父设备
+ *      children[port]。最后在 HCD 设备号位图中分配一个空位，devnum 从 1 开始。
+ *
+ * @param[in] parent 父 hub 设备；为 NULL 表示创建根 hub 设备。
+ * @param[in] hcd 所属主机控制器。
+ * @param[in] port 在父 hub 上的端口号（根 hub 调用时忽略）。
+ *
+ * @return 成功返回初始化好的设备（devnum 非 0）；端口冲突、内存不足、
+ *      alloc_dev 失败或设备号耗尽时返回 NULL，已获取的资源均已回滚。
+ *
+ * @note 属代码现状，本批仅登记不改：设备号耗尽时只 usb_dref_hcd() 并
+ *      vmm_free()，没有清除此前写入的 parent->children[port]，父设备中会残留
+ *      指向已释放内存的指针。
+ */
 
 struct usb_device *usb_alloc_device(struct usb_device *parent, struct usb_hcd *hcd, unsigned port)
 {
@@ -270,6 +349,15 @@ struct usb_device *usb_alloc_device(struct usb_device *parent, struct usb_hcd *h
 
 VMM_ERR_XPORT_SYMBOL(usb_alloc_device);
 
+/**
+ * @brief 增加 USB 设备引用计数
+ *
+ * @details 转发给设备模型 vmm_device_driver_ref_device()，用于在异步操作期间
+ *      保证设备不被释放；每次调用须配对一次 usb_dref_device()。
+ *
+ * @param[in,out] dev 目标设备；为 NULL 时静默返回。
+ */
+
 void usb_ref_device(struct usb_device *dev)
 {
     if (dev) {
@@ -279,6 +367,15 @@ void usb_ref_device(struct usb_device *dev)
 
 VMM_ERR_XPORT_SYMBOL(usb_ref_device);
 
+/**
+ * @brief 减少 USB 设备引用计数
+ *
+ * @details 转发给设备模型 vmm_device_driver_dref_device()，计数归零时由设备
+ *      模型回调 usb_release_device() 真正释放资源。
+ *
+ * @param[in,out] dev 目标设备；为 NULL 时静默返回。
+ */
+
 void usb_dref_device(struct usb_device *dev)
 {
     if (dev) {
@@ -287,6 +384,22 @@ void usb_dref_device(struct usb_device *dev)
 }
 
 VMM_ERR_XPORT_SYMBOL(usb_dref_device);
+
+/**
+ * @brief 按端口号查找 hub 下的子设备
+ *
+ * @details 校验端口号在 1..maxchild 范围内后，在 children_lock 保护下读取
+ *      hdev->children[port1 - 1]。
+ *
+ * @param[in] hdev 父 hub 设备。
+ * @param[in] port1 1 起始的端口号。
+ *
+ * @return 该端口上的子设备；端口非法或端口为空时返回 NULL。
+ *
+ * @note 属代码现状，本批仅登记不改：usb_alloc_device() 与 hub 驱动都以 port
+ *      直接作为下标写入 children[port]，本函数却读取 children[port1 - 1]，
+ *      两者错位一格，查到的可能不是对应端口的设备。
+ */
 
 struct usb_device *usb_find_child(struct usb_device *hdev, int port1)
 {
@@ -305,6 +418,24 @@ struct usb_device *usb_find_child(struct usb_device *hdev, int port1)
 }
 
 VMM_ERR_XPORT_SYMBOL(usb_find_child);
+
+/**
+ * @brief 查找设备所连接的高速（USB 2.0）hub 地址与端口
+ *
+ * @details 从 dev 沿 parent 链向上走，跳过非高速设备，找到第一个高速父设备时
+ *      取其 devnum 作 hub 地址、取子设备 portnum 作端口，然后停止。若一路走到
+ *      根都没有高速父设备，两个输出均保持 0。
+ *
+ * @param[in] dev 起始设备。
+ * @param[out] hub_addr 输出高速 hub 的设备地址，0 表示未找到。
+ * @param[out] hub_port 输出该 hub 上的端口号，0 表示未找到。
+ *
+ * @return VMM_OK 表示查询完成（未找到 hub 也返回成功）；dev 或任一输出指针为
+ *      NULL 时返回 VMM_ERR_INVALID。
+ *
+ * @note 属代码现状，本批仅登记不改：文件末尾导出的是未定义的符号
+ *      usb_get_parent_address_port，而本函数自身未被导出，模块方式编译会失败。
+ */
 
 int usb_get_usb2_hub_address_port(struct usb_device *dev, uint8_t *hub_addr, uint8_t *hub_port)
 {

@@ -34,6 +34,19 @@
 #include <vmm_timer.h>
 #include <vmm_types.h>
 
+/**
+ * @brief 向 ATA 通道寄存器写一个字节
+ *
+ * @details 按寄存器编号换算端口：小于 0x08 用 base，0x08 到 0x0B 用 base 偏移
+ *          6，0x0C 到 0x0D 用 ctrl 偏移 0x0A，0x0E 到 0x15 用 bmide 偏移
+ *          0x0E，更大的编号直接忽略。访问 0x08 到 0x0B 这组寄存器前后，会向
+ *          控制寄存器写入 0x80 | int_en 与 int_en，临时屏蔽并恢复中断。
+ *
+ * @param[in] channel ATA 通道
+ * @param[in] reg ATA 寄存器编号（0x00 到 0x15）
+ * @param[in] data 要写入的字节
+ */
+
 static void ide_write(struct ide_channel *channel, uint8_t reg, uint8_t data)
 {
     int port;
@@ -61,6 +74,18 @@ static void ide_write(struct ide_channel *channel, uint8_t reg, uint8_t data)
     }
 }
 
+/**
+ * @brief 从 ATA 通道寄存器读一个字节
+ *
+ * @details 端口换算规则与 ide_write() 相同；访问 0x08 到 0x0B 这组寄存器前后
+ *          同样临时屏蔽并恢复中断。编号超出 0x15 时不访问硬件。
+ *
+ * @param[in] channel ATA 通道
+ * @param[in] reg ATA 寄存器编号（0x00 到 0x15）
+ *
+ * @return 读到的字节；未知寄存器编号返回 0
+ */
+
 static uint8_t ide_read(struct ide_channel *channel, uint8_t reg)
 {
     uint8_t result = 0; /* Assume it will work. */
@@ -85,6 +110,21 @@ static uint8_t ide_read(struct ide_channel *channel, uint8_t reg)
 
     return result;
 }
+
+/**
+ * @brief 打印并翻译 IDE 错误码
+ *
+ * @details err 为 0 时直接返回。err 为 1（设备故障）、3（读不到数据）、
+ *          4（写保护）时打印对应信息并返回固定错误码；err 为 2 时读取错误
+ *          寄存器，按其中置位的错误位打印具体原因（地址标记、介质错误、命令
+ *          中止、ID 未找到、不可纠正错误、坏扇区等），多个位同时置位时以最后
+ *          匹配的一位对应的错误码为准。最后追加打印通道、主从与设备型号。
+ *
+ * @param[in] drive 出错的 IDE 驱动器，用于取通道号、主从号与型号
+ * @param[in] err 待解释的错误码（0 到 4）
+ *
+ * @return 翻译后的错误码；0 表示无错误
+ */
 
 unsigned char ide_print_error(struct ide_drive *drive, unsigned char err)
 {
@@ -157,6 +197,18 @@ unsigned char ide_print_error(struct ide_drive *drive, unsigned char err)
     return err;
 }
 
+/**
+ * @brief 从 ATA 数据端口批量读取双字
+ *
+ * @details 端口换算与中断屏蔽/恢复逻辑同 ide_write()，数据用 insl 以双字为
+ *          单位搬入 buffer。
+ *
+ * @param[in] channel ATA 通道
+ * @param[in] reg ATA 寄存器编号
+ * @param[out] buffer 接收缓冲区
+ * @param[in] quads 要读取的双字个数
+ */
+
 static void ide_read_buffer(struct ide_channel *channel, uint8_t reg, void *buffer, uint32_t quads)
 {
     /* WARNING: This code contains a serious bug. The inline assembly
@@ -182,6 +234,19 @@ static void ide_read_buffer(struct ide_channel *channel, uint8_t reg, void *buff
     }
 }
 
+/**
+ * @brief 轮询等待 ATA 设备就绪并可选地检查错误
+ *
+ * @details 先连读 4 次备用状态寄存器凑出约 400 纳秒延时，然后忙等状态寄存器
+ *          的 BSY 位清零（无超时）；advanced_check 非 0 时再检查 ERR、DF 与
+ *          DRQ，任一异常立即返回。
+ *
+ * @param[in] channel ATA 通道
+ * @param[in] advanced_check 非 0 表示需要检查错误与 DRQ，0 表示只等 BSY 清零
+ *
+ * @return 0 表示就绪；1 表示设备故障；2 表示 ERR 置位；3 表示 DRQ 未置位
+ */
+
 static uint8_t ide_polling(struct ide_channel *channel, uint32_t advanced_check)
 {
     int i;
@@ -193,8 +258,8 @@ static uint8_t ide_polling(struct ide_channel *channel, uint32_t advanced_check)
     }
 
     /* Wait for BSY to be cleared: */
-    while (ide_read(channel, ATA_REG_STATUS) & ATA_SR_BSY)
-        ;
+    while (ide_read(channel, ATA_REG_STATUS) & ATA_SR_BSY) {
+    }
 
     if (advanced_check) {
         unsigned char state = ide_read(channel, ATA_REG_STATUS);
@@ -219,6 +284,29 @@ static uint8_t ide_polling(struct ide_channel *channel, uint32_t advanced_check)
 
     return 0;
 }
+
+/**
+ * @brief 以 PIO 方式读写 ATA 设备的若干扇区
+ *
+ * @details 按 LBA 选择寻址方式：大于等于 0x10000000 用 LBA48（高 32 位地址
+ *          寄存器固定写 0，实际可用范围仍是 32 位），驱动器支持 LBA 时用
+ *          LBA28，否则退化为 CHS 换算。随后等待 BSY 清零、选择主/从设备、写入
+ *          扇区计数与地址寄存器，再按寻址方式、是否 DMA 与读写方向选择 ATA
+ *          命令并下发。读方向每个扇区先做完整轮询再以 insw 读 256 个字；写
+ *          方向每扇区只等 BSY 后 outsw，最后下发 CACHE FLUSH 再等一次 BSY。
+ *          use_dma 仅影响命令字的选择，函数并未编程总线主控寄存器，数据传输
+ *          始终走 PIO。
+ *
+ * @param[in] drive 目标 IDE 驱动器
+ * @param[in] direction ATA_READ 表示读，ATA_WRITE 表示写
+ * @param[in] use_dma 为真时选择 DMA 命令（传输仍为 PIO）
+ * @param[in] lba 起始逻辑块地址
+ * @param[in] numsects 扇区数
+ * @param[in,out] buffer 数据缓冲区，按扇区依次前进
+ *
+ * @return 0 表示成功；1 表示设备故障或命令组合无效；2、3 为 ide_polling()
+ *         返回的错误状态
+ */
 
 static uint8_t ide_ata_access(struct ide_drive *drive, uint8_t direction, bool use_dma, uint64_t lba, uint32_t numsects, void *buffer)
 {
@@ -274,8 +362,9 @@ static uint8_t ide_ata_access(struct ide_drive *drive, uint8_t direction, bool u
     }
 
     /* Wait if the drive is busy; */
-    while (ide_read(channel, ATA_REG_STATUS) & ATA_SR_BSY)
-        ; /* Wait if busy. */
+    while (ide_read(channel, ATA_REG_STATUS) & ATA_SR_BSY) {
+        /* Wait if busy. */
+    }
 
     /* Select Drive from the controller; */
     if (lba_mode == 0) {
@@ -353,10 +442,38 @@ static uint8_t ide_ata_access(struct ide_drive *drive, uint8_t direction, bool u
     return 0;
 }
 
+/**
+ * @brief 等待 IDE 通道中断
+ *
+ * @details 阻塞在该驱动器的 dev_intr 完成量上，由 ATA 中断处理函数触发；
+ *          调用者必须处于可睡眠的线程上下文。
+ *
+ * @param[in] drive 目标 IDE 驱动器
+ */
+
 void ide_wait_irq(struct ide_drive *drive)
 {
     vmm_completion_wait(&drive->dev_intr);
 }
+
+/**
+ * @brief 以 PIO 方式读取一个 ATAPI（如光驱）扇区
+ *
+ * @details 只支持单扇区读取。先设置 int_en 并写控制寄存器放开中断，构造
+ *          READ_12 包（含 32 位 LBA 与扇区数），选择设备并延时 400 纳秒，
+ *          清零特性寄存器、写入 2048 字节的传输长度，下发 PACKET 命令并轮询；
+ *          然后用 rep outsw 把 12 字节命令包送入数据端口，等待中断并轮询后以
+ *          insw 读 1024 个字，最后再等一次中断并等待 BSY 与 DRQ 清零。
+ *
+ * @param[in] drive 目标 ATAPI 驱动器
+ * @param[in] lba 起始逻辑块地址（ATAPI 扇区为 2048 字节）
+ * @param[in] numsects 扇区数，必须为 1
+ * @param[out] buffer 接收缓冲区
+ *
+ * @return VMM_OK 表示读取成功；numsects 大于 1 返回 VMM_ERR_OPNOTSUPP；轮询
+ *         失败时返回 ide_polling() 的正数错误编码（1 到 3），供
+ *         ide_print_error() 解释
+ */
 
 static int ide_atapi_read(struct ide_drive *drive, uint32_t lba, uint32_t numsects, void *buffer)
 {
@@ -438,11 +555,27 @@ static int ide_atapi_read(struct ide_drive *drive, uint32_t lba, uint32_t numsec
     ide_wait_irq(drive);
 
     /* Waiting for BSY & DRQ to clear */
-    while (ide_read(channel, ATA_REG_STATUS) & (ATA_SR_BSY | ATA_SR_DRQ))
-        ;
+    while (ide_read(channel, ATA_REG_STATUS) & (ATA_SR_BSY | ATA_SR_DRQ)) {
+    }
 
     return VMM_OK;
 }
+
+/**
+ * @brief 向 IDE 驱动器写扇区
+ *
+ * @details 先校验驱动器存在且主从号合法；ATA 设备还要校验写入范围不超过
+ *          驱动器容量。校验通过后仅对 ATA 设备调用 ide_ata_access()，出错时
+ *          打印错误并返回 0。ATAPI 设备不支持写，会以初始的“设备故障”错误
+ *          走失败路径。
+ *
+ * @param[in] drive 目标 IDE 驱动器
+ * @param[in] lba 起始逻辑块地址
+ * @param[in] numsects 扇区数
+ * @param[in] buffer 源数据缓冲区
+ *
+ * @return 成功返回实际写入的扇区数；参数非法、越界或底层出错返回 0
+ */
 
 uint32_t ide_write_sectors(struct ide_drive *drive, uint64_t lba, uint32_t numsects, const void *buffer)
 {
@@ -477,6 +610,25 @@ uint32_t ide_write_sectors(struct ide_drive *drive, uint64_t lba, uint32_t numse
 
 VMM_ERR_XPORT_SYMBOL_GPL(ide_write_sectors);
 
+/**
+ * @brief 从 IDE 驱动器读扇区
+ *
+ * @details 先校验驱动器存在且主从号合法；ATA 设备还要校验读取范围不超过
+ *          容量。ATA 设备一次调用 ide_ata_access() 完成；ATAPI 设备逐扇区调用
+ *          ide_atapi_read()。最后统一把错误码交给 ide_print_error() 打印。
+ *
+ * @param[in] drive 目标 IDE 驱动器
+ * @param[in] lba 起始逻辑块地址
+ * @param[in] numsects 扇区数
+ * @param[out] buffer 接收缓冲区
+ *
+ * @return 恒返回请求的扇区数 numsects，即使实际读取失败
+ *
+ * @note 失败时仍返回 numsects，调用方无法从返回值感知读错误；ATAPI 逐扇区
+ *       循环中 buffer 未按扇区前进，多个扇区会反复覆盖同一缓冲区；属代码
+ *       现状，本批仅登记不改。
+ */
+
 uint32_t ide_read_sectors(struct ide_drive *drive, uint64_t lba, uint32_t numsects, void *buffer)
 {
     int i;
@@ -510,6 +662,29 @@ uint32_t ide_read_sectors(struct ide_drive *drive, uint64_t lba, uint32_t numsec
 }
 
 VMM_ERR_XPORT_SYMBOL_GPL(ide_read_sectors);
+
+/**
+ * @brief 探测并初始化 IDE 主机控制器上的所有设备
+ *
+ * @details 先为两个通道设置编号与中断使能标志，并由 bar0 到 bar3 计算通道的
+ *          命令块与控块端口（对应 BAR 为 0 时回退到传统端口 0x1F0/0x3F6 与
+ *          0x170/0x376），由 bar4 计算总线主控端口；随后关闭两个通道的中断。
+ *          然后对两个通道的主、从位置逐个执行：选择设备、下发 IDENTIFY、
+ *          轮询状态直到就绪或出错；出错时按 0x14EB/0x6996 签名判定 ATAPI 并
+ *          改发 IDENTIFY PACKET；读取 256 字的识别数据，填写设备存在标志、
+ *          类型、所属通道、主从号、签名、能力、命令集、读写回调，按命令集
+ *          第 26 位选择 48 位或 28 位容量字段，ATAPI 固定按 2048 字节块与
+ *          650MB 容量处理，最后按字交换得到型号字符串。
+ *
+ * @param[in,out] controller 已填好 bar0 到 bar4 的主机控制器，探测结果写入其
+ *                ide_channels 与 ide_drives
+ *
+ * @return 恒为 VMM_OK
+ *
+ * @note 变量 type 只在函数入口初始化为 IDE_ATA，探测循环内除识别出 ATAPI 外
+ *       不再重置，同一控制器上先出现 ATAPI 设备后，其后识别成功的 ATA 设备
+ *       也会被标记为 ATAPI 并按 650MB 处理，属代码现状，本批仅登记不改。
+ */
 
 int ide_initialize(struct ide_host_controller *controller)
 {

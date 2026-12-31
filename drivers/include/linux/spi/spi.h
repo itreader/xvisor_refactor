@@ -45,43 +45,34 @@
 extern struct bus_type spi_bus_type;
 
 /**
- * struct spi_device - Master side proxy for an SPI slave device
- * @dev: Driver model representation of the device.
- * @master: SPI controller used with the device.
- * @max_speed_hz: Maximum clock rate to be used with this chip
- *  (on this board); may be changed by the device's driver.
- *  The spi_transfer.speed_hz can override this for each transfer.
- * @chip_select: Chipselect, distinguishing chips handled by @master.
- * @mode: The spi mode defines how data is clocked out and in.
- *  This may be changed by the device's driver.
- *  The "active low" default for chipselect mode can be overridden
- *  (by specifying SPI_CS_HIGH) as can the "MSB first" default for
- *  each word in a transfer (by specifying SPI_LSB_FIRST).
- * @bits_per_word: Data transfers involve one or more words; word sizes
- *  like eight or 12 bits are common.  In-memory wordsizes are
- *  powers of two bytes (e.g. 20 bit samples use 32 bits).
- *  This may be changed by the device's driver, or left at the
- *  default (0) indicating protocol words are eight bit bytes.
- *  The spi_transfer.bits_per_word can override this for each transfer.
- * @irq: Negative, or the number passed to request_irq() to receive
- *  interrupts from this device.
- * @controller_state: Controller's runtime state
- * @controller_data: Board-specific definitions for controller, such as
- *  FIFO initialization parameters; from board_info.controller_data
- * @modalias: Name of the driver to use with this device, or an alias
- *  for that name.  This appears in the sysfs "modalias" attribute
- *  for driver coldplugging, and in uevents used for hotplugging
- * @cs_gpio: gpio number of the chipselect line (optional, -ENOENT when
- *  when not using a GPIO line)
+ * @struct spi_device
+ * @brief 主侧代理，代表一个挂在某个 master 上的 SPI 从设备
  *
- * A @spi_device is used to interchange data between an SPI slave
- * (usually a discrete chip) and CPU memory.
+ * - dev：设备模型对该设备的表示
+ * - master：该设备所使用的 SPI 控制器
+ * - max_speed_hz：本芯片在本板上的最高时钟频率，设备驱动可修改；
+ *   每次传输可用 spi_transfer.speed_hz 覆盖此值
+ * - chip_select：片选编号，用于区分同一 master 下的不同芯片
+ * - mode：SPI 模式，决定数据如何被时钟采样与移出，设备驱动可修改；
+ *   片选的"低有效"默认值可用 SPI_CS_HIGH 覆盖，每个字的"MSB 优先"默认值
+ *   可用 SPI_LSB_FIRST 覆盖
+ * - bits_per_word：一次传输由一个或多个字组成，字长如 8 或 12 位；
+ *   内存中的字长取 2 的幂字节数（例如 20 位采样用 32 位存放）；
+ *   设备驱动可修改，或保留默认 0 表示协议字就是 8 位字节；
+ *   每次传输可用 spi_transfer.bits_per_word 覆盖此值
+ * - irq：负值，或传给 request_irq() 用于接收本设备中断的号码
+ * - controller_state：控制器的运行时状态
+ * - controller_data：与板相关的控制器定义，例如 FIFO 初始化参数，
+ *   来自 board_info.controller_data
+ * - modalias：本设备所用驱动的名字或其别名；出现在 sysfs 的 modalias
+ *   属性中，也用于驱动冷插拔与热插拔的 uevent
+ * - cs_gpio：片选线的 GPIO 编号（可选，不使用 GPIO 线时为 -ENOENT）
  *
- * In @dev, the platform_data is used to hold information about this
- * device that's meaningful to the device's protocol driver, but not
- * to its controller.  One example might be an identifier for a chip
- * variant with slightly different functionality; another might be
- * information about how this particular board wires the chip's pins.
+ * 一个 spi_device 用于在 SPI 从设备（通常是独立芯片）与 CPU 内存之间交换数据。
+ *
+ * 在 dev 中，platform_data 用于保存关于该设备的信息，这些信息对设备的协议
+ * 驱动有意义而对控制器无意义。一个例子是某个功能略有差异的芯片型号的标识；
+ * 另一个例子是本板如何连接该芯片引脚的信息。
  */
 struct spi_device {
     struct device      dev;
@@ -123,17 +114,40 @@ struct spi_device {
      */
 };
 
+/**
+ * @brief 由通用 device 指针取得对应的 spi_device
+ *
+ * dev 为空时返回 NULL，否则用 container_of 从 dev 成员反推出外层 spi_device。
+ *
+ * @param[in] dev 指向 struct device 的指针，通常是 spi_device.dev
+ * @return 对应的 spi_device，dev 为空时返回 NULL
+ */
 static inline struct spi_device *to_spi_device(struct device *dev)
 {
     return dev ? container_of(dev, struct spi_device, dev) : NULL;
 }
 
 /* most drivers won't need to care about device refcounting */
+/**
+ * @brief 增加 spi_device 的引用计数
+ *
+ * 仅当 spi 非空且 get_device() 成功递增底层 device 引用时才返回。
+ *
+ * @param[in] spi 目标 spi_device
+ * @return 递增成功返回 spi 自身，spi 为空或递增失败返回 NULL
+ */
 static inline struct spi_device *spi_dev_get(struct spi_device *spi)
 {
     return (spi && get_device(&spi->dev)) ? spi : NULL;
 }
 
+/**
+ * @brief 释放 spi_device 的一个引用
+ *
+ * spi 非空时对底层 device 调用 put_device()，引用归零会触发设备的注销清理。
+ *
+ * @param[in] spi 目标 spi_device，为空时不做任何事
+ */
 static inline void spi_dev_put(struct spi_device *spi)
 {
     if (spi) {
@@ -142,11 +156,27 @@ static inline void spi_dev_put(struct spi_device *spi)
 }
 
 /* ctldata is for the bus_master driver's runtime state */
+/**
+ * @brief 取回总线驱动挂在设备上的运行时状态
+ *
+ * 直接返回 spi_device.controller_state，不做 NULL 检查。
+ *
+ * @param[in] spi 目标 spi_device
+ * @return controller_state 指针
+ */
 static inline void *spi_get_ctldata(struct spi_device *spi)
 {
     return spi->controller_state;
 }
 
+/**
+ * @brief 保存总线驱动挂在设备上的运行时状态
+ *
+ * 把 state 写入 spi_device.controller_state，供后续 spi_get_ctldata() 取回。
+ *
+ * @param[in] spi   目标 spi_device
+ * @param[in] state 要保存的控制器运行时状态指针
+ */
 static inline void spi_set_ctldata(struct spi_device *spi, void *state)
 {
     spi->controller_state = state;
@@ -154,11 +184,27 @@ static inline void spi_set_ctldata(struct spi_device *spi, void *state)
 
 /* device driver data */
 
+/**
+ * @brief 为 spi_device 绑定驱动私有数据
+ *
+ * 透传到 dev_set_drvdata()，数据挂在 spi_device.dev 上。
+ *
+ * @param[in] spi  目标 spi_device
+ * @param[in] data 驱动私有数据指针
+ */
 static inline void spi_set_drvdata(struct spi_device *spi, void *data)
 {
     dev_set_drvdata(&spi->dev, data);
 }
 
+/**
+ * @brief 取回 spi_device 上绑定的驱动私有数据
+ *
+ * 透传到 dev_get_drvdata()，从 spi_device.dev 读取。
+ *
+ * @param[in] spi 目标 spi_device
+ * @return 此前用 spi_set_drvdata() 保存的私有数据指针
+ */
 static inline void *spi_get_drvdata(struct spi_device *spi)
 {
     return dev_get_drvdata(&spi->dev);
@@ -168,31 +214,24 @@ struct spi_message;
 struct spi_transfer;
 
 /**
- * struct spi_driver - Host side "protocol" driver
- * @id_table: List of SPI devices supported by this driver
- * @probe: Binds this driver to the spi device.  Drivers can verify
- *  that the device is actually present, and may need to configure
- *  characteristics (such as bits_per_word) which weren't needed for
- *  the initial configuration done during system setup.
- * @remove: Unbinds this driver from the spi device
- * @shutdown: Standard shutdown callback used during system state
- *  transitions such as powerdown/halt and kexec
- * @suspend: Standard suspend callback used during system state transitions
- * @resume: Standard resume callback used during system state transitions
- * @driver: SPI device drivers should initialize the name and owner
- *  field of this structure.
+ * @struct spi_driver
+ * @brief 主侧的"协议"驱动
  *
- * This represents the kind of device driver that uses SPI messages to
- * interact with the hardware at the other end of a SPI link.  It's called
- * a "protocol" driver because it works through messages rather than talking
- * directly to SPI hardware (which is what the underlying SPI controller
- * driver does to pass those messages).  These protocols are defined in the
- * specification for the device(s) supported by the driver.
+ * - id_table：本驱动支持的 SPI 设备列表
+ * - probe：把本驱动绑定到 spi_device 上；驱动可据此确认设备确实存在，
+ *   并配置那些系统初始配置阶段不需要、此时才需确定的特性（如 bits_per_word）
+ * - remove：把本驱动从 spi_device 上解绑
+ * - shutdown：系统状态切换（关机/停机、kexec 等）期间使用的标准 shutdown 回调
+ * - suspend：系统状态切换期间使用的标准 suspend 回调
+ * - resume：系统状态切换期间使用的标准 resume 回调
+ * - driver：SPI 设备驱动应初始化该结构的 name 与 owner 字段
  *
- * As a rule, those device protocols represent the lowest level interface
- * supported by a driver, and it will support upper level interfaces too.
- * Examples of such upper levels include frameworks like MTD, networking,
- * MMC, RTC, filesystem character device nodes, and hardware monitoring.
+ * 这代表一类通过 SPI 消息与链路另一端硬件交互的设备驱动，称为"协议"驱动
+ * 是因为它经由消息工作，而不是直接操作 SPI 硬件（底层 SPI 控制器驱动正是为
+ * 了传递这些消息才去操作硬件的）。这类协议由所支持设备的规格书定义。
+ *
+ * 通常这些设备协议代表驱动所支持的最低层接口，其上还会支持更高层接口，例如
+ * MTD、网络、MMC、RTC、文件系统字符设备节点与硬件监控等框架。
  */
 struct spi_driver {
     const struct spi_device_id *id_table;
@@ -204,6 +243,14 @@ struct spi_driver {
     struct device_driver driver;
 };
 
+/**
+ * @brief 由通用 device_driver 指针取得对应的 spi_driver
+ *
+ * drv 为空时返回 NULL，否则用 container_of 从 driver 成员反推出外层 spi_driver。
+ *
+ * @param[in] drv 指向 struct device_driver 的指针，通常是 spi_driver.driver
+ * @return 对应的 spi_driver，drv 为空时返回 NULL
+ */
 static inline struct spi_driver *to_spi_driver(struct device_driver *drv)
 {
     return drv ? container_of(drv, struct spi_driver, driver) : NULL;
@@ -212,9 +259,11 @@ static inline struct spi_driver *to_spi_driver(struct device_driver *drv)
 extern int spi_register_driver(struct spi_driver *sdrv);
 
 /**
- * spi_unregister_driver - reverse effect of spi_register_driver
- * @sdrv: the driver to unregister
- * Context: can sleep
+ * @brief 注销 SPI 驱动，是 spi_register_driver() 的逆操作
+ *
+ * sdrv 非空时对 &sdrv->driver 调用 driver_unregister()。可睡眠上下文调用。
+ *
+ * @param[in] sdrv 要注销的驱动
  */
 static inline void spi_unregister_driver(struct spi_driver *sdrv)
 {
@@ -236,86 +285,63 @@ static inline void spi_unregister_driver(struct spi_driver *sdrv)
 #endif
 
 /**
- * struct spi_master - interface to SPI master controller
- * @dev: device interface to this driver
- * @list: link with the global spi_master list
- * @bus_num: board-specific (and often SOC-specific) identifier for a
- *  given SPI controller.
- * @num_chipselect: chipselects are used to distinguish individual
- *  SPI slaves, and are numbered from zero to num_chipselects.
- *  each slave has a chipselect signal, but it's common that not
- *  every chipselect is connected to a slave.
- * @dma_alignment: SPI controller constraint on DMA buffers alignment.
- * @mode_bits: flags understood by this controller driver
- * @bits_per_word_mask: A mask indicating which values of bits_per_word are
- *  supported by the driver. Bit n indicates that a bits_per_word n+1 is
- *  suported. If set, the SPI core will reject any transfer with an
- *  unsupported bits_per_word. If not set, this value is simply ignored,
- *  and it's up to the individual driver to perform any validation.
- * @min_speed_hz: Lowest supported transfer speed
- * @max_speed_hz: Highest supported transfer speed
- * @flags: other constraints relevant to this driver
- * @bus_lock_spinlock: spinlock for SPI bus locking
- * @bus_lock_mutex: mutex for SPI bus locking
- * @bus_lock_flag: indicates that the SPI bus is locked for exclusive use
- * @setup: updates the device mode and clocking records used by a
- *  device's SPI controller; protocol code may call this.  This
- *  must fail if an unrecognized or unsupported mode is requested.
- *  It's always safe to call this unless transfers are pending on
- *  the device whose settings are being modified.
- * @transfer: adds a message to the controller's transfer queue.
- * @cleanup: frees controller-specific state
- * @queued: whether this master is providing an internal message queue
- * @worker: thread struct for message pump
- * @worker_task: pointer to task for message pump worker thread
- * @pump_messages: work struct for scheduling work to the message pump
- * @queue_lock: spinlock to syncronise access to message queue
- * @queue: message queue
- * @cur_msg: the currently in-flight message
- * @cur_msg_prepared: spi_prepare_message was called for the currently
- *                    in-flight message
- * @xfer_completion: used by core tranfer_one_message()
- * @busy: message pump is busy
- * @running: message pump is running
- * @rt: whether this queue is set to run as a realtime task
- * @auto_runtime_pm: the core should ensure a runtime PM reference is held
- *                   while the hardware is prepared, using the parent
- *                   device for the spi_device
- * @prepare_transfer_hardware: a message will soon arrive from the queue
- *  so the subsystem requests the driver to prepare the transfer hardware
- *  by issuing this call
- * @transfer_one_message: the subsystem calls the driver to transfer a single
- *  message while queuing transfers that arrive in the meantime. When the
- *  driver is finished with this message, it must call
- *  spi_finalize_current_message() so the subsystem can issue the next
- *  transfer
- * @unprepare_transfer_hardware: there are currently no more messages on the
- *  queue so the subsystem notifies the driver that it may relax the
- *  hardware by issuing this call
- * @set_cs: assert or deassert chip select, true to assert.  May be called
- *          from interrupt context.
- * @prepare_message: set up the controller to transfer a single message,
- *                   for example doing DMA mapping.  Called from threaded
- *                   context.
- * @transfer_one: transfer a single spi_transfer. When the
- *            driver is finished with this transfer it must call
- *            spi_finalize_current_transfer() so the subsystem can issue
- *                the next transfer
- * @unprepare_message: undo any work done by prepare_message().
- * @cs_gpios: Array of GPIOs to use as chip select lines; one per CS
- *  number. Any individual value may be -ENOENT for CS lines that
- *  are not GPIOs (driven by the SPI controller itself).
+ * @struct spi_master
+ * @brief 与 SPI 主控制器交互的接口
  *
- * Each SPI master controller can communicate with one or more @spi_device
- * children.  These make a small bus, sharing MOSI, MISO and SCK signals
- * but not chip select signals.  Each device may be configured to use a
- * different clock rate, since those shared signals are ignored unless
- * the chip is selected.
+ * - dev：本驱动的 device 接口
+ * - list：与全局 spi_master 链表相连的链点
+ * - bus_num：板级（常常也是 SoC 级）的控制器编号
+ * - num_chipselect：片选用于区分各个 SPI 从设备，编号从 0 到 num_chipselect；
+ *   每个从设备有一根片选线，但常见的是并非每根片选都接了从设备
+ * - dma_alignment：控制器对 DMA 缓冲区对齐的约束
+ * - mode_bits：本控制器驱动能理解的 spi_device.mode 标志位
+ * - bits_per_word_mask：指示驱动支持哪些 bits_per_word 值的掩码；第 n 位表示
+ *   支持 bits_per_word 为 n+1。设置后 SPI 核心会拒绝带不受支持 bits_per_word
+ *   的传输；未设置则忽略此值，校验完全交给具体驱动
+ * - min_speed_hz：支持的最低传输速率
+ * - max_speed_hz：支持的最高传输速率
+ * - flags：与本驱动相关的其它约束
+ * - bus_lock_spinlock：SPI 总线加锁用的自旋锁
+ * - bus_lock_mutex：SPI 总线加锁用的互斥锁
+ * - bus_lock_flag：指示 SPI 总线已被独占锁定
+ * - setup：更新某设备的 SPI 控制器所用的设备模式与时钟记录，协议代码可调用它；
+ *   若请求了无法识别或不受支持的模式则必须失败；除非该设备上尚有挂起的传输，
+ *   否则调用总是安全的
+ * - transfer：把一条消息加入控制器的传输队列
+ * - cleanup：释放控制器专有状态
+ * - queued：本 master 是否提供内部消息队列
+ * - worker：消息泵的工作队列结构
+ * - worker_task：消息泵工作线程对应的 task 指针
+ * - pump_messages：把消息泵上的工作排入调度的工作项
+ * - queue_lock：同步访问消息队列的自旋锁
+ * - queue：消息队列
+ * - cur_msg：当前正在传输的消息
+ * - cur_msg_prepared：表示已对当前在传消息调用过 spi_prepare_message()
+ * - xfer_completion：由核心的 transfer_one_message() 使用
+ * - busy：消息泵是否正忙
+ * - running：消息泵是否在运行
+ * - rt：本队列是否被设置为以实时任务运行
+ * - auto_runtime_pm：核心应在硬件已就绪期间持有运行时 PM 引用，
+ *   并使用 spi_device 的父设备来做这件事
+ * - prepare_transfer_hardware：即将有消息到达队列，子系统据此请求驱动准备传输硬件
+ * - transfer_one_message：子系统调用驱动传输单条消息，其间到来的消息先排队；
+ *   驱动完成该消息后必须调用 spi_finalize_current_message()，子系统才能发起下一次传输
+ * - unprepare_transfer_hardware：当前队列上已无消息，子系统据此通知驱动可以让硬件松弛
+ * - set_cs：置起或放下片选，true 表示置起；可能在中断上下文中被调用
+ * - prepare_message：让控制器准备传输单条消息，例如做 DMA 映射；在线程上下文中调用
+ * - transfer_one：传输单个 spi_transfer；驱动完成该传输后必须调用
+ *   spi_finalize_current_transfer()，子系统才能发起下一次传输
+ * - unprepare_message：撤销 prepare_message() 所做的一切工作
+ * - cs_gpios：用作片选线的 GPIO 数组，每个 CS 一个；对于不由 GPIO 而是由 SPI
+ *   控制器自身驱动的片选线，对应元素可为 -ENOENT
  *
- * The driver for an SPI controller manages access to those devices through
- * a queue of spi_message transactions, copying data between CPU memory and
- * an SPI slave device.  For each such message it queues, it calls the
- * message's completion function when the transaction completes.
+ * 每个 SPI 主控制器可与一个或多个 spi_device 子设备通信。这些子设备构成一条
+ * 小总线，共享 MOSI、MISO 与 SCK 信号，但不共享片选信号。每个设备可被配置成
+ * 使用不同的时钟频率，因为这些共享信号在芯片未被选中时是被忽略的。
+ *
+ * SPI 控制器的驱动通过一条 spi_message 事务队列来管理对这些设备的访问，在 CPU
+ * 内存与 SPI 从设备之间复制数据。对每条入队的消息，它在事务完成时调用该消息的
+ * 完成回调。
  */
 struct spi_master {
     struct device dev;
@@ -440,16 +466,40 @@ struct spi_master {
     int *cs_gpios;
 };
 
+/**
+ * @brief 取回 master 的 dev 上绑定的驱动私有数据
+ *
+ * 透传到 dev_get_drvdata()，从 spi_master.dev 读取。
+ *
+ * @param[in] master 目标 spi_master
+ * @return dev_set_drvdata() 此前保存的私有数据指针
+ */
 static inline void *spi_master_get_devdata(struct spi_master *master)
 {
     return dev_get_drvdata(&master->dev);
 }
 
+/**
+ * @brief 为 master 的 dev 绑定驱动私有数据
+ *
+ * 透传到 dev_set_drvdata()，数据挂在 spi_master.dev 上。
+ *
+ * @param[in] master 目标 spi_master
+ * @param[in] data   驱动私有数据指针
+ */
 static inline void spi_master_set_devdata(struct spi_master *master, void *data)
 {
     dev_set_drvdata(&master->dev, data);
 }
 
+/**
+ * @brief 增加 spi_master 的引用计数
+ *
+ * master 为空时直接返回 NULL；否则对底层 device 调用 get_device() 后返回 master。
+ *
+ * @param[in] master 目标 spi_master
+ * @return master 自身；传入 NULL 时返回 NULL
+ */
 static inline struct spi_master *spi_master_get(struct spi_master *master)
 {
     if (!master) {
@@ -460,6 +510,13 @@ static inline struct spi_master *spi_master_get(struct spi_master *master)
     return master;
 }
 
+/**
+ * @brief 释放 spi_master 的一个引用
+ *
+ * master 非空时对底层 device 调用 put_device()。
+ *
+ * @param[in] master 目标 spi_master，为空时不做任何事
+ */
 static inline void spi_master_put(struct spi_master *master)
 {
     if (master) {
@@ -505,79 +562,58 @@ extern struct spi_master *spi_busnum_to_master(uint16_t busnum);
  */
 
 /**
- * struct spi_transfer - a read/write buffer pair
- * @tx_buf: data to be written (dma-safe memory), or NULL
- * @rx_buf: data to be read (dma-safe memory), or NULL
- * @tx_dma: DMA address of tx_buf, if @spi_message.is_dma_mapped
- * @rx_dma: DMA address of rx_buf, if @spi_message.is_dma_mapped
- * @tx_nbits: number of bits used for writting. If 0 the default
- *      (SPI_NBITS_SINGLE) is used.
- * @rx_nbits: number of bits used for reading. If 0 the default
- *      (SPI_NBITS_SINGLE) is used.
- * @len: size of rx and tx buffers (in bytes)
- * @speed_hz: Select a speed other than the device default for this
- *      transfer. If 0 the default (from @spi_device) is used.
- * @bits_per_word: select a bits_per_word other than the device default
- *      for this transfer. If 0 the default (from @spi_device) is used.
- * @cs_change: affects chipselect after this transfer completes
- * @delay_usecs: microseconds to delay after this transfer before
- *  (optionally) changing the chipselect status, then starting
- *  the next transfer or completing this @spi_message.
- * @transfer_list: transfers are sequenced through @spi_message.transfers
+ * @struct spi_transfer
+ * @brief 一对读/写缓冲区，代表 SPI 消息中的一个传输段
  *
- * SPI transfers always write the same number of bytes as they read.
- * Protocol drivers should always provide @rx_buf and/or @tx_buf.
- * In some cases, they may also want to provide DMA addresses for
- * the data being transferred; that may reduce overhead, when the
- * underlying driver uses dma.
+ * - tx_buf：要写出的数据（dma 安全的内存）或 NULL
+ * - rx_buf：要读入的数据（dma 安全的内存）或 NULL
+ * - tx_dma：当 spi_message.is_dma_mapped 为真时 tx_buf 的 DMA 地址
+ * - rx_dma：当 spi_message.is_dma_mapped 为真时 rx_buf 的 DMA 地址
+ * - tx_nbits：写方向使用的位宽；为 0 时使用默认值（SPI_NBITS_SINGLE）
+ * - rx_nbits：读方向使用的位宽；为 0 时使用默认值（SPI_NBITS_SINGLE）
+ * - len：rx 与 tx 缓冲区的长度（按字节计）
+ * - speed_hz：本次传输选用不同于设备默认的速率；为 0 时使用来自 spi_device 的默认值
+ * - bits_per_word：本次传输选用不同于设备默认的位宽；为 0 时使用来自 spi_device 的默认值
+ * - cs_change：影响本次传输结束后的片选状态
+ * - delay_usecs：本次传输结束后、（可选地）改变片选状态之前、以及开始下一次传输或
+ *   结束整条 spi_message 之前要延迟的微秒数
+ * - transfer_list：各传输段经由 spi_message.transfers 串接成序列
  *
- * If the transmit buffer is null, zeroes will be shifted out
- * while filling @rx_buf.  If the receive buffer is null, the data
- * shifted in will be discarded.  Only "len" bytes shift out (or in).
- * It's an error to try to shift out a partial word.  (For example, by
- * shifting out three bytes with word size of sixteen or twenty bits;
- * the former uses two bytes per word, the latter uses four bytes.)
+ * SPI 传输总是写出与读入相同数目的字节。协议驱动应当总是提供 rx_buf 和/或
+ * tx_buf。某些情况下它们还可提供所传输数据的 DMA 地址；当底层驱动使用 DMA 时，
+ * 这样可减少开销。
  *
- * In-memory data values are always in native CPU byte order, translated
- * from the wire byte order (big-endian except with SPI_LSB_FIRST).  So
- * for example when bits_per_word is sixteen, buffers are 2N bytes long
- * (@len = 2N) and hold N sixteen bit words in CPU byte order.
+ * 若发送缓冲区为空，则在填充 rx_buf 时会移出零；若接收缓冲区为空，则移入的数据
+ * 会被丢弃。只移出（或移入）len 个字节。移出不足一个字是错误（例如在字长为 16 或
+ * 20 位时移出 3 个字节：前者每字 2 字节，后者每字 4 字节）。
  *
- * When the word size of the SPI transfer is not a power-of-two multiple
- * of eight bits, those in-memory words include extra bits.  In-memory
- * words are always seen by protocol drivers as right-justified, so the
- * undefined (rx) or unused (tx) bits are always the most significant bits.
+ * 内存中的数据值总是按 CPU 本机字节序存放，由线上的字节序（除 SPI_LSB_FIRST 外
+ * 为大端）转换而来。例如当 bits_per_word 为 16 时，缓冲区长 2N 字节（len 等于
+ * 2N），按 CPU 字节序存放 N 个 16 位字。
  *
- * All SPI transfers start with the relevant chipselect active.  Normally
- * it stays selected until after the last transfer in a message.  Drivers
- * can affect the chipselect signal using cs_change.
+ * 当 SPI 传输的字长不是 8 的 2 的幂倍时，内存中的字会带有额外位。协议驱动看到的
+ * 内存字总是右对齐的，因此未定义（rx）或未使用（tx）的位总是最高位。
  *
- * (i) If the transfer isn't the last one in the message, this flag is
- * used to make the chipselect briefly go inactive in the middle of the
- * message.  Toggling chipselect in this way may be needed to terminate
- * a chip command, letting a single spi_message perform all of group of
- * chip transactions together.
+ * 所有 SPI 传输都以相应片选有效开始。通常片选会一直保持选中直到消息中最后一个传输
+ * 结束。驱动可用 cs_change 影响片选信号。
  *
- * (ii) When the transfer is the last one in the message, the chip may
- * stay selected until the next transfer.  On multi-device SPI busses
- * with nothing blocking messages going to other devices, this is just
- * a performance hint; starting a message to another device deselects
- * this one.  But in other cases, this can be used to ensure correctness.
- * Some devices need protocol transactions to be built from a series of
- * spi_message submissions, where the content of one message is determined
- * by the results of previous messages and where the whole transaction
- * ends when the chipselect goes intactive.
+ * (i) 若该传输不是消息中的最后一个，此标志用于让片选在消息中途短暂变为无效。以
+ * 这种方式翻转片选，可能是终结一个芯片命令所必需的，从而让单条 spi_message 把一整
+ * 组芯片事务合在一起完成。
  *
- * When SPI can transfer in 1x,2x or 4x. It can get this tranfer information
- * from device through @tx_nbits and @rx_nbits. In Bi-direction, these
- * two should both be set. User can set transfer mode with SPI_NBITS_SINGLE(1x)
- * SPI_NBITS_DUAL(2x) and SPI_NBITS_QUAD(4x) to support these three transfer.
+ * (ii) 当该传输是消息中的最后一个时，芯片可以一直保持选中直到下一次传输。对于没有
+ * 其它消息阻塞的多设备 SPI 总线，这只是一个性能提示：向另一个设备发起消息会解除
+ * 本设备的选中。但在其它情况下这可用来保证正确性。有些设备的协议事务由一连串
+ * spi_message 提交构成，其中一条消息的内容取决于前几条消息的结果，而整段事务在
+ * 片选变为无效时结束。
  *
- * The code that submits an spi_message (and its spi_transfers)
- * to the lower layers is responsible for managing its memory.
- * Zero-initialize every field you don't set up explicitly, to
- * insulate against future API updates.  After you submit a message
- * and its transfers, ignore them until its completion callback.
+ * 当 SPI 可按 1x、2x 或 4x 传输时，可通过 tx_nbits 与 rx_nbits 从设备获得该传输
+ * 信息。双向传输时两者都应设置。用户可把传输模式设为 SPI_NBITS_SINGLE(1x)、
+ * SPI_NBITS_DUAL(2x) 与 SPI_NBITS_QUAD(4x) 以支持这三种传输。
+ *
+ * 把 spi_message（及其 spi_transfer）提交给下层的代码负责其内存管理。对你没有
+ * 显式设置的每个字段都零初始化，以隔离未来 API 变更。提交消息及其传输后，在完成
+ * 回调之前不要去碰它们。
  */
 struct spi_transfer {
     /* it's ok if tx_buf == rx_buf (right?)
@@ -606,32 +642,28 @@ struct spi_transfer {
 };
 
 /**
- * struct spi_message - one multi-segment SPI transaction
- * @transfers: list of transfer segments in this transaction
- * @spi: SPI device to which the transaction is queued
- * @is_dma_mapped: if true, the caller provided both dma and cpu virtual
- *  addresses for each transfer buffer
- * @complete: called to report transaction completions
- * @context: the argument to complete() when it's called
- * @actual_length: the total number of bytes that were transferred in all
- *  successful segments
- * @status: zero for success, else negative errno
- * @queue: for use by whichever driver currently owns the message
- * @state: for use by whichever driver currently owns the message
+ * @struct spi_message
+ * @brief 一段多传输段的 SPI 事务
  *
- * A @spi_message is used to execute an atomic sequence of data transfers,
- * each represented by a struct spi_transfer.  The sequence is "atomic"
- * in the sense that no other spi_message may use that SPI bus until that
- * sequence completes.  On some systems, many such sequences can execute as
- * as single programmed DMA transfer.  On all systems, these messages are
- * queued, and might complete after transactions to other devices.  Messages
- * sent to a given spi_device are alway executed in FIFO order.
+ * - transfers：本事务中各传输段的链表
+ * - spi：本事务所入队到的 SPI 设备
+ * - is_dma_mapped：为真表示调用方已为每个传输缓冲区同时提供了 DMA 与 CPU 虚拟地址
+ * - complete：用于报告事务完成的回调
+ * - context：调用 complete() 时传给它的参数
+ * - actual_length：所有成功段中累计传输的总字节数
+ * - status：成功为 0，否则为负的错误码
+ * - queue：供当前持有该消息的驱动使用
+ * - state：供当前持有该消息的驱动使用
  *
- * The code that submits an spi_message (and its spi_transfers)
- * to the lower layers is responsible for managing its memory.
- * Zero-initialize every field you don't set up explicitly, to
- * insulate against future API updates.  After you submit a message
- * and its transfers, ignore them until its completion callback.
+ * 一个 spi_message 用于执行一串原子的数据传输，每个传输由一个 struct spi_transfer
+ * 表示。所谓"原子"是指在该序列完成之前，其它 spi_message 都不能占用该 SPI 总线。
+ * 在某些系统上，这样的多个序列可作为单次编程好的 DMA 传输执行。在所有系统上，这些
+ * 消息都是入队的，可能在其它设备的事务之后才完成。发往同一 spi_device 的消息总是
+ * 按 FIFO 顺序执行。
+ *
+ * 把 spi_message（及其 spi_transfer）提交给下层的代码负责其内存管理。对你没有显式
+ * 设置的每个字段都零初始化，以隔离未来 API 变更。提交消息及其传输后，在完成回调之前
+ * 不要去碰它们。
  */
 struct spi_message {
     list_head_t transfers;
@@ -666,30 +698,52 @@ struct spi_message {
     void       *state;
 };
 
+/**
+ * @brief 零初始化一条 spi_message 并把 transfers 头置成空链
+ *
+ * memset 整条消息后用 INIT_LIST_HEAD 初始化传输段链表。
+ *
+ * @param[in] m 要初始化的 spi_message
+ */
 static inline void spi_message_init(struct spi_message *m)
 {
     memset(m, 0, sizeof *m);
     INIT_LIST_HEAD(&m->transfers);
 }
 
+/**
+ * @brief 把一个传输段追加到消息传输链表的末尾
+ *
+ * 用 list_add_tail 将 t 的 transfer_list 挂到 m 的 transfers 尾部。
+ *
+ * @param[in] t 要追加的 spi_transfer
+ * @param[in] m 目标 spi_message
+ */
 static inline void spi_message_add_tail(struct spi_transfer *t, struct spi_message *m)
 {
     list_add_tail(&t->transfer_list, &m->transfers);
 }
 
+/**
+ * @brief 把一个传输段从其所在消息链表中摘除
+ *
+ * 对 t 的 transfer_list 调用 list_del()。
+ *
+ * @param[in] t 要摘除的 spi_transfer
+ */
 static inline void spi_transfer_del(struct spi_transfer *t)
 {
     list_del(&t->transfer_list);
 }
 
 /**
- * spi_message_init_with_transfers - Initialize spi_message and append transfers
- * @m: spi_message to be initialized
- * @xfers: An array of spi transfers
- * @num_xfers: Number of items in the xfer array
+ * @brief 初始化 spi_message 并把一段传输数组逐个追加进去
  *
- * This function initializes the given spi_message and adds each spi_transfer in
- * the given array to the message.
+ * 先 spi_message_init()，再对数组中每个元素调用 spi_message_add_tail()。
+ *
+ * @param[in] m         要初始化的 spi_message
+ * @param[in] xfers     spi_transfer 数组
+ * @param[in] num_xfers 数组中的元素个数
  */
 static inline void spi_message_init_with_transfers(struct spi_message *m, struct spi_transfer *xfers, uint32_t num_xfers)
 {
@@ -706,6 +760,17 @@ static inline void spi_message_init_with_transfers(struct spi_message *m, struct
  * structures so long as you don't free them while they're in use.
  */
 
+/**
+ * @brief 一次性分配一条消息及其内嵌的若干传输段
+ *
+ * 用 kzalloc 分配一段连续内存，容纳一个 spi_message 加上 ntrans 个紧随其后的
+ * spi_transfer；分配成功时初始化 transfers 头，并把每个内嵌传输段追加到链表。
+ * 返回的内存须由调用方用 spi_message_free() 释放。
+ *
+ * @param[in] ntrans 要内嵌的传输段个数
+ * @param[in] flags  内存分配的 GFP 标志
+ * @return 分配并初始化好的 spi_message，内存不足时返回 NULL
+ */
 static inline struct spi_message *spi_message_alloc(unsigned ntrans, gfp_t flags)
 {
     struct spi_message *m;
@@ -726,6 +791,14 @@ static inline struct spi_message *spi_message_alloc(unsigned ntrans, gfp_t flags
     return m;
 }
 
+/**
+ * @brief 释放由 spi_message_alloc() 分配的消息
+ *
+ * 直接 kfree()；由于传输段与消息共用同一次分配的连续内存，一次释放即可。
+ * 不得在消息仍被使用时调用。
+ *
+ * @param[in] m 要释放的 spi_message
+ */
 static inline void spi_message_free(struct spi_message *m)
 {
     kfree(m);
@@ -748,14 +821,15 @@ extern int spi_bus_lock(struct spi_master *master);
 extern int spi_bus_unlock(struct spi_master *master);
 
 /**
- * spi_write - SPI synchronous write
- * @spi: device to which data will be written
- * @buf: data buffer
- * @len: data buffer size
- * Context: can sleep
+ * @brief SPI 同步写
  *
- * This writes the buffer and returns zero or a negative error code.
- * Callable only from contexts that can sleep.
+ * 用单个只写传输段（tx_buf 为 buf，len 为 len）组成一条消息并交给 spi_sync()。
+ * 只能由可睡眠的上下文调用。
+ *
+ * @param[in] spi 要写入数据的设备
+ * @param[in] buf 数据缓冲区
+ * @param[in] len 数据缓冲区大小
+ * @return 成功返回 0，否则返回 spi_sync() 的负错误码
  */
 static inline int spi_write(struct spi_device *spi, const void *buf, size_t len)
 {
@@ -771,14 +845,15 @@ static inline int spi_write(struct spi_device *spi, const void *buf, size_t len)
 }
 
 /**
- * spi_read - SPI synchronous read
- * @spi: device from which data will be read
- * @buf: data buffer
- * @len: data buffer size
- * Context: can sleep
+ * @brief SPI 同步读
  *
- * This reads the buffer and returns zero or a negative error code.
- * Callable only from contexts that can sleep.
+ * 用单个只读传输段（rx_buf 为 buf，len 为 len）组成一条消息并交给 spi_sync()。
+ * 只能由可睡眠的上下文调用。
+ *
+ * @param[in]     spi 要读出数据的设备
+ * @param[out]    buf 存放读出数据的缓冲区
+ * @param[in]     len 数据缓冲区大小
+ * @return 成功返回 0，否则返回 spi_sync() 的负错误码
  */
 static inline int spi_read(struct spi_device *spi, void *buf, size_t len)
 {
@@ -794,17 +869,15 @@ static inline int spi_read(struct spi_device *spi, void *buf, size_t len)
 }
 
 /**
- * spi_sync_transfer - synchronous SPI data transfer
- * @spi: device with which data will be exchanged
- * @xfers: An array of spi_transfers
- * @num_xfers: Number of items in the xfer array
- * Context: can sleep
+ * @brief 同步执行一组 SPI 传输
  *
- * Does a synchronous SPI data transfer of the given spi_transfer array.
+ * 用给定 spi_transfer 数组构造一条消息（spi_message_init_with_transfers()）后交给
+ * spi_sync()。更细的语义见 spi_sync()。只能由可睡眠的上下文调用。
  *
- * For more specific semantics see spi_sync().
- *
- * It returns zero on success, else a negative error code.
+ * @param[in] spi       要交换数据的设备
+ * @param[in] xfers     spi_transfer 数组
+ * @param[in] num_xfers 数组中的元素个数
+ * @return 成功返回 0，否则返回 spi_sync() 的负错误码
  */
 static inline int spi_sync_transfer(struct spi_device *spi, struct spi_transfer *xfers, uint32_t num_xfers)
 {
@@ -819,14 +892,14 @@ static inline int spi_sync_transfer(struct spi_device *spi, struct spi_transfer 
 extern int spi_write_then_read(struct spi_device *spi, const void *txbuf, unsigned n_tx, void *rxbuf, unsigned n_rx);
 
 /**
- * spi_w8r8 - SPI synchronous 8 bit write followed by 8 bit read
- * @spi: device with which data will be exchanged
- * @cmd: command to be written before data is read back
- * Context: can sleep
+ * @brief SPI 同步写 8 位随后读 8 位
  *
- * This returns the (unsigned) eight bit number returned by the
- * device, or else a negative error code.  Callable only from
- * contexts that can sleep.
+ * 调 spi_write_then_read()，先移出 cmd 这 1 字节，再读回 1 字节。
+ * 只能由可睡眠的上下文调用。
+ *
+ * @param[in] spi 要交换数据的设备
+ * @param[in] cmd 读回之前要先写出的命令字节
+ * @return 设备返回的（无符号）8 位数值；出错时返回 spi_write_then_read() 的负错误码
  */
 static inline ssize_t spi_w8r8(struct spi_device *spi, uint8_t cmd)
 {
@@ -840,17 +913,14 @@ static inline ssize_t spi_w8r8(struct spi_device *spi, uint8_t cmd)
 }
 
 /**
- * spi_w8r16 - SPI synchronous 8 bit write followed by 16 bit read
- * @spi: device with which data will be exchanged
- * @cmd: command to be written before data is read back
- * Context: can sleep
+ * @brief SPI 同步写 8 位随后读 16 位
  *
- * This returns the (unsigned) sixteen bit number returned by the
- * device, or else a negative error code.  Callable only from
- * contexts that can sleep.
+ * 调 spi_write_then_read()，先移出 cmd 这 1 字节，再读回 2 字节。读回的数值按线上
+ * 字节序返回，至少在某些情形下是大端。只能由可睡眠的上下文调用。
  *
- * The number is returned in wire-order, which is at least sometimes
- * big-endian.
+ * @param[in] spi 要交换数据的设备
+ * @param[in] cmd 读回之前要先写出的命令字节
+ * @return 设备返回的（无符号）16 位数值；出错时返回 spi_write_then_read() 的负错误码
  */
 static inline ssize_t spi_w8r16(struct spi_device *spi, uint8_t cmd)
 {
@@ -864,18 +934,15 @@ static inline ssize_t spi_w8r16(struct spi_device *spi, uint8_t cmd)
 }
 
 /**
- * spi_w8r16be - SPI synchronous 8 bit write followed by 16 bit big-endian read
- * @spi: device with which data will be exchanged
- * @cmd: command to be written before data is read back
- * Context: can sleep
+ * @brief SPI 同步写 8 位随后按大端读 16 位
  *
- * This returns the (unsigned) sixteen bit number returned by the device in cpu
- * endianness, or else a negative error code. Callable only from contexts that
- * can sleep.
+ * 与 spi_w8r16() 类似，但把读回的 16 位数据字从大端转换为本机字节序后返回。
+ * 先调 spi_write_then_read() 移出 cmd 这 1 字节、读回 2 字节；status 为负时直接返回
+ * status，否则返回 be16_to_cpu(result)。只能由可睡眠的上下文调用。
  *
- * This function is similar to spi_w8r16, with the exception that it will
- * convert the read 16 bit data word from big-endian to native endianness.
- *
+ * @param[in] spi 要交换数据的设备
+ * @param[in] cmd 读回之前要先写出的命令字节
+ * @return 按本机字节序的（无符号）16 位数值；出错时返回负错误码
  */
 static inline ssize_t spi_w8r16be(struct spi_device *spi, uint8_t cmd)
 
@@ -909,35 +976,29 @@ static inline ssize_t spi_w8r16be(struct spi_device *spi, uint8_t cmd)
  */
 
 /**
- * struct spi_board_info - board-specific template for a SPI device
- * @modalias: Initializes spi_device.modalias; identifies the driver.
- * @platform_data: Initializes spi_device.platform_data; the particular
- *  data stored there is driver-specific.
- * @controller_data: Initializes spi_device.controller_data; some
- *  controllers need hints about hardware setup, e.g. for DMA.
- * @irq: Initializes spi_device.irq; depends on how the board is wired.
- * @max_speed_hz: Initializes spi_device.max_speed_hz; based on limits
- *  from the chip datasheet and board-specific signal quality issues.
- * @bus_num: Identifies which spi_master parents the spi_device; unused
- *  by spi_new_device(), and otherwise depends on board wiring.
- * @chip_select: Initializes spi_device.chip_select; depends on how
- *  the board is wired.
- * @mode: Initializes spi_device.mode; based on the chip datasheet, board
- *  wiring (some devices support both 3WIRE and standard modes), and
- *  possibly presence of an inverter in the chipselect path.
+ * @struct spi_board_info
+ * @brief 板级用于创建一个 SPI 设备的模板
  *
- * When adding new SPI devices to the device tree, these structures serve
- * as a partial device template.  They hold information which can't always
- * be determined by drivers.  Information that probe() can establish (such
- * as the default transfer wordsize) is not included here.
+ * - modalias：初始化 spi_device.modalias，用来标识驱动
+ * - platform_data：初始化 spi_device.platform_data，其中存放的内容由驱动决定
+ * - controller_data：初始化 spi_device.controller_data，某些控制器需要关于硬件
+ *   设置的提示，例如 DMA
+ * - irq：初始化 spi_device.irq，取决于板的接线方式
+ * - max_speed_hz：初始化 spi_device.max_speed_hz，依据芯片数据手册与板级信号质量
+ *   问题所限定的范围
+ * - bus_num：标识哪个 spi_master 作为该 spi_device 的父设备；spi_new_device()
+ *   不使用它，其余情况下取决于板的接线
+ * - chip_select：初始化 spi_device.chip_select，取决于板的接线方式
+ * - mode：初始化 spi_device.mode，依据芯片数据手册、板级接线（有些器件同时支持
+ *   3WIRE 与标准模式），以及片选通路上是否存在反相器
  *
- * These structures are used in two places.  Their primary role is to
- * be stored in tables of board-specific device descriptors, which are
- * declared early in board initialization and then used (much later) to
- * populate a controller's device tree after the that controller's driver
- * initializes.  A secondary (and atypical) role is as a parameter to
- * spi_new_device() call, which happens after those controller drivers
- * are active in some dynamic board configuration models.
+ * 向设备树添加新 SPI 设备时，这些结构充当部分设备模板。它们保存那些驱动不一定
+ * 能自行确定的信息；probe() 能够确立的信息（如默认传输字长）不在这里。
+ *
+ * 这些结构用在两处。其主要角色是存放在板级设备描述符表中，这些表在板级初始化的
+ * 早期被声明，随后（晚得多时）在该控制器驱动初始化后用于填充控制器的设备树。次要
+ * （且非典型）的角色是作为 spi_new_device() 的参数，这种调用发生在某些动态板级
+ * 配置模型里控制器驱动已经活动之后。
  */
 struct spi_board_info {
     /* the device name and module name are coupled, like platform_bus;
@@ -980,6 +1041,15 @@ struct spi_board_info {
 extern int spi_register_board_info(struct spi_board_info const *info, unsigned n);
 #else
 /* board init code may ignore whether SPI is configured or not */
+/**
+ * @brief 未启用 SPI 时 spi_register_board_info() 的退化桩
+ *
+ * 入参被忽略，直接返回 0。
+ *
+ * @param[in] info 板级设备描述符数组（未使用）
+ * @param[in] n    数组元素个数（未使用）
+ * @return 恒返回 0
+ */
 static inline int spi_register_board_info(struct spi_board_info const *info, unsigned n)
 {
     return 0;
@@ -1003,6 +1073,14 @@ extern int spi_add_device(struct spi_device *spi);
 
 extern struct spi_device *spi_new_device(struct spi_master *, struct spi_board_info *);
 
+/**
+ * @brief 注销一个 SPI 设备，使其开始消失
+ *
+ * spi 非空时对 &spi->dev 调用 device_unregister()；通常这一步会由
+ * spi_unregister_master() 统一处理。
+ *
+ * @param[in] spi 要注销的设备，为空时不做任何事
+ */
 static inline void spi_unregister_device(struct spi_device *spi)
 {
     if (spi) {

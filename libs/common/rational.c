@@ -19,7 +19,7 @@
  *
  * @file rational.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Implementation of rational fractions APIs.
+ * @brief 有理分数 (rational fraction) API 实现
  *
  * The source has been largely adapted from:
  * linux/lib/rational.c
@@ -36,21 +36,23 @@
 #include <libs/mathlib.h>
 #include <libs/rational.h>
 
-/*
- * calculate best rational approximation for a given fraction
- * taking into account restricted register size, e.g. to find
- * appropriate values for a pll with 5 bit denominator and
- * 8 bit numerator register fields, trying to set up with a
- * frequency ratio of 3.1415, one would say:
+/**
+ * @brief 在分子、分母上限约束下计算给定分数的最佳有理逼近
  *
- * rational_best_approximation(31415, 10000,
- *      (1 << 8) - 1, (1 << 5) - 1, &n, &d);
+ * @details 按连分数展开逐项迭代: 维护相邻两个渐近分数 n0/d0 与 n1/d1,
+ *          每一项用辗转相除得到的商 a 递推, 一旦 n1 或 d1 超过上限
+ *          就回退到上一项作为结果。典型用途是把频率比 (如 3.1415)
+ *          映射到寄存器位宽受限的 PLL 分频值。
  *
- * you may look at given_numerator as a fixed point number,
- * with the fractional part size described in given_denominator.
+ * @param[in] given_numerator 目标分数的分子
+ * @param[in] given_denominator 目标分数的分母
+ * @param[in] max_numerator 允许的最大分子
+ * @param[in] max_denominator 允许的最大分母
+ * @param[out] best_numerator 返回的最佳逼近分子
+ * @param[out] best_denominator 返回的最佳逼近分母
  *
- * for theoretical background, see:
- * http://en.wikipedia.org/wiki/Continued_fraction
+ * @note 当 given_denominator 为 0 时不报错, 直接返回初始的 1/1,
+ *       调用者需自行保证分母非零。属代码现状，本批仅登记不改。
  */
 
 void rational_best_approximation(

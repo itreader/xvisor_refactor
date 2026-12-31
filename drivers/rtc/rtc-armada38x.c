@@ -127,14 +127,18 @@ struct armada38x_rtc_data {
     uint32_t alarm;
 };
 
-/*
- * According to the datasheet, the OS should wait 5us after every
- * register write to the RTC hard macro so that the required update
- * can occur without holding off the system bus
- * According to errata RES-3124064, Write to any RTC register
- * may fail. As a workaround, before writing to RTC
- * register, issue a dummy write of 0x0 twice to RTC Status
- * register.
+/**
+ * @brief 带延迟的 RTC 寄存器写入
+ *
+ * @details 实现要点：
+ *          - 按 errata RES-3124064，先向 RTC_STATUS 连续写两次 0，
+ *            规避“写任意 RTC 寄存器可能失败”的硬件缺陷；
+ *          - 再向 regs 基址加 offset 处写入 val；
+ *          - 最后延时 5 微秒，等待硬宏完成内部更新，避免长时间占用系统总线。
+ *
+ * @param[in] val    要写入的值
+ * @param[in] rtc    RTC 私有数据结构
+ * @param[in] offset 目标寄存器相对 rtc->regs 的字节偏移
  */
 
 static void rtc_delayed_write(uint32_t val, struct armada38x_rtc *rtc, int offset)
@@ -145,7 +149,15 @@ static void rtc_delayed_write(uint32_t val, struct armada38x_rtc *rtc, int offse
     vmm_udelay(5);
 }
 
-/* Update RTC-MBUS bridge timing parameters */
+/**
+ * @brief 配置 Armada 38x 的 RTC-MBUS 桥时序参数
+ *
+ * @details 读取 RTC_38X_BRIDGE_TIMING_CTL，把周期字段（bit9:0）与读延迟
+ *          字段（bit30:26）都设为最大值（0x3FF / 0x1F），以获得最保守的
+ *          桥接时序，然后写回。
+ *
+ * @param[in] rtc RTC 私有数据结构，使用 rtc->regs_soc
+ */
 static void rtc_update_38x_mbus_timing_params(struct armada38x_rtc *rtc)
 {
     uint32_t reg;
@@ -157,6 +169,17 @@ static void rtc_update_38x_mbus_timing_params(struct armada38x_rtc *rtc)
     reg |= 0x1F << RTC_38X_READ_DELAY_OFFS; /* Maximum value */
     vmm_writel(reg, rtc->regs_soc + RTC_38X_BRIDGE_TIMING_CTL);
 }
+
+/**
+ * @brief 配置 Armada 7K/8K 的 RTC-MBUS 桥时序参数
+ *
+ * @details 实现要点：
+ *          - BRIDGE_TIMING_CTL0：写时钟周期 0x3FF（bit15:0）与
+ *            建立时间 0x29（bit31:16）；
+ *          - BRIDGE_TIMING_CTL1：写读延迟 0x3F（bit15:0）。
+ *
+ * @param[in] rtc RTC 私有数据结构，使用 rtc->regs_soc
+ */
 
 static void rtc_update_8k_mbus_timing_params(struct armada38x_rtc *rtc)
 {
@@ -175,10 +198,38 @@ static void rtc_update_8k_mbus_timing_params(struct armada38x_rtc *rtc)
     vmm_writel(reg, rtc->regs_soc + RTC_8K_BRIDGE_TIMING_CTL1);
 }
 
+/**
+ * @brief 直接读取一个 RTC 寄存器
+ *
+ * @details 用于 Armada 7K/8K，这些 SoC 不需要 38x 的采样纠错流程，
+ *          直接返回 rtc->regs 加偏移处的 32 位值。
+ *
+ * @param[in] rtc     RTC 私有数据结构
+ * @param[in] rtc_reg 寄存器相对 rtc->regs 的字节偏移
+ *
+ * @return 寄存器当前值
+ */
+
 static uint32_t read_rtc_register(struct armada38x_rtc *rtc, uint8_t rtc_reg)
 {
     return vmm_readl(rtc->regs + rtc_reg);
 }
+
+/**
+ * @brief 带 errata 规避的 Armada 38x RTC 寄存器读取
+ *
+ * @details 实现要点：
+ *          - 连续采样 SAMPLE_NR（100）次，把结果暂存到
+ *            rtc->val_to_freq[]；
+ *          - 用该数组做简易直方图：freq 为 0 表示空槽，否则为出现次数；
+ *          - 选出出现次数最多的值返回，以过滤总线或硬宏导致的偶发错误值；
+ *          - 一旦某值的出现次数超过样本总数一半，即可提前结束统计。
+ *
+ * @param[in] rtc     RTC 私有数据结构，val_to_freq 必须已分配
+ * @param[in] rtc_reg 寄存器相对 rtc->regs 的字节偏移
+ *
+ * @return 采样中出现最频繁的寄存器值
+ */
 
 static uint32_t read_rtc_register_38x_wa(struct armada38x_rtc *rtc, uint8_t rtc_reg)
 {
@@ -224,12 +275,30 @@ static uint32_t read_rtc_register_38x_wa(struct armada38x_rtc *rtc, uint8_t rtc_
     return rtc->val_to_freq[index_max].value;
 }
 
+/**
+ * @brief 清除 Armada 38x 的 ALARM1 中断状态
+ *
+ * @details 读改写 SOC_RTC_INTERRUPT，仅清除 SOC_RTC_ALARM1 位，
+ *          不影响 ALARM2 及两个中断屏蔽位。
+ *
+ * @param[in] rtc RTC 私有数据结构，使用 rtc->regs_soc
+ */
+
 static void armada38x_clear_isr(struct armada38x_rtc *rtc)
 {
     uint32_t val = vmm_readl(rtc->regs_soc + SOC_RTC_INTERRUPT);
 
     vmm_writel(val & ~SOC_RTC_ALARM1, rtc->regs_soc + SOC_RTC_INTERRUPT);
 }
+
+/**
+ * @brief 解除 Armada 38x 的 ALARM1 中断屏蔽
+ *
+ * @details 读改写 SOC_RTC_INTERRUPT，置位 SOC_RTC_ALARM1_MASK，
+ *          使告警 1 事件能够送达 GIC。
+ *
+ * @param[in] rtc RTC 私有数据结构，使用 rtc->regs_soc
+ */
 
 static void armada38x_unmask_interrupt(struct armada38x_rtc *rtc)
 {
@@ -238,15 +307,46 @@ static void armada38x_unmask_interrupt(struct armada38x_rtc *rtc)
     vmm_writel(val | SOC_RTC_ALARM1_MASK, rtc->regs_soc + SOC_RTC_INTERRUPT);
 }
 
+/**
+ * @brief 清除 Armada 7K/8K 的告警中断状态
+ *
+ * @details 向 RTC_8K_ISR 写入 RTC_8K_ALARM2（bit0），
+ *          该寄存器为写 1 清零语义。
+ *
+ * @param[in] rtc RTC 私有数据结构，使用 rtc->regs_soc
+ */
+
 static void armada8k_clear_isr(struct armada38x_rtc *rtc)
 {
     vmm_writel(RTC_8K_ALARM2, rtc->regs_soc + RTC_8K_ISR);
 }
 
+/**
+ * @brief 解除 Armada 7K/8K 的告警中断屏蔽
+ *
+ * @details 向 RTC_8K_IMR 写入 RTC_8K_ALARM2（bit0），
+ *          使告警 2 事件能够送达中断控制器。
+ *
+ * @param[in] rtc RTC 私有数据结构，使用 rtc->regs_soc
+ */
+
 static void armada8k_unmask_interrupt(struct armada38x_rtc *rtc)
 {
     vmm_writel(RTC_8K_ALARM2, rtc->regs_soc + RTC_8K_IMR);
 }
+
+/**
+ * @brief 读取 RTC 当前时间
+ *
+ * @details 在自旋锁保护下通过 data->read_rtc_reg() 读取 RTC_TIME
+ *          （38x 会走采样纠错路径），解锁后把秒计数转换为
+ *          struct rtc_time。
+ *
+ * @param[in]  dev RTC 设备，dev->private 指向 armada38x_rtc
+ * @param[out] tm  输出的日历时间
+ *
+ * @return 恒为 0
+ */
 
 static int armada38x_rtc_read_time(struct rtc_device *dev, struct rtc_time *tm)
 {
@@ -262,6 +362,21 @@ static int armada38x_rtc_read_time(struct rtc_device *dev, struct rtc_time *tm)
 
     return 0;
 }
+
+/**
+ * @brief 设置 RTC 当前时间
+ *
+ * @details 实现要点：
+ *          - 先把 struct rtc_time 转换为秒计数，失败则直接返回错误，
+ *            不触碰硬件；
+ *          - 成功后在自旋锁保护下用 rtc_delayed_write() 写入 RTC_TIME，
+ *            以包含 errata 规避与 5us 等待。
+ *
+ * @param[in] dev RTC 设备，dev->private 指向 armada38x_rtc
+ * @param[in] tm  要设置的日历时间
+ *
+ * @return 0 表示成功，否则为 rtc_tm_to_time() 的校验错误码
+ */
 
 static int armada38x_rtc_set_time(struct rtc_device *dev, struct rtc_time *tm)
 {
@@ -284,6 +399,21 @@ out:
     return ret;
 }
 
+/**
+ * @brief 读取告警时间与使能状态
+ *
+ * @details 实现要点：
+ *          - 依据 data->alarm（38x 为 ALARM1，8K 为 ALARM2）计算告警
+ *            时间寄存器与中断配置寄存器的偏移；
+ *          - 加锁读取时间值与 RTC_IRQ_AL_EN 位，解锁后填充 alrm；
+ *          - alrm->enabled 仅反映硬宏本地中断使能位，不读取 SoC 级屏蔽状态。
+ *
+ * @param[in]  dev  RTC 设备，dev->private 指向 armada38x_rtc
+ * @param[out] alrm 输出的告警时间与使能标志
+ *
+ * @return 恒为 0
+ */
+
 static int armada38x_rtc_read_alarm(struct rtc_device *dev, struct rtc_wkalrm *alrm)
 {
     struct armada38x_rtc *rtc = dev->private;
@@ -305,6 +435,21 @@ static int armada38x_rtc_read_alarm(struct rtc_device *dev, struct rtc_wkalrm *a
 
     return 0;
 }
+
+/**
+ * @brief 设置告警时间并按需使能中断
+ *
+ * @details 实现要点：
+ *          - 先把 alrm->time 转换为秒计数，失败则直接返回；
+ *          - 在锁内写入告警时间寄存器；
+ *          - 若 alrm->enabled 非零，再写 RTC_IRQ_AL_EN 使能硬宏告警中断，
+ *            并调用 data->unmask_interrupt() 解除 SoC 级屏蔽。
+ *
+ * @param[in] dev  RTC 设备，dev->private 指向 armada38x_rtc
+ * @param[in] alrm 要设置的告警时间与使能标志
+ *
+ * @return 0 表示成功，否则为 rtc_tm_to_time() 的校验错误码
+ */
 
 static int armada38x_rtc_set_alarm(struct rtc_device *dev, struct rtc_wkalrm *alrm)
 {
@@ -336,6 +481,21 @@ out:
     return ret;
 }
 
+/**
+ * @brief 使能或关闭告警中断
+ *
+ * @details 在锁内根据 enabled 向告警对应的中断配置寄存器写入
+ *          RTC_IRQ_AL_EN 或 0。
+ *
+ * @param[in] dev     RTC 设备，dev->private 指向 armada38x_rtc
+ * @param[in] enabled 非 0 表示使能，0 表示关闭
+ *
+ * @return 恒为 0
+ *
+ * @note 本函数只改硬宏本地使能位，不会像 set_alarm() 那样调用
+ *       unmask_interrupt() 解除 SoC 级屏蔽。
+ */
+
 static int armada38x_rtc_alarm_irq_enable(struct rtc_device *dev, uint32_t enabled)
 {
     struct armada38x_rtc *rtc     = dev->private;
@@ -354,6 +514,23 @@ static int armada38x_rtc_alarm_irq_enable(struct rtc_device *dev, uint32_t enabl
 
     return 0;
 }
+
+/**
+ * @brief 告警中断处理函数
+ *
+ * @details 实现要点：
+ *          - 在自旋锁内依次：清 SoC 中断状态、读取中断配置寄存器、
+ *            写 0 关闭该告警的全部中断、向 RTC_STATUS 写
+ *            (1 << alarm) 应答事件；
+ *          - 解锁后根据读到的 RTC_IRQ_FREQ_EN/RTC_IRQ_FREQ_1HZ 位，
+ *            在事件字中追加 RTC_UF（1Hz 更新）或 RTC_PF（周期）标志；
+ *          - 以事件字 RTC_IRQF | RTC_AF 调用 rtc_update_irq() 上报。
+ *
+ * @param[in] irq  中断号（未使用）
+ * @param[in] data 注册时传入的 armada38x_rtc 指针
+ *
+ * @return VMM_IRQ_HANDLED
+ */
 
 static vmm_irq_return_t armada38x_rtc_alarm_irq(int irq, void *data)
 {
@@ -386,40 +563,17 @@ static vmm_irq_return_t armada38x_rtc_alarm_irq(int irq, void *data)
     return VMM_IRQ_HANDLED;
 }
 
-/*
- * The information given in the Armada 388 functional spec is complex.
- * They give two different formulas for calculating the offset value,
- * but when considering "Offset" as an 8-bit signed integer, they both
- * reduce down to (we shall rename "Offset" as "val" here):
+/**
+ * @brief 在 ppb 偏差与硬件补偿值之间做双向换算
  *
- *   val = (f_ideal / f_measured - 1) / resolution   where f_ideal = 32768
+ * @details 依据数据手册推导出的统一变换
+ *          f(x) = 1e18 / (x + 1e9) - 1e9，
+ *          该函数对 38x 与 8K 的两种分辨率都适用，调用者负责乘除分辨率。
+ *          分母加入 div/2 实现四舍五入的整数除法。
  *
- * Converting to time, f = 1/t:
- *   val = (t_measured / t_ideal - 1) / resolution   where t_ideal = 1/32768
+ * @param[in] ppb 待换算的偏差值（ppb 或硬件补偿量）
  *
- *   =>  t_measured / t_ideal = val * resolution + 1
- *
- * "offset" in the RTC interface is defined as:
- *   t = t0 * (1 + offset * 1e-9)
- * where t is the desired period, t0 is the measured period with a zero
- * offset, which is t_measured above. With t0 = t_measured and t = t_ideal,
- *   offset = (t_ideal / t_measured - 1) / 1e-9
- *
- *   => t_ideal / t_measured = offset * 1e-9 + 1
- *
- * so:
- *
- *   offset * 1e-9 + 1 = 1 / (val * resolution + 1)
- *
- * We want "resolution" to be an integer, so resolution = R * 1e-9, giving
- *   offset = 1e18 / (val * R + 1e9) - 1e9
- *   val = (1e18 / (offset + 1e9) - 1e9) / R
- * with a common transformation:
- *   f(x) = 1e18 / (x + 1e9) - 1e9
- *   offset = f(val * R)
- *   val = f(offset) / R
- *
- * Armada 38x supports two modes, fine mode (954ppb) and coarse mode (3815ppb).
+ * @return 换算结果；当 ppb 为 -1e9 时无定义（调用者需保证不会发生）
  */
 static long armada38x_ppb_convert(long ppb)
 {
@@ -427,6 +581,20 @@ static long armada38x_ppb_convert(long ppb)
 
     return sdiv64(1000000000000000000LL + div / 2, div) - 1000000000L;
 }
+
+/**
+ * @brief 读取 RTC 频率偏差补偿
+ *
+ * @details 加锁读取 RTC_CCR，解锁后按最高位 RTC_CCR_MODE 选择
+ *          粗调（3815 ppb）或细调（954 ppb）分辨率，乘以低 8 位的
+ *          有符号补偿量得到 ppb_cor，再由 armada38x_ppb_convert()
+ *          转换为用户可见的 ppb 偏差。
+ *
+ * @param[in]  dev    RTC 设备，dev->private 指向 armada38x_rtc
+ * @param[out] offset 输出的 ppb 偏差
+ *
+ * @return 恒为 0
+ */
 
 static int armada38x_rtc_read_offset(struct rtc_device *dev, long *offset)
 {
@@ -444,6 +612,24 @@ static int armada38x_rtc_read_offset(struct rtc_device *dev, long *offset)
 
     return 0;
 }
+
+/**
+ * @brief 设置 RTC 频率偏差补偿
+ *
+ * @details 实现要点：
+ *          - 先把输入钳位到 -484270..488558，既保证补偿量落在
+ *            8 位有符号范围，也避免换算时除零；
+ *          - 换算为 ppb_cor 后优先按细调分辨率 954 取整；
+ *          - 若结果超出 -128..127，则改用粗调模式（置 RTC_CCR_MODE）
+ *            并按 3815 重新取整；
+ *          - 最后按“符号位决定 bit14..8 位型”的要求编码，经
+ *            rtc_delayed_write() 写入 RTC_CCR。
+ *
+ * @param[in] dev    RTC 设备，dev->private 指向 armada38x_rtc
+ * @param[in] offset 期望的 ppb 偏差
+ *
+ * @return 恒为 0
+ */
 
 static int armada38x_rtc_set_offset(struct rtc_device *dev, long offset)
 {
@@ -527,6 +713,30 @@ static struct vmm_device_tree_nodeid armada38x_rtc_devid_table[] = {
      },
     {/* end of list */ },
 };
+
+/**
+ * @brief 探测并注册 Armada 38x/8K RTC 设备
+ *
+ * @details 实现要点：
+ *          - 用 vmm_platform_match_nodeid() 取得匹配项，据此确定
+ *            38x 或 8K 的操作集与寄存器访问方式；
+ *          - 分配私有结构与 100 项采样数组，初始化自旋锁；
+ *          - 依次映射 "rtc" 与 "rtc-soc" 两个寄存器区域，前者失败
+ *            直接返回，后者失败时回滚 "rtc" 映射；
+ *          - 解析第 0 个中断，若中断号非 0 则注册告警处理函数，
+ *            注册失败时回滚两个映射；
+ *          - 更新 RTC-MBUS 桥时序，最后注册 rtc_device，失败时
+ *            注销中断并回滚映射。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 0 表示成功，否则为 VMM_ERR_NODEV/NOMEM 或映射、中断、
+ *         RTC 注册错误码
+ *
+ * @note 属代码现状，本批仅登记不改：操作集选择条件写反——中断号
+ *       非 0（有中断）时反而选择不支持告警的 armada38x_rtc_ops_noirq，
+ *       导致可用中断时告警功能仍不可用。
+ */
 
 static int armada38x_rtc_probe(vmm_device_t *dev)
 {
@@ -624,6 +834,18 @@ static int armada38x_rtc_probe(vmm_device_t *dev)
     return 0;
 }
 
+/**
+ * @brief 注销 Armada RTC 设备
+ *
+ * @details 从设备私有数据取回 rtc 结构，注销 rtc_device；若注册过
+ *          中断则注销中断处理函数；最后按与 probe 相反的顺序释放
+ *          "rtc-soc" 与 "rtc" 两个寄存器映射。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return VMM_OK
+ */
+
 static int armada38x_rtc_remove(vmm_device_t *dev)
 {
     struct armada38x_rtc *rtc = vmm_device_driver_get_data(dev);
@@ -647,10 +869,25 @@ static vmm_driver_t armada38x_rtc_driver = {
     .remove      = armada38x_rtc_remove,
 };
 
+/**
+ * @brief 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 armada38x_rtc_driver，匹配表包含
+ *          "marvell,armada-380-rtc" 与 "marvell,armada-8k-rtc"。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init armada38x_rtc_init(void)
 {
     return vmm_device_driver_register_driver(&armada38x_rtc_driver);
 }
+
+/**
+ * @brief 驱动模块退出
+ *
+ * @details 从设备驱动框架注销 armada38x_rtc_driver。
+ */
 
 static void __exit armada38x_rtc_exit(void)
 {

@@ -18,7 +18,7 @@
  *
  * @file iso9660fs.c
  * @author Himanshu Chauhan <hschauhan@nulltrace.org>
- * @brief ISO9660 filesystem driver
+ * @brief ISO9660 文件系统驱动实现
  */
 
 #include <libs/stringlib.h>
@@ -189,7 +189,28 @@ struct iso9660_mount_data {
     vmm_block_device_t     *mdev;
 };
 
-/* Mount operation */
+/**
+ * @brief 挂载 ISO9660 文件系统
+ *
+ * @details 按 VFS 的 mount 回调契约实现。先检查设备大小，再从字节偏移
+ *          VOL_DESC_START_OFFS（第 16 个 2048 字节扇区）读取主卷描述符，
+ *          校验卷类型为 VOL_DESC_PRIMARY 且标识为 "CD001"；随后把卷描述符
+ *          内嵌的根目录记录（root_dir_entry）作为起点，按
+ *          start_lba * 2048 换算根目录在设备上的字节偏移，按 dlen 读出
+ *          整份根目录数据缓存到内存。本文件系统只读，函数强制把
+ *          m->m_flags 置为 MOUNT_RDONLY，并把私有数据放到 m->m_data。
+ *
+ * @param[in] m 挂载点
+ * @param[in] dev 块设备名称，不允许为 NULL
+ * @param[in] flags 调用者请求的挂载标志，本实现忽略并强制只读
+ *
+ * @return 成功返回 VMM_OK；dev 为空、卷类型或标识不符返回 VMM_ERR_INVALID；
+ *         设备过小或读取长度不符返回 VMM_ERR_FAIL / VMM_ERR_IO；内存不足
+ *         返回 VMM_ERR_NOMEM
+ *
+ * @note 所有偏移换算都把逻辑块大小硬编码为 2048 字节，未使用卷描述符中的
+ *       logical_block_size 字段。属代码现状，本批仅登记不改。
+ */
 static int iso9660fs_mount(struct mount *m, const char *dev, uint32_t flags)
 {
     uint64_t                   read_count;
@@ -267,6 +288,16 @@ _fail:
     return retval;
 }
 
+/**
+ * @brief 卸载 ISO9660 文件系统
+ *
+ * @details 按 VFS 的 unmount 回调契约实现，只释放挂载时分配的私有数据：
+ *          根目录缓存与 iso9660_mount_data 结构，不执行任何 IO。
+ *
+ * @param[in] m 挂载点
+ *
+ * @return 始终返回 VMM_OK
+ */
 static int iso9660fs_unmount(struct mount *m)
 {
     struct iso9660_mount_data *mdata = m->m_data;
@@ -284,25 +315,71 @@ static int iso9660fs_unmount(struct mount *m)
     return VMM_OK;
 }
 
+/**
+ * @brief 同步挂载点元数据
+ *
+ * @details 按 VFS 的 msync 回调契约实现；文件系统只读，没有需要回写的
+ *          元数据，因此为空实现。
+ *
+ * @param[in] m 挂载点
+ *
+ * @return 始终返回 VMM_OK
+ */
 static int iso9660fs_msync(struct mount *m)
 {
     /* Not required (read-only filesystem) */
     return VMM_OK;
 }
 
+/**
+ * @brief 为新 vnode 分配文件系统私有数据
+ *
+ * @details 按 VFS 的 vget 回调契约实现；ISO9660 不需要额外的 vnode 私有
+ *          数据，目录项属性在 lookup() 中直接写入 vnode。
+ *
+ * @param[in] m 挂载点
+ * @param[in] v 新建的 vnode
+ *
+ * @return 始终返回 VMM_OK
+ */
 static int iso9660fs_vget(struct mount *m, struct vnode *v)
 {
     /* Not required */
     return VMM_OK;
 }
 
+/**
+ * @brief 释放 vnode 的文件系统私有数据
+ *
+ * @details 按 VFS 的 vput 回调契约实现；vget() 未分配私有数据，因此无需
+ *          释放，也不执行 IO。
+ *
+ * @param[in] m 挂载点
+ * @param[in] v 待销毁的 vnode
+ *
+ * @return 始终返回 VMM_OK
+ */
 static int iso9660fs_vput(struct mount *m, struct vnode *v)
 {
     /* Not required */
     return VMM_OK;
 }
 
-/* vnode operations */
+/**
+ * @brief 从 ISO9660 普通文件读取数据
+ *
+ * @details 按 VFS 的 read 回调契约实现。只处理 VREG 类型；先把请求长度
+ *          截断到文件剩余长度（v_size - off），再以 v_data 保存的文件
+ *          起始字节偏移（start_lba * 2048）加上 off 得到设备字节偏移，
+ *          直接调用块设备读取接口。
+ *
+ * @param[in] v 文件 vnode
+ * @param[in] off 文件内字节偏移
+ * @param[out] buf 接收缓冲区
+ * @param[in] len 请求读取的字节数
+ *
+ * @return 实际读取的字节数；类型不符、偏移越界时返回 0
+ */
 static size_t iso9660fs_read(struct vnode *v, loff_t off, void *buf, size_t len)
 {
     uint64_t toff;
@@ -328,24 +405,73 @@ static size_t iso9660fs_read(struct vnode *v, loff_t off, void *buf, size_t len)
     return size;
 }
 
+/**
+ * @brief 写入 ISO9660 文件
+ *
+ * @details 按 VFS 的 write 回调契约实现；文件系统只读，始终拒绝写入。
+ *
+ * @param[in] v 文件 vnode
+ * @param[in] off 文件内字节偏移
+ * @param[in] buf 待写入数据
+ * @param[in] len 请求写入的字节数
+ *
+ * @return 始终返回 0
+ */
 static size_t iso9660fs_write(struct vnode *v, loff_t off, void *buf, size_t len)
 {
     /* Not required (read-only filesystem) */
     return 0;
 }
 
+/**
+ * @brief 截断 ISO9660 文件
+ *
+ * @details 按 VFS 的 truncate 回调契约实现；文件系统只读，不支持改变
+ *          文件长度。
+ *
+ * @param[in] v 文件 vnode
+ * @param[in] off 目标长度
+ *
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 static int iso9660fs_truncate(struct vnode *v, loff_t off)
 {
     /* Not allowed (read-only filesystem) */
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 同步 ISO9660 文件
+ *
+ * @details 按 VFS 的 sync 回调契约实现；文件系统只读，没有脏数据。
+ *
+ * @param[in] v 文件 vnode
+ *
+ * @return 始终返回 VMM_OK
+ */
 static int iso9660fs_sync(struct vnode *v)
 {
     /* Not required (read-only filesystem) */
     return VMM_OK;
 }
 
+/**
+ * @brief 在单份目录数据中按名字查找目录项
+ *
+ * @details 从 pdentry 开始，把缓冲区按 struct dir_entry 逐条解释，利用每条
+ *          记录自身的 len 前进。ident_len 为 1 的记录（"." 与 ".."）被跳过；
+ *          其余记录取 ident_len 与 VFS_MAX_NAME 的较小值作为名字长度，与
+ *          dir_name 做 strncmp 比较。遇到 len 为 0 的记录表示目录结束。
+ *
+ * @param[in] dir_name 待查找的名字（不含路径分隔符）
+ * @param[in] pdentry 目录数据缓冲区起始地址
+ *
+ * @return 找到时返回指向缓冲区内部目录项记录的指针；未找到返回 NULL
+ *
+ * @note 名字比较既未剥离 ISO9660 的 ";1" 版本后缀，也只比较目录项名字
+ *       长度个字符，因此查询名更长且以其为前缀时也会命中。
+ *       属代码现状，本批仅登记不改。
+ */
 static struct dir_entry *lookup_dentry(const char *dir_name, struct dir_entry *pdentry)
 {
     uint8_t          *root_dir;
@@ -359,7 +485,7 @@ static struct dir_entry *lookup_dentry(const char *dir_name, struct dir_entry *p
 
     root_dir = (uint8_t *)pdentry;
 
-    while (1) {
+    for (;;) {
         dentry = (struct dir_entry *)root_dir;
 
         if (dentry->len == 0) {
@@ -389,6 +515,25 @@ static struct dir_entry *lookup_dentry(const char *dir_name, struct dir_entry *p
     return dentry;
 }
 
+/**
+ * @brief 按路径逐级定位目录项
+ *
+ * @details 复制 path 并保证末尾带 '/'，跳过前导 '/' 后取出第一个路径分量，
+ *          在当前目录缓冲区中查找；命中后按 dlen.lsb 分配缓冲区，并从
+ *          start_lba * 2048 处读出子目录数据，递归解析剩余路径。路径为空
+ *          或只剩 '/' 时直接返回起始目录项。
+ *
+ * @param[in] mdev 块设备
+ * @param[in] path 相对路径
+ * @param[in] pdentry 当前目录的数据缓冲区起点
+ *
+ * @return 找到时返回指向对应目录项记录的指针；失败返回 NULL
+ *
+ * @note 局部缓冲区 rpath 只有 VFS_MAX_NAME 字节，却用 strlen(path) 作为
+ *       vmm_snprintf() 的长度参数并写 rpath[len]，路径较长时会越界；
+ *       每解析一级目录分配的缓冲区在递归返回后不再释放，存在内存泄漏。
+ *       属代码现状，本批仅登记不改。
+ */
 static struct dir_entry *path_to_dentry(vmm_block_device_t *mdev, const char *path, struct dir_entry *pdentry)
 {
     char              dirname[VFS_MAX_NAME] = {0};
@@ -443,6 +588,25 @@ static struct dir_entry *path_to_dentry(vmm_block_device_t *mdev, const char *pa
     return dentry;
 }
 
+/**
+ * @brief 读取一个 ISO9660 目录项
+ *
+ * @details 按 VFS 的 readdir 回调契约实现。先用 path_to_dentry() 取得
+ *          dv->v_path 对应的目录数据，再加上目录内偏移 off 定位当前记录；
+ *          逐条扫描并跳过 ident_len 为 1 的记录，把名字中的 ";1" 版本后缀
+ *          去掉，再尝试读取紧随名字的 Rock Ridge PX 扩展以获得 POSIX 模式；
+ *          最后由模式推导 d_type，填写 d_name、d_off 与 d_reclen（本条记录
+ *          结束位置相对本次起点的字节数，供 VFS 推进目录偏移）。
+ *
+ * @param[in] dv 目录 vnode
+ * @param[in] off 目录内字节偏移
+ * @param[out] d 输出目录项
+ *
+ * @return 成功返回 0；目录结束返回 VMM_ERR_NOENT
+ *
+ * @note path_to_dentry() 的返回值未做 NULL 检查便直接解引用，目录数据损坏
+ *       或内存不足时会空指针访问。属代码现状，本批仅登记不改。
+ */
 static int iso9660fs_readdir(struct vnode *dv, loff_t off, struct dirent *d)
 {
     struct iso9660_mount_data *mdata              = dv->v_mount->m_data;
@@ -460,7 +624,7 @@ static int iso9660fs_readdir(struct vnode *dv, loff_t off, struct dirent *d)
 
     root_dir += off;
 
-    while (1) {
+    for (;;) {
         dentry = (struct dir_entry *)root_dir;
 
         if (dentry->len == 0) {
@@ -525,6 +689,17 @@ static int iso9660fs_readdir(struct vnode *dv, loff_t off, struct dirent *d)
     return 0;
 }
 
+/**
+ * @brief 把 ISO9660 目录项时间转换为时间戳
+ *
+ * @details 目录项中的年份是相对 1900 的偏移，这里加上 1900 后连同月、日、
+ *          时、分、秒交给 vmm_wall_clock_mktime() 换算为日历时间，并截断为
+ *          32 位返回。
+ *
+ * @param[in] dt 目录项内嵌的时间结构
+ *
+ * @return 打包后的 32 位时间值
+ */
 static uint32_t iso9660_pack_timestamp(struct dir_entry_datetime *dt)
 {
     uint32_t packed_time;
@@ -533,6 +708,24 @@ static uint32_t iso9660_pack_timestamp(struct dir_entry_datetime *dt)
     return packed_time;
 }
 
+/**
+ * @brief 在目录中查找子项并填充 vnode 属性
+ *
+ * @details 按 VFS 的 lookup 回调契约实现。取得 dv->v_path 对应目录数据后
+ *          顺序扫描记录，跳过 "."、".."，比较前剥离 ";1" 后缀；命中后解析
+ *          可选 Rock Ridge PX 扩展，把时间戳、v_type、权限位写入 vnode，
+ *          v_size 取目录项数据长度 dlen.lsb，v_data 保存文件数据起始字节
+ *          偏移（start_lba * 2048）。
+ *
+ * @param[in] dv 父目录 vnode
+ * @param[in] name 子项名字
+ * @param[out] v 待填充的子项 vnode
+ *
+ * @return 成功返回 0；目录结束仍未找到返回 VMM_ERR_NOENT
+ *
+ * @note 局部变量 mode 未初始化，若目录项没有 PX 扩展，后续将用未初始化的
+ *       值决定 v_type 与 v_mode。属代码现状，本批仅登记不改。
+ */
 static int iso9660fs_lookup(struct vnode *dv, const char *name, struct vnode *v)
 {
     struct iso9660_mount_data *mdata = dv->v_mount->m_data;
@@ -549,7 +742,7 @@ static int iso9660fs_lookup(struct vnode *dv, const char *name, struct vnode *v)
 
     root_dir = (uint8_t *)path_to_dentry(mdata->mdev, dv->v_path, mdata->root_dir);
 
-    while (1) {
+    for (;;) {
         dentry = (struct dir_entry *)root_dir;
 
         if (dentry->len == 0) {
@@ -640,36 +833,103 @@ static int iso9660fs_lookup(struct vnode *dv, const char *name, struct vnode *v)
     return 0;
 }
 
+/**
+ * @brief 创建 ISO9660 文件
+ *
+ * @details 按 VFS 的 create 回调契约实现；文件系统只读，不支持创建。
+ *
+ * @param[in] dv 父目录 vnode
+ * @param[in] filename 新文件名
+ * @param[in] mode 文件权限位
+ *
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 static int iso9660fs_create(struct vnode *dv, const char *filename, uint32_t mode)
 {
     /* Not allowed (read-only filesystem) */
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 删除 ISO9660 文件
+ *
+ * @details 按 VFS 的 remove 回调契约实现；文件系统只读，不支持删除。
+ *
+ * @param[in] dv 父目录 vnode
+ * @param[in] v 待删除文件 vnode
+ * @param[in] name 文件名
+ *
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 static int iso9660fs_remove(struct vnode *dv, struct vnode *v, const char *name)
 {
     /* Not allowed (read-only filesystem) */
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 重命名 ISO9660 文件
+ *
+ * @details 按 VFS 的 rename 回调契约实现；文件系统只读，不支持重命名。
+ *
+ * @param[in] sv 源父目录 vnode
+ * @param[in] sname 源文件名
+ * @param[in] v 源文件 vnode
+ * @param[in] dv 目标父目录 vnode
+ * @param[in] dname 目标文件名
+ *
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 static int iso9660fs_rename(struct vnode *sv, const char *sname, struct vnode *v, struct vnode *dv, const char *dname)
 {
     /* Not allowed (read-only filesystem) */
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 创建 ISO9660 目录
+ *
+ * @details 按 VFS 的 mkdir 回调契约实现；文件系统只读，不支持创建目录。
+ *
+ * @param[in] dv 父目录 vnode
+ * @param[in] name 新目录名
+ * @param[in] mode 目录权限位
+ *
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 static int iso9660fs_mkdir(struct vnode *dv, const char *name, uint32_t mode)
 {
     /* Not allowed (read-only filesystem) */
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 删除 ISO9660 目录
+ *
+ * @details 按 VFS 的 rmdir 回调契约实现；文件系统只读，不支持删除目录。
+ *
+ * @param[in] dv 父目录 vnode
+ * @param[in] v 待删除目录 vnode
+ * @param[in] name 目录名
+ *
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 static int iso9660fs_rmdir(struct vnode *dv, struct vnode *v, const char *name)
 {
     /* Not allowed (read-only filesystem) */
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 修改 ISO9660 文件权限
+ *
+ * @details 按 VFS 的 chmod 回调契约实现；文件系统只读，不支持修改权限。
+ *
+ * @param[in] v 文件 vnode
+ * @param[in] mode 新权限位
+ *
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 static int iso9660fs_chmod(struct vnode *v, uint32_t mode)
 {
     /* Not allowed (read-only filesystem) */
@@ -702,11 +962,24 @@ static struct filesystem iso9660fs = {
     .chmod    = iso9660fs_chmod,
 };
 
+/**
+ * @brief 注册 ISO9660 文件系统驱动
+ *
+ * @details 模块初始化入口，把本驱动的 struct filesystem 描述结构注册到
+ *          VFS 文件系统链表。
+ *
+ * @return 注册成功返回 VMM_OK，否则返回 vfs_filesystem_register() 的错误码
+ */
 static int __init iso9660fs_init(void)
 {
     return vfs_filesystem_register(&iso9660fs);
 }
 
+/**
+ * @brief 注销 ISO9660 文件系统驱动
+ *
+ * @details 模块退出入口，把本驱动从 VFS 文件系统链表移除。
+ */
 static void __exit iso9660fs_exit(void)
 {
     vfs_filesystem_unregister(&iso9660fs);

@@ -101,10 +101,34 @@ struct bcm2835_mbox {
     struct mbox_controller controller;
 };
 
+/**
+ * @brief 由通道指针取回 BCM2835 邮箱控制器实例
+ *
+ * @details 利用 controller 字段在 struct bcm2835_mbox 中的偏移做
+ *          container_of 转换。
+ *
+ * @param[in] link 邮箱通道，其 mbox 字段指向所属控制器
+ *
+ * @return 通道所属的 bcm2835_mbox 实例
+ */
+
 static struct bcm2835_mbox *bcm2835_link_mbox(struct mbox_chan *link)
 {
     return container_of(link->mbox, struct bcm2835_mbox, controller);
 }
+
+/**
+ * @brief BCM2835 邮箱接收中断处理
+ *
+ * @details 只要 MAIL0 状态寄存器的 EMPTY 位未置位，就不断从 MAIL0 读数寄存器
+ *          取出消息，并把消息副本交给 mbox_chan_received_data() 转给客户端；
+ *          FIFO 取空后返回已处理。
+ *
+ * @param[in] irq 中断号（实现中未使用）
+ * @param[in] dev_id 注册中断时传入的 bcm2835_mbox 实例
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
+ */
 
 static vmm_irq_return_t bcm2835_mbox_irq(int irq, void *dev_id)
 {
@@ -120,6 +144,18 @@ static vmm_irq_return_t bcm2835_mbox_irq(int irq, void *dev_id)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief 向 VideoCore 发送一条 32 位消息
+ *
+ * @details 在自旋锁保护下把消息写入 MAIL1 写寄存器；本函数只负责投递，是否
+ *          发送完成由 last_tx_done 回调轮询判断。
+ *
+ * @param[in] link 发送通道
+ * @param[in] data 指向 32 位消息的指针
+ *
+ * @return 恒为 0
+ */
+
 static int bcm2835_send_data(struct mbox_chan *link, void *data)
 {
     struct bcm2835_mbox *mbox = bcm2835_link_mbox(link);
@@ -133,6 +169,16 @@ static int bcm2835_send_data(struct mbox_chan *link, void *data)
     return 0;
 }
 
+/**
+ * @brief 启动邮箱通道
+ *
+ * @details 向 MAIL0 配置寄存器写入 IHAVEDATAIRQEN，使能“收到数据”中断。
+ *
+ * @param[in] link 待启动的通道
+ *
+ * @return 恒为 0
+ */
+
 static int bcm2835_startup(struct mbox_chan *link)
 {
     struct bcm2835_mbox *mbox = bcm2835_link_mbox(link);
@@ -143,12 +189,31 @@ static int bcm2835_startup(struct mbox_chan *link)
     return 0;
 }
 
+/**
+ * @brief 关闭邮箱通道
+ *
+ * @details 向 MAIL0 配置寄存器写 0，关闭该通道的全部中断使能。
+ *
+ * @param[in] link 待关闭的通道
+ */
+
 static void bcm2835_shutdown(struct mbox_chan *link)
 {
     struct bcm2835_mbox *mbox = bcm2835_link_mbox(link);
 
     vmm_writel(0, mbox->regs + MAIL0_CNF);
 }
+
+/**
+ * @brief 查询上一次发送是否完成
+ *
+ * @details 在自旋锁保护下读取 MAIL1 状态寄存器，FULL 位为 0 表示待发 FIFO
+ *          已空、上次发送完成。
+ *
+ * @param[in] link 发送通道
+ *
+ * @return true 表示发送完成；false 表示 FIFO 仍满
+ */
 
 static bool bcm2835_last_tx_done(struct mbox_chan *link)
 {
@@ -165,6 +230,18 @@ static bool bcm2835_last_tx_done(struct mbox_chan *link)
 static const struct mbox_chan_ops bcm2835_mbox_chan_ops = {
     .send_data = bcm2835_send_data, .startup = bcm2835_startup, .shutdown = bcm2835_shutdown, .last_tx_done = bcm2835_last_tx_done};
 
+/**
+ * @brief BCM2835 邮箱的设备树通道译码
+ *
+ * @details 该控制器只有 1 个通道，因此只接受不带参数的 phandle 引用，任何
+ *          带参数的引用都视为无效。
+ *
+ * @param[in] mbox 邮箱控制器
+ * @param[in] sp 设备树中解析出的 phandle 参数
+ *
+ * @return 成功返回第 0 个通道；参数个数不为 0 时返回 NULL
+ */
+
 static struct mbox_chan *bcm2835_mbox_index_xlate(struct mbox_controller *mbox, const struct vmm_device_tree_phandle_args *sp)
 {
     if (sp->args_count != 0) {
@@ -173,6 +250,21 @@ static struct mbox_chan *bcm2835_mbox_index_xlate(struct mbox_controller *mbox, 
 
     return &mbox->chans[0];
 }
+
+/**
+ * @brief BCM2835 邮箱控制器驱动探测
+ *
+ * @details 分配并清零控制器实例、初始化自旋锁；解析并映射第 0 个中断后注册
+ *          中断处理函数；映射第 0 个寄存器区间；随后填写 mbox_controller 的
+ *          发送完成轮询（周期 5）、通道操作、译码函数、设备与单通道数组，最后
+ *          注册邮箱控制器并把实例保存为驱动私有数据。中断注册之后的失败路径
+ *          会反注册中断并解除寄存器映射。
+ *
+ * @param[in] dev 匹配到的设备实例
+ *
+ * @return 0 表示注册成功；VMM_ERR_NOMEM 表示内存分配失败；VMM_ERR_NODEV
+ *         表示中断解析失败；其他为中断注册、寄存器映射或控制器注册的错误码
+ */
 
 static int bcm2835_mbox_probe(vmm_device_t *dev)
 {
@@ -240,6 +332,17 @@ static int bcm2835_mbox_probe(vmm_device_t *dev)
     return ret;
 }
 
+/**
+ * @brief BCM2835 邮箱控制器驱动移除
+ *
+ * @details 依次注销邮箱控制器、解除寄存器映射、反注册中断处理函数；实例内存
+ *          由设备资源框架随设备释放。
+ *
+ * @param[in] dev 待移除的设备实例
+ *
+ * @return 恒为 0
+ */
+
 static int bcm2835_mbox_remove(vmm_device_t *dev)
 {
     struct bcm2835_mbox *mbox = vmm_device_driver_get_data(dev);
@@ -263,10 +366,25 @@ static vmm_driver_t bcm2835_mbox_driver = {
     .remove      = bcm2835_mbox_remove,
 };
 
+/**
+ * @brief BCM2835 邮箱驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 bcm2835_mbox_driver，匹配
+ *          "brcm,bcm2835-mbox" 节点。
+ *
+ * @return VMM_OK 表示注册成功；否则为驱动框架返回的错误码
+ */
+
 static int __init bcm2835_mbox_init(void)
 {
     return vmm_device_driver_register_driver(&bcm2835_mbox_driver);
 }
+
+/**
+ * @brief BCM2835 邮箱驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 bcm2835_mbox_driver。
+ */
 
 static void __exit bcm2835_mbox_exit(void)
 {

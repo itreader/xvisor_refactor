@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2001-2004 Swedish Institute of Computer Science.
  * All rights reserved.
  *
@@ -28,11 +28,25 @@
  *
  * Author: Adam Dunkels <adam@sics.se>
  *
+ * @file ip6_addr.c
+ * @brief IPv6 地址辅助操作（子网比较、相等比较、赋值与未指定地址判断）。
  */
 
 #include "lwip/inet.h"
 #include "lwip/ip_addr.h"
 #include "lwip/opt.h"
+
+/**
+ * @brief 判断两个 IPv6 地址是否属于同一子网
+ *
+ * @details 将两个地址分别与掩码按 32 位字逐段相与后比较。
+ *
+ * @param[in] addr1 第一个 IPv6 地址
+ * @param[in] addr2 第二个 IPv6 地址
+ * @param[in] mask 子网掩码
+ *
+ * @return 掩码后相等返回 1，否则返回 0
+ */
 
 u8_t ip_addr_netcmp(struct ip_addr *addr1, struct ip_addr *addr2, struct ip_addr *mask)
 {
@@ -42,11 +56,29 @@ u8_t ip_addr_netcmp(struct ip_addr *addr1, struct ip_addr *addr2, struct ip_addr
         (addr1->addr[2] & mask->addr[2]) == (addr2->addr[2] & mask->addr[2]) && (addr1->addr[3] & mask->addr[3]) == (addr2->addr[3] & mask->addr[3]));
 }
 
+/**
+ * @brief 判断两个 IPv6 地址是否完全相等
+ *
+ * @param[in] addr1 第一个 IPv6 地址
+ * @param[in] addr2 第二个 IPv6 地址
+ *
+ * @return 四个 32 位字全部相等返回 1，否则返回 0
+ */
+
 u8_t ip_addr_cmp(struct ip_addr *addr1, struct ip_addr *addr2)
 {
     return (
         addr1->addr[0] == addr2->addr[0] && addr1->addr[1] == addr2->addr[1] && addr1->addr[2] == addr2->addr[2] && addr1->addr[3] == addr2->addr[3]);
 }
+
+/**
+ * @brief 复制一个 IPv6 地址
+ *
+ * @param[out] dest 目标地址
+ * @param[in] src 源地址
+ *
+ * @note 实现直接按结构体大小拷贝，未对 src 为 NULL 做保护；而 IPv4 版本的 ip_addr_set 允许 NULL，移植时需注意两者语义差异。属代码现状，本批仅登记不改。
+ */
 
 void ip_addr_set(struct ip_addr *dest, struct ip_addr *src)
 {
@@ -56,6 +88,14 @@ void ip_addr_set(struct ip_addr *dest, struct ip_addr *src)
     dest->addr[2] = src->addr[2];
     dest->addr[3] = src->addr[3];*/
 }
+
+/**
+ * @brief 判断地址是否为未指定（全零）IPv6 地址
+ *
+ * @param[in] addr 待检查的 IPv6 地址
+ *
+ * @return addr 为 NULL 或四个 32 位字全为 0 时返回 1，否则返回 0
+ */
 
 u8_t ip_addr_isany(struct ip_addr *addr)
 {

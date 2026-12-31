@@ -48,6 +48,34 @@ struct pci_root_info {
 };
 
 extern list_head_t    pci_root_infos;
+
+/**
+ * @brief 分配并登记一个 PCI 根总线信息结构
+ *
+ * 清零分配 pci_root_info，按 bus_min 生成名称，初始化总线号资源
+ * （IORESOURCE_BUS）及节点、链路字段，并挂入全局 pci_root_infos 链表。
+ *
+ * @param bus_min 根桥可管理的起始总线号
+ * @param bus_max 根桥可管理的结束总线号
+ * @param node 该根桥所属的 NUMA 节点编号
+ * @param link ACPI _PRT 中断链路号
+ * @return 成功返回新分配的 pci_root_info 指针；内存分配失败返回 NULL
+ */
 struct pci_root_info *alloc_pci_root_info(int bus_min, int bus_max, int node, int link);
+
+/**
+ * @brief 向根桥资源链表追加或合并一段地址资源
+ *
+ * start > end 或 start 为 MAX_RESOURCE 时直接忽略。merge 非 0 时先在
+ * 链表中寻找 flags 相同且区间相交或相邻的资源并扩展其范围；否则（或
+ * 未找到可合并项）新建资源项挂入 info->resources。
+ *
+ * @param info 目标 PCI 根桥信息，提供资源链表与资源名称
+ * @param start 资源区间起始地址
+ * @param end 资源区间结束地址
+ * @param flags 资源类型标志（如 IORESOURCE_MEM / IORESOURCE_IO）
+ * @param merge 是否尝试与已有资源合并：非 0 尝试合并，0 直接新增
+ * @note 内存分配失败时静默返回，不报错
+ */
 extern void           update_res(struct pci_root_info *info, resource_size_t start, resource_size_t end, uint64_t flags, int merge);
 #endif

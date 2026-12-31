@@ -1,8 +1,10 @@
 /**
- * @file
- * Abstract Syntax Notation One (ISO 8824, 8825) encoding
+ * @file asn1_enc.c
+ * @brief SNMP 抽象语法记法一（ISO 8824、8825）编码实现
  *
- * @todo not optimised (yet), favor correctness over speed, favor speed over size
+ * 把类型、长度、整数、对象标识符和原始字节按 ASN.1 格式写入 pbuf 链。
+ *
+ * @todo 尚未做性能优化，当前优先保证正确性，其次才考虑速度与体积
  */
 
 /*
@@ -41,10 +43,13 @@
 #include "lwip/snmp_asn1.h"
 
 /**
- * Returns octet count for length.
+ * @brief 计算编码指定长度值所需的字节数
  *
- * @param length
- * @param octets_needed points to the return value
+ * @details 小于 0x80 用单字节短形式（1 字节）；小于 0x100 需要 0x81 前缀加
+ *          1 个长度字节（2 字节）；其余按 0x82 前缀加 2 个长度字节（3 字节）。
+ *
+ * @param[in]  length        待编码的主机序长度值
+ * @param[out] octets_needed 返回所需的编码字节数
  */
 void snmp_asn1_enc_length_cnt(u16_t length, u8_t *octets_needed)
 {
@@ -58,14 +63,15 @@ void snmp_asn1_enc_length_cnt(u16_t length, u8_t *octets_needed)
 }
 
 /**
- * Returns octet count for an u32_t.
+ * @brief 计算编码一个 u32_t 所需的字节数
  *
- * @param value
- * @param octets_needed points to the return value
+ * @details 按 0x80、0x8000、0x800000、0x80000000 四个阈值划分 1 到 4 字节；
+ *          达到或超过 0x80000000 时需要额外一个前导 0x00 符号字节，共 5 字节。
  *
- * @note ASN coded integers are _always_ signed. E.g. +0xFFFF is coded
- * as 0x00,0xFF,0xFF. Note the leading sign octet. A positive value
- * of 0xFFFFFFFF is preceded with 0x00 and the length is 5 octets!!
+ * @param[in]  value         待编码的无符号整数
+ * @param[out] octets_needed 返回所需的编码字节数（1 到 5）
+ *
+ * @note ASN.1 整数始终按有符号数编码，例如 +0xFFFF 编码为 0x00,0xFF,0xFF。
  */
 void snmp_asn1_enc_u32t_cnt(u32_t value, u16_t *octets_needed)
 {
@@ -83,12 +89,13 @@ void snmp_asn1_enc_u32t_cnt(u32_t value, u16_t *octets_needed)
 }
 
 /**
- * Returns octet count for an s32_t.
+ * @brief 计算编码一个 s32_t 所需的字节数
  *
- * @param value
- * @param octets_needed points to the return value
+ * @details 负数先按位取反再与正数共用阈值判断，因此 -1 到 -128 与 0 到 127
+ *          一样只需 1 个字节；结果范围为 1 到 4 字节。
  *
- * @note ASN coded integers are _always_ signed.
+ * @param[in]  value         待编码的有符号整数
+ * @param[out] octets_needed 返回所需的编码字节数（1 到 4）
  */
 void snmp_asn1_enc_s32t_cnt(s32_t value, u16_t *octets_needed)
 {
@@ -108,11 +115,15 @@ void snmp_asn1_enc_s32t_cnt(s32_t value, u16_t *octets_needed)
 }
 
 /**
- * Returns octet count for an object identifier.
+ * @brief 计算编码一个对象标识符所需的字节数
  *
- * @param ident_len object identifier array length
- * @param ident points to object identifier array
- * @param octets_needed points to the return value
+ * @details 前两个子标识会被压缩进一个字节（仅当 ident_len 大于 1），因此先计
+ *          1 字节并把指针后移两位；其余每个子标识按 7 位一组计算组数，
+ *          每组占一个字节。
+ *
+ * @param[in]  ident_len     OID 子标识个数
+ * @param[in]  ident         指向 OID 子标识数组
+ * @param[out] octets_needed 返回所需的编码字节数
  */
 void snmp_asn1_enc_oid_cnt(u8_t ident_len, s32_t *ident, u16_t *octets_needed)
 {
@@ -147,12 +158,16 @@ void snmp_asn1_enc_oid_cnt(u8_t ident_len, s32_t *ident, u16_t *octets_needed)
 }
 
 /**
- * Encodes ASN type field into a pbuf chained ASN1 msg.
+ * @brief 把 ASN.1 类型字节写入 pbuf 链中的指定偏移
  *
- * @param p points to output pbuf to encode value into
- * @param ofs points to the offset within the pbuf chain
- * @param type input ASN1 type
- * @return ERR_OK if successfull, ERR_ARG if we can't (or won't) encode
+ * @details 沿 pbuf 链累加长度定位 ofs，命中后写入 type；跨 pbuf 时自动定位到
+ *          正确的 pbuf 及其内部偏移。
+ *
+ * @param[in,out] p    输出报文的 pbuf 链
+ * @param[in]     ofs  类型字段在链中的字节偏移
+ * @param[in]     type 待写入的 ASN.1 类型字节
+ *
+ * @return ERR_OK 写入成功；ERR_ARG 偏移超出已分配的 pbuf 空间
  */
 err_t snmp_asn1_enc_type(struct pbuf *p, u16_t ofs, u8_t type)
 {
@@ -180,12 +195,16 @@ err_t snmp_asn1_enc_type(struct pbuf *p, u16_t ofs, u8_t type)
 }
 
 /**
- * Encodes host order length field into a pbuf chained ASN1 msg.
+ * @brief 把主机序长度值按 ASN.1 长度格式写入 pbuf 链
  *
- * @param p points to output pbuf to encode length into
- * @param ofs points to the offset within the pbuf chain
- * @param length is the host order length to be encoded
- * @return ERR_OK if successfull, ERR_ARG if we can't (or won't) encode
+ * @details 小于 0x80 用单字节短形式；小于 0x100 写 0x81 加 1 个长度字节；
+ *          其余写 0x82 加 2 个长度字节（大端序）。
+ *
+ * @param[in,out] p      输出报文的 pbuf 链
+ * @param[in]     ofs    长度字段在链中的偏移
+ * @param[in]     length 待编码的主机序长度值
+ *
+ * @return ERR_OK 写入成功；ERR_ARG 偏移超出已分配的 pbuf 空间
  */
 err_t snmp_asn1_enc_length(struct pbuf *p, u16_t ofs, u16_t length)
 {
@@ -272,13 +291,18 @@ err_t snmp_asn1_enc_length(struct pbuf *p, u16_t ofs, u16_t length)
 }
 
 /**
- * Encodes u32_t (counter, gauge, timeticks) into a pbuf chained ASN1 msg.
+ * @brief 把 u32_t（Counter/Gauge/TimeTicks）按 ASN.1 整数格式写入 pbuf 链
  *
- * @param p points to output pbuf to encode value into
- * @param ofs points to the offset within the pbuf chain
- * @param octets_needed encoding length (from snmp_asn1_enc_u32t_cnt())
- * @param value is the host order u32_t value to be encoded
- * @return ERR_OK if successfull, ERR_ARG if we can't (or won't) encode
+ * @details octets_needed 为 5 时先写一个前导 0x00 符号字节，避免最高位被解释
+ *          为负数；随后从最高有效字节到最低有效字节依次写入，最后一个字节
+ *          直接取 value 的低 8 位。
+ *
+ * @param[in,out] p             输出报文的 pbuf 链
+ * @param[in]     ofs           值字段在链中的偏移
+ * @param[in]     octets_needed 编码长度，取自 snmp_asn1_enc_u32t_cnt()
+ * @param[in]     value         待编码的主机序无符号整数
+ *
+ * @return ERR_OK 编码成功；ERR_ARG 偏移超出已分配的 pbuf 空间
  *
  * @see snmp_asn1_enc_u32t_cnt()
  */
@@ -353,13 +377,17 @@ err_t snmp_asn1_enc_u32t(struct pbuf *p, u16_t ofs, u16_t octets_needed, u32_t v
 }
 
 /**
- * Encodes s32_t integer into a pbuf chained ASN1 msg.
+ * @brief 把 s32_t 按 ASN.1 有符号整数格式写入 pbuf 链
  *
- * @param p points to output pbuf to encode value into
- * @param ofs points to the offset within the pbuf chain
- * @param octets_needed encoding length (from snmp_asn1_enc_s32t_cnt())
- * @param value is the host order s32_t value to be encoded
- * @return ERR_OK if successfull, ERR_ARG if we can't (or won't) encode
+ * @details 从最高有效字节开始逐字节右移写出，最低字节直接截取 value 的低 8 位；
+ *          负数依赖算术右移完成符号位填充。
+ *
+ * @param[in,out] p             输出报文的 pbuf 链
+ * @param[in]     ofs           值字段在链中的偏移
+ * @param[in]     octets_needed 编码长度，取自 snmp_asn1_enc_s32t_cnt()
+ * @param[in]     value         待编码的主机序有符号整数
+ *
+ * @return ERR_OK 编码成功；ERR_ARG 偏移超出已分配的 pbuf 空间
  *
  * @see snmp_asn1_enc_s32t_cnt()
  */
@@ -412,13 +440,18 @@ err_t snmp_asn1_enc_s32t(struct pbuf *p, u16_t ofs, u16_t octets_needed, s32_t v
 }
 
 /**
- * Encodes object identifier into a pbuf chained ASN1 msg.
+ * @brief 把对象标识符按 ASN.1 格式写入 pbuf 链
  *
- * @param p points to output pbuf to encode oid into
- * @param ofs points to the offset within the pbuf chain
- * @param ident_len object identifier array length
- * @param ident points to object identifier array
- * @return ERR_OK if successfull, ERR_ARG if we can't (or won't) encode
+ * @details 前两个子标识压缩为一个字节：1.3 直接写 0x2B，否则写
+ *          ident[0]*40+ident[1]；其余子标识按 7 位一组、非末组置最高位续接标志
+ *          的方式编码。ident_len 小于等于 1 时无法表示，返回 ERR_ARG。
+ *
+ * @param[in,out] p         输出报文的 pbuf 链
+ * @param[in]     ofs       OID 字段在链中的偏移
+ * @param[in]     ident_len OID 子标识个数
+ * @param[in]     ident     指向 OID 子标识数组
+ *
+ * @return ERR_OK 编码成功；ERR_ARG 子标识个数不足或偏移超出 pbuf 空间
  */
 err_t snmp_asn1_enc_oid(struct pbuf *p, u16_t ofs, u8_t ident_len, s32_t *ident)
 {
@@ -543,13 +576,17 @@ err_t snmp_asn1_enc_oid(struct pbuf *p, u16_t ofs, u8_t ident_len, s32_t *ident)
 }
 
 /**
- * Encodes raw data (octet string, opaque) into a pbuf chained ASN1 msg.
+ * @brief 把原始字节（八位组串、Opaque）写入 pbuf 链
  *
- * @param p points to output pbuf to encode raw data into
- * @param ofs points to the offset within the pbuf chain
- * @param raw_len raw data length
- * @param raw points raw data
- * @return ERR_OK if successfull, ERR_ARG if we can't (or won't) encode
+ * @details 逐字节拷贝 raw_len 个字节，前 raw_len-1 个字节在循环中写出，
+ *          最后一个字节单独处理；raw_len 为 0 时循环跳过且不写任何内容。
+ *
+ * @param[in,out] p       输出报文的 pbuf 链
+ * @param[in]     ofs     原始数据在链中的偏移
+ * @param[in]     raw_len 原始数据长度（字节）
+ * @param[in]     raw     指向待写入的原始数据
+ *
+ * @return ERR_OK 编码成功；ERR_ARG 偏移超出已分配的 pbuf 空间
  */
 err_t snmp_asn1_enc_raw(struct pbuf *p, u16_t ofs, u16_t raw_len, u8_t *raw)
 {

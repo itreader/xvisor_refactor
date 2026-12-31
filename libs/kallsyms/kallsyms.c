@@ -18,7 +18,7 @@
  *
  * @file kallsyms.c
  * @author Rusty Russell (rusty@rustcorp.com.au) IBM Corporation
- * @brief source file for trace support functions
+ * @brief 内核符号表（kallsyms）压缩展开与符号查找的实现
  *
  * Changelog:
  * (25/Aug/2004) Paulo Marques (pmarques@grupopie.com)
@@ -34,9 +34,19 @@
 
 extern unsigned char _code_end;
 
-/*
- * Expand a compressed symbol data into the resulting uncompressed string,
- * given the offset to where the symbol is in the compressed stream.
+/**
+ * @brief 展开压缩流中的一个符号名
+ *
+ * @details kallsyms_names[] 中每个符号的格式为 [len][len 个 token 下标]：
+ *          首字节给出压缩长度，随后 len 个字节分别索引
+ *          kallsyms_token_index[]，再由 kallsyms_token_table[] 取出对应的
+ *          子串。每个子串的第一个字符是符号类型（如 't'、'T'），会被跳过，
+ *          其余字符顺序拼接到 result 并以 '\0' 结尾。
+ *
+ * @param[in] off 该符号在压缩流 kallsyms_names[] 中的偏移
+ * @param[out] result 存放展开后符号名的缓冲区，长度应不小于 KSYM_NAME_LEN
+ *
+ * @return 下一个符号在压缩流中的偏移（off + len + 1）
  */
 __notrace uint32_t kallsyms_expand_symbol(uint32_t off, char *result)
 {
@@ -81,6 +91,20 @@ __notrace uint32_t kallsyms_expand_symbol(uint32_t off, char *result)
     return off;
 }
 
+/**
+ * @brief 查找地址所属的符号及其大小、偏移
+ *
+ * @details 先 BUG_ON 断言 kallsyms_addresses[] 存在，然后在升序地址表上做
+ *          二分查找，得到最后一个地址不大于 addr 的下标；再向前回退到第一个
+ *          别名符号（地址相同的符号视为同一函数），并向后寻找第一个地址更大
+ *          的符号作为符号结束地址，若没有则使用 _code_end。
+ *
+ * @param[in] addr 待查询的地址
+ * @param[out] symbolsize 输出符号长度（结束地址 - 起始地址），可为 NULL
+ * @param[out] offset 输出 addr 相对符号起始地址的偏移，可为 NULL
+ *
+ * @return 该地址所属符号在 kallsyms_addresses[] 中的下标
+ */
 __notrace uint64_t kallsyms_get_symbol_pos(uint64_t addr, uint64_t *symbolsize, uint64_t *offset)
 {
     uint64_t symbol_start = 0, symbol_end = 0;
@@ -137,9 +161,16 @@ __notrace uint64_t kallsyms_get_symbol_pos(uint64_t addr, uint64_t *symbolsize, 
     return low;
 }
 
-/*
- * Find the offset on the compressed stream given and index in the
- * kallsyms array.
+/**
+ * @brief 由符号下标求出其在压缩流中的字节偏移
+ *
+ * @details kallsyms_markers[] 每 256 个符号记录一个起始偏移，因此先用
+ *          pos >> 8 定位到最近的 marker，再顺序跳过 pos & 0xFF 个符号；
+ *          由于每个符号按 [len][len 字节] 存储，跳过时只需累加 *name + 1。
+ *
+ * @param[in] pos 符号在 kallsyms_addresses[] 中的下标
+ *
+ * @return 该符号在 kallsyms_names[] 中的字节偏移
  */
 __notrace uint32_t kallsyms_get_symbol_offset(uint64_t pos)
 {
@@ -165,6 +196,20 @@ __notrace uint32_t kallsyms_get_symbol_offset(uint64_t pos)
     return name - kallsyms_names;
 }
 
+/**
+ * @brief 查询地址对应的符号名，并输出大小与偏移
+ *
+ * @details 先把 namebuf 的首字节与末字节置 0，再通过
+ *          kallsyms_get_symbol_pos() 取得符号下标、通过
+ *          kallsyms_get_symbol_offset() 与 kallsyms_expand_symbol() 展开符号名。
+ *
+ * @param[in] addr 待查询的地址
+ * @param[out] symbolsize 输出符号长度，可为 NULL
+ * @param[out] offset 输出地址相对符号起始地址的偏移，可为 NULL
+ * @param[out] namebuf 输出符号名，长度应不小于 KSYM_NAME_LEN
+ *
+ * @return 恒返回 namebuf 本身
+ */
 const __notrace char *kallsyms_lookup(uint64_t addr, uint64_t *symbolsize, uint64_t *offset, char *namebuf)
 {
     uint64_t pos;
@@ -179,7 +224,16 @@ const __notrace char *kallsyms_lookup(uint64_t addr, uint64_t *symbolsize, uint6
     return namebuf;
 }
 
-/* Lookup the address for this symbol. Returns 0 if not found. */
+/**
+ * @brief 由符号名反查符号地址
+ *
+ * @details 从压缩流起始处逐个展开符号名并与 name 做 strcmp 比较，命中即
+ *          返回对应地址；由于是线性扫描，符号数量很大时开销较高。
+ *
+ * @param[in] name 待查询的符号名
+ *
+ * @return 找到则返回符号地址，未找到返回 0
+ */
 __notrace uint64_t kallsyms_lookup_name(const char *name)
 {
     char     namebuf[KSYM_NAME_LEN];
@@ -197,6 +251,17 @@ __notrace uint64_t kallsyms_lookup_name(const char *name)
     return 0;
 }
 
+/**
+ * @brief 遍历所有符号并逐个回调
+ *
+ * @details 按压缩流顺序展开每个符号名，调用 fn(data, namebuf, address)；
+ *          一旦回调返回非 0 立即返回该值，从而实现提前终止。
+ *
+ * @param[in] fn 回调函数，参数依次为 data、符号名、符号地址
+ * @param[in] data 传给回调的私有数据
+ *
+ * @return 全部遍历完成返回 0，否则返回导致提前退出的回调返回值
+ */
 __notrace int kallsyms_on_each_symbol(int (*fn)(void *, const char *, uint64_t), void *data)
 {
     char     namebuf[KSYM_NAME_LEN];
@@ -216,15 +281,41 @@ __notrace int kallsyms_on_each_symbol(int (*fn)(void *, const char *, uint64_t),
     return 0;
 }
 
-/*
- * Lookup an address but don't bother to find any names.
+/**
+ * @brief 只求地址对应符号的大小与偏移，不展开符号名
+ *
+ * @details 直接复用 kallsyms_get_symbol_pos() 的二分查找结果，避免展开
+ *          符号名带来的额外开销。
+ *
+ * @param[in] addr 待查询的地址
+ * @param[out] symbolsize 输出符号长度，可为 NULL
+ * @param[out] offset 输出地址相对符号起始地址的偏移，可为 NULL
+ *
+ * @return 符号下标非 0 时返回 1，否则返回 0
+ *
+ * @note 返回值由符号下标取两次逻辑非得到，当地址恰好落在表中第一个符号
+ *       （下标为 0）时同样返回 0，与「未找到」无法区分。
+ *       属代码现状，本批仅登记不改。
  */
 __notrace int kallsyms_lookup_size_offset(uint64_t addr, uint64_t *symbolsize, uint64_t *offset)
 {
     return !!kallsyms_get_symbol_pos(addr, symbolsize, offset);
 }
 
-/* Look up a kernel symbol and return it in a text buffer. */
+/**
+ * @brief 查符号并格式化为「name+offset/size」写入文本缓冲区
+ *
+ * @details 先把 address 加上 symbol_offset 再查符号（回溯场景传入 -1，
+ *          相当于用 address - 1 查询），把符号名写入 buffer 后追加
+ *          "+偏移/大小"；由于 kallsyms_lookup() 不会返回 NULL，正常路径下
+ *          不会走到 "0x%lx" 的兜底分支。
+ *
+ * @param[out] buffer 输出文本缓冲区
+ * @param[in] address 待查询的地址
+ * @param[in] symbol_offset 查询前叠加到地址上的偏移量（0 表示不减，-1 表示减 1）
+ *
+ * @return 写入 buffer 的字符数
+ */
 static __notrace int __sprint_symbol(char *buffer, uint64_t address, int symbol_offset)
 {
     const char *name;
@@ -252,15 +343,15 @@ static __notrace int __sprint_symbol(char *buffer, uint64_t address, int symbol_
 }
 
 /**
- * kallsyms_sprint_symbol - Look up a kernel symbol and return it in a text buffer
- * @buffer: buffer to be stored
- * @address: address to lookup
+ * @brief 把符号名、偏移与大小格式化到文本缓冲区
  *
- * This function looks up a kernel symbol with @address and stores its name,
- * offset, size and module name to @buffer if possible. If no symbol was found,
- * just saves its @address as is.
+ * @details 以 symbol_offset = 0 转调 __sprint_symbol()，输出形如
+ *          "函数名+0x4/0x40" 的字符串；未找到符号时退化为 "0x地址"。
  *
- * This function returns the number of bytes stored in @buffer.
+ * @param[out] buffer 输出文本缓冲区
+ * @param[in] address 待查询的地址
+ *
+ * @return 写入 buffer 的字符数
  */
 __notrace int kallsyms_sprint_symbol(char *buffer, uint64_t address)
 {
@@ -268,24 +359,34 @@ __notrace int kallsyms_sprint_symbol(char *buffer, uint64_t address)
 }
 
 /**
- * kallsyms_sprint_backtrace - Look up a backtrace symbol and return it in a text buffer
- * @buffer: buffer to be stored
- * @address: address to lookup
+ * @brief 回溯场景下查符号并格式化到文本缓冲区
  *
- * This function is for stack backtrace and does the same thing as
- * sprint_symbol() but with modified/decreased @address. If there is a
- * tail-call to the function marked "noreturn", gcc optimized out code after
- * the call so that the stack-saved return address could point outside of the
- * caller. This function ensures that kallsyms will find the original caller
- * by decreasing @address.
+ * @details 与 kallsyms_sprint_symbol() 基本相同，但以 symbol_offset = -1
+ *          转调 __sprint_symbol()，即用 address - 1 去查符号：当编译器对
+ *          「noreturn」函数做尾调用优化时，栈上保存的返回地址可能指向调用者
+ *          之外的位置，减 1 后再查可保证定位到真正的调用者。
  *
- * This function returns the number of bytes stored in @buffer.
+ * @param[out] buffer 输出文本缓冲区
+ * @param[in] address 待查询的回溯地址
+ *
+ * @return 写入 buffer 的字符数
  */
 __notrace int kallsyms_sprint_backtrace(char *buffer, uint64_t address)
 {
     return __sprint_symbol(buffer, address, -1);
 }
 
+/**
+ * @brief 只查询地址对应的符号名
+ *
+ * @details 先把 symname 首字节与末字节置 0，再定位符号下标并展开符号名，
+ *          不计算符号大小与偏移。
+ *
+ * @param[in] addr 待查询的地址
+ * @param[out] symname 输出符号名，长度应不小于 KSYM_NAME_LEN
+ *
+ * @return 恒为 0（不反映是否真的找到符号）
+ */
 __notrace int kallsyms_lookup_symbol_name(uint64_t addr, char *symname)
 {
     uint64_t pos;
@@ -298,6 +399,19 @@ __notrace int kallsyms_lookup_symbol_name(uint64_t addr, char *symname)
     return 0;
 }
 
+/**
+ * @brief 同时查询地址对应符号的名字、大小与偏移
+ *
+ * @details 先把 name 首字节与末字节置 0，再通过 kallsyms_get_symbol_pos()
+ *          得到符号下标、长度与偏移，并展开符号名写入 name。
+ *
+ * @param[in] addr 待查询的地址
+ * @param[out] size 输出符号长度，可为 NULL
+ * @param[out] offset 输出地址相对符号起始地址的偏移，可为 NULL
+ * @param[out] name 输出符号名，长度应不小于 KSYM_NAME_LEN
+ *
+ * @return 恒为 0（不反映是否真的找到符号）
+ */
 __notrace int kallsyms_lookup_symbol_attrs(uint64_t addr, uint64_t *size, uint64_t *offset, char *name)
 {
     uint64_t pos;

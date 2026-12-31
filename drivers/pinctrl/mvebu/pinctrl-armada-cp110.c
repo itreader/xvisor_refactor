@@ -11,6 +11,36 @@
  * (at your option) any later version.
  */
 
+/**
+ * @file pinctrl-armada-cp110.c
+ * @author Hanna Hawa (hannah@marvell.com)
+ * @brief Marvell Armada CP110 复合外围块的引脚控制数据表与驱动注册入口
+ *
+ * @details 本文件基于 `pinctrl-mvebu.c` 通用框架，只描述 Armada 7K 与 8K 系列里
+ *          CP110 这块公共外围复合体（Community Processing block）的 MPP 复用关系，
+ *          自身不实现任何寄存器逻辑。
+ *
+ *          - `armada_cp110_mpp_modes` 是核心数据表，按 `MPP_MODE` 逐个列出
+ *            引脚号 0 到 62，每个模式下用若干 `MPP_FUNCTION` 条目编码
+ *            "写入 MPP 域的 4 位取值、功能名、子信号名"，例如取值 3 对应
+ *            千兆以太网口 0 的 rxd3，取值 8 对应串口 0 的 rxd。
+ *            同一功能名在不同引脚上重复出现，通用框架据此汇聚出功能表。
+ *          - `armada_cp110_mpp_controls` 只有一项，声明 0 到 62 共 63 个引脚
+ *            由同一个 regmap 读写回调管理，且不带组名，因此框架会把它们
+ *            拆成每引脚一个组并自动命名为 `mpp` 加引脚号。
+ *          - 顶部的匿名枚举是变体掩码，用来区分同一块 CP110 在不同 SoC 中的
+ *            集成方式：7K 只有一个 CP，几乎全部 MPP 都可用；8K 有两个 CP，
+ *            引脚 0 到 31 归 CPS、32 到 62 归 CPM，故用带 7K 的组合位表示
+ *            两侧共用的引脚，表项变体由 `mvebu_pinctrl_assign_variant()`
+ *            在探针时按区间批量写入。
+ *
+ * @note 本文件同时保留 Linux 原版的设备树匹配表、探针函数与 platform driver
+ *       结构，它们全都被放在零恒假预处理分支里，实际生效的是改用 Xvisor
+ *       设备模型的同名实现；`armada_cp110_mpp_modes` 是可写的静态表，
+ *       变体在每次探针时被就地改写，故不支持同一启动周期内重复绑定。
+ *       属代码现状，本批仅登记不改。
+ */
+
 #include <linux/err.h>
 #include <linux/init.h>
 #include <linux/io.h>
@@ -269,6 +299,17 @@ static const struct mvebu_mpp_ctrl armada_cp110_mpp_controls[] = {
     MPP_FUNC_CTRL(0, 62, NULL, mvebu_regmap_mpp_ctrl),
 };
 
+/**
+ * @brief 给一条模式下全部设定项批量写入变体掩码
+ *
+ * @details 从该模式的设定数组首项开始，逐项把 `variant` 字段覆盖为传入的掩码，
+ *          直到遇到名字为空的哨兵项为止；`MPP_FUNCTION` 宏生成的表项原本带
+ *          全 1 掩码，只有经本函数打标，通用框架才能表达"某段引脚只在 CPM
+ *          或只在 CPS 上可用"这种按 SoC 集成方式裁剪的需求。
+ *
+ * @param[in,out] m       待打标的模式条目，其设定数组被就地修改
+ * @param[in]     variant 要写入的变体掩码
+ */
 static void mvebu_pinctrl_assign_variant(struct mvebu_mpp_mode *m, uint8_t variant)
 {
     struct mvebu_mpp_ctrl_setting *s;
@@ -279,6 +320,25 @@ static void mvebu_pinctrl_assign_variant(struct mvebu_mpp_mode *m, uint8_t varia
 }
 
 #if 0
+/**
+ * @brief Linux 原版探针：按设备树匹配结果装配 CP110 的 SoC 信息并注册引脚控制
+ *
+ * @details 先用匹配表做设备树匹配，没有父设备或未匹配时返回 `-ENODEV`；
+ *          再分配一份 SoC 信息结构，把匹配数据低 8 位作为变体掩码，
+ *          并把本文件的控制项表与模式表连同各自条目数填入。
+ *          随后按下标给模式分段打标：0 到 31 归为 7K 与 8K 的 CPS 共用，
+ *          32 到 38 与 44 到 62 归为 7K 与 8K 的 CPM 共用，
+ *          39 到 43 只在 8K 的 CPM 上存在；段外的下标落到默认分支不做处理。
+ *          最后把结构挂到平台设备的私有数据，转由 regmap 版通用探针完成注册。
+ *
+ * @param[in] pdev 平台设备，必须带有父设备且其设备树节点能匹配成功
+ * @return 成功返回通用 regmap 探针的返回值；无父设备或未匹配返回 `-ENODEV`；
+ *         SoC 信息分配失败返回 `-ENOMEM`
+ *
+ * @note 本函数位于零恒假预处理分支内，编译时并不生效，仅作原版实现存档；
+ *       其内部使用匹配指针前未判空，且对模式数组的遍历按下标分段而非按引脚号。
+ *       属代码现状，本批仅登记不改。
+ */
 static int armada_cp110_pinctrl_probe(struct platform_device *pdev)
 {
     struct mvebu_pinctrl_soc_info *soc;
@@ -320,7 +380,9 @@ static int armada_cp110_pinctrl_probe(struct platform_device *pdev)
         case 44 ... 62:
             mvebu_pinctrl_assign_variant(m, V_ARMADA_7K_8K_CPM);
             break;
-        }
+        default:
+break;
+}
     }
 
     pdev->dev.platform_data = soc;
@@ -339,6 +401,24 @@ static struct platform_driver armada_cp110_pinctrl_driver = {
 builtin_platform_driver(armada_cp110_pinctrl_driver);
 #else
 
+/**
+ * @brief 生效的探针：装配 CP110 的 SoC 信息并交给通用 regmap 框架注册
+ *
+ * @details 先取设备树匹配项，匹配项缺失或设备没有父节点时返回 `-ENODEV`；
+ *          随后分配一份 SoC 信息结构，取匹配项数据的低 8 位作为本实例的变体
+ *          掩码，并把本文件的控制项表、模式表及两者条目数一并填入。
+ *          接着按下标给模式分段打标：0 到 31 标为 7K 与 8K 的 CPS 共用，
+ *          32 到 38 与 44 到 62 标为 7K 与 8K 的 CPM 共用，39 到 43 只标给
+ *          8K 的 CPM，即 7K 上不提供这段引脚；打标通过
+ *          `mvebu_pinctrl_assign_variant()` 逐条覆盖设定项的变体位完成。
+ *          最后用 `dev_set_platdata()` 把结构挂回设备，再调用
+ *          `mvebu_pinctrl_simple_regmap_probe()`，以父设备的 syscon regmap、
+ *          零偏移完成建组、建功能与注册。
+ *
+ * @param[in] dev 已匹配成功的 Xvisor 平台设备，必须带有父设备
+ * @return 成功返回通用 regmap 探针的返回值；匹配缺失或无父设备返回 `-ENODEV`；
+ *         SoC 信息分配失败返回 `-ENOMEM`
+ */
 static int armada_cp110_pinctrl_probe(vmm_device_t *dev)
 {
     const struct vmm_device_tree_nodeid *devid;
@@ -382,6 +462,8 @@ static int armada_cp110_pinctrl_probe(vmm_device_t *dev)
             case 44 ... 62:
                 mvebu_pinctrl_assign_variant(m, V_ARMADA_7K_8K_CPM);
                 break;
+            default:
+                break;
         }
     }
 
@@ -412,11 +494,26 @@ static vmm_driver_t armada_cp110_pinctrl_driver = {
     .probe       = armada_cp110_pinctrl_probe,
 };
 
+/**
+ * @brief 模块入口：把 CP110 引脚控制驱动注册进 Xvisor 的平台设备驱动模型
+ *
+ * @details 仅把本文件的驱动对象（含驱动名、设备树匹配表与探针函数）交给
+ *          `vmm_device_driver_register_driver()`，由框架去匹配设备并回调探针。
+ *          该函数由模块声明宏作为初始化钩子引用。
+ *
+ * @return 返回驱动注册的结果，成功为 0，失败为相应的负错误码
+ */
 static int __init armada_cp110_pinctrl_init(void)
 {
     return vmm_device_driver_register_driver(&armada_cp110_pinctrl_driver);
 }
 
+/**
+ * @brief 模块出口：从平台设备驱动模型注销 CP110 引脚控制驱动
+ *
+ * @details 调用 `vmm_device_driver_unregister_driver()` 摘除本文件的驱动对象。
+ *          该函数由模块声明宏作为退出钩子引用。
+ */
 static void __exit armada_cp110_pinctrl_exit(void)
 {
     vmm_device_driver_unregister_driver(&armada_cp110_pinctrl_driver);

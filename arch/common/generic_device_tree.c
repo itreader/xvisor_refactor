@@ -52,6 +52,16 @@ struct match_info {
     struct fdt_node_header *visited[CONFIG_MAX_RAM_BANK_COUNT];
 };
 
+/**
+ * @brief 设备树节点匹配回调：筛选 dev-type 为 memory 的节点
+ *
+ * @param fdt_node 待检查的设备树节点头
+ * @param level 节点在设备树中的层级；仅层级 1（根节点的直接子节点）参与匹配
+ * @param private 匹配上下文，指向 struct match_info（携带 libfdt 文件信息、
+ *                address/size cells 以及已访问节点列表）
+ * @return 命中 memory 节点返回 1；层级不符、无 dev-type 属性、dev-type 非
+ *         memory 或节点已在已访问列表中时返回 0
+ */
 static int __init match_memory_node(struct fdt_node_header *fdt_node, int level, void *private)
 {
     int                rc, i;
@@ -80,6 +90,15 @@ static int __init match_memory_node(struct fdt_node_header *fdt_node, int level,
     return 0;
 }
 
+/**
+ * @brief 从设备树解析 RAM bank 并建立宿主 RAM bank 表
+ *
+ * @return 成功返回 VMM_OK；设备树尚未映射返回 VMM_ERR_NOTAVAIL；
+ *         libfdt 解析失败返回对应错误码；未找到根节点返回 VMM_ERR_FAIL
+ *
+ * @details 遍历设备树中 dev-type 为 memory 的节点，读取其 reg 属性中的
+ *          地址/大小对，跳过大小为 0 的 bank，随后按起始地址升序排序。
+ */
 int __init arch_device_tree_ram_bank_setup(void)
 {
     int                     rc = VMM_OK;
@@ -198,6 +217,12 @@ int __init arch_device_tree_ram_bank_setup(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 获取设备树解析得到的 RAM bank 数量
+ *
+ * @param bank_count 输出：RAM bank 数量
+ * @return 始终返回 VMM_OK
+ */
 int __init arch_device_tree_ram_bank_count(uint32_t *bank_count)
 {
     *bank_count = bank_nr;
@@ -205,6 +230,13 @@ int __init arch_device_tree_ram_bank_count(uint32_t *bank_count)
     return VMM_OK;
 }
 
+/**
+ * @brief 获取指定 RAM bank 的起始物理地址
+ *
+ * @param bank RAM bank 索引
+ * @param addr 输出：该 bank 的起始物理地址
+ * @return 成功返回 VMM_OK；索引超出 bank 数量返回 VMM_ERR_INVALID
+ */
 int __init arch_device_tree_ram_bank_start(uint32_t bank, physical_addr_t *addr)
 {
     if (bank >= bank_nr) {
@@ -216,6 +248,13 @@ int __init arch_device_tree_ram_bank_start(uint32_t bank, physical_addr_t *addr)
     return VMM_OK;
 }
 
+/**
+ * @brief 获取指定 RAM bank 的大小
+ *
+ * @param bank RAM bank 索引
+ * @param size 输出：该 bank 的大小（字节）
+ * @return 成功返回 VMM_OK；索引超出 bank 数量返回 VMM_ERR_INVALID
+ */
 int __init arch_device_tree_ram_bank_size(uint32_t bank, physical_size_t *size)
 {
     if (bank >= bank_nr) {
@@ -227,6 +266,13 @@ int __init arch_device_tree_ram_bank_size(uint32_t bank, physical_size_t *size)
     return VMM_OK;
 }
 
+/**
+ * @brief 检查设备树保留内存列表中是否已包含设备树自身
+ *
+ * @param fdt libfdt 文件信息
+ * @param resv_count 保留内存表项数量
+ * @return 已有表项的起始地址等于设备树物理基址时返回 TRUE，否则返回 FALSE
+ */
 static bool device_tree_reserve_has_fdt(struct fdt_fileinfo *fdt, uint32_t resv_count)
 {
     uint32_t i;
@@ -254,6 +300,13 @@ static bool device_tree_reserve_has_fdt(struct fdt_fileinfo *fdt, uint32_t resv_
     return FALSE;
 }
 
+/**
+ * @brief 获取设备树保留内存表项数量
+ *
+ * @param count 输出：保留内存表项数量；若列表中未包含设备树自身则额外加 1
+ * @return 成功返回 VMM_OK；设备树尚未映射返回 VMM_ERR_NOTAVAIL；
+ *         libfdt 解析失败返回对应错误码
+ */
 int __init arch_device_tree_reserve_count(uint32_t *count)
 {
     int                 rc = VMM_OK;
@@ -278,6 +331,15 @@ int __init arch_device_tree_reserve_count(uint32_t *count)
     return VMM_OK;
 }
 
+/**
+ * @brief 获取指定保留内存表项的起始物理地址
+ *
+ * @param index 保留内存表项索引
+ * @param addr 输出：该表项的起始物理地址；当保留列表尚未包含设备树且
+ *             索引等于其表项数时，返回设备树自身的物理基址
+ * @return 成功返回 VMM_OK；设备树尚未映射返回 VMM_ERR_NOTAVAIL；
+ *         libfdt 解析失败返回对应错误码；索引超出范围返回 VMM_ERR_INVALID
+ */
 int __init arch_device_tree_reserve_addr(uint32_t index, physical_addr_t *addr)
 {
     uint64_t            temp_addr;
@@ -314,6 +376,15 @@ int __init arch_device_tree_reserve_addr(uint32_t index, physical_addr_t *addr)
     return VMM_OK;
 }
 
+/**
+ * @brief 获取指定保留内存表项的大小
+ *
+ * @param index 保留内存表项索引
+ * @param size 输出：该表项的大小（字节）；表项地址为设备树物理基址、
+ *             或索引等于保留项数量且列表未含设备树时，返回设备树映射长度
+ * @return 成功返回 VMM_OK；设备树尚未映射返回 VMM_ERR_NOTAVAIL；
+ *         libfdt 解析失败返回对应错误码；索引超出范围返回 VMM_ERR_INVALID
+ */
 int __init arch_device_tree_reserve_size(uint32_t index, physical_size_t *size)
 {
     uint32_t            count;
@@ -360,6 +431,15 @@ int __init arch_device_tree_reserve_size(uint32_t index, physical_size_t *size)
     return VMM_OK;
 }
 
+/**
+ * @brief 将设备树展开为内存中的设备树节点树并释放其占用的宿主内存
+ *
+ * @param root 输出：设备树根节点
+ * @return 成功返回 vmm_host_ram_free() 的返回值；设备树尚未映射返回
+ *         VMM_ERR_NOTAVAIL；libfdt 解析失败返回对应错误码
+ *
+ * @details 解析完成后逐页解除设备树虚拟地址映射，并归还其物理内存。
+ */
 int __init arch_device_tree_populate(vmm_device_tree_node_t **root)
 {
     int                 rc = VMM_OK;

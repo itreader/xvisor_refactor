@@ -15,6 +15,21 @@
  *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+/**
+ * @file textbox.c
+ * @author Savio Lam (lam836@cs.cuhk.hk)
+ * @brief openconf 配置器的可滚动文本框对话框（dialog_textbox）
+ *
+ * @details 只在构建期（`make menuconfig` 查看帮助/Kconfig 文本）运行的 lxdialog 部件。
+ *          以文件级 static 全局量维护滚动状态——buf/page 分别指向整段文本与当前页首、
+ *          begin_reached/end_reached 标记是否到达首/末页、page_length 记录当前页行数、
+ *          hscroll 为水平滚动列偏移；dialog_textbox() 建立 dialog 外框与内层 box subwin
+ *          后进入按键循环，refresh_text_box()/print_page()/print_line()/get_line() 负责
+ *          按行取文与绘制，print_position() 在右下角显示阅读百分比，back_lines() 向上回退
+ *          若干行以修正页游标。返回值契约：ESC 与回车退出按键循环并透传 `KEY_ESC`、换行符，
+ *          快捷键 e/E/x/X 直接返回 0，尺寸变化经 do_resize 标签释放窗口后重建。
+ */
+
 #include "dialog.h"
 
 static void  back_lines(int n);
@@ -28,8 +43,19 @@ static int         begin_reached, end_reached, page_length;
 static const char *buf;
 static const char *page;
 
-/*
- * refresh window content
+/**
+ * @brief 重绘文本框正文并刷新外框位置指示与光标
+ *
+ * @details 依次调用 print_page() 把当前页刷进内层 box 窗口、print_position() 在外层
+ *          dialog 右下角更新百分比、wmove() 把 dialog 光标恢复到 (cur_y, cur_x)，
+ *          最后 wrefresh() 输出整个对话框。boxh/boxw 为内层 box 的内部尺寸。
+ *
+ * @param[in] dialog 外层对话框窗口（承载标题、边框与位置指示）
+ * @param[in] box    内层 subwin 文本区窗口（承载滚动正文）
+ * @param[in] boxh   文本区高度（行数）
+ * @param[in] boxw   文本区宽度（列数）
+ * @param[in] cur_y  需恢复的光标行
+ * @param[in] cur_x  需恢复的光标列
  */
 static void refresh_text_box(WINDOW *dialog, WINDOW *box, int boxh, int boxw, int cur_y, int cur_x)
 {
@@ -39,8 +65,27 @@ static void refresh_text_box(WINDOW *dialog, WINDOW *box, int boxh, int boxw, in
     wrefresh(dialog);
 }
 
-/*
- * Display text from a file in a dialog box.
+/**
+ * @brief 在对话框中以可滚动文本区显示 tbuf，并进入按键处理循环
+ *
+ * @details 先初始化全局滚动状态（begin_reached=1、end_reached=0、page_length=0、hscroll=0，
+ *          buf=tbuf、page=buf），再从 do_resize 标签起计算尺寸并居中：draw_shadow() 投影、
+ *          newwin() 建 dialog、subwin() 建内层 box（高 height-4、宽 width-2）、draw_box() 画
+ *          边框、print_title() 打印标题、print_button() 画 Exit 按钮，随后刷新首页并循环
+ *          wgetch() 分发按键：g/Home 回首页、G/End 到末页、k/Up、b/PgUp、j/Down、空格/NPage
+ *          上下翻页，h/Left、l/Right 与 '0' 控制水平滚动，Esc 经 on_key_esc() 判定，
+ *          KEY_RESIZE 释放窗口后 goto do_resize 重建。
+ *
+ * @param[in] title          对话框标题
+ * @param[in] tbuf           指向待显示文本的缓冲区（由调用方持有并保证生命周期）
+ * @param[in] initial_height 期望高度，为 0 时按终端高度自适应（减 4）
+ * @param[in] initial_width  期望宽度，为 0 时按终端宽度自适应（减 5）
+ * @return 快捷键 e/E/x/X 退出返回 0；ESC 退出透传 `KEY_ESC`；回车退出返回 换行符；
+ *         终端尺寸不足（高<8 或宽<8）返回 `-ERRDISPLAYTOOSMALL`
+ *
+ * @note newwin()/subwin() 的返回值未判空即用于 keypad()/wattrset()；begin_reached、
+ *       end_reached、page_length、hscroll、buf、page 均为文件级 static，跨调用共享，
+ *       dialog_textbox() 非可重入。属代码现状，本批仅登记不改。
  */
 int dialog_textbox(const char *title, const char *tbuf, int initial_height, int initial_width)
 {
@@ -278,6 +323,8 @@ do_resize:
                 delwin(dialog);
                 on_key_resize();
                 goto do_resize;
+            default:
+                break;
         }
     }
 
@@ -286,9 +333,19 @@ do_resize:
     return key; /* ESC pressed */
 }
 
-/*
- * Go back 'n' lines in text. Called by dialog_textbox().
- * 'page' will be updated to point to the desired line in 'buf'.
+/**
+ * @brief 把页游标 page 向前回退 n 行
+ *
+ * @details 循环 n 次：每次把 page 逐字符后退到某个换行符之后的行首，实现上移一行；
+ *          一旦 page 到达 buf 起点即置 begin_reached=1 并提前返回。函数会清 begin_reached，
+ *          并在越过文本结尾（*page 为 NUL 终止符）时复位 end_reached，供上翻/上一页按键修正
+ *          可见起始行。
+ *
+ * @param[in] n 需要回退的行数，由调用方以 page_length、boxh 等推算传入
+ *
+ * @note 回退行数由调用方以 page_length + 1、page_length + boxh 等经验值传入，与 box
+ *       实际可视行数未必精确对应，存在滚动一行的偏差；游标完全依赖跨调用维护的 static 状态。
+ *       属代码现状，本批仅登记不改。
  */
 static void back_lines(int n)
 {
@@ -325,8 +382,16 @@ static void back_lines(int n)
     }
 }
 
-/*
- * Print a new page of text. Called by dialog_textbox().
+/**
+ * @brief 从 page 起打印一整页文本并更新 page_length
+ *
+ * @details 复位 page_length 后逐行调用 print_line() 绘制 height 行；print_line() 内部经
+ *          get_line() 推进 page 游标并置 end_reached。到达末尾后的空行不再计入 page_length，
+ *          使百分比与"是否末页"的判断保持一致，最后 wnoutrefresh() 刷新文本区。
+ *
+ * @param[in] win    文本区窗口（dialog_textbox 的 box）
+ * @param[in] height 本页行数（box 高度）
+ * @param[in] width  每行绘制宽度（box 宽度）
  */
 static void print_page(WINDOW *win, int height, int width)
 {
@@ -349,8 +414,17 @@ static void print_page(WINDOW *win, int height, int width)
     wnoutrefresh(win);
 }
 
-/*
- * Print a new line of text. Called by dialog_textbox() and print_page().
+/**
+ * @brief 打印当前游标对应的一行文本，并做水平滚动与行尾清理
+ *
+ * @details 先 get_line() 取出本行并把 page 前移到下一行；把 line 指针加上
+ *          `MIN(strlen(line), hscroll)` 实现水平左移，随后在 (row, 0) 起先写一个前导空格、
+ *          再 waddnstr() 输出至多 width-2 列；旧 ncurses（`#if OLD_NCURSES` 分支）用空格
+ *          逐列清除残留，否则以 wclrtoeol() 清到行尾。getyx() 取回的 x/y 在非旧版分支未使用。
+ *
+ * @param[in] win   文本区窗口
+ * @param[in] row   绘制目标行（窗口内相对坐标）
+ * @param[in] width 行可用宽度（含左右各 1 列留白）
  */
 static void print_line(WINDOW *win, int row, int width)
 {
@@ -380,10 +454,18 @@ static void print_line(WINDOW *win, int row, int width)
 #endif
 }
 
-/*
- * Return current line of text. Called by dialog_textbox() and print_line().
- * 'page' should point to start of current line before calling, and will be
- * updated to point to start of next line.
+/**
+ * @brief 取出 page 指向的当前行文本，并把 page 推进到下一行行首
+ *
+ * @details 从 page 逐字符复制进函数内 `static char line[MAX_LEN + 1]`，遇换行停止、
+ *          遇 NUL 终止符 置 end_reached 并停止；单行长度超过 MAX_LEN 时截断（补终止符）后跳过
+ *          余下字符。返回前若未到末尾则把 page 前移越过换行符。约定调用前 page 指向本行行首、
+ *          调用后指向下一行行首。
+ *
+ * @return 指向内部静态缓冲 line 的指针（下次调用会覆盖其内容）
+ *
+ * @note 目标缓冲固定为 `MAX_LEN + 1`：超长行虽被截断不会越界写，但返回的静态缓冲区
+ *       非线程安全、且在下一次 get_line() 后即失效。属代码现状，本批仅登记不改。
  */
 static char *get_line(void)
 {
@@ -421,8 +503,17 @@ static char *get_line(void)
     return line;
 }
 
-/*
- * Print current position
+/**
+ * @brief 在对话框右下角显示当前阅读位置的百分比
+ *
+ * @details 套用 `dlg.position_indicator.atr` 并把游标移到窗口内 (getmaxy(win)-3,
+ *          getmaxx(win)-9) 处，用 wprintw() 打印形如 `( 42%)` 的三位百分比，其值按
+ *          (page - buf) * 100 / strlen(buf) 计算，反映当前页首在整段文本中的相对位置。
+ *
+ * @param[in] win 外层对话框窗口（dialog_textbox 的 dialog）
+ *
+ * @note 分母 strlen(buf) 未判零：当传入文本为空串时会发生整数除零崩溃。
+ *       属代码现状，本批仅登记不改。
  */
 static void print_position(WINDOW *win)
 {

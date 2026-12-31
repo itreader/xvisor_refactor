@@ -36,9 +36,12 @@
 static struct vmm_workqueue_ctrl wqctrl;
 
 /**
- * \brief 检查工作是否为新建状态
- * \param work 指向工作结构的指针
- * \return 如果工作是新建状态则返回TRUE，否则返回FALSE
+ * @brief          检查工作是否处于新建（已初始化但未调度）状态
+ *
+ * @param[in]      work 工作结构体指针
+ *
+ * @return         TRUE 表示工作处于新建状态；work 为空或非新建
+ *                 状态时返回 FALSE
  */
 bool vmm_workqueue_work_isnew(vmm_work_t *work)
 {
@@ -59,9 +62,12 @@ bool vmm_workqueue_work_isnew(vmm_work_t *work)
 }
 
 /**
- * \brief 检查工作是否正在进行中
- * \param work 指向工作结构的指针
- * \return 如果工作正在进行中则返回TRUE，否则返回FALSE
+ * @brief          检查工作是否正在执行中
+ *
+ * @param[in]      work 工作结构体指针
+ *
+ * @return         TRUE 表示工作正在执行；work 为空或非执行
+ *                 状态时返回 FALSE
  */
 bool vmm_workqueue_work_inprogress(vmm_work_t *work)
 {
@@ -82,9 +88,12 @@ bool vmm_workqueue_work_inprogress(vmm_work_t *work)
 }
 
 /**
- * \brief 检查工作是否已完成
- * \param work 指向工作结构的指针
- * \return 如果工作已完成则返回TRUE，否则返回FALSE
+ * @brief          检查工作是否已完成
+ *
+ * @param[in]      work 工作结构体指针
+ *
+ * @return         TRUE 表示工作既未新建也不处于执行或已调度状态
+ *                 （即已完成）；work 为空时返回 FALSE
  */
 bool vmm_workqueue_work_completed(vmm_work_t *work)
 {
@@ -97,7 +106,7 @@ bool vmm_workqueue_work_completed(vmm_work_t *work)
 
     vmm_spin_lock_irq_save(&work->lock, flags);
 
-    if (work->flags & VMM_WORK_STATE_CREATED) {
+    if ((work->flags & VMM_WORK_STATE_CREATED) != 0) {
         ret = FALSE;
     } else {
         if (!(work->flags & VMM_WORK_STATE_INPROGRESS) && !(work->flags & VMM_WORK_STATE_SCHEDULED)) {
@@ -113,9 +122,15 @@ bool vmm_workqueue_work_completed(vmm_work_t *work)
 }
 
 /**
- * \brief 停止指定的工作
- * \param work 指向要停止的工作结构的指针
- * \return 成功返回VMM_OK，失败返回VMM_ERR_FAIL
+ * @brief          停止指定的工作
+ *
+ * @param[in]      work 工作结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 work 为空
+ *
+ * @note           工作正在执行时以 VMM_THREAD_DEF_TIME_SLICE/1000
+ *                 微秒为间隔自旋等待其结束（无超时上限）；随后清除
+ *                 全部状态位并从等待队列中摘除
  */
 int vmm_workqueue_stop_work(vmm_work_t *work)
 {
@@ -129,7 +144,7 @@ int vmm_workqueue_stop_work(vmm_work_t *work)
 stop_retry:
     vmm_spin_lock_irq_save(&work->lock, flags);
 
-    if (work->flags & VMM_WORK_STATE_INPROGRESS) {
+    if ((work->flags & VMM_WORK_STATE_INPROGRESS) != 0) {
         vmm_spin_unlock_irq_restore(&work->lock, flags);
         vmm_udelay(VMM_THREAD_DEF_TIME_SLICE / 1000);
         goto stop_retry;
@@ -152,9 +167,12 @@ stop_retry:
 }
 
 /**
- * \brief 停止延迟工作
- * \param work 指向要停止的延迟工作结构的指针
- * \return 成功返回VMM_OK，失败返回错误码
+ * @brief          停止延迟工作（先停定时器再停其工作）
+ *
+ * @param[in]      work 延迟工作结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 work 为空；
+ *                 否则返回定时器事件停止的错误码
  */
 int vmm_workqueue_stop_delayed_work(struct vmm_delayed_work *work)
 {
@@ -166,7 +184,7 @@ int vmm_workqueue_stop_delayed_work(struct vmm_delayed_work *work)
 
     rc = vmm_timer_event_stop(&work->event);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -174,9 +192,12 @@ int vmm_workqueue_stop_delayed_work(struct vmm_delayed_work *work)
 }
 
 /**
- * \brief 获取工作队列的线程
- * \param wait_queue 指向工作队列结构的指针
- * \return 返回工作队列的线程指针，如果失败返回NULL
+ * @brief          获取工作队列的后台线程
+ *
+ * @param[in]      wait_queue 工作队列结构体指针
+ *
+ * @return         工作队列的后台线程指针；wait_queue 为空时
+ *                 返回 NULL
  */
 vmm_thread_t *vmm_workqueue_get_thread(struct vmm_workqueue *wait_queue)
 {
@@ -184,47 +205,51 @@ vmm_thread_t *vmm_workqueue_get_thread(struct vmm_workqueue *wait_queue)
 }
 
 /**
- * \brief 根据索引获取工作队列
- * \param index 工作队列的索引
- * \return 返回对应索引的工作队列指针，如果不存在返回NULL
+ * @brief          根据索引获取工作队列
+ *
+ * @param[in]      index 工作队列索引（从 0 开始）
+ *
+ * @return         对应索引的工作队列指针；索引非法或超出范围时
+ *                 返回 NULL
  */
 struct vmm_workqueue *vmm_workqueue_index2workqueue(int index)
 {
-    bool                  found; /**< found成员 */
-    irq_flags_t           flags; /**< 标志位 */
-    struct vmm_workqueue *wait_queue; /**< 等待队列 */
+    bool                  found;
+    irq_flags_t           flags;
+    struct vmm_workqueue *wait_queue;
 
     if (index < 0) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    wait_queue = NULL; /**< NULL成员 */
-    found      = FALSE; /**< FALSE成员 */
+    wait_queue = NULL;
+    found      = FALSE;
 
-    vmm_spin_lock_irq_save(&wqctrl.lock, flags); /**< flags)成员 */
+    vmm_spin_lock_irq_save(&wqctrl.lock, flags);
 
     list_for_each_entry(wait_queue, &wqctrl.wq_list, head)
     {
         if (!index) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
 
         index--;
     }
 
-    vmm_spin_unlock_irq_restore(&wqctrl.lock, flags); /**< flags)成员 */
+    vmm_spin_unlock_irq_restore(&wqctrl.lock, flags);
 
     if (!found) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return wait_queue; /**< 等待队列 */
+    return wait_queue;
 }
 
 /**
- * \brief 获取工作队列的数量
- * \return 返回当前工作队列的数量
+ * @brief          获取工作队列的数量
+ *
+ * @return         已注册的工作队列数量
  */
 uint32_t vmm_workqueue_count(void)
 {
@@ -232,9 +257,15 @@ uint32_t vmm_workqueue_count(void)
 }
 
 /**
- * \brief 刷新工作队列，清空所有待处理工作
- * \param wait_queue 指向要刷新的工作队列结构的指针
- * \return 成功返回VMM_OK，失败返回VMM_ERR_FAIL
+ * @brief          刷新工作队列，等待清空全部待处理工作
+ *
+ * @param[in]      wait_queue 工作队列结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 wait_queue
+ *                 为空
+ *
+ * @note           循环唤醒工作线程并让出处理器，直至工作列表清空
+ *                 （无超时上限，可能长时间阻塞）
  */
 int vmm_workqueue_flush(struct vmm_workqueue *wait_queue)
 {
@@ -249,10 +280,10 @@ int vmm_workqueue_flush(struct vmm_workqueue *wait_queue)
     while (!list_empty(&wait_queue->work_list)) {
         vmm_spin_unlock_irq_restore(&wait_queue->lock, flags);
 
-        /* Make sure thread is running */
+        /* 确保工作线程处于运行状态 */
         vmm_threads_wakeup(wait_queue->thread);
 
-        /* We release the processor to let the wait_queue thread do its job */
+        /* 让出处理器，使工作线程有机会执行 */
         vmm_scheduler_yield();
 
         vmm_spin_lock_irq_save(&wait_queue->lock, flags);
@@ -264,10 +295,14 @@ int vmm_workqueue_flush(struct vmm_workqueue *wait_queue)
 }
 
 /**
- * \brief 调度工作到工作队列
- * \param wait_queue 指向目标工作队列结构的指针，如果为NULL则使用当前CPU的系统工作队列
- * \param work 指向要调度的工作结构的指针
- * \return 成功返回VMM_OK，如果工作已调度返回VMM_ERR_ALREADY，失败返回VMM_ERR_FAIL
+ * @brief          调度工作到指定工作队列
+ *
+ * @param[in]      wait_queue 目标工作队列指针；为 NULL 时使用当前
+ *                            主机 CPU 的系统工作队列
+ * @param[in]      work       待调度的工作结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 work 为空；
+ *                 VMM_ERR_ALREADY 表示工作已被调度
  */
 int vmm_workqueue_schedule_work(struct vmm_workqueue *wait_queue, vmm_work_t *work)
 {
@@ -280,7 +315,7 @@ int vmm_workqueue_schedule_work(struct vmm_workqueue *wait_queue, vmm_work_t *wo
 
     vmm_spin_lock_irq_save(&work->lock, flags);
 
-    if (work->flags & VMM_WORK_STATE_SCHEDULED) {
+    if ((work->flags & VMM_WORK_STATE_SCHEDULED) != 0) {
         vmm_spin_unlock_irq_restore(&work->lock, flags);
         return VMM_ERR_ALREADY;
     }
@@ -305,8 +340,11 @@ int vmm_workqueue_schedule_work(struct vmm_workqueue *wait_queue, vmm_work_t *wo
 }
 
 /**
- * \brief 延迟工作定时器事件处理函数
- * \param ev 指向定时器事件结构的指针
+ * @brief          延迟工作的定时器到期回调
+ *
+ * @param[in]      ev 定时器事件指针，其 private 成员指向延迟工作
+ *
+ * @note           到期后将延迟工作重新调度到其绑定的工作队列
  */
 static void delayed_work_timer_event(vmm_timer_event_t *ev)
 {
@@ -316,11 +354,15 @@ static void delayed_work_timer_event(vmm_timer_event_t *ev)
 }
 
 /**
- * \brief 调度延迟工作到工作队列
- * \param wait_queue 指向目标工作队列结构的指针，如果为NULL则使用当前CPU的系统工作队列
- * \param work 指向要调度的延迟工作结构的指针
- * \param nsecs 延迟时间（纳秒），如果为0则立即调度
- * \return 成功返回VMM_OK，失败返回错误码
+ * @brief          调度延迟工作到工作队列
+ *
+ * @param[in]      wait_queue 目标工作队列指针；为 NULL 时使用当前
+ *                            主机 CPU 的系统工作队列
+ * @param[in]      work       待调度的延迟工作结构体指针
+ * @param[in]      nsecs      延迟时长（纳秒）；为 0 时立即调度
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 work 为空；
+ *                 否则返回定时器事件启动的错误码
  */
 int vmm_workqueue_schedule_delayed_work(struct vmm_workqueue *wait_queue, struct vmm_delayed_work *work, uint64_t nsecs)
 {
@@ -343,9 +385,15 @@ int vmm_workqueue_schedule_delayed_work(struct vmm_workqueue *wait_queue, struct
 }
 
 /**
- * \brief 工作队列主函数，处理工作队列中的工作
- * \param data 指向工作队列结构的指针
- * \return 成功返回VMM_OK，失败返回VMM_ERR_FAIL
+ * @brief          工作队列后台线程主函数
+ *
+ * @param[in]      data 工作队列结构体指针
+ *
+ * @return         VMM_ERR_FAIL 表示参数为空；正常情况为无限循环，
+ *                 不会返回
+ *
+ * @note           等待 work_avail 事件后逐个取出工作执行；每次执行
+ *                 前检查调度状态，避免执行已被停止的工作
  */
 static int workqueue_main(void *data)
 {
@@ -355,10 +403,10 @@ static int workqueue_main(void *data)
     vmm_work_t           *work       = NULL;
 
     if (!wait_queue) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
-    while (1) {
+    for (;;) {
         vmm_completion_wait(&wait_queue->work_avail);
 
         vmm_spin_lock_irq_save(&wait_queue->lock, flags);
@@ -371,7 +419,7 @@ static int workqueue_main(void *data)
             do_work = FALSE;
             vmm_spin_lock_irq_save(&work->lock, flags);
 
-            if (work->flags & VMM_WORK_STATE_SCHEDULED) {
+            if ((work->flags & VMM_WORK_STATE_SCHEDULED) != 0) {
                 work->flags &= ~VMM_WORK_STATE_SCHEDULED;
                 work->flags |= VMM_WORK_STATE_INPROGRESS;
                 do_work = TRUE;
@@ -396,24 +444,27 @@ static int workqueue_main(void *data)
 }
 
 /**
- * \brief 创建一个新的工作队列
- * \param name 工作队列的名称
- * \param priority 工作队列线程的优先级
- * \return 成功返回指向新创建的工作队列结构的指针，失败返回NULL
+ * @brief          创建并启动一个新的工作队列
+ *
+ * @param[in]      name     工作队列（及后台线程）名称
+ * @param[in]      priority 后台线程优先级
+ *
+ * @return         新创建的工作队列指针；名称为空或内存分配、
+ *                 线程创建/启动失败时返回 NULL
  */
 struct vmm_workqueue *vmm_workqueue_create(const char *name, uint8_t priority)
 {
-    struct vmm_workqueue *wait_queue; /**< 等待队列 */
-    irq_flags_t           flags; /**< 标志位 */
+    struct vmm_workqueue *wait_queue;
+    irq_flags_t           flags;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    wait_queue = vmm_zalloc(sizeof(struct vmm_workqueue)); /**< vmm_workqueue))成员 */
+    wait_queue = vmm_zalloc(sizeof(struct vmm_workqueue));
 
     if (!wait_queue) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_SPIN_LOCK(&wait_queue->lock);
@@ -421,33 +472,39 @@ struct vmm_workqueue *vmm_workqueue_create(const char *name, uint8_t priority)
     INIT_LIST_HEAD(&wait_queue->work_list);
     INIT_COMPLETION(&wait_queue->work_avail);
 
-    wait_queue->thread = vmm_threads_create(name, workqueue_main, wait_queue, priority, VMM_THREAD_DEF_TIME_SLICE); /**< VMM_THREAD_DEF_TIME_SLICE)成员 */
+    wait_queue->thread = vmm_threads_create(name, workqueue_main, wait_queue, priority, VMM_THREAD_DEF_TIME_SLICE);
 
     if (!wait_queue->thread) {
         vmm_free(wait_queue);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    if (vmm_threads_start(wait_queue->thread)) {
+    if (vmm_threads_start(wait_queue->thread) != 0) {
         vmm_threads_destroy(wait_queue->thread);
         vmm_free(wait_queue);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vmm_spin_lock_irq_save(&wqctrl.lock, flags); /**< flags)成员 */
+    vmm_spin_lock_irq_save(&wqctrl.lock, flags);
 
-    list_add_tail(&wait_queue->head, &wqctrl.wq_list); /**< &wqctrl.wq_list)成员 */
+    list_add_tail(&wait_queue->head, &wqctrl.wq_list);
     wqctrl.wq_count++;
 
-    vmm_spin_unlock_irq_restore(&wqctrl.lock, flags); /**< flags)成员 */
+    vmm_spin_unlock_irq_restore(&wqctrl.lock, flags);
 
-    return wait_queue; /**< 等待队列 */
+    return wait_queue;
 }
 
 /**
- * \brief 销毁指定的工作队列
- * \param wait_queue 指向要销毁的工作队列结构的指针
- * \return 成功返回VMM_OK，失败返回错误码
+ * @brief          销毁指定的工作队列
+ *
+ * @param[in]      wait_queue 待销毁的工作队列指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 wait_queue
+ *                 为空；否则返回刷新或线程停止的错误码
+ *
+ * @note           先刷新队列并停止后台线程，再从全局链表摘除并
+ *                 释放内存；调用者需确保不再有新工作调度到该队列
  */
 int vmm_workqueue_destroy(struct vmm_workqueue *wait_queue)
 {
@@ -479,18 +536,19 @@ int vmm_workqueue_destroy(struct vmm_workqueue *wait_queue)
 }
 
 /**
- * \brief 工作队列启动函数，为指定CPU创建系统工作队列
- * \param cpu_hotplug 指向CPU热插拔通知结构的指针
- * \param cpu CPU编号
- * \return 成功返回VMM_OK，失败返回VMM_ERR_FAIL
+ * @brief          CPU 上线时为该 CPU 创建系统工作队列
+ *
+ * @param[in]      cpu_hotplug CPU 热插拔通知结构体指针（未使用）
+ * @param[in]      cpu         上线的 CPU 编号
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示工作队列创建
+ *                 失败；否则返回线程亲和性设置的错误码
  */
 static int workqueue_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     char system_workqueue_name[VMM_FIELD_NAME_SIZE];
 
-    /* Create one system workqueue with thread priority
-     * as default priority.
-     */
+    /* 以默认线程优先级创建一个系统工作队列 */
     vmm_snprintf(system_workqueue_name, sizeof(system_workqueue_name), "system_workqueue/%d", cpu);
     wqctrl.system_workqueue[cpu] = vmm_workqueue_create(system_workqueue_name, VMM_THREAD_DEF_PRIORITY);
 
@@ -508,23 +566,28 @@ static vmm_cpu_hotplug_notify_t workqueue_cpu_hotplug = {
 };
 
 /**
- * \brief 初始化工作队列子系统
- * \return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化工作队列子系统
+ *
+ * @return         VMM_OK 表示 CPU 热插拔通知注册成功；否则返回
+ *                 注册失败的错误码
+ *
+ * @note           各个 CPU 的系统工作队列由热插拔通知在 CPU 上线
+ *                 时创建
  */
 int __init vmm_workqueue_init(void)
 {
-    /* Reset control structure */
+    /* 清零控制结构体 */
     memset(&wqctrl, 0, sizeof(wqctrl));
 
-    /* Initialize lock in control structure */
+    /* 初始化控制结构体中的自旋锁 */
     INIT_SPIN_LOCK(&wqctrl.lock);
 
-    /* Initialize workqueue list */
+    /* 初始化工作队列链表 */
     INIT_LIST_HEAD(&wqctrl.wq_list);
 
-    /* Initialize workqueue count */
+    /* 初始化工作队列计数 */
     wqctrl.wq_count = 0;
 
-    /* Setup hotplug notifier */
+    /* 注册 CPU 热插拔通知 */
     return vmm_cpu_hotplug_register(&workqueue_cpu_hotplug, TRUE);
 }

@@ -1,4 +1,10 @@
-/*** WARNING - THIS HAS NEVER BEEN FINISHED ***/
+/**
+ * @file chap.c
+ * @brief CHAP（挑战握手认证协议）客户端与服务器状态机实现。
+ *
+ * @warning THIS HAS NEVER BEEN FINISHED：本实现源自 BSD pppd，部分认证
+ *          路径（如 MS-CHAP）仍不完整。
+ */
 /*****************************************************************************
  * chap.c - Network Challenge Handshake Authentication Protocol program file.
  *
@@ -155,8 +161,14 @@ static void ChapSendChallenge(chap_state *);
 static void ChapSendResponse(chap_state *);
 static void ChapGenChallenge(chap_state *);
 
-/*
- * ChapInit - Initialize a CHAP unit.
+/**
+ * @brief 初始化一个 CHAP 单元。
+ *
+ * @details 整体清零 chap_state，设置单元号、把客户端/服务器状态置为
+ *          CHAPCS_INITIAL/CHAPSS_INITIAL，并恢复默认超时与最大重传次数；
+ *          随机数发生器由 magic 模块负责初始化。
+ *
+ * @param[in] unit PPP 单元号，用于索引 chap[] 状态数组。
  */
 static void ChapInit(int unit)
 {
@@ -171,9 +183,16 @@ static void ChapInit(int unit)
     /* random number generator is initialized in magic_init */
 }
 
-/*
- * ChapAuthWithPeer - Authenticate us with our peer (start client).
+/**
+ * @brief 以客户端身份启动 CHAP 认证。
  *
+ * @details 保存本端名称和摘要类型；底层未就绪时置 CHAPCS_PENDING 等待
+ *          后续 lowerup，否则置 CHAPCS_LISTEN，等待对端发送 Challenge
+ *          后由 ChapReceiveChallenge() 生成响应。
+ *
+ * @param[in] unit     PPP 单元号。
+ * @param[in] our_name 本端名称，用于查找共享密钥。
+ * @param[in] digest   协商的摘要算法类型。
  */
 void ChapAuthWithPeer(int unit, char *our_name, uint8_t digest)
 {
@@ -196,8 +215,16 @@ void ChapAuthWithPeer(int unit, char *our_name, uint8_t digest)
     cstate->clientstate = CHAPCS_LISTEN;
 }
 
-/*
- * ChapAuthPeer - Authenticate our peer (start server).
+/**
+ * @brief 以服务器身份启动 CHAP 认证。
+ *
+ * @details 保存本端名称和摘要类型；底层未就绪时置 CHAPSS_PENDING 等待
+ *          后续 lowerup，否则立即生成并发送 Challenge，把服务器状态置为
+ *          CHAPSS_INITIAL_CHAL。
+ *
+ * @param[in] unit     PPP 单元号。
+ * @param[in] our_name 本端名称，用于查找共享密钥。
+ * @param[in] digest   协商的摘要算法类型。
  */
 void ChapAuthPeer(int unit, char *our_name, uint8_t digest)
 {
@@ -217,8 +244,14 @@ void ChapAuthPeer(int unit, char *our_name, uint8_t digest)
     cstate->serverstate = CHAPSS_INITIAL_CHAL;
 }
 
-/*
- * ChapChallengeTimeout - Timeout expired on sending challenge.
+/**
+ * @brief Challenge 重传定时器回调。
+ *
+ * @details 仅在 CHAPSS_INITIAL_CHAL 或 CHAPSS_RECHALLENGE 状态有效；
+ *          当发送次数达到 max_transmits 时置 CHAPSS_BADAUTH 并调用
+ *          auth_peer_fail()，否则重新发送 Challenge 并重启定时器。
+ *
+ * @param[in] arg 指向对应 chap_state 的指针。
  */
 static void ChapChallengeTimeout(void *arg)
 {
@@ -241,8 +274,13 @@ static void ChapChallengeTimeout(void *arg)
     ChapSendChallenge(cstate); /* Re-send challenge */
 }
 
-/*
- * ChapResponseTimeout - Timeout expired on sending response.
+/**
+ * @brief Response 重传定时器回调。
+ *
+ * @details 仅在 CHAPCS_RESPONSE 状态有效，调用 ChapSendResponse() 重发
+ *          响应；该函数会重新启动定时器。
+ *
+ * @param[in] arg 指向对应 chap_state 的指针。
  */
 static void ChapResponseTimeout(void *arg)
 {
@@ -256,8 +294,13 @@ static void ChapResponseTimeout(void *arg)
     ChapSendResponse(cstate); /* re-send response */
 }
 
-/*
- * ChapRechallenge - Time to challenge the peer again.
+/**
+ * @brief 周期性重新挑战对端的定时器回调。
+ *
+ * @details 仅在 CHAPSS_OPEN 状态有效：生成新的 Challenge 并发送，随后把
+ *          服务器状态置为 CHAPSS_RECHALLENGE，等待对端重新响应。
+ *
+ * @param[in] arg 指向对应 chap_state 的指针。
  */
 static void ChapRechallenge(void *arg)
 {
@@ -273,10 +316,14 @@ static void ChapRechallenge(void *arg)
     cstate->serverstate = CHAPSS_RECHALLENGE;
 }
 
-/*
- * ChapLowerUp - The lower layer is up.
+/**
+ * @brief 通知 CHAP 底层链路已就绪。
  *
- * Start up if we have pending requests.
+ * @details 客户端：CHAPCS_INITIAL 转为 CHAPCS_CLOSED，CHAPCS_PENDING 转为
+ *          CHAPCS_LISTEN。服务器：CHAPSS_INITIAL 转为 CHAPSS_CLOSED，
+ *          CHAPSS_PENDING 则生成并发送 Challenge，进入 CHAPSS_INITIAL_CHAL。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ChapLowerUp(int unit)
 {
@@ -297,10 +344,13 @@ static void ChapLowerUp(int unit)
     }
 }
 
-/*
- * ChapLowerDown - The lower layer is down.
+/**
+ * @brief 通知 CHAP 底层链路已关闭。
  *
- * Cancel all timeouts.
+ * @details 按当前状态取消 Challenge 重传定时器、重挑战定时器或 Response
+ *          重传定时器，然后把客户端和服务器状态都复位为 INITIAL。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ChapLowerDown(int unit)
 {
@@ -321,8 +371,14 @@ static void ChapLowerDown(int unit)
     cstate->serverstate = CHAPSS_INITIAL;
 }
 
-/*
- * ChapProtocolReject - Peer doesn't grok CHAP.
+/**
+ * @brief 处理对端发来的 Protocol-Reject。
+ *
+ * @details 服务器不处于 INITIAL/CLOSED 时调用 auth_peer_fail()；客户端
+ *          不处于 INITIAL/CLOSED 时调用 auth_withpeer_fail()；最后执行
+ *          ChapLowerDown() 关闭 CHAP 并复位状态。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ChapProtocolReject(int unit)
 {
@@ -339,8 +395,16 @@ static void ChapProtocolReject(int unit)
     ChapLowerDown(unit);                    /* shutdown chap */
 }
 
-/*
- * ChapInput - Input CHAP packet.
+/**
+ * @brief 解析并分发收到的 CHAP 报文。
+ *
+ * @details 校验报文头（code、id、length）完整且声明长度不超过实际接收
+ *          长度，然后按 code 分派给 Challenge、Response、Success、Failure
+ *          处理函数；未知 code 仅记录警告后丢弃。
+ *
+ * @param[in] unit       PPP 单元号。
+ * @param[in] inpacket   报文起始地址。
+ * @param[in] packet_len 报文总长度。
  */
 static void ChapInput(int unit, uint8_t *inpacket, int packet_len)
 {
@@ -402,8 +466,18 @@ static void ChapInput(int unit, uint8_t *inpacket, int packet_len)
     }
 }
 
-/*
- * ChapReceiveChallenge - Receive Challenge and send Response.
+/**
+ * @brief 客户端处理 Challenge 并生成 Response。
+ *
+ * @details 状态为 CLOSED/PENDING 时忽略；解析 challenge 长度、内容和名称，
+ *          必要时用配置的 remote_name 覆盖名称，按本端/对端名查找共享密钥；
+ *          然后按协商的摘要类型计算响应（MD5 为 MD5(id || secret ||
+ *          challenge)，MS-CHAP 交给 ChapMS()），清零密钥副本后发送 Response。
+ *
+ * @param[in,out] cstate 对应单元的 CHAP 状态。
+ * @param[in]     inp    指向 challenge 长度字段的报文指针。
+ * @param[in]     id     挑战报文 id，用作响应 id。
+ * @param[in]     len    报文净荷长度。
  */
 static void ChapReceiveChallenge(chap_state *cstate, uint8_t *inp, uint8_t id, int len)
 {
@@ -497,8 +571,20 @@ static void ChapReceiveChallenge(chap_state *cstate, uint8_t *inp, uint8_t id, i
     ChapSendResponse(cstate);
 }
 
-/*
- * ChapReceiveResponse - Receive and process response.
+/**
+ * @brief 服务器处理 Response 并校验对端身份。
+ *
+ * @details 状态为 CLOSED/PENDING 或 id 与最近 Challenge 不匹配时忽略；
+ *          OPEN/BADAUTH 状态下重发与首次相同的 Success/Failure。其余情况
+ *          解析摘要和名称，查找共享密钥并按 chal_type 重新计算摘要比较，
+ *          随后发送状态：成功则置 CHAPSS_OPEN、按需启动重挑战定时器并
+ *          调用 auth_peer_success()，失败则置 CHAPSS_BADAUTH 并
+ *          auth_peer_fail()。
+ *
+ * @param[in,out] cstate 对应单元的 CHAP 状态。
+ * @param[in]     inp    指向摘要长度字段的报文指针。
+ * @param[in]     id     响应报文 id，必须等于 chal_id。
+ * @param[in]     len    报文净荷长度。
  */
 static void ChapReceiveResponse(chap_state *cstate, uint8_t *inp, int id, int len)
 {
@@ -619,8 +705,17 @@ static void ChapReceiveResponse(chap_state *cstate, uint8_t *inp, int id, int le
     }
 }
 
-/*
- * ChapReceiveSuccess - Receive Success
+/**
+ * @brief 客户端处理认证成功报文。
+ *
+ * @details 已处于 CHAPCS_OPEN 时视为重复响应直接返回；仅在
+ *          CHAPCS_RESPONSE 状态处理：取消重传定时器、打印可选消息、
+ *          把状态置为 CHAPCS_OPEN 并调用 auth_withpeer_success()。
+ *
+ * @param[in,out] cstate 对应单元的 CHAP 状态。
+ * @param[in]     inp    消息内容指针。
+ * @param[in]     id     报文 id，本实现未使用。
+ * @param[in]     len    消息长度。
  */
 static void ChapReceiveSuccess(chap_state *cstate, uint8_t *inp, uint8_t id, int len)
 {
@@ -654,8 +749,16 @@ static void ChapReceiveSuccess(chap_state *cstate, uint8_t *inp, uint8_t id, int
     auth_withpeer_success(cstate->unit, PPP_CHAP);
 }
 
-/*
- * ChapReceiveFailure - Receive failure.
+/**
+ * @brief 客户端处理认证失败报文。
+ *
+ * @details 仅在 CHAPCS_RESPONSE 状态处理：取消重传定时器、打印可选消息，
+ *          并调用 auth_withpeer_fail() 通知上层认证失败。
+ *
+ * @param[in,out] cstate 对应单元的 CHAP 状态。
+ * @param[in]     inp    消息内容指针。
+ * @param[in]     id     报文 id，本实现未使用。
+ * @param[in]     len    消息长度。
  */
 static void ChapReceiveFailure(chap_state *cstate, uint8_t *inp, uint8_t id, int len)
 {
@@ -683,8 +786,14 @@ static void ChapReceiveFailure(chap_state *cstate, uint8_t *inp, uint8_t id, int
     auth_withpeer_fail(cstate->unit, PPP_CHAP); /* lwip: just sets the PPP error code on this unit to PPPERR_AUTHFAIL */
 }
 
-/*
- * ChapSendChallenge - Send an Authenticate challenge.
+/**
+ * @brief 组装并发送 CHAP Challenge。
+ *
+ * @details 写入 PPP 协议头、code、chal_id 和报文长度，随后写入 challenge
+ *          长度、challenge 内容以及本端名称；发送完成后启动 Challenge
+ *          重传定时器并递增发送计数。
+ *
+ * @param[in,out] cstate 对应单元的 CHAP 状态。
  */
 static void ChapSendChallenge(chap_state *cstate)
 {
@@ -717,8 +826,15 @@ static void ChapSendChallenge(chap_state *cstate)
     ++cstate->chal_transmits;
 }
 
-/*
- * ChapSendStatus - Send a status response (ack or nak).
+/**
+ * @brief 发送 CHAP Success 或 Failure 状态报文。
+ *
+ * @details 根据 code 选择固定提示消息（成功为 "Welcome!"，失败为
+ *          "I don't like you.  Go 'way."），写入协议头、code、chal_id、
+ *          长度和消息体后通过 pppWrite() 发送。
+ *
+ * @param[in] cstate 对应单元的 CHAP 状态。
+ * @param[in] code   CHAP_SUCCESS 或 CHAP_FAILURE。
  */
 static void ChapSendStatus(chap_state *cstate, int code)
 {
@@ -748,13 +864,19 @@ static void ChapSendStatus(chap_state *cstate, int code)
     CHAPDEBUG(LOG_INFO, ("ChapSendStatus: Sent code %d, id %d.\n", code, cstate->chal_id));
 }
 
-/*
- * ChapGenChallenge is used to generate a pseudo-random challenge string of
- * a pseudo-random length between min_len and max_len.  The challenge
- * string and its length are stored in *cstate, and various other fields of
- * *cstate are initialized.
+/**
+ * @brief 生成随机 Challenge 并初始化发送参数。
+ *
+ * @details 用 magic() 计算 32~63 字节的随机长度，保存到 chal_len；把自增
+ *          后的 id 作为 chal_id，复位发送计数，再用 magic() 逐字节填充
+ *          challenge 缓冲区。
+ *
+ * @note LWIP_ASSERT 的提示文本为 "chal_len <= 0xff"，实际比较条件却是
+ *       chal_len <= 0xffff，且随后被强制转换为 uint8_t；提示与判断不一致，
+ *       属代码现状，本批仅登记不改。
+ *
+ * @param[in,out] cstate 对应单元的 CHAP 状态。
  */
-
 static void ChapGenChallenge(chap_state *cstate)
 {
     int      chal_len;
@@ -779,7 +901,15 @@ static void ChapGenChallenge(chap_state *cstate)
  * ChapSendResponse - send a response packet with values as specified
  * in *cstate.
  */
-/* ARGSUSED */
+/**
+ * @brief 组装并发送 CHAP Response。
+ *
+ * @details 写入协议头、code、resp_id、报文长度、摘要长度与摘要内容，再
+ *          追加本端名称后通过 pppWrite() 发送；随后把客户端状态置为
+ *          CHAPCS_RESPONSE、启动重传定时器并递增发送计数。
+ *
+ * @param[in,out] cstate 对应单元的 CHAP 状态。
+ */
 static void ChapSendResponse(chap_state *cstate)
 {
     uint8_t *outp;
@@ -813,8 +943,19 @@ static void ChapSendResponse(chap_state *cstate)
 #if PPP_ADDITIONAL_CALLBACKS
 static char *ChapCodenames[] = {"Challenge", "Response", "Success", "Failure"};
 
-/*
- * ChapPrintPkt - print the contents of a CHAP packet.
+/**
+ * @brief 打印 CHAP 报文内容（调试回调）。
+ *
+ * @details 先校验报文头长度，再打印 code 名称和 id；Challenge/Response
+ *          打印摘要的十六进制内容和名称，Success/Failure 打印消息文本，
+ *          未知 code 则打印原始字节。
+ *
+ * @param[in] p       报文起始地址。
+ * @param[in] plen    报文长度。
+ * @param[in] printer 输出回调。
+ * @param[in] arg     传给输出回调的上下文。
+ *
+ * @return 报文总长度；头部非法时返回 0。
  */
 static int ChapPrintPkt(uint8_t *p, int plen, void (*printer)(void *, char *, ...), void *arg)
 {

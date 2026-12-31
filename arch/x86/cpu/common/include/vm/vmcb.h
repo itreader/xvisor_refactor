@@ -1,4 +1,4 @@
-/*
+/**
  * vmcb.h: VMCB related definitions
  * Copyright (c) 2005-2007, Advanced Micro Devices, Inc
  * Copyright (c) 2004, Intel Corporation.
@@ -16,6 +16,14 @@
  * this program; if not, write to the Free Software Foundation, Inc., 59 Temple
  * Place - Suite 330, Boston, MA 02111-1307 USA.
  *
+ * @file vmcb.h
+ * @brief AMD SVM VMCB（虚拟机控制块）结构与拦截/退出码定义
+ *
+ * @details 定义 VMCB 布局（控制区与保存区）、各类拦截位枚举
+ *          （general1/general2/CR/DR）、VM 退出码枚举、事件注入（eventinj）、
+ *          虚拟中断（vintr）、IOIO 退出信息与 LBR 控制等位域联合，以及
+ *          异常向量宏。字段偏移与位含义以 AMD APM 的 VMCB 格式定义为准；
+ *          定义形式参考 Linux/KVM 的 SVM 头文件。
  */
 #ifndef _AMD_VMCB_H__
 #define _AMD_VMCB_H__
@@ -23,62 +31,87 @@
 #include <cpu_mmu.h> /* segment definitions */
 #include <vmm_types.h>
 
+/**
+ * @brief CR 拦截时 VMCB exitinfo1 的有效标志位
+ *
+ * @details SVM 处理器在 CR 读写拦截时将 exitinfo1 的 bit63 置 1，
+ *          表示低位的通用寄存器编号有效（见 svm/intercept.c 中
+ *          __handle_crN_read/__handle_crN_write 的用法）。
+ */
 #define VALID_CRN_TRAP (1ULL << 63)
 
-/* general 1 intercepts */
+/**
+ * @name 通用拦截位 1（VMCB general1_intercepts）
+ * @{
+ *
+ * 每一位对应一类可由 VMCB 控制区拦截的事件或指令，置 1 表示客户机
+ * 执行相应操作时触发 #VMEXIT。
+ */
 enum generic_interrupt_1_bits {
-    GENERAL1_INTERCEPT_INTR          = 1 << 0,
-    GENERAL1_INTERCEPT_NMI           = 1 << 1,
-    GENERAL1_INTERCEPT_SMI           = 1 << 2,
-    GENERAL1_INTERCEPT_INIT          = 1 << 3,
-    GENERAL1_INTERCEPT_VINTR         = 1 << 4,
-    GENERAL1_INTERCEPT_CR0_SEL_WRITE = 1 << 5,
-    GENERAL1_INTERCEPT_IDTR_READ     = 1 << 6,
-    GENERAL1_INTERCEPT_GDTR_READ     = 1 << 7,
-    GENERAL1_INTERCEPT_LDTR_READ     = 1 << 8,
-    GENERAL1_INTERCEPT_TR_READ       = 1 << 9,
-    GENERAL1_INTERCEPT_IDTR_WRITE    = 1 << 10,
-    GENERAL1_INTERCEPT_GDTR_WRITE    = 1 << 11,
-    GENERAL1_INTERCEPT_LDTR_WRITE    = 1 << 12,
-    GENERAL1_INTERCEPT_TR_WRITE      = 1 << 13,
-    GENERAL1_INTERCEPT_RDTSC         = 1 << 14,
-    GENERAL1_INTERCEPT_RDPMC         = 1 << 15,
-    GENERAL1_INTERCEPT_PUSHF         = 1 << 16,
-    GENERAL1_INTERCEPT_POPF          = 1 << 17,
-    GENERAL1_INTERCEPT_CPUID         = 1 << 18,
-    GENERAL1_INTERCEPT_RSM           = 1 << 19,
-    GENERAL1_INTERCEPT_IRET          = 1 << 20,
-    GENERAL1_INTERCEPT_SWINT         = 1 << 21,
-    GENERAL1_INTERCEPT_INVD          = 1 << 22,
-    GENERAL1_INTERCEPT_PAUSE         = 1 << 23,
-    GENERAL1_INTERCEPT_HLT           = 1 << 24,
-    GENERAL1_INTERCEPT_INVLPG        = 1 << 25,
-    GENERAL1_INTERCEPT_INVLPGA       = 1 << 26,
-    GENERAL1_INTERCEPT_IOIO_PROT     = 1 << 27,
-    GENERAL1_INTERCEPT_MSR_PROT      = 1 << 28,
-    GENERAL1_INTERCEPT_TASK_SWITCH   = 1 << 29,
-    GENERAL1_INTERCEPT_FERR_FREEZE   = 1 << 30,
-    GENERAL1_INTERCEPT_SHUTDOWN_EVT  = 1 << 31
+    GENERAL1_INTERCEPT_INTR          = 1 << 0,  /**< 拦截可屏蔽外部中断INTR */
+    GENERAL1_INTERCEPT_NMI           = 1 << 1,  /**< 拦截不可屏蔽中断NMI */
+    GENERAL1_INTERCEPT_SMI           = 1 << 2,  /**< 拦截系统管理中断SMI */
+    GENERAL1_INTERCEPT_INIT          = 1 << 3,  /**< 拦截INIT处理器初始化事件 */
+    GENERAL1_INTERCEPT_VINTR         = 1 << 4,  /**< 拦截虚拟中断（VINTR）寄存器写 */
+    GENERAL1_INTERCEPT_CR0_SEL_WRITE = 1 << 5,  /**< CR0 选择性写拦截（selective CR0 write，具体范围以 AMD APM 为准）*/
+    GENERAL1_INTERCEPT_IDTR_READ     = 1 << 6,  /**< 拦截SIDT（读IDTR）*/
+    GENERAL1_INTERCEPT_GDTR_READ     = 1 << 7,  /**< 拦截SGDT（读GDTR）*/
+    GENERAL1_INTERCEPT_LDTR_READ     = 1 << 8,  /**< 拦截SLDT（读LDTR）*/
+    GENERAL1_INTERCEPT_TR_READ       = 1 << 9,  /**< 拦截STR（读任务寄存器TR）*/
+    GENERAL1_INTERCEPT_IDTR_WRITE    = 1 << 10, /**< 拦截LIDT（写IDTR）*/
+    GENERAL1_INTERCEPT_GDTR_WRITE    = 1 << 11, /**< 拦截LGDT（写GDTR）*/
+    GENERAL1_INTERCEPT_LDTR_WRITE    = 1 << 12, /**< 拦截LLDT（写LDTR）*/
+    GENERAL1_INTERCEPT_TR_WRITE      = 1 << 13, /**< 拦截LTR（写任务寄存器TR）*/
+    GENERAL1_INTERCEPT_RDTSC         = 1 << 14, /**< 拦截RDTSC指令 */
+    GENERAL1_INTERCEPT_RDPMC         = 1 << 15, /**< 拦截RDPMC指令 */
+    GENERAL1_INTERCEPT_PUSHF         = 1 << 16, /**< 拦截PUSHF指令 */
+    GENERAL1_INTERCEPT_POPF          = 1 << 17, /**< 拦截POPF指令 */
+    GENERAL1_INTERCEPT_CPUID         = 1 << 18, /**< 拦截CPUID指令 */
+    GENERAL1_INTERCEPT_RSM           = 1 << 19, /**< 拦截RSM指令（退出SMM）*/
+    GENERAL1_INTERCEPT_IRET          = 1 << 20, /**< 拦截IRET指令 */
+    GENERAL1_INTERCEPT_SWINT         = 1 << 21, /**< 拦截软件中断（INT n、INT1等）*/
+    GENERAL1_INTERCEPT_INVD          = 1 << 22, /**< 拦截INVD指令 */
+    GENERAL1_INTERCEPT_PAUSE         = 1 << 23, /**< 拦截PAUSE指令 */
+    GENERAL1_INTERCEPT_HLT           = 1 << 24, /**< 拦截HLT指令 */
+    GENERAL1_INTERCEPT_INVLPG        = 1 << 25, /**< 拦截INVLPG指令 */
+    GENERAL1_INTERCEPT_INVLPGA       = 1 << 26, /**< 拦截INVLPGA指令 */
+    GENERAL1_INTERCEPT_IOIO_PROT     = 1 << 27, /**< 拦截受IO权限位图（IOPM）管控的IN/OUT指令 */
+    GENERAL1_INTERCEPT_MSR_PROT      = 1 << 28, /**< 拦截受MSR权限位图（MSRPM）管控的RDMSR/WRMSR指令 */
+    GENERAL1_INTERCEPT_TASK_SWITCH   = 1 << 29, /**< 拦截任务切换（TSS相关）*/
+    GENERAL1_INTERCEPT_FERR_FREEZE   = 1 << 30, /**< 拦截x87浮点错误锁存（FERR#冻结）*/
+    GENERAL1_INTERCEPT_SHUTDOWN_EVT  = 1 << 31  /**< 拦截关机事件（Shutdown）*/
 };
+/** @} */
 
-/* general 2 intercepts */
+/**
+ * @name 通用拦截位 2（VMCB general2_intercepts）
+ * @{
+ *
+ * SVM 扩展指令类拦截位，位含义与名字一一对应。
+ */
 enum generic_interrupts_2_bits {
-    GENERAL2_INTERCEPT_VMRUN             = 1 << 0,
-    GENERAL2_INTERCEPT_VMMCALL           = 1 << 1,
-    GENERAL2_INTERCEPT_VMLOAD            = 1 << 2,
-    GENERAL2_INTERCEPT_VMSAVE            = 1 << 3,
-    GENERAL2_INTERCEPT_STGI              = 1 << 4,
-    GENERAL2_INTERCEPT_CLGI              = 1 << 5,
-    GENERAL2_INTERCEPT_SKINIT            = 1 << 6,
-    GENERAL2_INTERCEPT_RDTSCP            = 1 << 7,
-    GENERAL2_INTERCEPT_ICEBP             = 1 << 8,
-    GENERAL2_INTERCEPT_WBINVD            = 1 << 9,
-    GENERAL2_INTERCEPT_MONITOR           = 1 << 10,
-    GENERAL2_INTERCEPT_MWAIT             = 1 << 11,
-    GENERAL2_INTERCEPT_MWAIT_CONDITIONAL = 1 << 12
+    GENERAL2_INTERCEPT_VMRUN             = 1 << 0,  /**< 拦截VMRUN指令 */
+    GENERAL2_INTERCEPT_VMMCALL           = 1 << 1,  /**< 拦截VMMCALL超级调用指令 */
+    GENERAL2_INTERCEPT_VMLOAD            = 1 << 2,  /**< 拦截VMLOAD指令 */
+    GENERAL2_INTERCEPT_VMSAVE            = 1 << 3,  /**< 拦截VMSAVE指令 */
+    GENERAL2_INTERCEPT_STGI              = 1 << 4,  /**< 拦截STGI（置全局中断标志）*/
+    GENERAL2_INTERCEPT_CLGI              = 1 << 5,  /**< 拦截CLGI（清全局中断标志）*/
+    GENERAL2_INTERCEPT_SKINIT            = 1 << 6,  /**< 拦截SKINIT指令 */
+    GENERAL2_INTERCEPT_RDTSCP            = 1 << 7,  /**< 拦截RDTSCP指令 */
+    GENERAL2_INTERCEPT_ICEBP             = 1 << 8,  /**< 拦截ICEBP（INT1）指令 */
+    GENERAL2_INTERCEPT_WBINVD            = 1 << 9,  /**< 拦截WBINVD指令 */
+    GENERAL2_INTERCEPT_MONITOR           = 1 << 10, /**< 拦截MONITOR指令 */
+    GENERAL2_INTERCEPT_MWAIT             = 1 << 11, /**< 拦截MWAIT指令 */
+    GENERAL2_INTERCEPT_MWAIT_CONDITIONAL = 1 << 12  /**< 拦截条件MWAIT事件 */
 };
+/** @} */
 
-/* control register intercepts */
+/**
+ * @name 控制寄存器拦截位（VMCB cr_intercepts）
+ * @{
+ *
+ * 位 0–15 分别拦截 CR0–CR15 的读，位 16–31 分别拦截 CR0–CR15 的写。
+ */
 enum cr_interrupt_bits {
     CR_INTERCEPT_CR0_READ   = 1 << 0,
     CR_INTERCEPT_CR1_READ   = 1 << 1,
@@ -113,8 +146,14 @@ enum cr_interrupt_bits {
     CR_INTERCEPT_CR14_WRITE = 1 << 30,
     CR_INTERCEPT_CR15_WRITE = 1 << 31,
 };
+/** @} */
 
-/* debug register intercepts */
+/**
+ * @name 调试寄存器拦截位（VMCB dr_intercepts）
+ * @{
+ *
+ * 位 0–15 分别拦截 DR0–DR15 的读，位 16–31 分别拦截 DR0–DR15 的写。
+ */
 enum dr_interrupt_bits {
     DR_INTERCEPT_DR0_READ   = 1 << 0,
     DR_INTERCEPT_DR1_READ   = 1 << 1,
@@ -150,6 +189,15 @@ enum dr_interrupt_bits {
     DR_INTERCEPT_DR15_WRITE = 1 << 31,
 };
 
+/**
+ * @name SVM #VMEXIT 退出码（VMCB exitcode 字段取值）
+ * @{
+ *
+ * AMD APM 定义的退出码编码：0–15 为 CR0–CR15 读、16–31 为 CR 写、
+ * 32–47 为 DR 读、48–63 为 DR 写、64–95 为处理器异常（每类异常一个
+ * 退出码，异常名见行尾英文注释）、96–140 为其它拦截事件、1024 为
+ * 嵌套分页故障（NPF）。
+ */
 enum vm_exit_code {
     /* control register read exitcodes */
     VMEXIT_CR0_READ          = 0,
@@ -296,88 +344,132 @@ enum vm_exit_code {
     VMEXIT_NPF               = 1024, /* nested paging fault */
     VMEXIT_INVALID           = -1
 };
+/** @} */
 
+/**
+ * @brief VMCB 事件注入字段（eventinj / exitintinfo 的 64 位布局）
+ *
+ * @details bytes 整体读写，fields 按 AMD APM 的事件注入格式拆分位域；
+ *          宿主向 VMCB 的 eventinj 填写并置 v 位即可在下次 VMRUN 时向
+ *          客户机注入异常/中断（见 arch_guest_helper.c 中的用法）。
+ */
 typedef union {
-    uint64_t bytes;
+    uint64_t bytes;                        /**< 64 位原始值 */
 
     struct {
-        uint64_t vector    : 8;
-        uint64_t type      : 3;
-        uint64_t ev        : 1;
-        uint64_t resvd1    : 19;
-        uint64_t v         : 1;
-        uint64_t errorcode : 32;
+        uint64_t vector    : 8;            /**< 事件向量（中断号或异常号）*/
+        uint64_t type      : 3;            /**< 事件类型（EVENT_TYPE_*）*/
+        uint64_t ev        : 1;            /**< 错误码有效标志（error-code valid）*/
+        uint64_t resvd1    : 19;           /**< 保留 */
+        uint64_t v         : 1;            /**< 注入有效标志（valid），置 1 时 VMRUN 注入 */
+        uint64_t errorcode : 32;           /**< 错误码 */
     } fields;
 } __packed eventinj_t;
 
+/** @brief VMCB 事件注入 type 字段的编码取值（AMD APM）*/
 enum event_types {
-    EVENT_TYPE_INTR      = 0,
-    EVENT_TYPE_NMI       = 2,
-    EVENT_TYPE_EXCEPTION = 3,
-    EVENT_TYPE_SWINT     = 4,
+    EVENT_TYPE_INTR      = 0,              /**< 可屏蔽中断 */
+    EVENT_TYPE_NMI       = 2,              /**< 不可屏蔽中断 */
+    EVENT_TYPE_EXCEPTION = 3,              /**< 处理器异常 */
+    EVENT_TYPE_SWINT     = 4,              /**< 软件中断 */
 };
 
-#define VM_EXCEPTION_DIV_BY_ZERO  0
-#define VM_EXCEPTION_DEBUG        1
-#define VM_EXCEPTION_NMI          2
-#define VM_EXCEPTION_BREAK        3
-#define VM_EXCEPTION_OVFLOW       4
-#define VM_EXCEPTION_RANGE        5
-#define VM_EXCEPTION_INVAL_OPC    6
-#define VM_EXCEPTION_NO_DEV       7
-#define VM_EXCEPTION_DOUBLE_FAULT 8
-#define VM_EXCEPTION_INVAL_TSS    10
-#define VM_EXCEPTION_SEG_ABSENT   11
-#define VM_EXCEPTION_STACK_FAULT  12
-#define VM_EXCEPTION_GPF          13
-#define VM_EXCEPTION_PAGE_FAULT   14
-#define VM_EXCEPTION_FLOAT        16
-#define VM_EXCEPTION_AC           17
-#define VM_EXCEPTION_MC           18
-#define VM_EXCEPTION_VIRT         20
-#define VM_EXCEPTION_SECURITY     30
+/**
+ * @name x86 处理器异常向量号
+ * @{
+ *
+ * 用于按向量号构造 VM 异常拦截位或事件注入向量。
+ */
+#define VM_EXCEPTION_DIV_BY_ZERO  0        /**< #DE 除零错误 */
+#define VM_EXCEPTION_DEBUG        1        /**< #DB 调试异常 */
+#define VM_EXCEPTION_NMI          2        /**< NMI 不可屏蔽中断 */
+#define VM_EXCEPTION_BREAK        3        /**< #BP 断点 */
+#define VM_EXCEPTION_OVFLOW       4        /**< #OF 溢出 */
+#define VM_EXCEPTION_RANGE        5        /**< #BR 边界检查失败 */
+#define VM_EXCEPTION_INVAL_OPC    6        /**< #UD 无效操作码 */
+#define VM_EXCEPTION_NO_DEV       7        /**< #NM 设备不可用 */
+#define VM_EXCEPTION_DOUBLE_FAULT 8        /**< #DF 双重故障 */
+#define VM_EXCEPTION_INVAL_TSS    10       /**< #TS 无效 TSS */
+#define VM_EXCEPTION_SEG_ABSENT   11       /**< #NP 段不存在 */
+#define VM_EXCEPTION_STACK_FAULT  12       /**< #SS 栈段故障 */
+#define VM_EXCEPTION_GPF          13       /**< #GP 一般保护故障 */
+#define VM_EXCEPTION_PAGE_FAULT   14       /**< #PF 缺页 */
+#define VM_EXCEPTION_FLOAT        16       /**< #MF x87 浮点异常 */
+#define VM_EXCEPTION_AC           17       /**< #AC 对齐检查 */
+#define VM_EXCEPTION_MC           18       /**< #MC 机器检查 */
+#define VM_EXCEPTION_VIRT         20       /**< #VE 虚拟化异常 */
+#define VM_EXCEPTION_SECURITY     30       /**< #SX 安全异常 */
+/** @} */
 
+/**
+ * @brief VMCB 虚拟中断控制字段（vintr）的 64 位布局
+ *
+ * @details 按 AMD APM 的 Virtual Interrupt Control 格式拆分位域；宿主
+ *          置 irq 位与 vector 后由硬件在合适时机以客户机视角投递中断
+ *          （见 arch_guest_helper.c 与 svm.c 的用法）。
+ */
 typedef union {
-    uint64_t bytes;
+    uint64_t bytes;                        /**< 64 位原始值 */
 
     struct {
-        uint64_t tpr          : 8;
-        uint64_t irq          : 1;
-        uint64_t rsvd0        : 7;
-        uint64_t prio         : 4;
-        uint64_t ign_tpr      : 1;
-        uint64_t rsvd1        : 3;
-        uint64_t intr_masking : 1;
-        uint64_t rsvd2        : 7;
-        uint64_t vector       : 8;
-        uint64_t rsvd3        : 24;
+        uint64_t tpr          : 8;         /**< 虚拟任务优先级（V_TPR）*/
+        uint64_t irq          : 1;         /**< 虚拟中断挂起标志（V_IRQ）*/
+        uint64_t rsvd0        : 7;         /**< 保留 */
+        uint64_t prio         : 4;         /**< 虚拟优先级（V_PRIO）*/
+        uint64_t ign_tpr      : 1;         /**< 忽略 V_TPR 标志（V_IGN_TPR）*/
+        uint64_t rsvd1        : 3;         /**< 保留 */
+        uint64_t intr_masking : 1;         /**< 用客户机 EFLAGS.IF 屏蔽虚拟中断（V_INTR_MASKING）*/
+        uint64_t rsvd2        : 7;         /**< 保留 */
+        uint64_t vector       : 8;         /**< 虚拟中断向量（V_VECTOR）*/
+        uint64_t rsvd3        : 24;        /**< 保留 */
     } fields;
 } __packed vintr_t;
 
+/**
+ * @brief IOIO 退出的 ExitInfo1 位域布局（AMD APM）
+ *
+ * @details svm/intercept.c 的 __handle_ioio() 目前用移位/掩码手工解析
+ *          同样布局，本联合类型自身未见使用。
+ */
 typedef union {
-    uint64_t bytes;
+    uint64_t bytes;                        /**< 64 位原始值 */
 
     struct {
-        uint64_t type : 1;
-        uint64_t rsv0 : 1;
-        uint64_t str  : 1;
-        uint64_t rep  : 1;
-        uint64_t sz8  : 1;
-        uint64_t sz16 : 1;
-        uint64_t sz32 : 1;
-        uint64_t rsv1 : 9;
-        uint64_t port : 16;
+        uint64_t type : 1;                 /**< 方向：1 为读端口（IN），0 为写端口（OUT）*/
+        uint64_t rsv0 : 1;                 /**< 保留 */
+        uint64_t str  : 1;                 /**< 字符串操作（INS/OUTS 等）*/
+        uint64_t rep  : 1;                 /**< 带 REP 前缀 */
+        uint64_t sz8  : 1;                 /**< 访问宽度 8 位 */
+        uint64_t sz16 : 1;                 /**< 访问宽度 16 位 */
+        uint64_t sz32 : 1;                 /**< 访问宽度 32 位 */
+        uint64_t rsv1 : 9;                 /**< 保留 */
+        uint64_t port : 16;                /**< 被访问的端口号 */
     } fields;
 } __packed ioio_info_t;
 
+/**
+ * @brief VMCB LBR 虚拟化控制字段（lbr_control）的 64 位布局
+ *
+ * @details 本仓库当前未见使用者。
+ */
 typedef union {
-    uint64_t bytes;
+    uint64_t bytes;                        /**< 64 位原始值 */
 
     struct {
-        uint64_t enable : 1;
+        uint64_t enable : 1;               /**< 使能 LBR 虚拟化（记录最后一次分支/中断地址）*/
     } fields;
 } __packed lbrctrl_t;
 
+/**
+ * @brief AMD SVM 虚拟机控制块 VMCB
+ *
+ * @details 低偏移部分为控制区：拦截位图、IOPM/MSRPM 基址、TSC 偏移、
+ *          ASID/TLB 控制、vintr、退出信息等；偏移 1024（0x400）起为
+ *          保存区，保存客户机段选择子、控制寄存器、调试寄存器、通用
+ *          寄存器与 SYSCALL/LBR 相关状态。VMRUN 以 4K 对齐物理地址的
+ *          该结构为输入。各字段偏移以 AMD APM 的 VMCB layout 为准，
+ *          行尾保留原英文 offset 注释。
+ */
 struct vmcb {
     uint32_t   cr_intercepts;        /* offset 0x00 */
     uint32_t   dr_intercepts;        /* offset 0x04 */
@@ -462,9 +554,35 @@ struct vmcb {
     uint64_t            res16[301];
 } __packed;
 
+/**
+ * @brief 校验 VMCB 内容的一致性
+ *
+ * @param vmcb 指向待校验 VMCB 的指针
+ * @note 本仓库中未见该函数的实现与调用者
+ */
 extern void vmcb_check_consistency(struct vmcb *vmcb);
+
+/**
+ * @brief 转储 VMCB 各字段内容用于调试
+ *
+ * @param vmcb 指向待转储 VMCB 的指针
+ * @note 本仓库中未见该函数的实现与调用者
+ */
 extern void vmcb_dump(const struct vmcb *vmcb);
+
+/**
+ * @brief 打印 VMCB 中的 guest 状态字段
+ *
+ * @param vmcb 指向待打印 VMCB 的指针
+ * @note 本仓库中未见该函数的实现与调用者
+ */
 extern void print_vmcb_state(struct vmcb *vmcb);
+/**
+ * @brief 打印 VMCB 中 exitcode 字段对应的退出原因
+ *
+ * @param vmcb 指向待读取 exitcode 的 VMCB 的指针
+ * @note 本仓库中未见该函数的实现与调用者
+ */
 extern void print_vmexit_exitcode(struct vmcb *);
 
 #endif /* __VMCB_H__ */

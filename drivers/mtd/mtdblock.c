@@ -29,10 +29,35 @@
 #include <vmm_stdio.h>
 #include "mtdcore.h"
 
+/**
+ * @brief 块设备擦除完成回调，空实现
+ *
+ * @details mtd_erase 在当前实现中同步完成擦除并直接返回结果，因此这里无需
+ *          做任何唤醒或状态记录。
+ *
+ * @param[in] info 擦除请求描述，未使用
+ */
+
 static void mtd_block_device_erase_callback(struct erase_info *info)
 {
     /* Nothing to do here. */
 }
+
+/**
+ * @brief 对指定偏移先擦除再写入一个请求的数据
+ *
+ * @details 以 off 为起始、len 为长度构造 erase_info 并调用 mtd_erase；随后从
+ *          r->data 调用 mtd_write 写入同样长度。擦除或写入失败、或实际写入
+ *          字节数不足 len 时均返回 VMM_ERR_IO。
+ *
+ * @param[in] r 块设备请求，其 data 为待写入缓冲区，block_device 仅用于打印日志
+ * @param[in] off MTD 内的字节偏移，应为擦除块对齐
+ * @param[in] len 要擦除并写入的字节数
+ * @param[in] mtd 目标 MTD 设备
+ *
+ * @return VMM_OK 表示擦除并写满 len 字节；VMM_ERR_IO 表示擦除失败、写入失败
+ *         或写入长度不足
+ */
 
 static int mtd_block_device_erase_write(vmm_request_t *r, physical_addr_t off, physical_size_t len, struct mtd_info *mtd)
 {
@@ -66,6 +91,20 @@ static int mtd_block_device_erase_write(vmm_request_t *r, physical_addr_t off, p
     return VMM_OK;
 }
 
+/**
+ * @brief 处理块设备读请求，从 MTD 读取数据到请求缓冲区
+ *
+ * @details 以 erase_size_shift 把请求的起始 LBA 与块数换算成字节偏移和长度，
+ *          调用 mtd_read 读入 r->data；仅根据实际读取长度 retlen 是否达到
+ *          请求长度判断成败。
+ *
+ * @param[in] brq 请求所属队列，未使用
+ * @param[in,out] r 读请求，data 为接收缓冲区
+ * @param[in] private 指向对应 struct mtd_info
+ *
+ * @return VMM_OK 表示读满请求长度；VMM_ERR_IO 表示实际读取长度不足
+ */
+
 int mtd_block_device_read(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     struct mtd_info *mtd    = private;
@@ -83,6 +122,23 @@ int mtd_block_device_read(vmm_block_request_queue_t *brq, vmm_request_t *r, void
     return VMM_OK;
 }
 
+/**
+ * @brief 处理块设备写请求，跳过坏块后擦除并写入
+ *
+ * @details 把请求的 LBA 与块数换算为字节偏移和长度，若起始块为坏块则不断后移
+ *          一个 erase_size 并打印提示，直到遇到好块，再交给
+ *          mtd_block_device_erase_write 完成擦写。
+ *
+ * @param[in] brq 请求所属队列，未使用
+ * @param[in] r 写请求，data 为待写入数据
+ * @param[in] private 指向对应 struct mtd_info
+ *
+ * @return VMM_OK 表示成功；VMM_ERR_IO 表示擦除或写入失败
+ *
+ * @note 属代码现状，本批仅登记不改：坏块跳过循环没有设备末尾边界检查，
+ *       末尾连续坏块时 off 会越过设备范围。
+ */
+
 int mtd_block_device_write(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     struct mtd_info *mtd = private;
@@ -97,6 +153,16 @@ int mtd_block_device_write(vmm_block_request_queue_t *brq, vmm_request_t *r, voi
     return mtd_block_device_erase_write(r, off, len, mtd);
 }
 
+/**
+ * @brief 刷新块设备写缓存，空实现
+ *
+ * @details MTD 写入是直接下发到下层驱动的，没有可延迟回写的缓存，因此无需
+ *          任何操作。
+ *
+ * @param[in] brq 请求所属队列，未使用
+ * @param[in] private 指向对应 struct mtd_info，未使用
+ */
+
 void mtd_block_device_flush(vmm_block_request_queue_t *brq, void *private)
 {
     /* Nothing to do here. */
@@ -104,6 +170,19 @@ void mtd_block_device_flush(vmm_block_request_queue_t *brq, void *private)
 
 static vmm_block_request_queue_ops_t mtd_block_device_rq_ops = {
     .read = mtd_block_device_read, .write = mtd_block_device_write, .flush = mtd_block_device_flush};
+
+/**
+ * @brief 为新增的 MTD 设备创建并注册对应的块设备
+ *
+ * @details 分配 vmm_block_device_t，用 mtd->name 作设备名，块大小取
+ *          mtd->erase_size、块数取 size 除以 erase_size，并标记为可读写；
+ *          随后创建深度 128 的非阻塞请求队列并挂到块设备上，最后注册。
+ *          任一步失败都会释放已申请的资源（注册失败时还会打印错误）。
+ *
+ * @param[in] mtd 新加入的 MTD 设备
+ *
+ * @note 设备描述固定为 "MTD m25p80 NOR flash block device"，不随实际芯片变化。
+ */
 
 void mtdblock_add(struct mtd_info *mtd)
 {
@@ -143,6 +222,15 @@ void mtdblock_add(struct mtd_info *mtd)
     }
 }
 
+/**
+ * @brief 注销并释放 MTD 设备对应的块设备
+ *
+ * @details 按 mtd->name 查找块设备，找不到直接返回；找到后反查其请求队列，
+ *          依次执行注销块设备、销毁请求队列、释放块设备内存。
+ *
+ * @param[in] mtd 即将移除的 MTD 设备
+ */
+
 void mtdblock_remove(struct mtd_info *mtd)
 {
     vmm_block_device_t        *block_device = NULL;
@@ -168,12 +256,28 @@ static struct mtd_notifier mtdblock_notify = {
     .remove = mtdblock_remove,
 };
 
+/**
+ * @brief MTD 块设备模块初始化
+ *
+ * @details 注册 mtdblock_notify 通知器；注册时会对已有 MTD 设备立即回调
+ *          mtdblock_add 补建块设备。
+ *
+ * @return 恒为 VMM_OK
+ */
+
 int __init init_mtdblock(void)
 {
     register_mtd_user(&mtdblock_notify);
 
     return VMM_OK;
 }
+
+/**
+ * @brief MTD 块设备模块退出清理
+ *
+ * @details 注销 mtdblock_notify 通知器，注销过程中对每个现存 MTD 设备回调
+ *          mtdblock_remove 删除对应块设备。
+ */
 
 void __exit cleanup_mtdblock(void)
 {

@@ -18,7 +18,7 @@
  *
  * @file vmm_clock_chip.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 时钟芯片管理实现
+ * @brief 时钟芯片（Clock Chip）管理实现
  */
 
 #include <arch_timer.h>
@@ -31,30 +31,33 @@
 #include <vmm_spinlocks.h>
 #include <vmm_stdio.h>
 
-/** Control structure for clock chip manager */
 /**
- * @brief 时钟芯片控制结构，管理周期性定时器的状态
+ * @brief 时钟芯片管理器控制结构
  */
 struct vmm_clock_chip_ctrl {
-    vmm_spinlock_t lock; /**< 自旋锁 */
-    double_list_t  clock_chip_list; /**< 时钟芯片链表 */
+    vmm_spinlock_t lock;            /**< 保护时钟芯片链表的自旋锁 */
+    double_list_t  clock_chip_list; /**< 已注册时钟芯片的双向链表 */
 };
 
 static struct vmm_clock_chip_ctrl ccctrl;
 
 /**
- * @brief 默认事件处理器，仅忽略事件，不执行任何操作。
- * @param cc 时钟芯片结构体指针。
+ * @brief          默认时钟芯片事件处理器
+ *
+ * @param[in]      cc 时钟芯片结构体指针
+ *
+ * @note           时钟芯片未注册自定义事件处理器时使用，仅忽略事件
  */
 static void default_event_handler(vmm_clock_chip_t *cc)
 {
-    /* Just ignore. Do nothing. */
+    /* 忽略事件，不做任何处理 */
 }
 
 /**
- * @brief 设置时钟芯片的事件处理器。
- * @param cc 时钟芯片结构体指针。
- * @param event_handler 事件处理器函数指针。
+ * @brief          设置时钟芯片的事件处理器
+ *
+ * @param[in]      cc            时钟芯片结构体指针
+ * @param[in]      event_handler 事件处理器回调函数
  */
 void vmm_clock_chip_set_event_handler(vmm_clock_chip_t *cc, void (*event_handler)(vmm_clock_chip_t *))
 {
@@ -64,11 +67,18 @@ void vmm_clock_chip_set_event_handler(vmm_clock_chip_t *cc, void (*event_handler
 }
 
 /**
- * @brief 为时钟芯片编程下一个事件。
- * @param cc 时钟芯片结构体指针。
- * @param now_ns 当前时间（纳秒）。
- * @param expires_ns 事件过期时间（纳秒）。
- * @return 成功返回0，失败返回错误码。
+ * @brief          为时钟芯片编程下一次到期事件
+ *
+ * @param[in]      cc         时钟芯片结构体指针
+ * @param[in]      now_ns     当前时间（纳秒）
+ * @param[in]      expires_ns 事件到期时间（纳秒）
+ *
+ * @return         时钟芯片 set_next_event 回调的返回值；仅单次
+ *                 触发模式下会真正编程硬件，周期模式直接返回 0；
+ *                 expires_ns 早于 now_ns 时返回 VMM_ERR_FAIL
+ *
+ * @note           事件间隔会被限制在 [min_delta_ns, max_delta_ns]
+ *                 范围内
  */
 int vmm_clock_chip_program_event(vmm_clock_chip_t *cc, uint64_t now_ns, uint64_t expires_ns)
 {
@@ -101,9 +111,14 @@ int vmm_clock_chip_program_event(vmm_clock_chip_t *cc, uint64_t now_ns, uint64_t
 }
 
 /**
- * @brief 设置时钟芯片的模式。
- * @param cc 时钟芯片结构体指针。
- * @param mode 要设置的模式。
+ * @brief          设置时钟芯片的工作模式
+ *
+ * @param[in]      cc   时钟芯片结构体指针
+ * @param[in]      mode 目标工作模式
+ *
+ * @note           仅当目标模式与当前模式不同时才调用硬件回调；
+ *                 切换到单次触发（ONESHOT）模式时若 mult 为 0
+ *                 将触发内核异常
  */
 void vmm_clock_chip_set_mode(vmm_clock_chip_t *cc, vmm_clock_chip_mode_e mode)
 {
@@ -111,7 +126,7 @@ void vmm_clock_chip_set_mode(vmm_clock_chip_t *cc, vmm_clock_chip_mode_e mode)
         cc->set_mode(mode, cc);
         cc->mode = mode;
 
-        /* Multiplicator of 0 is invalid and we'd crash on it. */
+        /* 换算系数 mult 为 0 会导致计算错误，禁止使用 */
         if (mode == VMM_CLOCKCHIP_MODE_ONESHOT) {
             if (!cc->mult) {
                 vmm_panic("%s: clockchip mult=0 not allowed\n", __func__);
@@ -121,9 +136,15 @@ void vmm_clock_chip_set_mode(vmm_clock_chip_t *cc, vmm_clock_chip_mode_e mode)
 }
 
 /**
- * @brief 注册时钟芯片。
- * @param cc 要注册的时钟芯片结构体指针。
- * @return 成功返回VMM_OK，失败返回错误码。
+ * @brief          注册一个时钟芯片
+ *
+ * @param[in]      cc 待注册的时钟芯片结构体指针
+ *
+ * @return         VMM_OK 表示注册成功；VMM_ERR_FAIL 表示 cc 为空
+ *                 或该时钟芯片已注册
+ *
+ * @note           注册后事件处理器默认为 default_event_handler，
+ *                 bound_on 重置为未绑定状态
  */
 int vmm_clock_chip_register(vmm_clock_chip_t *cc)
 {
@@ -164,9 +185,13 @@ int vmm_clock_chip_register(vmm_clock_chip_t *cc)
 }
 
 /**
- * @brief 注销时钟芯片。
- * @param cc 要注销的时钟芯片结构体指针。
- * @return 成功返回VMM_OK，失败返回错误码。
+ * @brief          注销一个时钟芯片
+ *
+ * @param[in]      cc 待注销的时钟芯片结构体指针
+ *
+ * @return         VMM_OK 表示注销成功；VMM_ERR_FAIL 表示 cc 为空
+ *                 或时钟芯片链表为空；VMM_ERR_NOTAVAIL 表示该
+ *                 时钟芯片未注册
  */
 int vmm_clock_chip_unregister(vmm_clock_chip_t *cc)
 {
@@ -180,7 +205,7 @@ int vmm_clock_chip_unregister(vmm_clock_chip_t *cc)
 
     vmm_spin_lock_irq_save(&ccctrl.lock, flags);
 
-    if (list_empty(&ccctrl.clock_chip_list)) {
+    if (list_empty(&ccctrl.clock_chip_list) != 0) {
         vmm_spin_unlock_irq_restore(&ccctrl.lock, flags);
         return VMM_ERR_FAIL;
     }
@@ -208,17 +233,23 @@ int vmm_clock_chip_unregister(vmm_clock_chip_t *cc)
 }
 
 /**
- * @brief 为指定主机CPU绑定最佳时钟芯片。
- * @param host_cpu 主机CPU编号。
- * @return 绑定的时钟芯片结构体指针，失败返回NULL。
+ * @brief          为指定主机 CPU 绑定评级最高的空闲时钟芯片
+ *
+ * @param[in]      host_cpu 主机 CPU 编号
+ *
+ * @return         绑定的时钟芯片结构体指针；无可用芯片或 CPU
+ *                 编号越界时返回 NULL
+ *
+ * @note           绑定成功时会把时钟芯片的中断亲和性设置为该
+ *                 主机 CPU
  */
 vmm_clock_chip_t *vmm_clock_chip_bind_best(uint32_t host_cpu)
 {
     int                  best_rating;
     irq_flags_t          flags;
     const vmm_cpumask_t *mask;
-    vmm_clock_chip_t *cc = NULL;
-    vmm_clock_chip_t *best_cc = NULL;
+    vmm_clock_chip_t    *cc      = NULL;
+    vmm_clock_chip_t    *best_cc = NULL;
 
     if (CONFIG_CPU_COUNT <= host_cpu) {
         return NULL;
@@ -239,7 +270,7 @@ vmm_clock_chip_t *vmm_clock_chip_bind_best(uint32_t host_cpu)
         }
     }
 
-    if (best_cc) {
+    if (best_cc != NULL) {
         vmm_host_irq_set_affinity(best_cc->hirq, mask, TRUE);
         best_cc->bound_on = host_cpu;
     }
@@ -250,9 +281,11 @@ vmm_clock_chip_t *vmm_clock_chip_bind_best(uint32_t host_cpu)
 }
 
 /**
- * @brief 解绑时钟芯片。
- * @param cc 要解绑的时钟芯片结构体指针。
- * @return 成功返回VMM_OK，失败返回错误码。
+ * @brief          解绑时钟芯片
+ *
+ * @param[in]      cc 待解绑的时钟芯片结构体指针
+ *
+ * @return         VMM_OK 表示解绑成功；VMM_ERR_INVALID 表示 cc 为空
  */
 int vmm_clock_chip_unbind(vmm_clock_chip_t *cc)
 {
@@ -270,9 +303,11 @@ int vmm_clock_chip_unbind(vmm_clock_chip_t *cc)
 }
 
 /**
- * @brief 根据索引获取时钟芯片。
- * @param index 时钟芯片的索引。
- * @return 时钟芯片结构体指针，失败返回NULL。
+ * @brief          按索引获取已注册的时钟芯片
+ *
+ * @param[in]      index 时钟芯片链表中的索引（从 0 开始）
+ *
+ * @return         时钟芯片结构体指针；索引越界时返回 NULL
  */
 vmm_clock_chip_t *vmm_clock_chip_get(int index)
 {
@@ -309,8 +344,9 @@ vmm_clock_chip_t *vmm_clock_chip_get(int index)
 }
 
 /**
- * @brief 获取已注册时钟芯片的的数量。
- * @return 时钟芯片的数量。
+ * @brief          获取已注册时钟芯片的数量
+ *
+ * @return         时钟芯片管理器中的时钟芯片数量
  */
 uint32_t vmm_clock_chip_count(void)
 {
@@ -331,22 +367,28 @@ uint32_t vmm_clock_chip_count(void)
 }
 
 /**
- * @brief 架构特定的时钟芯片初始化（弱函数）。
- * @return 成功返回VMM_OK，失败返回错误码。
+ * @brief          架构特定的时钟芯片初始化（弱函数）
+ *
+ * @return         VMM_OK 表示成功；失败返回错误码
+ *
+ * @note           架构未提供实现时使用本默认弱函数，直接返回 VMM_OK
  */
 int __weak arch_clock_chip_init(void)
 {
-    /* Default weak implementation in-case
-     * architecture does not provide one.
-     */
+    /* 默认弱实现：架构未提供时钟芯片初始化时使用 */
     return VMM_OK;
 }
 
 /**
- * @brief 设备树节点匹配时钟芯片时的回调函数。
- * @param node 设备树节点指针。
- * @param match 节点ID匹配结构体指针。
- * @param data 用户数据指针。
+ * @brief          设备树节点匹配回调：初始化匹配到的时钟芯片节点
+ *
+ * @param[in]      node  匹配到的设备树节点指针
+ * @param[in]      match 匹配的节点 ID 表项指针，其 data 字段为
+ *                       该节点的时钟芯片初始化回调
+ * @param[in]      data  用户数据指针（未使用）
+ *
+ * @note           仅当匹配表项提供了初始化回调时才执行初始化，
+ *                 并在详细模式下打印失败信息
  */
 static void __init clockchip_nidtable_found(vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid *match, void *data)
 {
@@ -370,16 +412,18 @@ static void __init clockchip_nidtable_found(vmm_device_tree_node_t *node, const 
 }
 
 /**
- * @brief CPU热插拔时的时钟芯片启动函数。
- * @param cpu_hotplug CPU热插拔通知器指针。
- * @param cpu CPU编号。
- * @return 成功返回VMM_OK，失败返回错误码。
+ * @brief          CPU 热插拔启动回调：初始化架构相关的时钟芯片
+ *
+ * @param[in]      cpu_hotplug CPU 热插拔通知器指针
+ * @param[in]      cpu         正在启动的 CPU 编号
+ *
+ * @return         VMM_OK 表示成功；否则返回架构初始化错误码
  */
 static int clockchip_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     int rc;
 
-    /* Initialize arch specific clockchips */
+    /* 初始化架构相关的时钟芯片 */
     if ((rc = arch_clock_chip_init())) {
         return rc;
     }
@@ -394,28 +438,28 @@ static vmm_cpu_hotplug_notify_t clockchip_cpu_hotplug = {
 };
 
 /**
- * @brief 初始化时钟芯片管理器。
- * @return 成功返回VMM_OK，失败返回错误码。
+ * @brief          初始化时钟芯片管理器
+ *
+ * @return         VMM_OK 表示初始化成功；否则返回 CPU 热插拔
+ *                 通知器注册的错误码
  */
 int __init vmm_clock_chip_init(void)
 {
     const struct vmm_device_tree_nodeid *clock_chip_matches;
 
-    /* Initialize clockchip list lock */
+    /* 初始化时钟芯片链表锁 */
     INIT_SPIN_LOCK(&ccctrl.lock);
 
-    /* Initialize clockchip list */
+    /* 初始化时钟芯片链表 */
     INIT_LIST_HEAD(&ccctrl.clock_chip_list);
 
-    /* Probe all device tree nodes matching
-     * clockchip nodeid table enteries.
-     */
+    /* 探测所有匹配 "clockchip" 节点 ID 表的设备树节点 */
     clock_chip_matches = vmm_device_tree_nidtable_create_matches("clockchip");
 
-    if (clock_chip_matches) {
+    if (clock_chip_matches != NULL) {
         vmm_device_tree_iterate_matching(NULL, clock_chip_matches, clockchip_nidtable_found, NULL);
     }
 
-    /* Setup hotplug notifier */
+    /* 注册 CPU 热插拔通知器 */
     return vmm_cpu_hotplug_register(&clockchip_cpu_hotplug, TRUE);
 }

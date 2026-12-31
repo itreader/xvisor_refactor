@@ -18,7 +18,7 @@
  *
  * @file mutex3.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief mutex3 test implementation
+ * @brief 多线程按优先级排队获取互斥量测试（mutex3）
  *
  * With multiple threads blocking on a single mutex, this test confirms
  * that they are woken in order based on their priority  when the mutex
@@ -77,6 +77,15 @@ static DEFINE_MUTEX(wake_mutex);
 static volatile int wake_count;
 static volatile int wake_order[NUM_THREADS];
 
+/**
+ * @brief mutex3 工作线程入口
+ *
+ * @details 获取 wake_mutex 后，把本线程编号写入 wake_order[wake_count] 并递增 wake_count，然后释放锁。由于主线程先持有 wake_mutex，四个线程会按优先级顺序排队。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return 正常返回 0
+ */
 static int mutex3_worker_thread_main(void *data)
 {
     /* Pull out thread ID */
@@ -99,6 +108,15 @@ static int mutex3_worker_thread_main(void *data)
     return 0;
 }
 
+/**
+ * @brief 执行 mutex3 测试主体
+ *
+ * @details 主线程先获取 wake_mutex，再启动 4 个优先级依次降低的工作线程，使其全部阻塞在该互斥量上；释放后各线程按优先级依次获得锁并记录编号，最后校验唤醒顺序必须为 0、1、2、3。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 所有检查项通过返回 VMM_OK；存在失败项返回 VMM_ERR_FAIL
+ */
 static int mutex3_do_test(vmm_char_device_t *cdev)
 {
     int failures = 0;
@@ -138,6 +156,17 @@ static int mutex3_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 mutex3 测试
+ *
+ * @details 先检查当前优先级是否足以创建 4 个逐级降低优先级的线程，然后创建线程并绑定到 test_hcpu，执行测试后销毁。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 优先级不足返回 VMM_ERR_INVALID；创建线程失败或测试失败时返回相应错误码
+ */
 static int mutex3_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                  i, ret = VMM_OK;
@@ -192,11 +221,23 @@ static struct white_box_test mutex3 = {
     .run  = mutex3_run,
 };
 
+/**
+ * @brief 注册 mutex3 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init mutex3_init(void)
 {
     return wboxtest_register("threads", &mutex3);
 }
 
+/**
+ * @brief 注销 mutex3 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit mutex3_exit(void)
 {
     wboxtest_unregister(&mutex3);

@@ -81,8 +81,14 @@ static enum s3c_cpu_type s3c_rtc_cpu_type;
 static DEFINE_SPINLOCK(s3c_rtc_pie_lock);
 
 /**
- * This is a temporary solution until we have a clock management
- * API
+ * @brief 打开 RTC 时钟门控
+ *
+ * @details 在时钟管理 API 就绪前的临时实现：把 clk 指针直接当作 IP 时钟门控
+ *          寄存器的虚拟地址，若第 15 位未置位则置位后写回。
+ *
+ * @param[in] clk 时钟门控寄存器地址（伪装成 struct clk 指针）
+ *
+ * @return 始终返回 0
  */
 static int clock_enable(struct clk *clk)
 {
@@ -98,8 +104,11 @@ static int clock_enable(struct clk *clk)
 }
 
 /**
- * This is a temporary solution until we have a clock management
- * API
+ * @brief 关闭 RTC 时钟门控
+ *
+ * @details 临时实现：若门控寄存器第 15 位置位则清除后写回。
+ *
+ * @param[in] clk 时钟门控寄存器地址（伪装成 struct clk 指针）
  */
 static void clock_disable(struct clk *clk)
 {
@@ -113,8 +122,11 @@ static void clock_disable(struct clk *clk)
 }
 
 /**
- * This is a temporary solution until we have a clock management
- * API
+ * @brief 释放时钟门控寄存器映射
+ *
+ * @details 临时实现：把 clk 指针当作映射地址并解除映射。
+ *
+ * @param[in] clk 时钟门控寄存器地址（伪装成 struct clk 指针）
  */
 static void clock_put(struct clk *clk)
 {
@@ -122,8 +134,15 @@ static void clock_put(struct clk *clk)
 }
 
 /**
- * This is a temporary solution until we have a clock management
- * API
+ * @brief 取得 RTC 时钟门控寄存器地址
+ *
+ * @details 临时实现：映射 EXYNOS4_PA_CMU + EXYNOS4_CLKGATE_IP_PERIR 处的
+ *          32 位寄存器，并把映射地址直接作为时钟句柄返回。
+ *
+ * @param[in] dev 设备（未使用）
+ * @param[in] name 时钟名（未使用）
+ *
+ * @return 门控寄存器映射地址；映射失败时返回 NULL 或错误指针
  */
 static struct clk *clock_get(vmm_device_t *dev, const char *name)
 {
@@ -132,10 +151,27 @@ static struct clk *clock_get(vmm_device_t *dev, const char *name)
     return cmu_ptr;
 }
 
+/**
+ * @brief 判断数值是否为 2 的幂
+ *
+ * @param[in] n 待判断的数值
+ *
+ * @return TRUE 表示是 2 的幂（且非 0），否则 FALSE
+ */
+
 static bool is_power_of_2(uint64_t n)
 {
     return (n && !(n & (n - 1)));
 }
+
+/**
+ * @brief 按需打开或关闭闹钟使用的 RTC 时钟
+ *
+ * @details 使用静态自旋锁与静态状态标志，保证多次使能/关闭只做一次实际的
+ *          门控操作：使能时若尚未打开则打开，关闭时若已打开则关闭。
+ *
+ * @param[in] enable TRUE 使能时钟，FALSE 关闭时钟
+ */
 
 static void s3c_rtc_alarm_clock_enable(bool enable)
 {
@@ -160,7 +196,21 @@ static void s3c_rtc_alarm_clock_enable(bool enable)
     spin_unlock_irq_restore(&s3c_rtc_alarm_clock_lock, irq_flags);
 }
 
-/* IRQ Handlers */
+/**
+ * @brief S3C RTC 闹钟中断处理
+ *
+ * @details 打开 RTC 时钟，上报 RTC_AF | RTC_IRQF 事件；S3C64XX 变体还需向
+ *          INTP 寄存器写 S3C2410_INTP_ALM 清除中断；随后关闭时钟并关闭
+ *          闹钟时钟门控（闹钟中断只触发一次）。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] id 注册时传入的设备指针（当前实现未使用）
+ *
+ * @return 始终返回 IRQ_HANDLED
+ *
+ * @note 属代码现状，本批仅登记不改：函数内使用标识符 rdev，但其声明被注释，
+ *       文件内也没有该标识符的定义，当前源码无法通过编译。
+ */
 
 static irqreturn_t s3c_rtc_alarmirq(int irq, void *id)
 {
@@ -180,6 +230,21 @@ static irqreturn_t s3c_rtc_alarmirq(int irq, void *id)
     return IRQ_HANDLED;
 }
 
+/**
+ * @brief S3C RTC 周期节拍中断处理
+ *
+ * @details 打开 RTC 时钟，上报 RTC_PF | RTC_IRQF 事件；S3C64XX 变体向 INTP
+ *          寄存器写 S3C2410_INTP_TIC 清除中断；随后关闭时钟。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] id 注册时传入的设备指针（当前实现未使用）
+ *
+ * @return 始终返回 IRQ_HANDLED
+ *
+ * @note 属代码现状，本批仅登记不改：函数内使用标识符 rdev，但其声明被注释，
+ *       文件内也没有该标识符的定义，当前源码无法通过编译。
+ */
+
 static irqreturn_t s3c_rtc_tickirq(int irq, void *id)
 {
     // struct rtc_device *rdev = id;
@@ -195,7 +260,17 @@ static irqreturn_t s3c_rtc_tickirq(int irq, void *id)
     return IRQ_HANDLED;
 }
 
-/* Update control registers */
+/**
+ * @brief 使能或禁止 RTC 闹钟
+ *
+ * @details 打开 RTC 时钟，读 RTCALM 后按 enabled 置位或清除 ALMEN 并写回，
+ *          关闭时钟；最后按 enabled 同步闹钟时钟门控状态。
+ *
+ * @param[in] dev RTC 设备（未使用）
+ * @param[in] enabled 非 0 使能闹钟，0 禁止闹钟
+ *
+ * @return 始终返回 0
+ */
 static int s3c_rtc_setaie(struct rtc_device *dev, uint32_t enabled)
 {
     uint32_t tmp;
@@ -216,6 +291,22 @@ static int s3c_rtc_setaie(struct rtc_device *dev, uint32_t enabled)
 }
 
 static int max_user_freq;
+
+/**
+ * @brief 设置 RTC 周期节拍中断频率
+ *
+ * @details 实现要点：
+ *          - 要求 freq 为 2 的幂，否则返回 -EINVAL；
+ *          - 非 S3C64XX 变体保留 TICNT 的使能位；
+ *          - 分频值 val = max_user_freq / freq - 1，S3C2416/S3C2443 变体
+ *            分别写入 TICNT、TICNT1（S3C2416 还写 TICNT2）的分频字段，
+ *            其他变体直接写入 TICNT。
+ *
+ * @param[in] rtc_dev RTC 设备（未使用）
+ * @param[in] freq 目标节拍频率（Hz）
+ *
+ * @return 0 表示成功，-EINVAL 表示频率不是 2 的幂
+ */
 
 static int s3c_rtc_setfreq(struct rtc_device *rtc_dev, int freq)
 {
@@ -257,7 +348,19 @@ static int s3c_rtc_setfreq(struct rtc_device *rtc_dev, int freq)
     return 0;
 }
 
-/* Time read/write */
+/**
+ * @brief 读取 S3C RTC 当前时间
+ *
+ * @details 实现要点：
+ *          - 依次读取分、时、日、月、年、秒寄存器；
+ *          - 若秒为 0 说明可能读到更新中的时间，重读一次；
+ *          - 所有字段按 BCD 解码，年份加 100（即以 2000 年为基准），月份减 1。
+ *
+ * @param[in] dev RTC 设备（未使用）
+ * @param[out] rtc_tm 输出的日历时间
+ *
+ * @return 始终返回 0
+ */
 
 static int s3c_rtc_gettime(struct rtc_device *dev, struct rtc_time *rtc_tm)
 {
@@ -299,6 +402,18 @@ retry_get_time:
     return 0;
 }
 
+/**
+ * @brief 设置 S3C RTC 当前时间
+ *
+ * @details 年份限定在 2000..2099（tm_year - 100 必须在 0..99），
+ *          然后把各字段按 BCD 编码写入秒、分、时、日、月、年寄存器。
+ *
+ * @param[in] dev RTC 设备，用于打印错误信息
+ * @param[in] tm 待设置的日历时间
+ *
+ * @return 0 表示成功，-EINVAL 表示年份超出硬件支持范围
+ */
+
 static int s3c_rtc_settime(struct rtc_device *dev, struct rtc_time *tm)
 {
     void __iomem *base = s3c_rtc_base;
@@ -322,6 +437,19 @@ static int s3c_rtc_settime(struct rtc_device *dev, struct rtc_time *tm)
 
     return 0;
 }
+
+/**
+ * @brief 读取 S3C RTC 闹钟设置
+ *
+ * @details 读取闹钟的秒、分、时、月、日、年寄存器与 RTCALM 控制寄存器；
+ *          enabled 取自 ALMEN 位；随后按 RTCALM 中各字段的使能位解码，
+ *          未使能（通配）的字段填 -1，月份解码后减 1。
+ *
+ * @param[in] dev RTC 设备（未使用）
+ * @param[out] alrm 输出的闹钟信息
+ *
+ * @return 始终返回 0
+ */
 
 static int s3c_rtc_getalarm(struct rtc_device *dev, struct rtc_wkalrm *alrm)
 {
@@ -384,6 +512,21 @@ static int s3c_rtc_getalarm(struct rtc_device *dev, struct rtc_wkalrm *alrm)
     return 0;
 }
 
+/**
+ * @brief 设置 S3C RTC 闹钟
+ *
+ * @details 实现要点：
+ *          - 先保留 RTCALM 中的 ALMEN 位并把该寄存器清 0；
+ *          - 仅在秒、分、时字段处于合法范围时编程对应闹钟寄存器并使能该字段，
+ *            其余字段保持通配（不参与比较）；日、月、年字段当前不编程；
+ *          - 回写 RTCALM 后调用 s3c_rtc_setaie() 按 alrm->enabled 使能闹钟。
+ *
+ * @param[in] dev RTC 设备
+ * @param[in] alrm 待设置的闹钟信息
+ *
+ * @return 始终返回 0
+ */
+
 static int s3c_rtc_setalarm(struct rtc_device *dev, struct rtc_wkalrm *alrm)
 {
     struct rtc_time *tm   = &alrm->time;
@@ -425,6 +568,18 @@ static struct rtc_class_ops s3c_rtc_ops = {
     .set_alarm        = s3c_rtc_setalarm,
     .alarm_irq_enable = s3c_rtc_setaie,
 };
+
+/**
+ * @brief 使能或关闭 RTC 控制器
+ *
+ * @details 基址为空时直接返回；否则打开 RTC 时钟后：
+ *          - en 为 0：清除 RTCCON 的 RTCEN（S3C64XX 还清 TICEN），
+ *            非 S3C64XX 变体再清 TICNT 的节拍使能位；
+ *          - en 为非 0：置 RTCEN，并清除 CNTSEL、CLKRST 位，恢复正常计数。
+ *
+ * @param[in] pdev 设备（未使用）
+ * @param[in] en 0 表示关闭，非 0 表示使能
+ */
 
 static void s3c_rtc_enable(vmm_device_t *pdev, int en)
 {
@@ -474,6 +629,21 @@ static void s3c_rtc_enable(vmm_device_t *pdev, int en)
     clock_disable(rtc_clock);
 }
 
+/**
+ * @brief S3C RTC 设备移除
+ *
+ * @details 关闭闹钟、注销闹钟与节拍中断、注销 RTC 设备、释放时钟映射
+ *          并解除寄存器映射。
+ *
+ * @param[in] dev 待移除的设备
+ *
+ * @return 始终返回 0
+ *
+ * @note 属代码现状，本批仅登记不改：探测时注册 RTC 设备传入的私有数据为
+ *       NULL，且从未调用 vmm_device_driver_set_data()，因此这里
+ *       从 dev->private 取到的 rtc 恒为 NULL，注销流程实际不生效。
+ */
+
 static int s3c_rtc_driver_remove(vmm_device_t *dev)
 {
     struct rtc_device *rtc = dev->private;
@@ -493,6 +663,27 @@ static int s3c_rtc_driver_remove(vmm_device_t *dev)
 
     return 0;
 }
+
+/**
+ * @brief S3C RTC 设备探测
+ *
+ * @details 实现要点：
+ *          - 解析闹钟（第 0 个）与节拍（第 1 个）中断，映射第 0 个寄存器区域；
+ *          - 取得 RTC 时钟并打开，调用 s3c_rtc_enable(pdev, 1) 启动控制器；
+ *          - 注册 RTC 设备，随后按匹配数据设置 CPU 类型；
+ *          - 读一次时间，若非法则把 RTC 初始化为 2000-01-01 00:00:00；
+ *          - 按 CPU 类型设置最大用户频率（非 S3C2410 为 32768，否则 128），
+ *            S3C2416/S3C2443 变体还需置 TICSEL 位，然后以 1Hz 配置节拍；
+ *          - 最后注册闹钟与节拍中断，失败路径按逆序回滚。
+ *
+ * @param[in] pdev 匹配 samsung,s3c2410/2416/2443/6410-rtc 的设备
+ * @param[in] devid 匹配到的节点描述符，其 data 字段给出 CPU 类型
+ *
+ * @return 0 表示成功，负值表示中断、映射、时钟或注册失败
+ *
+ * @note 属代码现状，本批仅登记不改：vmm_driver_t.probe 只接受一个
+ *       vmm_device_t 参数，本函数原型多出一个 devid 参数，与框架回调签名不符。
+ */
 
 static int s3c_rtc_driver_probe(vmm_device_t *pdev, const struct vmm_device_tree_nodeid *devid)
 {
@@ -637,10 +828,24 @@ static vmm_driver_t s3c_rtc_driver = {
     .remove      = s3c_rtc_driver_remove,
 };
 
+/**
+ * @brief S3C RTC 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 s3c_rtc_driver。
+ *
+ * @return 注册结果，0 表示成功
+ */
+
 static int __init s3c_rtc_driver_init(void)
 {
     return vmm_device_driver_register_driver(&s3c_rtc_driver);
 }
+
+/**
+ * @brief S3C RTC 驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 s3c_rtc_driver，触发已绑定设备的 remove。
+ */
 
 static void __exit s3c_rtc_driver_exit(void)
 {

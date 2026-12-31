@@ -52,8 +52,24 @@
 #define FB_READL  fb_readq
 #endif
 
-/*
- *  Aligned pattern fill using 32/64-bit memory accesses
+/**
+ * @brief 以重复模式对齐填充一段连续像素位
+ *
+ * @details 从 @p dst 首字的位偏移 @p dst_idx 开始，用整字模式 @p pat
+ *          覆盖共 @p n 位。首字与末字通过 @c fb_shifted_pixels_mask_long
+ *          生成掩码做读-改-写，中间的完整字直接写入，因此不会破坏区间
+ *          之外的相邻像素。@p p 仅用于取得像素序相关的掩码规则，@p bits
+ *          为字长（通常 @c BITS_PER_LONG）。@p n 为 0 时立即返回。
+ *
+ * @param[in] p 帧缓冲信息，用于像素序掩码计算
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 起始位偏移（位于 @p dst 首字内）
+ * @param[in] pat 已按当前像素格式展开的整字填充模式
+ * @param[in] n 需要填充的位数
+ * @param[in] bits 机器字长度（位）
+ * @param[in] bswapmask 字节内像素反序掩码
+ *
+ * @return 无
  */
 
 static void bitfill_aligned(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t pat, unsigned n, int bits, uint32_t bswapmask)
@@ -110,11 +126,24 @@ static void bitfill_aligned(struct frame_buffer_info *p, uint64_t *dst, int dst_
     }
 }
 
-/*
- *  Unaligned generic pattern fill using 32/64-bit memory accesses
- *  The pattern must have been expanded to a full 32/64-bit value
- *  Left/right are the appropriate shifts to convert to the pattern to be
- *  used for the next 32/64-bit word
+/**
+ * @brief 以重复模式非对齐填充一段连续像素位
+ *
+ * @details 适用于每字无法容纳整数个像素（@c BITS_PER_LONG % bpp != 0）
+ *          的格式。先用掩码改写首个不完整字，随后每写一个字就把模式
+ *          循环移位 @c pat << left | pat >> right，使像素边界跟随字边界
+ *          移动；末字同样用掩码读-改-写。@p n 为 0 时立即返回。
+ *
+ * @param[in] p 帧缓冲信息，用于像素序掩码计算
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 起始位偏移（位于 @p dst 首字内）
+ * @param[in] pat 已旋转到起始位置的整字填充模式
+ * @param[in] left 写入下一个字时的左移位数
+ * @param[in] right 写入下一个字时的右移位数
+ * @param[in] n 需要填充的位数
+ * @param[in] bits 机器字长度（位）
+ *
+ * @return 无
  */
 
 static void bitfill_unaligned(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t pat, int left, int right, unsigned n, int bits)
@@ -172,8 +201,23 @@ static void bitfill_unaligned(struct frame_buffer_info *p, uint64_t *dst, int ds
     }
 }
 
-/*
- *  Aligned pattern invert using 32/64-bit memory accesses
+/**
+ * @brief 以重复模式对齐异或（反色）填充一段连续像素位
+ *
+ * @details 对应 @c ROP_XOR 光栅操作：把目标区间的原有内容与整字模式
+ *          @p pat 逐位异或，而非直接覆盖。首字与末字使用
+ *          @c fb_shifted_pixels_mask_long 生成的掩码只翻转目标位，中间
+ *          完整字直接读出后异或写回。@p n 为 0 时立即返回。
+ *
+ * @param[in] p 帧缓冲信息，用于像素序掩码计算
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 起始位偏移（位于 @p dst 首字内）
+ * @param[in] pat 参与异或的整字模式
+ * @param[in] n 需要处理的位数
+ * @param[in] bits 机器字长度（位）
+ * @param[in] bswapmask 字节内像素反序掩码
+ *
+ * @return 无
  */
 static void bitfill_aligned_rev(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t pat, unsigned n, int bits, uint32_t bswapmask)
 {
@@ -241,11 +285,23 @@ static void bitfill_aligned_rev(struct frame_buffer_info *p, uint64_t *dst, int 
     }
 }
 
-/*
- *  Unaligned generic pattern invert using 32/64-bit memory accesses
- *  The pattern must have been expanded to a full 32/64-bit value
- *  Left/right are the appropriate shifts to convert to the pattern to be
- *  used for the next 32/64-bit word
+/**
+ * @brief 非对齐地以重复模式异或（反色）填充一段连续像素位
+ *
+ * @details 与 @c bitfill_unaligned 相同地按 @p left/@p right 逐字循环
+ *          移位模式，区别是每个字执行“读-异或-写”而不是覆盖，对应
+ *          @c ROP_XOR。首字与末字仍通过掩码限制只翻转目标位。
+ *
+ * @param[in] p 帧缓冲信息，用于像素序掩码计算
+ * @param[in,out] dst 目标区域所在的字对齐基址
+ * @param[in] dst_idx 起始位偏移（位于 @p dst 首字内）
+ * @param[in] pat 已旋转到起始位置的异或模式
+ * @param[in] left 写入下一个字时的左移位数
+ * @param[in] right 写入下一个字时的右移位数
+ * @param[in] n 需要处理的位数
+ * @param[in] bits 机器字长度（位）
+ *
+ * @return 无
  */
 
 static void bitfill_unaligned_rev(struct frame_buffer_info *p, uint64_t *dst, int dst_idx, uint64_t pat, int left, int right, unsigned n, int bits)
@@ -311,6 +367,25 @@ static void bitfill_unaligned_rev(struct frame_buffer_info *p, uint64_t *dst, in
         }
     }
 }
+
+/**
+ * @brief 用纯色填充帧缓冲中的一块矩形区域
+ *
+ * @details 先把 @p rect 的颜色值按视觉类型换算成硬件颜色（TRUECOLOR/
+ *          DIRECTCOLOR 需查 @c pseudo_palette），再用 @c pixel_to_pat
+ *          展开成整字模式，然后逐行填充。若字长能被每像素位数整除则
+ *          走对齐路径（无需逐字旋转模式），否则走非对齐路径并在每行
+ *          按起始位偏移旋转模式。@c rect->rop 为 @c ROP_XOR 时做异或
+ *          填充，其余（含未知值）按 @c ROP_COPY 覆盖填充并打印告警。
+ *          帧缓冲状态非 RUNNING 时直接返回，填充前会调用可选的
+ *          @c fb_sync。
+ *
+ * @param[in] p 目标帧缓冲信息，要求 @c screen_base、@c fix.line_length、
+ *              @c var.bits_per_pixel 与 @c fbops 已初始化
+ * @param[in] rect 填充区域描述，含左上角坐标、宽高、颜色与光栅操作
+ *
+ * @return 无
+ */
 
 void cframe_buffer_fillrect(struct frame_buffer_info *p, const struct frame_buffer_fillrect *rect)
 {

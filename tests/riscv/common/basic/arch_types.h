@@ -29,9 +29,9 @@ typedef int            int32_t;
 typedef unsigned char  uint8_t;
 typedef unsigned short uint16_t;
 typedef unsigned int   uint32_t;
-typedef uint64_t       size_t;
+typedef unsigned long  size_t;
 typedef uint32_t bool;
-typedef uint64_t ulong;
+typedef unsigned long ulong;
 
 /** Boolean macros */
 #define TRUE         1
@@ -42,12 +42,12 @@ typedef uint64_t ulong;
 #define tostring(s)  #s
 
 #if __riscv_xlen == 32
-typedef long long int64_t;
-typedef uint64_t  uint64_t;
+typedef long long          int64_t;
+typedef unsigned long long uint64_t;
 #define PRu64 "%llx"
 #else
-typedef long     int64_t;
-typedef uint64_t uint64_t;
+typedef long          int64_t;
+typedef unsigned long uint64_t;
 #define PRu64 "%lx"
 #endif
 typedef uint64_t irq_flags_t;
@@ -85,7 +85,7 @@ struct pt_regs {
     uint64_t s5;
     uint64_t s6;
     uint64_t s7;
-    uint64_t int8_t;
+    uint64_t s8;
     uint64_t s9;
     uint64_t s10;
     uint64_t s11;

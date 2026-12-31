@@ -30,160 +30,341 @@
 #include <imx6qdl-clock.h>
 #endif /* 0 */
 
+/**
+ * @brief step 时钟的父源，可在 osc 与 pll2_pfd2_396m 之间切换
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *step_sels[] = {
     "osc",
     "pll2_pfd2_396m",
 };
+/**
+ * @brief pll1_sw 的父源，可在 pll1_sys 与 step 之间切换
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *pll1_sw_sels[] = {
     "pll1_sys",
     "step",
 };
+/**
+ * @brief periph_pre 与 periph2_pre 共用的父源，取自 pll2 总线及其两路 PFD 与 198M 分频
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *periph_pre_sels[] = {
     "pll2_bus",
     "pll2_pfd2_396m",
     "pll2_pfd0_352m",
     "pll2_198m",
 };
+/**
+ * @brief periph_clock2 的父源，另有两档用 osc 占位、一档 dummy
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *periph_clock2_sels[] = {
     "pll3_usb_otg",
     "osc",
     "osc",
     "dummy",
 };
+/**
+ * @brief periph2_clock2 的父源，只有 pll3_usb_otg 与 pll2_bus 两档
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *periph2_clock2_sels[] = {
     "pll3_usb_otg",
     "pll2_bus",
 };
+/**
+ * @brief periph 忙切换选择器的父源
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *periph_sels[] = {
     "periph_pre",
     "periph_clock2",
 };
+/**
+ * @brief periph2 忙切换选择器的父源
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *periph2_sels[] = {
     "periph2_pre",
     "periph2_clock2",
 };
+/**
+ * @brief axi_sel 的父源，第 0 与第 2 档都是 periph，另有两档 PFD
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *axi_sels[] = {
     "periph",
     "pll2_pfd2_396m",
     "periph",
     "pll3_pfd1_540m",
 };
+/**
+ * @brief esai、asrc、spdif 三个音频选择器共用的父源
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *audio_sels[] = {
     "pll4_audio_div",
     "pll3_pfd2_508m",
     "pll3_pfd3_454m",
     "pll3_usb_otg",
 };
+/**
+ * @brief GPU 的 AXI 接口时钟父源，axi 或 ahb
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *gpu_axi_sels[] = {
     "axi",
     "ahb",
 };
+/**
+ * @brief GPU2D 核心时钟父源
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *gpu2d_core_sels[] = {
     "axi",
     "pll3_usb_otg",
     "pll2_pfd0_352m",
     "pll2_pfd2_396m",
 };
+/**
+ * @brief GPU3D 核心时钟父源，首选 mmdc_ch0_axi
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *gpu3d_core_sels[] = {
     "mmdc_ch0_axi",
     "pll3_usb_otg",
     "pll2_pfd1_594m",
     "pll2_pfd2_396m",
 };
+/**
+ * @brief GPU3D 着色器时钟父源
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *gpu3d_shader_sels[] = {
     "mmdc_ch0_axi",
     "pll3_usb_otg",
     "pll2_pfd1_594m",
     "pll3_pfd0_720m",
 };
+/**
+ * @brief IPU1 与 IPU2 共用的父源
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *ipu_sels[] = {
     "mmdc_ch0_axi",
     "pll2_pfd2_396m",
     "pll3_120m",
     "pll3_pfd1_540m",
 };
+/**
+ * @brief LVDS 显示接口时钟父源，含 pll5 视频分频与 mmdc_ch1_axi
+ *
+ * 共 5 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *ldb_di_sels[] = {
     "pll5_video_div", "pll2_pfd0_352m", "pll2_pfd2_396m", "mmdc_ch1_axi", "pll3_usb_otg",
 };
+/**
+ * @brief IPU 显示接口预分频前的父源
+ *
+ * 共 6 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *ipu_di_pre_sels[] = {
     "mmdc_ch0_axi", "pll3_usb_otg", "pll5_video_div", "pll2_pfd0_352m", "pll2_pfd2_396m", "pll3_pfd1_540m",
 };
+/**
+ * @brief IPU1 显示接口 0 的父源，第 1、2 档与第 3、4 档分别是两路 LVDS
+ *
+ * 共 5 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *ipu1_di0_sels[] = {
     "ipu1_di0_pre", "dummy", "dummy", "ldb_di0", "ldb_di1",
 };
+/**
+ * @brief IPU1 显示接口 1 的父源，与 di0 结构相同
+ *
+ * 共 5 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *ipu1_di1_sels[] = {
     "ipu1_di1_pre", "dummy", "dummy", "ldb_di0", "ldb_di1",
 };
+/**
+ * @brief IPU2 显示接口 0 的父源，与 IPU1 结构相同
+ *
+ * 共 5 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *ipu2_di0_sels[] = {
     "ipu2_di0_pre", "dummy", "dummy", "ldb_di0", "ldb_di1",
 };
+/**
+ * @brief IPU2 显示接口 1 的父源，与 IPU1 结构相同
+ *
+ * 共 5 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *ipu2_di1_sels[] = {
     "ipu2_di1_pre", "dummy", "dummy", "ldb_di0", "ldb_di1",
 };
+/**
+ * @brief HSI 发送时钟父源
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *hsi_tx_sels[] = {
     "pll3_120m",
     "pll2_pfd2_396m",
 };
+/**
+ * @brief PCIe 的 AXI 接口时钟父源，axi 或 ahb
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *pcie_axi_sels[] = {
     "axi",
     "ahb",
 };
+/**
+ * @brief SSI 音频接口时钟父源
+ *
+ * 共 3 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *ssi_sels[] = {
     "pll3_pfd2_508m",
     "pll3_pfd3_454m",
     "pll4_audio_div",
 };
+/**
+ * @brief 四路 SDHC 共用的父源
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *usdhc_sels[] = {
     "pll2_pfd2_396m",
     "pll2_pfd0_352m",
 };
+/**
+ * @brief NAND 控制器时钟父源
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *enfc_sels[] = {
     "pll2_pfd0_352m",
     "pll2_bus",
     "pll3_usb_otg",
     "pll2_pfd2_396m",
 };
+/**
+ * @brief 外部存储接口时钟父源
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *emi_sels[] = {
     "pll2_pfd2_396m",
     "pll3_usb_otg",
     "axi",
     "pll2_pfd0_352m",
 };
+/**
+ * @brief 外部存储慢速接口时钟父源
+ *
+ * 共 4 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *emi_slow_sels[] = {
     "axi",
     "pll3_usb_otg",
     "pll2_pfd2_396m",
     "pll2_pfd0_352m",
 };
+/**
+ * @brief VDO 的 AXI 接口时钟父源，axi 或 ahb
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *vdo_axi_sels[] = {
     "axi",
     "ahb",
 };
+/**
+ * @brief VPU 的 AXI 接口时钟父源
+ *
+ * 共 3 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *vpu_axi_sels[] = {
     "axi",
     "pll2_pfd2_396m",
     "pll2_pfd0_352m",
 };
+/**
+ * @brief CLKO1 输出源，下标与寄存器 4 位字段一一对应，未接出的档位用 dummy 占位
+ *
+ * 共 16 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *cko1_sels[] = {
     "pll3_usb_otg", "pll2_bus", "pll1_sys", "pll5_video_div", "dummy",          "axi", "enfc", "ipu1_di0", "ipu1_di1", "ipu2_di0", "ipu2_di1",
     "ahb",          "ipg",      "ipg_per",  "ckil",           "pll4_audio_div",
 };
+/**
+ * @brief CLKO2 输出源，下标与寄存器 5 位字段一一对应，未接出的档位用 dummy 占位
+ *
+ * 共 32 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *cko2_sels[] = {
     "mmdc_ch0_axi", "mmdc_ch1_axi", "usdhc4",  "usdhc1",  "gpu2d_axi",  "dummy",      "ecspi_root",  "gpu3d_axi", "usdhc3", "dummy",  "arm",
     "ipu1",         "ipu2",         "vdo_axi", "osc",     "gpu2d_core", "gpu3d_core", "usdhc2",      "ssi1",      "ssi2",   "ssi3",   "gpu3d_shader",
     "vpu_axi",      "can_root",     "ldb_di0", "ldb_di1", "esai_extal", "eim_slow",   "uart_serial", "spdif",     "asrc",   "hsi_tx",
 };
+/**
+ * @brief cko 最终输出的父源，在 cko1 与 cko2 之间二选一
+ *
+ * 共 2 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *cko_sels[] = {
     "cko1",
     "cko2",
 };
+/**
+ * @brief LVDS 时钟父源，前 6 档没有对应源，用 dummy 占位
+ *
+ * 共 12 项，数组下标就是寄存器中该选择字段的取值。
+ */
 static const char *lvds_sels[] = {
     "dummy", "dummy", "dummy", "dummy", "dummy", "dummy", "pll4_audio", "pll5_video", "pll8_mlb", "enet_ref", "pcie_ref_125m", "sata_ref_100m",
 };
 
+/**
+ * @brief 全部 i.MX6Q 时钟句柄的索引表
+ *
+ * 以 imx6qdl-clock.h 中的时钟编号为下标，初始化时逐项注册；注册失败的错误
+ * 指针也留在这里，由末尾的统一检查打印。
+ */
 static struct clk               *clk[IMX6QDL_CLK_END];
+/**
+ * @brief 单表时钟提供者的描述结构
+ *
+ * 初始化末尾填入 clk 数组与长度，注册后其他设备可按编号索引取时钟。
+ */
 static struct clock_onecell_data clock_data;
 
+/**
+ * @brief 初始化阶段需要立即使能的时钟编号
+ *
+ * 目前是 MMDC 通道 0 的 AXI 时钟、ROM 与 ARM，按数组顺序逐个准备并使能。
+ */
 static uint32_t const clks_init_on[] __initconst = {
     /* FIXME: Add the clocks to initialize */
     IMX6QDL_CLK_MMDC_CH0_AXI,
@@ -191,6 +372,12 @@ static uint32_t const clks_init_on[] __initconst = {
     IMX6QDL_CLK_ARM,
 };
 
+/**
+ * @brief enet_ref 的表驱动分频关系
+ *
+ * 寄存器值 0、1、2、3 分别对应分频 20、10、5、4，最后一项全零作哨兵，
+ * 供 clock_register_divider_table 判断表尾。
+ */
 static struct clock_div_table clock_enet_ref_table[] = {
     {
      .val = 0,
@@ -211,6 +398,12 @@ static struct clock_div_table clock_enet_ref_table[] = {
     {/* sentinel */}
 };
 
+/**
+ * @brief 音视频 PLL 后分频的表驱动关系
+ *
+ * 寄存器值 2、1、0 分别对应分频 1、2、4，最后一项全零作哨兵。i.MX6Q 1.0
+ * 版芯片的后分频不可用，初始化时会把前两项的 div 改成 1。
+ */
 static struct clock_div_table post_div_table[] = {
     {
      .val = 2,
@@ -227,6 +420,12 @@ static struct clock_div_table post_div_table[] = {
     {/* sentinel */       }
 };
 
+/**
+ * @brief 视频 PLL 后分频的表驱动关系
+ *
+ * 寄存器值 0、1、2、3 分别对应分频 1、2、1、4；同样带有全零哨兵，且 1.0 版
+ * 芯片上第 1、2 项会被改成不分频。
+ */
 static struct clock_div_table video_div_table[] = {
     {
      .val = 0,
@@ -247,12 +446,58 @@ static struct clock_div_table video_div_table[] = {
     {/* sentinel */}
 };
 
+/**
+ * @brief ESAI 三个门控共用的引用计数
+ *
+ * esai_extal、esai_ipg、esai_mem 指向同一个计数器，只有计数归零时才真正
+ * 关闭门控位。
+ */
 static uint32_t share_count_esai;
+/**
+ * @brief ASRC 三个门控共用的引用计数
+ *
+ * asrc、asrc_ipg、asrc_mem 共用，作用同 ESAI 的共享计数。
+ */
 static uint32_t share_count_asrc;
+/**
+ * @brief SSI1 的 ipg 与串行时钟共用的引用计数
+ */
 static uint32_t share_count_ssi1;
+/**
+ * @brief SSI2 的 ipg 与串行时钟共用的引用计数
+ */
 static uint32_t share_count_ssi2;
+/**
+ * @brief SSI3 的 ipg 与串行时钟共用的引用计数
+ */
 static uint32_t share_count_ssi3;
 
+/**
+ * @brief 注册 i.MX6Q 的全部时钟
+ *
+ * 过程分几段。先建 dummy，再分别从 /clocks/ckil、/clocks/ckih1、/clocks/osc
+ * 三个节点读频率（节点缺失时 rate 保持 0，回退注册的就是 0 Hz 固定时钟），
+ * 然后查找 fsl,imx6q-anatop 节点并映射其寄存器，失败时打印告警并直接返回；
+ * 以该基址按不同偏移注册七路 PLL v3、USB PHY 门控、SATA 与 PCIe 参考时钟、
+ * LVDS 选择与门控、两组 PFD 以及若干固定倍频比。遇到 i.MX6Q 1.0 版芯片时
+ * 还把音视频后分频表的 div 改成 1，绕开该版本后分频不工作的问题。
+ *
+ * 接着对 ccm_node 映射 CCM 寄存器并交给 imx6q_pm_set_ccm_base 记录；随后
+ * 按寄存器偏移注册大批多路选择器，其中 SSI、USDHC、EMI、ipg_per 用带写值
+ * 修正的版本（修正 CCM_CSCMR1 的编码），periph 与 periph2 用带 busy 等待的
+ * 版本，axi、mmdc、arm、ahb 四个分频器同样带 busy 等待；再注册按表分频的
+ * PLL 后分频与视频分频。之后是成片的双位门控，ASRC、ESAI、SSI 三组共用引用
+ * 计数；i.MX6DL 上 GPU2D 与 MLB 的父源要换成被复用过来的时钟。
+ *
+ * 注册完统一检查并打印错误，把 clk 数组登记为单表时钟提供者，再为 gpt、
+ * cko、ahb、arm、pll4 与 twd 注册时钟别名。随后按芯片版本把两路 LDB 的源
+ * 切到 pll5 视频分频、把 enfc 的源切到 pll2_pfd2_396m（NAND 需要 100 MHz），
+ * 使能 clks_init_on 列出的时钟，在配置了 USB PHY 驱动时使能两路 usbphy 门控，
+ * 把 CLKO 输出切到 OSC24M，配置了 PCIe 时把 LVDS1 的源切到 sata_ref_100m，
+ * 最后用 imx6q_set_lpm 设置初始低功耗模式。
+ *
+ * @param[in] ccm_node CCM 控制器节点，用于映射 CCM 寄存器并注册时钟提供者
+ */
 static void __init imx6q_clocks_init(struct device_node *ccm_node)
 {
     uint32_t            rate = 0;
@@ -686,8 +931,24 @@ static void __init imx6q_clocks_init(struct device_node *ccm_node)
     imx6q_set_lpm(WAIT_CLOCKED);
 }
 
+/**
+ * @brief 把 imx6q_clocks_init 挂到 fsl,imx6q-ccm 兼容串上
+ *
+ * 设备树出现该兼容串时由框架回调初始化函数。
+ */
 CLK_OF_DECLARE(imx6q, "fsl,imx6q-ccm", imx6q_clocks_init);
 
+/**
+ * @brief 按编号取时钟句柄
+ *
+ * 直接以编号索引全局 clk 数组返回，注册失败时返回值可能是错误指针。
+ *
+ * @param[in] clkid 时钟编号，取值应小于 IMX6QDL_CLK_END
+ * @return 对应下标的时钟句柄
+ *
+ * @note 这里没有对编号做上界检查，传入越界编号会读到数组之外。
+ *       属代码现状，本批仅登记不改。
+ */
 struct clk *imx_clock_get(uint32_t clkid)
 {
     return clk[clkid];

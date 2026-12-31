@@ -50,6 +50,15 @@ struct ethtool_cmd {
     uint32_t reserved[2];
 };
 
+/**
+ * @brief 把 32 位速率拆写入 ethtool 命令的两个 16 位字段
+ *
+ * 高位段 `speed_hi` 只取 `speed` 的高 16 位，因此超过 32 位可表示范围的
+ * 速率会被截断。
+ *
+ * @param[out] ep    待写入的 ethtool 命令结构
+ * @param[in]  speed 链路速率（Mb/s）
+ */
 static inline void ethtool_cmd_speed_set(struct ethtool_cmd *ep, uint32_t speed)
 {
 
@@ -57,6 +66,12 @@ static inline void ethtool_cmd_speed_set(struct ethtool_cmd *ep, uint32_t speed)
     ep->speed_hi = (uint16_t)(speed >> 16);
 }
 
+/**
+ * @brief 由两个 16 位字段重组出链路速率
+ *
+ * @param[in] ep 只读的 ethtool 命令结构
+ * @return 重组后的速率（Mb/s），未设置时通常为 `speed` 的 0xffff 哨兵值
+ */
 static inline uint32_t ethtool_cmd_speed(const struct ethtool_cmd *ep)
 {
     return (ep->speed_hi << 16) | ep->speed;
@@ -137,19 +152,20 @@ struct ethtool_eeprom {
 };
 
 /**
- * struct ethtool_eee - Energy Efficient Ethernet information
- * @cmd: ETHTOOL_{G,S}EEE
- * @supported: Mask of %SUPPORTED_* flags for the speed/duplex combinations
+ * @brief Energy Efficient Ethernet information
+ *
+ * - cmd：ETHTOOL_{G,S}EEE
+ * - supported：Mask of %SUPPORTED_* flags for the speed/duplex combinations
  *  for which there is EEE support.
- * @advertised: Mask of %ADVERTISED_* flags for the speed/duplex combinations
+ * - advertised：Mask of %ADVERTISED_* flags for the speed/duplex combinations
  *  advertised as eee capable.
- * @lp_advertised: Mask of %ADVERTISED_* flags for the speed/duplex
+ * - lp_advertised：Mask of %ADVERTISED_* flags for the speed/duplex
  *  combinations advertised by the link partner as eee capable.
- * @eee_active: Result of the eee auto negotiation.
- * @eee_enabled: EEE configured mode (enabled/disabled).
- * @tx_lpi_enabled: Whether the interface should assert its tx lpi, given
+ * - eee_active：Result of the eee auto negotiation.
+ * - eee_enabled：EEE configured mode (enabled/disabled).
+ * - tx_lpi_enabled：Whether the interface should assert its tx lpi, given
  *  that eee was negotiated.
- * @tx_lpi_timer: Time in microseconds the interface delays prior to asserting
+ * - tx_lpi_timer：Time in microseconds the interface delays prior to asserting
  *  its tx lpi (after reaching 'idle' state). Effective only when eee
  *  was negotiated and tx_lpi_enabled was set.
  */
@@ -166,10 +182,11 @@ struct ethtool_eee {
 };
 
 /**
- * struct ethtool_modinfo - plugin module eeprom information
- * @cmd: %ETHTOOL_GMODULEINFO
- * @type: Standard the module information conforms to %ETH_MODULE_SFF_xxxx
- * @eeprom_len: Length of the eeprom
+ * @brief plugin module eeprom information
+ *
+ * - cmd：%ETHTOOL_GMODULEINFO
+ * - type：Standard the module information conforms to %ETH_MODULE_SFF_xxxx
+ * - eeprom_len：Length of the eeprom
  *
  * This structure is used to return the information to
  * properly size memory for a subsequent call to %ETHTOOL_GMODULEEEPROM.
@@ -183,51 +200,52 @@ struct ethtool_modinfo {
 };
 
 /**
- * struct ethtool_coalesce - coalescing parameters for IRQs and stats updates
- * @cmd: ETHTOOL_{G,S}COALESCE
- * @rx_coalesce_usecs: How many usecs to delay an RX interrupt after
+ * @brief coalescing parameters for IRQs and stats updates
+ *
+ * - cmd：ETHTOOL_{G,S}COALESCE
+ * - rx_coalesce_usecs：How many usecs to delay an RX interrupt after
  *  a packet arrives.
- * @rx_max_coalesced_frames: Maximum number of packets to receive
+ * - rx_max_coalesced_frames：Maximum number of packets to receive
  *  before an RX interrupt.
- * @rx_coalesce_usecs_irq: Same as @rx_coalesce_usecs, except that
+ * - rx_coalesce_usecs_irq：Same as rx_coalesce_usecs, except that
  *  this value applies while an IRQ is being serviced by the host.
- * @rx_max_coalesced_frames_irq: Same as @rx_max_coalesced_frames,
+ * - rx_max_coalesced_frames_irq：Same as rx_max_coalesced_frames,
  *  except that this value applies while an IRQ is being serviced
  *  by the host.
- * @tx_coalesce_usecs: How many usecs to delay a TX interrupt after
+ * - tx_coalesce_usecs：How many usecs to delay a TX interrupt after
  *  a packet is sent.
- * @tx_max_coalesced_frames: Maximum number of packets to be sent
+ * - tx_max_coalesced_frames：Maximum number of packets to be sent
  *  before a TX interrupt.
- * @tx_coalesce_usecs_irq: Same as @tx_coalesce_usecs, except that
+ * - tx_coalesce_usecs_irq：Same as tx_coalesce_usecs, except that
  *  this value applies while an IRQ is being serviced by the host.
- * @tx_max_coalesced_frames_irq: Same as @tx_max_coalesced_frames,
+ * - tx_max_coalesced_frames_irq：Same as tx_max_coalesced_frames,
  *  except that this value applies while an IRQ is being serviced
  *  by the host.
- * @stats_block_coalesce_usecs: How many usecs to delay in-memory
+ * - stats_block_coalesce_usecs：How many usecs to delay in-memory
  *  statistics block updates.  Some drivers do not have an
  *  in-memory statistic block, and in such cases this value is
  *  ignored.  This value must not be zero.
- * @use_adaptive_rx_coalesce: Enable adaptive RX coalescing.
- * @use_adaptive_tx_coalesce: Enable adaptive TX coalescing.
- * @pkt_rate_low: Threshold for low packet rate (packets per second).
- * @rx_coalesce_usecs_low: How many usecs to delay an RX interrupt after
- *  a packet arrives, when the packet rate is below @pkt_rate_low.
- * @rx_max_coalesced_frames_low: Maximum number of packets to be received
- *  before an RX interrupt, when the packet rate is below @pkt_rate_low.
- * @tx_coalesce_usecs_low: How many usecs to delay a TX interrupt after
- *  a packet is sent, when the packet rate is below @pkt_rate_low.
- * @tx_max_coalesced_frames_low: Maximum nuumber of packets to be sent before
- *  a TX interrupt, when the packet rate is below @pkt_rate_low.
- * @pkt_rate_high: Threshold for high packet rate (packets per second).
- * @rx_coalesce_usecs_high: How many usecs to delay an RX interrupt after
- *  a packet arrives, when the packet rate is above @pkt_rate_high.
- * @rx_max_coalesced_frames_high: Maximum number of packets to be received
- *  before an RX interrupt, when the packet rate is above @pkt_rate_high.
- * @tx_coalesce_usecs_high: How many usecs to delay a TX interrupt after
- *  a packet is sent, when the packet rate is above @pkt_rate_high.
- * @tx_max_coalesced_frames_high: Maximum number of packets to be sent before
- *  a TX interrupt, when the packet rate is above @pkt_rate_high.
- * @rate_sample_interval: How often to do adaptive coalescing packet rate
+ * - use_adaptive_rx_coalesce：Enable adaptive RX coalescing.
+ * - use_adaptive_tx_coalesce：Enable adaptive TX coalescing.
+ * - pkt_rate_low：Threshold for low packet rate (packets per second).
+ * - rx_coalesce_usecs_low：How many usecs to delay an RX interrupt after
+ *  a packet arrives, when the packet rate is below pkt_rate_low.
+ * - rx_max_coalesced_frames_low：Maximum number of packets to be received
+ *  before an RX interrupt, when the packet rate is below pkt_rate_low.
+ * - tx_coalesce_usecs_low：How many usecs to delay a TX interrupt after
+ *  a packet is sent, when the packet rate is below pkt_rate_low.
+ * - tx_max_coalesced_frames_low：Maximum nuumber of packets to be sent before
+ *  a TX interrupt, when the packet rate is below pkt_rate_low.
+ * - pkt_rate_high：Threshold for high packet rate (packets per second).
+ * - rx_coalesce_usecs_high：How many usecs to delay an RX interrupt after
+ *  a packet arrives, when the packet rate is above pkt_rate_high.
+ * - rx_max_coalesced_frames_high：Maximum number of packets to be received
+ *  before an RX interrupt, when the packet rate is above pkt_rate_high.
+ * - tx_coalesce_usecs_high：How many usecs to delay a TX interrupt after
+ *  a packet is sent, when the packet rate is above pkt_rate_high.
+ * - tx_max_coalesced_frames_high：Maximum number of packets to be sent before
+ *  a TX interrupt, when the packet rate is above pkt_rate_high.
+ * - rate_sample_interval：How often to do adaptive coalescing packet rate
  *  sampling, measured in seconds.  Must not be zero.
  *
  * Each pair of (usecs, max_frames) fields specifies this exit
@@ -250,8 +268,8 @@ struct ethtool_modinfo {
  * one of RX or TX adaptive coalescing.  Anything not implemented by
  * the driver causes these values to be silently ignored.
  *
- * When the packet rate is below @pkt_rate_high but above
- * @pkt_rate_low (both measured in packets per second) the
+ * When the packet rate is below pkt_rate_high but above
+ * pkt_rate_low (both measured in packets per second) the
  * normal {rx,tx}_* coalescing parameters are used.
  */
 struct ethtool_coalesce {
@@ -303,17 +321,18 @@ struct ethtool_ringparam {
 };
 
 /**
- * struct ethtool_channels - configuring number of network channel
- * @cmd: ETHTOOL_{G,S}CHANNELS
- * @max_rx: Read only. Maximum number of receive channel the driver support.
- * @max_tx: Read only. Maximum number of transmit channel the driver support.
- * @max_other: Read only. Maximum number of other channel the driver support.
- * @max_combined: Read only. Maximum number of combined channel the driver
+ * @brief configuring number of network channel
+ *
+ * - cmd：ETHTOOL_{G,S}CHANNELS
+ * - max_rx：Read only. Maximum number of receive channel the driver support.
+ * - max_tx：Read only. Maximum number of transmit channel the driver support.
+ * - max_other：Read only. Maximum number of other channel the driver support.
+ * - max_combined：Read only. Maximum number of combined channel the driver
  *  support. Set of queues RX, TX or other.
- * @rx_count: Valid values are in the range 1 to the max_rx.
- * @tx_count: Valid values are in the range 1 to the max_tx.
- * @other_count: Valid values are in the range 1 to the max_other.
- * @combined_count: Valid values are in the range 1 to the max_combined.
+ * - rx_count：Valid values are in the range 1 to the max_rx.
+ * - tx_count：Valid values are in the range 1 to the max_tx.
+ * - other_count：Valid values are in the range 1 to the max_other.
+ * - combined_count：Valid values are in the range 1 to the max_combined.
  *
  * This can be used to configure RX, TX and other channels.
  */
@@ -379,13 +398,14 @@ struct ethtool_sset_info {
 };
 
 /**
- * enum ethtool_test_flags - flags definition of ethtool_test
- * @ETH_TEST_FL_OFFLINE: if set perform online and offline tests, otherwise
+ * @brief flags definition of ethtool_test
+ *
+ * - ETH_TEST_FL_OFFLINE：if set perform online and offline tests, otherwise
  *  only online tests.
- * @ETH_TEST_FL_FAILED: Driver set this flag if test fails.
- * @ETH_TEST_FL_EXTERNAL_LB: Application request to perform external loopback
+ * - ETH_TEST_FL_FAILED：Driver set this flag if test fails.
+ * - ETH_TEST_FL_EXTERNAL_LB：Application request to perform external loopback
  *  test.
- * @ETH_TEST_FL_EXTERNAL_LB_DONE: Driver performed the external loopback test
+ * - ETH_TEST_FL_EXTERNAL_LB_DONE：Driver performed the external loopback test
  */
 
 enum ethtool_test_flags {
@@ -441,12 +461,13 @@ enum ethtool_flags {
  */
 
 /**
- * struct ethtool_tcpip4_spec - flow specification for TCP/IPv4 etc.
- * @ip4src: Source host
- * @ip4dst: Destination host
- * @psrc: Source port
- * @pdst: Destination port
- * @tos: Type-of-service
+ * @brief flow specification for TCP/IPv4 etc.
+ *
+ * - ip4src：Source host
+ * - ip4dst：Destination host
+ * - psrc：Source port
+ * - pdst：Destination port
+ * - tos：Type-of-service
  *
  * This can be used to specify a TCP/IPv4, UDP/IPv4 or SCTP/IPv4 flow.
  */
@@ -459,11 +480,12 @@ struct ethtool_tcpip4_spec {
 };
 
 /**
- * struct ethtool_ah_espip4_spec - flow specification for IPsec/IPv4
- * @ip4src: Source host
- * @ip4dst: Destination host
- * @spi: Security parameters index
- * @tos: Type-of-service
+ * @brief flow specification for IPsec/IPv4
+ *
+ * - ip4src：Source host
+ * - ip4dst：Destination host
+ * - spi：Security parameters index
+ * - tos：Type-of-service
  *
  * This can be used to specify an IPsec transport or tunnel over IPv4.
  */
@@ -477,13 +499,14 @@ struct ethtool_ah_espip4_spec {
 #define ETH_RX_NFC_IP4 1
 
 /**
- * struct ethtool_usrip4_spec - general flow specification for IPv4
- * @ip4src: Source host
- * @ip4dst: Destination host
- * @l4_4_bytes: First 4 bytes of transport (layer 4) header
- * @tos: Type-of-service
- * @ip_ver: Value must be %ETH_RX_NFC_IP4; mask must be 0
- * @proto: Transport protocol number; mask must be 0
+ * @brief general flow specification for IPv4
+ *
+ * - ip4src：Source host
+ * - ip4dst：Destination host
+ * - l4_4_bytes：First 4 bytes of transport (layer 4) header
+ * - tos：Type-of-service
+ * - ip_ver：Value must be %ETH_RX_NFC_IP4; mask must be 0
+ * - proto：Transport protocol number; mask must be 0
  */
 struct ethtool_usrip4_spec {
     __be32  ip4src;
@@ -512,17 +535,18 @@ struct ethtool_flow_ext {
 };
 
 /**
- * struct ethtool_rx_flow_spec - classification rule for RX flows
- * @flow_type: Type of match to perform, e.g. %TCP_V4_FLOW
- * @h_u: Flow fields to match (dependent on @flow_type)
- * @h_ext: Additional fields to match
- * @m_u: Masks for flow field bits to be matched
- * @m_ext: Masks for additional field bits to be matched
- *  Note, all additional fields must be ignored unless @flow_type
+ * @brief classification rule for RX flows
+ *
+ * - flow_type：Type of match to perform, e.g. %TCP_V4_FLOW
+ * - h_u：Flow fields to match (dependent on flow_type)
+ * - h_ext：Additional fields to match
+ * - m_u：Masks for flow field bits to be matched
+ * - m_ext：Masks for additional field bits to be matched
+ *  Note, all additional fields must be ignored unless flow_type
  *  includes the %FLOW_EXT flag.
- * @ring_cookie: RX ring/queue index to deliver to, or %RX_CLS_FLOW_DISC
+ * - ring_cookie：RX ring/queue index to deliver to, or %RX_CLS_FLOW_DISC
  *  if packets should be discarded
- * @location: Location of rule in the table.  Locations must be
+ * - location：Location of rule in the table.  Locations must be
  *  numbered such that a flow matching multiple rules will be
  *  classified according to the first (lowest numbered) rule.
  */
@@ -537,44 +561,45 @@ struct ethtool_rx_flow_spec {
 };
 
 /**
- * struct ethtool_rxnfc - command to get or set RX flow classification rules
- * @cmd: Specific command number - %ETHTOOL_GRXFH, %ETHTOOL_SRXFH,
+ * @brief command to get or set RX flow classification rules
+ *
+ * - cmd：Specific command number - %ETHTOOL_GRXFH, %ETHTOOL_SRXFH,
  *  %ETHTOOL_GRXRINGS, %ETHTOOL_GRXCLSRLCNT, %ETHTOOL_GRXCLSRULE,
  *  %ETHTOOL_GRXCLSRLALL, %ETHTOOL_SRXCLSRLDEL or %ETHTOOL_SRXCLSRLINS
- * @flow_type: Type of flow to be affected, e.g. %TCP_V4_FLOW
- * @data: Command-dependent value
- * @fs: Flow classification rule
- * @rule_cnt: Number of rules to be affected
- * @rule_locs: Array of used rule locations
+ * - flow_type：Type of flow to be affected, e.g. %TCP_V4_FLOW
+ * - data：Command-dependent value
+ * - fs：Flow classification rule
+ * - rule_cnt：Number of rules to be affected
+ * - rule_locs：Array of used rule locations
  *
- * For %ETHTOOL_GRXFH and %ETHTOOL_SRXFH, @data is a bitmask indicating
+ * For %ETHTOOL_GRXFH and %ETHTOOL_SRXFH, data is a bitmask indicating
  * the fields included in the flow hash, e.g. %RXH_IP_SRC.  The following
  * structure fields must not be used.
  *
- * For %ETHTOOL_GRXRINGS, @data is set to the number of RX rings/queues
+ * For %ETHTOOL_GRXRINGS, data is set to the number of RX rings/queues
  * on return.
  *
- * For %ETHTOOL_GRXCLSRLCNT, @rule_cnt is set to the number of defined
- * rules on return.  If @data is non-zero on return then it is the
+ * For %ETHTOOL_GRXCLSRLCNT, rule_cnt is set to the number of defined
+ * rules on return.  If data is non-zero on return then it is the
  * size of the rule table, plus the flag %RX_CLS_LOC_SPECIAL if the
  * driver supports any special location values.  If that flag is not
- * set in @data then special location values should not be used.
+ * set in data then special location values should not be used.
  *
- * For %ETHTOOL_GRXCLSRULE, @fs.@location specifies the location of an
- * existing rule on entry and @fs contains the rule on return.
+ * For %ETHTOOL_GRXCLSRULE, fs.location specifies the location of an
+ * existing rule on entry and fs contains the rule on return.
  *
- * For %ETHTOOL_GRXCLSRLALL, @rule_cnt specifies the array size of the
- * user buffer for @rule_locs on entry.  On return, @data is the size
- * of the rule table, @rule_cnt is the number of defined rules, and
- * @rule_locs contains the locations of the defined rules.  Drivers
- * must use the second parameter to get_rxnfc() instead of @rule_locs.
+ * For %ETHTOOL_GRXCLSRLALL, rule_cnt specifies the array size of the
+ * user buffer for rule_locs on entry.  On return, data is the size
+ * of the rule table, rule_cnt is the number of defined rules, and
+ * rule_locs contains the locations of the defined rules.  Drivers
+ * must use the second parameter to get_rxnfc() instead of rule_locs.
  *
- * For %ETHTOOL_SRXCLSRLINS, @fs specifies the rule to add or update.
- * @fs.@location either specifies the location to use or is a special
+ * For %ETHTOOL_SRXCLSRLINS, fs specifies the rule to add or update.
+ * fs.location either specifies the location to use or is a special
  * location value with %RX_CLS_LOC_SPECIAL flag set.  On return,
- * @fs.@location is the actual rule location.
+ * fs.location is the actual rule location.
  *
- * For %ETHTOOL_SRXCLSRLDEL, @fs.@location specifies the location of an
+ * For %ETHTOOL_SRXCLSRLDEL, fs.location specifies the location of an
  * existing rule on entry.
  *
  * A driver supporting the special location values for
@@ -598,15 +623,16 @@ struct ethtool_rxnfc {
 };
 
 /**
- * struct ethtool_rxfh_indir - command to get or set RX flow hash indirection
- * @cmd: Specific command number - %ETHTOOL_GRXFHINDIR or %ETHTOOL_SRXFHINDIR
- * @size: On entry, the array size of the user buffer, which may be zero.
+ * @brief command to get or set RX flow hash indirection
+ *
+ * - cmd：Specific command number - %ETHTOOL_GRXFHINDIR or %ETHTOOL_SRXFHINDIR
+ * - size：On entry, the array size of the user buffer, which may be zero.
  *  On return from %ETHTOOL_GRXFHINDIR, the array size of the hardware
  *  indirection table.
- * @ring_index: RX ring/queue index for each hash value
+ * - ring_index：RX ring/queue index for each hash value
  *
- * For %ETHTOOL_GRXFHINDIR, a @size of zero means that only the size
- * should be returned.  For %ETHTOOL_SRXFHINDIR, a @size of zero means
+ * For %ETHTOOL_GRXFHINDIR, a size of zero means that only the size
+ * should be returned.  For %ETHTOOL_SRXFHINDIR, a size of zero means
  * the table should be reset to default values.  This last feature
  * is not supported by the original implementations.
  */
@@ -617,15 +643,16 @@ struct ethtool_rxfh_indir {
 };
 
 /**
- * struct ethtool_rx_ntuple_flow_spec - specification for RX flow filter
- * @flow_type: Type of match to perform, e.g. %TCP_V4_FLOW
- * @h_u: Flow field values to match (dependent on @flow_type)
- * @m_u: Masks for flow field value bits to be ignored
- * @vlan_tag: VLAN tag to match
- * @vlan_tag_mask: Mask for VLAN tag bits to be ignored
- * @data: Driver-dependent data to match
- * @data_mask: Mask for driver-dependent data bits to be ignored
- * @action: RX ring/queue index to deliver to (non-negative) or other action
+ * @brief specification for RX flow filter
+ *
+ * - flow_type：Type of match to perform, e.g. %TCP_V4_FLOW
+ * - h_u：Flow field values to match (dependent on flow_type)
+ * - m_u：Masks for flow field value bits to be ignored
+ * - vlan_tag：VLAN tag to match
+ * - vlan_tag_mask：Mask for VLAN tag bits to be ignored
+ * - data：Driver-dependent data to match
+ * - data_mask：Mask for driver-dependent data bits to be ignored
+ * - action：RX ring/queue index to deliver to (non-negative) or other action
  *  (negative, e.g. %ETHTOOL_RXNTUPLE_ACTION_DROP)
  *
  * For flow types %TCP_V4_FLOW, %UDP_V4_FLOW and %SCTP_V4_FLOW, where
@@ -657,9 +684,10 @@ struct ethtool_rx_ntuple_flow_spec {
 };
 
 /**
- * struct ethtool_rx_ntuple - command to set or clear RX flow filter
- * @cmd: Command number - %ETHTOOL_SRXNTUPLE
- * @fs: Flow filter specification
+ * @brief command to set or clear RX flow filter
+ *
+ * - cmd：Command number - %ETHTOOL_SRXNTUPLE
+ * - fs：Flow filter specification
  */
 struct ethtool_rx_ntuple {
     uint32_t                           cmd;
@@ -680,18 +708,19 @@ struct ethtool_flash {
 };
 
 /**
- * struct ethtool_dump - used for retrieving, setting device dump
- * @cmd: Command number - %ETHTOOL_GET_DUMP_FLAG, %ETHTOOL_GET_DUMP_DATA, or
+ * @brief used for retrieving, setting device dump
+ *
+ * - cmd：Command number - %ETHTOOL_GET_DUMP_FLAG, %ETHTOOL_GET_DUMP_DATA, or
  *  %ETHTOOL_SET_DUMP
- * @version: FW version of the dump, filled in by driver
- * @flag: driver dependent flag for dump setting, filled in by driver during
+ * - version：FW version of the dump, filled in by driver
+ * - flag：driver dependent flag for dump setting, filled in by driver during
  *        get and filled in by ethtool for set operation.
  *        flag must be initialized by macro ETH_FW_DUMP_DISABLE value when
  *        firmware dump is disabled.
- * @len: length of dump data, used as the length of the user buffer on entry to
+ * - len：length of dump data, used as the length of the user buffer on entry to
  *   %ETHTOOL_GET_DUMP_DATA and this is returned as dump length by driver
  *   for %ETHTOOL_GET_DUMP_FLAG command
- * @data: data collected for get dump data operation
+ * - data：data collected for get dump data operation
  */
 
 #define ETH_FW_DUMP_DISABLE 0
@@ -707,11 +736,12 @@ struct ethtool_dump {
 /* for returning and changing feature sets */
 
 /**
- * struct ethtool_get_features_block - block with state of 32 features
- * @available: mask of changeable features
- * @requested: mask of features requested to be enabled if possible
- * @active: mask of currently enabled features
- * @never_changed: mask of features not changeable for any device
+ * @brief block with state of 32 features
+ *
+ * - available：mask of changeable features
+ * - requested：mask of features requested to be enabled if possible
+ * - active：mask of currently enabled features
+ * - never_changed：mask of features not changeable for any device
  */
 struct ethtool_get_features_block {
     uint32_t available;
@@ -721,11 +751,12 @@ struct ethtool_get_features_block {
 };
 
 /**
- * struct ethtool_gfeatures - command to get state of device's features
- * @cmd: command number = %ETHTOOL_GFEATURES
- * @size: in: number of elements in the features[] array;
+ * @brief command to get state of device's features
+ *
+ * - cmd：command number = %ETHTOOL_GFEATURES
+ * - size：in: number of elements in the features[] array;
  *       out: number of elements in features[] needed to hold all features
- * @features: state of features
+ * - features：state of features
  */
 struct ethtool_gfeatures {
     uint32_t                          cmd;
@@ -734,9 +765,10 @@ struct ethtool_gfeatures {
 };
 
 /**
- * struct ethtool_set_features_block - block with request for 32 features
- * @valid: mask of features to be changed
- * @requested: values of features to be changed
+ * @brief block with request for 32 features
+ *
+ * - valid：mask of features to be changed
+ * - requested：values of features to be changed
  */
 struct ethtool_set_features_block {
     uint32_t valid;
@@ -744,10 +776,11 @@ struct ethtool_set_features_block {
 };
 
 /**
- * struct ethtool_sfeatures - command to request change in device's features
- * @cmd: command number = %ETHTOOL_SFEATURES
- * @size: array size of the features[] array
- * @features: feature change masks
+ * @brief command to request change in device's features
+ *
+ * - cmd：command number = %ETHTOOL_SFEATURES
+ * - size：array size of the features[] array
+ * - features：feature change masks
  */
 struct ethtool_sfeatures {
     uint32_t                          cmd;
@@ -756,12 +789,13 @@ struct ethtool_sfeatures {
 };
 
 /**
- * struct ethtool_ts_info - holds a device's timestamping and PHC association
- * @cmd: command number = %ETHTOOL_GET_TS_INFO
- * @so_timestamping: bit mask of the sum of the supported SO_TIMESTAMPING flags
- * @phc_index: device index of the associated PHC, or -1 if there is none
- * @tx_types: bit mask of the supported hwtstamp_tx_types enumeration values
- * @rx_filters: bit mask of the supported hwtstamp_rx_filters enumeration values
+ * @brief holds a device's timestamping and PHC association
+ *
+ * - cmd：command number = %ETHTOOL_GET_TS_INFO
+ * - so_timestamping：bit mask of the sum of the supported SO_TIMESTAMPING flags
+ * - phc_index：device index of the associated PHC, or -1 if there is none
+ * - tx_types：bit mask of the supported hwtstamp_tx_types enumeration values
+ * - rx_filters：bit mask of the supported hwtstamp_rx_filters enumeration values
  *
  * The bits in the 'tx_types' and 'rx_filters' fields correspond to
  * the 'hwtstamp_tx_types' and 'hwtstamp_rx_filters' enumeration values,

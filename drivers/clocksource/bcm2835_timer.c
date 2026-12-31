@@ -47,12 +47,37 @@ struct bcm2835_clocksource {
     vmm_clocksource_t clock_src;
 };
 
+/**
+ * @brief 读取 BCM2835 系统定时器的自由运行计数
+ *
+ * @details 只读取低 32 位计数器寄存器 REG_COUNTER_LO(0x04)，
+ *          高 32 位不计入，与时钟源 32 位掩码一致。
+ *
+ * @param[in] cs 时钟源描述符，private 指向 struct bcm2835_clocksource
+ *
+ * @return 32 位计数器当前值
+ */
+
 static uint64_t bcm2835_clock_src_read(vmm_clocksource_t *cs)
 {
     struct bcm2835_clocksource *bcs = cs->private;
 
     return vmm_readl(bcs->system_clock);
 }
+
+/**
+ * @brief 初始化 BCM2835 系统定时器时钟源
+ *
+ * @details 实现要点：
+ *          - 从设备树读取时钟频率，分配并清零私有结构；
+ *          - 映射第 0 个寄存器区域，把 system_clock 指向 REG_COUNTER_LO；
+ *          - 组装 32 位、rating 300、按 10 秒跨度换算 mult/shift 的时钟源并注册；
+ *          - 映射或注册失败时依次释放映射与内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "brcm,bcm2835-system-timer"）
+ *
+ * @return VMM_OK 表示成功，否则为读取频率、映射、内存或注册失败的错误码
+ */
 
 static int __init bcm2835_clocksource_init(vmm_device_tree_node_t *node)
 {
@@ -115,6 +140,19 @@ struct bcm2835_clock_chip {
     vmm_clock_chip_t clock_chip;
 };
 
+/**
+ * @brief BCM2835 定时器时钟事件中断处理
+ *
+ * @details 读取控制寄存器，若本定时器对应的匹配位置位（match_mask），
+ *          则向控制寄存器写回该位以清除中断，再调用 clockchip 的
+ *          event_handler 通知上层；否则返回 VMM_IRQ_NONE 表示非本设备中断。
+ *
+ * @param[in] irq_no 中断号（未使用）
+ * @param[in] dev 注册中断时传入的 struct bcm2835_clock_chip 指针
+ *
+ * @return VMM_IRQ_HANDLED 或 VMM_IRQ_NONE
+ */
+
 static vmm_irq_return_t bcm2835_clock_chip_irq_handler(int irq_no, void *dev)
 {
     struct bcm2835_clock_chip *bcc = dev;
@@ -129,6 +167,17 @@ static vmm_irq_return_t bcm2835_clock_chip_irq_handler(int irq_no, void *dev)
 
     return VMM_IRQ_NONE;
 }
+
+/**
+ * @brief 设置 BCM2835 定时器工作模式
+ *
+ * @details 硬件定时器始终以“比较值 + 自由运行计数器”的方式一次性触发，
+ *          没有可切换的周期/单次模式寄存器，因此本函数对任何模式都不做
+ *          寄存器操作，仅保持接口完整。
+ *
+ * @param[in] mode 请求的时钟芯片模式（周期、单次、空闲、关闭）
+ * @param[in] cc 时钟芯片（本函数未使用其内容）
+ */
 
 static void bcm2835_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *cc)
 {
@@ -147,6 +196,19 @@ static void bcm2835_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_ch
     }
 }
 
+/**
+ * @brief 设置下一次时钟事件
+ *
+ * @details 读取当前系统计数器，加上相对延迟 next 后写入比较寄存器，
+ *          比较寄存器为绝对比较值。调用者需保证 next 不小于 min_delta_ns，
+ *          否则目标值可能已越过当前计数而导致事件延后到计数器回绕后才触发。
+ *
+ * @param[in] next 相对当前计数的延迟（时钟源计数单位）
+ * @param[in] cc 时钟芯片描述符
+ *
+ * @return 始终返回 VMM_OK
+ */
+
 static int bcm2835_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 {
     struct bcm2835_clock_chip *bcc = cc->private;
@@ -156,6 +218,23 @@ static int bcm2835_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化 BCM2835 时钟事件芯片
+ *
+ * @details 实现要点：
+ *          - 读取时钟频率与第 DEFAULT_TIMER(3) 号中断映射；
+ *          - 映射寄存器，定位系统计数器、控制寄存器和比较寄存器，
+ *            match_mask 为 1 << DEFAULT_TIMER；
+ *          - 组装 clockchip：rating 300、全 CPU 掩码、仅支持单次模式，
+ *            按 10 秒跨度换算 mult/shift，最小/最大延迟由 0xFF 与 0xFFFFFFFF 换算；
+ *          - 清零比较寄存器并清除可能残留的中断状态；
+ *          - 注册中断处理与 clockchip，失败时按逆序注销中断、解除映射并释放内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "brcm,bcm2835-system-timer"）
+ *
+ * @return VMM_OK 表示成功，否则为 VMM_ERR_NODEV、VMM_ERR_NOMEM 或映射/注册错误码
+ */
 
 static int __init bcm2835_clock_chip_init(vmm_device_tree_node_t *node)
 {

@@ -18,14 +18,18 @@
  *
  * @file riscv_csr.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief CSR macros & defines for shared by all C & Assembly code
+ * @brief C 与汇编代码共用的 CSR 访问宏
  *
- * The source has been largely adapted from Linux 4.x or higher:
+ * @details 以 GNU 语句表达式封装 csrrw/csrrs/csrrc 等指令，用于读写
+ *          控制状态寄存器（CSR）；每个宏都带有 "memory" 破坏描述，
+ *          防止编译器跨越 CSR 访问重排内存操作。
+ *
+ * 本文件大部分内容改编自 Linux 4.x 或更高版本：
  * arch/riscv/include/asm/csr.h
  *
  * Copyright (C) 2015 Regents of the University of California
  *
- * The original code is licensed under the GPL.
+ * 原始代码以 GPL 许可证发布。
  */
 #ifndef __RISCV_CSR_H__
 #define __RISCV_CSR_H__
@@ -35,6 +39,13 @@
 
 #ifndef __ASSEMBLY__
 
+/**
+ * @brief 交换 CSR 内容：写入 val 并返回寄存器原值
+ *
+ * @param csr 目标 CSR 编号
+ * @param val 要写入的值
+ * @return 交换前 CSR 的旧值
+ */
 #define csr_swap(csr, val)                                                                                                                           \
     ({                                                                                                                                               \
         uint64_t __v = (uint64_t)(val);                                                                                                              \
@@ -42,6 +53,12 @@
         __v;                                                                                                                                         \
     })
 
+/**
+ * @brief 读取 CSR 的值
+ *
+ * @param csr 目标 CSR 编号
+ * @return CSR 的当前值
+ */
 #define csr_read(csr)                                                                                                                                \
     ({                                                                                                                                               \
         register uint64_t __v;                                                                                                                       \
@@ -49,12 +66,25 @@
         __v;                                                                                                                                         \
     })
 
+/**
+ * @brief 向 CSR 写入新值
+ *
+ * @param csr 目标 CSR 编号
+ * @param val 要写入的值
+ */
 #define csr_write(csr, val)                                                                                                                          \
     ({                                                                                                                                               \
         uint64_t __v = (uint64_t)(val);                                                                                                              \
         __asm__ __volatile__("csrw " __ASM_STR(csr) ", %0" : : "rK"(__v) : "memory");                                                                \
     })
 
+/**
+ * @brief 置位 CSR 中由 val 指定的位，并返回置位前的原值
+ *
+ * @param csr 目标 CSR 编号
+ * @param val 需要置位的位掩码
+ * @return 置位前 CSR 的旧值
+ */
 #define csr_read_set(csr, val)                                                                                                                       \
     ({                                                                                                                                               \
         uint64_t __v = (uint64_t)(val);                                                                                                              \
@@ -62,12 +92,25 @@
         __v;                                                                                                                                         \
     })
 
+/**
+ * @brief 置位 CSR 中由 val 指定的位
+ *
+ * @param csr 目标 CSR 编号
+ * @param val 需要置位的位掩码
+ */
 #define csr_set(csr, val)                                                                                                                            \
     ({                                                                                                                                               \
         uint64_t __v = (uint64_t)(val);                                                                                                              \
         __asm__ __volatile__("csrs " __ASM_STR(csr) ", %0" : : "rK"(__v) : "memory");                                                                \
     })
 
+/**
+ * @brief 清除 CSR 中由 val 指定的位，并返回清除前的原值
+ *
+ * @param csr 目标 CSR 编号
+ * @param val 需要清除的位掩码
+ * @return 清除前 CSR 的旧值
+ */
 #define csr_read_clear(csr, val)                                                                                                                     \
     ({                                                                                                                                               \
         uint64_t __v = (uint64_t)(val);                                                                                                              \
@@ -75,6 +118,12 @@
         __v;                                                                                                                                         \
     })
 
+/**
+ * @brief 清除 CSR 中由 val 指定的位
+ *
+ * @param csr 目标 CSR 编号
+ * @param val 需要清除的位掩码
+ */
 #define csr_clear(csr, val)                                                                                                                          \
     ({                                                                                                                                               \
         uint64_t __v = (uint64_t)(val);                                                                                                              \

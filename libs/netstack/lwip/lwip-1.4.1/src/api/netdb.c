@@ -1,6 +1,6 @@
 /**
- * @file
- * API functions for name resolving
+ * @file netdb.c
+ * @brief 名称解析 API：gethostbyname 与 getaddrinfo 的实现
  *
  */
 
@@ -73,13 +73,18 @@ int h_errno;
 #endif /* LWIP_DNS_API_STATIC_HOSTENT */
 
 /**
- * Returns an entry containing addresses of address family AF_INET
- * for the host with name name.
- * Due to dns_gethostbyname limitations, only one address is returned.
+ * @brief 同步解析主机名，返回 hostent 形式的地址信息
  *
- * @param name the hostname to resolve
- * @return an entry containing addresses of address family AF_INET
- *         for the host with name name
+ * @details 通过 netconn_gethostbyname() 查询地址；由于 DNS 接口限制，
+ *          结果中只包含一个 AF_INET 地址。失败时把全局 h_errno 置为
+ *          HOST_NOT_FOUND 并返回 NULL。
+ *
+ * @param[in] name 待解析的主机名
+ *
+ * @return 成功返回 hostent 指针（h_name 直接指向入参 name），失败返回 NULL
+ *
+ * @note 未开启 LWIP_DNS_API_HOSTENT_STORAGE 时 hostent 存放在静态变量中，
+ *       多次调用会互相覆盖，且并发调用不是线程安全的。
  */
 struct hostent *lwip_gethostbyname(const char *name)
 {
@@ -149,20 +154,21 @@ struct hostent *lwip_gethostbyname(const char *name)
 }
 
 /**
- * Thread-safe variant of lwip_gethostbyname: instead of using a static
- * buffer, this function takes buffer and errno pointers as arguments
- * and uses these for the result.
+ * @brief lwip_gethostbyname() 的可重入版本
  *
- * @param name the hostname to resolve
- * @param ret pre-allocated struct where to store the result
- * @param buf pre-allocated buffer where to store additional data
- * @param buflen the size of buf
- * @param result pointer to a hostent pointer that is set to ret on success
- *               and set to zero on error
- * @param h_errnop pointer to an int where to store errors (instead of modifying
- *                 the global h_errno)
- * @return 0 on success, non-zero on error, additional error information
- *         is stored in *h_errnop instead of h_errno to be thread-safe
+ * @details 在调用者提供的 buf 中依次放置 gethostbyname_r_helper 与主机名副本，
+ *          用它们填充 ret 并把 *result 指向 ret；出错时 *result 置 NULL。
+ *          辅助结构与主机名所需空间按 MEM_ALIGNMENT 预留了对齐余量。
+ *
+ * @param[in] name 待解析的主机名
+ * @param[out] ret 调用者预分配的 hostent，用于存放结果
+ * @param[in] buf 调用者预分配的附加数据缓冲区
+ * @param[in] buflen buf 的字节数
+ * @param[out] result 成功时指向 ret，失败时置 NULL
+ * @param[out] h_errnop 用于返回错误码；为 NULL 时错误码写入局部变量后丢弃
+ *
+ * @return 成功返回 0，失败返回 -1 并在 *h_errnop 中给出 EINVAL、
+ *         ERANGE 或 HOST_NOT_FOUND
  */
 int lwip_gethostbyname_r(const char *name, struct hostent *ret, char *buf, size_t buflen, struct hostent **result, int *h_errnop)
 {
@@ -234,11 +240,12 @@ int lwip_gethostbyname_r(const char *name, struct hostent *ret, char *buf, size_
 }
 
 /**
- * Frees one or more addrinfo structures returned by getaddrinfo(), along with
- * any additional storage associated with those structures. If the ai_next field
- * of the structure is not null, the entire list of structures is freed.
+ * @brief 释放 lwip_getaddrinfo() 返回的地址链表
  *
- * @param ai struct addrinfo to free
+ * @details 沿 ai_next 遍历整条链表，把每个节点归还 MEMP_NETDB 内存池；
+ *          节点及其附加数据由同一次内存池分配获得，无需单独释放。
+ *
+ * @param[in] ai 待释放的链表首节点，可为 NULL
  */
 void lwip_freeaddrinfo(struct addrinfo *ai)
 {
@@ -252,23 +259,22 @@ void lwip_freeaddrinfo(struct addrinfo *ai)
 }
 
 /**
- * Translates the name of a service location (for example, a host name) and/or
- * a service name and returns a set of socket addresses and associated
- * information to be used in creating a socket with which to address the
- * specified service.
- * Memory for the result is allocated internally and must be freed by calling
- * lwip_freeaddrinfo()!
+ * @brief 把主机名/服务名解析为 socket 地址信息链表
  *
- * Due to a limitation in dns_gethostbyname, only the first address of a
- * host is returned.
- * Also, service names are not supported (only port numbers)!
+ * @details 服务名只接受十进制端口号；主机名为 NULL 时使用环回地址。
+ *          从 MEMP_NETDB 一次性分配 addrinfo、sockaddr_in 与主机名副本，
+ *          结果需由 lwip_freeaddrinfo() 释放。hints 仅用于复制
+ *          ai_socktype 与 ai_protocol。
  *
- * @param nodename descriptive name or address string of the host
- *                 (may be NULL -> local address)
- * @param servname port number as string of NULL
- * @param hints structure containing input values that set socktype and protocol
- * @param res pointer to a pointer where to store the result (set to NULL on failure)
- * @return 0 on success, non-zero on failure
+ * @param[in] nodename 主机名或地址字符串，可为 NULL 表示本地地址
+ * @param[in] servname 端口号字符串，可为 NULL
+ * @param[in] hints 提示信息，可为 NULL
+ * @param[out] res 成功时存放结果链表首节点，失败时置 NULL
+ *
+ * @return 成功返回 0，失败返回 EAI_FAIL、EAI_NONAME、EAI_SERVICE 或 EAI_MEMORY
+ *
+ * @note 总长度仅靠 LWIP_ASSERT 约束不超过 NETDB_ELEM_SIZE；关闭断言时
+ *       nodename 过长会导致 memset 越界写内存池元素，属代码现状，本批仅登记不改。
  */
 int lwip_getaddrinfo(const char *nodename, const char *servname, const struct addrinfo *hints, struct addrinfo **res)
 {

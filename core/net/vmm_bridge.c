@@ -54,9 +54,9 @@
  * @brief 网桥MAC条目结构，条目结构
  */
 struct bridge_mac_entry {
-    struct vmm_netport *port; /**< 端口 */
+    struct vmm_netport *port;       /**< 端口 */
     uint8_t             macaddr[6]; /**< MAC地址 */
-    uint64_t            timestamp; /**< 时间戳 */
+    uint64_t            timestamp;  /**< 时间戳 */
 };
 
 /**
@@ -64,10 +64,10 @@ struct bridge_mac_entry {
  */
 struct bridge_ctrl {
     struct vmm_netswitch    *nsw; /**< 网络交换 */
-    vmm_timer_event_t        ev; /**< 事件 */
-    vmm_rwlock_t             mac_table_lock; /**< mac_table_lock成员 */
-    uint32_t                 mac_table_sz; /**< mac_table_sz成员 */
-    struct bridge_mac_entry *mac_table; /**< mac_table成员 */
+    vmm_timer_event_t        ev;  /**< 事件 */
+    vmm_rwlock_t             mac_table_lock;
+    uint32_t                 mac_table_sz;
+    struct bridge_mac_entry *mac_table;
 };
 
 /**
@@ -104,9 +104,9 @@ static struct vmm_netport *bridge_mactable_learn_find(struct bridge_ctrl *br, co
     uint32_t                 i;
     uint64_t                 tstamp;
     irq_flags_t              f;
-    bool learn;
-    bool update;
-    bool found;
+    bool                     learn;
+    bool                     update;
+    bool                     found;
     struct vmm_netport      *dst;
     struct bridge_mac_entry *m;
 
@@ -242,28 +242,33 @@ static void bridge_timer_event(vmm_timer_event_t *ev)
 }
 
 /**
- *  Thread body responsible for sending the RX buffer packets
- *  to the destination port(s)
+ * @brief 网桥接收处理：按目的 MAC 转发数据包，未知单播和广播泛洪到其他端口
+ *
+ * @param nsw 网络交换机
+ * @param src 源端口
+ * @param mbuf 数据包
+ * @return VMM_OK 表示成功，否则返回错误码
  */
 static int bridge_rx_handler(struct vmm_netswitch *nsw, struct vmm_netport *src, struct vmm_mbuf *mbuf)
 {
     irq_flags_t         f;
-    const uint8_t *srcmac = NULL;
-    const uint8_t *dstmac = NULL;
+    const uint8_t      *srcmac    = NULL;
+    const uint8_t      *dstmac    = NULL;
     bool                broadcast = TRUE;
-    double_list_t      *l, *l1;
-    struct vmm_netport *dst = NULL;
+    double_list_t      *l;
+    double_list_t      *l1;
+    struct vmm_netport *dst  = NULL;
     struct vmm_netport *port = NULL;
-    struct bridge_ctrl *br = nsw->private;
+    struct bridge_ctrl *br   = nsw->private;
 
     /* Get source and destination mac addresses */
-    srcmac                 = ether_srcmac(mtod(mbuf, uint8_t *));
-    dstmac                 = ether_dstmac(mtod(mbuf, uint8_t *));
+    srcmac                   = ether_srcmac(mtod(mbuf, uint8_t *));
+    dstmac                   = ether_dstmac(mtod(mbuf, uint8_t *));
 
     /* Learn source mac address and find port
      * matching destination mac address
      */
-    dst                    = bridge_mactable_learn_find(br, dstmac, srcmac, src);
+    dst                      = bridge_mactable_learn_find(br, dstmac, srcmac, src);
 
     /* If the frame below cases then it should be unicast.
      *
@@ -345,7 +350,7 @@ static struct vmm_netswitch *bridge_create(struct vmm_netswitch_policy *policy, 
     nsw                       = vmm_netswitch_alloc(policy, name);
 
     if (!nsw) {
-        goto bridge_netswitch_alloc_failed; /**< bridge_netswitch_alloc_failed成员 */
+        goto bridge_netswitch_alloc_failed;
     }
 
     nsw->port2switch_xfer = bridge_rx_handler;
@@ -370,7 +375,7 @@ static struct vmm_netswitch *bridge_create(struct vmm_netswitch_policy *policy, 
 
     rc = vmm_netswitch_register(nsw, NULL, br);
 
-    if (rc) {
+    if (rc != 0) {
         goto bridge_netswitch_register_fail;
     }
 

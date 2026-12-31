@@ -44,6 +44,22 @@ static const struct io_page_table_init_fns *io_page_table_init_table[IO_PGTABLE_
 #endif
 };
 
+/**
+ * @brief 按页表格式分配一个 IO 页表实例并返回其操作集
+ *
+ * @details 先校验格式编号是否越界，再查 io_page_table_init_table 取得对应格式的
+ *          初始化函数集（若该格式未被配置编译进来则为 NULL，直接失败）；随后调用
+ *          格式相关的 alloc 回调真正分配页表，成功后回填 fmt、cookie 并把调用者
+ *          提供的 cfg 按值拷贝到实例中。返回的是内嵌在 io_page_table 中的 ops
+ *          成员地址，调用者可用 container_of 反推实例。
+ *
+ * @param[in] fmt 页表格式编号，必须小于 IO_PGTABLE_NUM_FMTS
+ * @param[in] cfg 页表配置，内容会被复制，调用后调用者无需继续持有
+ * @param[in] cookie 调用者私有数据，原样保存在实例中供回调使用
+ *
+ * @return 成功返回页表操作集指针；格式非法、格式未编译或分配失败时返回 NULL
+ */
+
 struct io_page_table_ops *alloc_io_page_table_ops(enum io_page_table_fmt fmt, struct io_page_table_cfg *cfg, void *cookie)
 {
     struct io_page_table                *iop;
@@ -72,9 +88,16 @@ struct io_page_table_ops *alloc_io_page_table_ops(enum io_page_table_fmt fmt, st
     return &iop->ops;
 }
 
-/*
- * It is the IOMMU driver's responsibility to ensure that the page table
- * is no longer accessible to the walker by this point.
+/**
+ * @brief 释放由 alloc_io_page_table_ops 分配的 IO 页表
+ *
+ * @details 对 NULL 直接返回；否则由 ops 反推出 io_page_table 实例，先执行一次
+ *          全量 TLB 刷新，再调用该格式注册的 free 回调回收页表内存。
+ *
+ * @param[in] ops alloc_io_page_table_ops 返回的操作集，可为 NULL
+ *
+ * @note 调用者（IOMMU 驱动）必须保证此刻硬件页表遍历器已无法访问该页表，
+ *       函数本身不做任何同步。
  */
 void free_io_page_table_ops(struct io_page_table_ops *ops)
 {

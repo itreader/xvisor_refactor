@@ -78,14 +78,48 @@ struct generic_timer_context {
     vmm_timer_event_t phys_ev;
 };
 
+/**
+ * @brief 初始化虚拟 CPU 的通用定时器上下文
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针
+ * @param context 通用定时器上下文指针的地址；为空时分配并回填
+ * @param phys_irq 物理定时器虚拟中断号
+ * @param virt_irq 虚拟定时器虚拟中断号
+ * @return 成功返回 VMM_OK；参数为空返回 VMM_ERR_INVALID；分配失败返回 VMM_ERR_NOMEM
+ */
 int generic_timer_vcpu_context_init(void *vcpu_ptr, void **context, uint32_t phys_irq, uint32_t virt_irq);
 
+/**
+ * @brief 反初始化并释放虚拟 CPU 的通用定时器上下文
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针
+ * @param context 通用定时器上下文指针的地址
+ * @return 成功返回 VMM_OK；参数或上下文为空返回 VMM_ERR_INVALID
+ */
 int generic_timer_vcpu_context_deinit(void *vcpu_ptr, void **context);
 
+/**
+ * @brief 保存虚拟 CPU 的通用定时器上下文
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针（未使用）
+ * @param context 通用定时器上下文指针
+ */
 void generic_timer_vcpu_context_save(void *vcpu_ptr, void *context);
 
+/**
+ * @brief 恢复虚拟 CPU 的通用定时器上下文（前置阶段）
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针
+ * @param context 通用定时器上下文指针
+ */
 void generic_timer_vcpu_context_restore(void *vcpu_ptr, void *context);
 
+/**
+ * @brief 恢复虚拟 CPU 通用定时器上下文的后续处理
+ *
+ * @param vcpu_ptr 虚拟 CPU 指针
+ * @param context 通用定时器上下文指针
+ */
 void generic_timer_vcpu_context_post_restore(void *vcpu_ptr, void *context);
 
 #endif /* __ASSEMBLY__ */

@@ -1,4 +1,7 @@
-/*
+/**
+ * @file md5.c
+ * @brief MD5 消息摘要算法实现（供 CHAP 认证与随机数池使用）。
+ *
  ***********************************************************************
  ** md5.c -- the source code for MD5 routines                         **
  ** RSA Data Security, Inc. MD5 Message-Digest Algorithm              **
@@ -109,8 +112,13 @@ static unsigned char PADDING[64] = {0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x
 #endif
 #endif
 
-/* The routine MD5Init initializes the message-digest context
-   mdContext. All fields are set to zero.
+/**
+ * @brief 初始化 MD5 计算上下文。
+ *
+ * @details 将已处理位数计数器 i[0]、i[1] 清零，并载入 RFC 1321 规定的
+ *          四个初始链接变量（buf[0..3]）。
+ *
+ * @param[out] mdContext 待初始化的 MD5 上下文。
  */
 void MD5Init(MD5_CTX *mdContext)
 {
@@ -123,9 +131,16 @@ void MD5Init(MD5_CTX *mdContext)
     mdContext->buf[3]                 = (u32_t)0x10325476UL;
 }
 
-/* The routine MD5Update updates the message-digest context to
-   account for the presence of each of the characters inBuf[0..inLen-1]
-   in the message whose digest is being computed.
+/**
+ * @brief 向 MD5 上下文追加输入数据并更新摘要状态。
+ *
+ * @details 逐字节填充 64 字节分组缓冲，每填满一组就按小端序组装 16 个
+ *          32 位字并调用 Transform()；同时维护 64 位消息位计数，其中
+ *          i[1] 通过 inLen 右移 29 位累计高位进位。
+ *
+ * @param[in,out] mdContext MD5 上下文。
+ * @param[in]     inBuf     输入数据缓冲区。
+ * @param[in]     inLen     输入数据的字节数。
  */
 void MD5Update(MD5_CTX *mdContext, unsigned char *inBuf, uint32_t inLen)
 {
@@ -166,8 +181,15 @@ void MD5Update(MD5_CTX *mdContext, unsigned char *inBuf, uint32_t inLen)
     }
 }
 
-/* The routine MD5Final terminates the message-digest computation and
-   ends with the desired message digest in mdContext->digest[0...15].
+/**
+ * @brief 结束 MD5 计算并输出 16 字节摘要。
+ *
+ * @details 先保存消息位长度，按 56 mod 64 的规则填充 PADDING，对最后一个
+ *          分组执行 Transform()，随后把小端序的 buf 写入 digest，并复制
+ *          16 字节到调用者缓冲区。
+ *
+ * @param[out]    hash      接收 16 字节摘要的缓冲区。
+ * @param[in,out] mdContext MD5 上下文，计算完成后其 digest 字段保存摘要。
  */
 void MD5Final(unsigned char hash[], MD5_CTX *mdContext)
 {
@@ -206,7 +228,14 @@ void MD5Final(unsigned char hash[], MD5_CTX *mdContext)
     SMEMCPY(hash, mdContext->digest, 16);
 }
 
-/* Basic MD5 step. Transforms buf based on in.
+/**
+ * @brief MD5 单分组压缩函数。
+ *
+ * @details 以 buf 中的四个链接变量为初值，对 in 中的 16 个 32 位字执行
+ *          四轮、每轮 16 步的 FF/GG/HH/II 变换，最后把结果累加回 buf。
+ *
+ * @param[in,out] buf 4 个 32 位链接变量。
+ * @param[in]     in  16 个 32 位输入字（已按小端序组装）。
  */
 static void Transform(u32_t *buf, u32_t *in)
 {

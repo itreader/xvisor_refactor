@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file igmp.c
+ * @brief IGMP（因特网组管理协议）v2 实现。
+ *
  * IGMP - Internet Group Management Protocol
  *
  */
@@ -38,30 +40,28 @@
  * source code.
  */
 
-/*-------------------------------------------------------------
-Note 1)
-Although the rfc requires V1 AND V2 capability
-we will only support v2 since now V1 is very old (August 1989)
-V1 can be added if required
-
-a debug print and statistic have been implemented to
-show this up.
--------------------------------------------------------------
--------------------------------------------------------------
-Note 2)
-A query for a specific group address (as opposed to ALLHOSTS)
-has now been implemented as I am unsure if it is required
-
-a debug print and statistic have been implemented to
-show this up.
--------------------------------------------------------------
--------------------------------------------------------------
-Note 3)
-The router alert rfc 2113 is implemented in outgoing packets
-but not checked rigorously incoming
--------------------------------------------------------------
-Steve Reynolds
-------------------------------------------------------------*/
+/**
+ * Note 1)
+ * Although the rfc requires V1 AND V2 capability
+ * we will only support v2 since now V1 is very old (August 1989)
+ * V1 can be added if required
+ *
+ * a debug print and statistic have been implemented to
+ * show this up.
+ *
+ * Note 2)
+ * A query for a specific group address (as opposed to ALLHOSTS)
+ * has now been implemented as I am unsure if it is required
+ *
+ * a debug print and statistic have been implemented to
+ * show this up.
+ *
+ * Note 3)
+ * The router alert rfc 2113 is implemented in outgoing packets
+ * but not checked rigorously incoming
+ *
+ * Steve Reynolds
+ */
 
 /*-----------------------------------------------------------------------------
  * RFC 988  - Host extensions for IP multicasting                         - V0
@@ -149,7 +149,10 @@ static ip_addr_t          allsystems;
 static ip_addr_t          allrouters;
 
 /**
- * Initialize the IGMP module
+ * @brief 初始化 IGMP 模块的全局组地址。
+ *
+ * @details 把 allsystems 置为 224.0.0.1（所有主机组）、allrouters 置为
+ *          224.0.0.2（所有路由器组）。
  */
 void igmp_init(void)
 {
@@ -161,7 +164,10 @@ void igmp_init(void)
 
 #ifdef LWIP_DEBUG
 /**
- * Dump global IGMP groups list
+ * @brief 调试输出全局 IGMP 组成员链表。
+ *
+ * @details 仅在 LWIP_DEBUG 下编译；逐个打印每个组的成员状态、组地址与所属
+ *          网络接口，未定义 LWIP_DEBUG 时该名字被宏定义为空。
  */
 void igmp_dump_group_list()
 {
@@ -181,9 +187,15 @@ void igmp_dump_group_list()
 #endif /* LWIP_DEBUG */
 
 /**
- * Start IGMP processing on interface
+ * @brief 在网络接口上启动 IGMP 处理。
  *
- * @param netif network interface on which start IGMP processing
+ * @details 查找（必要时创建）allsystems 组，成功则把其状态置为
+ *          IGMP_GROUP_IDLE_MEMBER、引用计数加 1，并在接口注册了 igmp_mac_filter
+ *          时把该组地址加入 MAC 层过滤。
+ *
+ * @param[in] netif 要启动 IGMP 的网络接口
+ *
+ * @return 成功返回 ERR_OK；分配组成员结构失败返回 ERR_MEM
  */
 err_t igmp_start(struct netif *netif)
 {
@@ -212,9 +224,15 @@ err_t igmp_start(struct netif *netif)
 }
 
 /**
- * Stop IGMP processing on interface
+ * @brief 停止网络接口上的 IGMP 处理。
  *
- * @param netif network interface on which stop IGMP processing
+ * @details 遍历全局组成员链表，摘除所有属于该接口的组：修正链表指针，若接口
+ *          注册了 igmp_mac_filter 则把组地址从 MAC 过滤中删除，最后归还
+ *          MEMP_IGMP_GROUP 池。
+ *
+ * @param[in] netif 要停止 IGMP 的网络接口
+ *
+ * @return 固定返回 ERR_OK
  */
 err_t igmp_stop(struct netif *netif)
 {
@@ -261,9 +279,12 @@ err_t igmp_stop(struct netif *netif)
 }
 
 /**
- * Report IGMP memberships for this interface
+ * @brief 为接口上的所有组重新安排成员关系报告。
  *
- * @param netif network interface on which report IGMP memberships
+ * @details 遍历全局链表，对属于该接口的每个组调用 igmp_delaying_member()，
+ *          以 IGMP_JOIN_DELAYING_MEMBER_TMR 为上限启动随机延迟上报定时器。
+ *
+ * @param[in] netif 要上报组成员关系的网络接口
  */
 void igmp_report_groups(struct netif *netif)
 {
@@ -281,12 +302,14 @@ void igmp_report_groups(struct netif *netif)
 }
 
 /**
- * Search for a group in the global igmp_group_list
+ * @brief 在全局组链表中查找指定接口上的指定组。
  *
- * @param ifp the network interface for which to look
- * @param addr the group ip address to search for
- * @return a struct igmp_group* if the group has been found,
- *         NULL if the group wasn't found.
+ * @details 线性遍历 igmp_group_list，同时比较接口指针与组地址。
+ *
+ * @param[in] ifp  要查找的网络接口
+ * @param[in] addr 要查找的组地址
+ *
+ * @return 找到时返回组成员结构指针；未找到返回 NULL
  */
 struct igmp_group *igmp_lookfor_group(struct netif *ifp, ip_addr_t *addr)
 {
@@ -307,12 +330,16 @@ struct igmp_group *igmp_lookfor_group(struct netif *ifp, ip_addr_t *addr)
 }
 
 /**
- * Search for a specific igmp group and create a new one if not found-
+ * @brief 查找指定组，不存在时新建一个组成员结构。
  *
- * @param ifp the network interface for which to look
- * @param addr the group ip address to search
- * @return a struct igmp_group*,
- *         NULL on memory error.
+ * @details 先调用 igmp_lookfor_group() 查找；未找到则从 MEMP_IGMP_GROUP 池
+ *          分配，初始化所属接口、组地址、定时器为 0、状态为
+ *          IGMP_GROUP_NON_MEMBER、引用计数为 0，并头插到全局链表。
+ *
+ * @param[in] ifp  组所属的网络接口
+ * @param[in] addr 组地址
+ *
+ * @return 已存在或新建的组成员结构；内存分配失败返回 NULL
  */
 struct igmp_group *igmp_lookup_group(struct netif *ifp, ip_addr_t *addr)
 {
@@ -349,10 +376,14 @@ struct igmp_group *igmp_lookup_group(struct netif *ifp, ip_addr_t *addr)
 }
 
 /**
- * Remove a group in the global igmp_group_list
+ * @brief 从全局组链表中摘除并释放一个组成员结构。
  *
- * @param group the group to remove from the global igmp_group_list
- * @return ERR_OK if group was removed from the list, an err_t otherwise
+ * @details 若目标是链表头则直接后移头指针，否则遍历找到其前驱并修正 next；
+ *          无论是否找到都会把该结构归还 MEMP_IGMP_GROUP 池。
+ *
+ * @param[in] group 要摘除的组成员
+ *
+ * @return 成功摘除返回 ERR_OK；链表中找不到该组返回 ERR_ARG
  */
 static err_t igmp_remove_group(struct igmp_group *group)
 {
@@ -385,11 +416,19 @@ static err_t igmp_remove_group(struct igmp_group *group)
 }
 
 /**
- * Called from ip_input() if a new IGMP packet is received.
+ * @brief 处理收到的 IGMP 报文（由 ip_input() 调用）。
  *
- * @param p received igmp packet, p->payload pointing to the ip header
- * @param inp network interface on which the packet was received
- * @param dest destination ip address of the igmp packet
+ * @details 先去掉 IP 首部并检查报文长度不小于 IGMP_MINLEN，再校验 IGMP
+ *          校验和，然后按目的地址查找组成员（找不到则丢弃）。对于成员关系
+ *          查询：目的为 allsystems 且组地址为 0 时是普遍查询，V1 查询
+ *          （maxresp 为 0）按 V2 处理，并为本接口上除 allsystems 外的所有组
+ *          安排延迟报告；否则若查询指定组，则为对应组安排延迟报告，组不存在
+ *          时丢弃。收到 V2 成员报告时，若本机处于延迟成员状态则停止定时器、
+ *          转为空闲成员。其他类型报文只累加 protorerr 统计。最后释放 pbuf。
+ *
+ * @param[in] p    收到的 IGMP 报文（payload 指向 IP 首部）
+ * @param[in] inp  收到报文的网络接口
+ * @param[in] dest 该 IGMP 报文的目的 IP 地址
  */
 void igmp_input(struct pbuf *p, struct netif *inp, ip_addr_t *dest)
 {
@@ -526,11 +565,19 @@ void igmp_input(struct pbuf *p, struct netif *inp, ip_addr_t *dest)
 }
 
 /**
- * Join a group on one network interface.
+ * @brief 在一个或多个网络接口上加入组播组。
  *
- * @param ifaddr ip address of the network interface which should join a new group
- * @param groupaddr the ip address of the group which to join
- * @return ERR_OK if group was joined on the netif(s), an err_t otherwise
+ * @details 先校验 groupaddr 必须是组播地址且不能是 allsystems。随后遍历
+ *          netif_list，对启用了 NETIF_FLAG_IGMP 且地址匹配 ifaddr（ifaddr 为
+ *          任意地址表示全部）的接口查找或新建组：若是新组，则首次使用时把组
+ *          地址加入 MAC 过滤、立即发送 V2 成员报告、启动延迟报告定时器并置为
+ *          IGMP_GROUP_DELAYING_MEMBER；最后把组引用计数加 1。
+ *
+ * @param[in] ifaddr    要加入组的接口地址，IP_ADDR_ANY 表示所有 IGMP 接口
+ * @param[in] groupaddr 要加入的组播组地址
+ *
+ * @return 至少在一个接口上加入成功返回 ERR_OK；地址非法或没有匹配接口返回
+ *         ERR_VAL；分配组成员失败返回 ERR_MEM
  */
 err_t igmp_joingroup(ip_addr_t *ifaddr, ip_addr_t *groupaddr)
 {
@@ -598,11 +645,18 @@ err_t igmp_joingroup(ip_addr_t *ifaddr, ip_addr_t *groupaddr)
 }
 
 /**
- * Leave a group on one network interface.
+ * @brief 在一个或多个网络接口上离开组播组。
  *
- * @param ifaddr ip address of the network interface which should leave a group
- * @param groupaddr the ip address of the group which to leave
- * @return ERR_OK if group was left on the netif(s), an err_t otherwise
+ * @details 先校验 groupaddr 必须是组播地址且不能是 allsystems。随后遍历
+ *          netif_list，对启用了 NETIF_FLAG_IGMP 且地址匹配 ifaddr 的接口查找
+ *          组：若引用计数不大于 1，则在本机是最后报告者时发送离开报文、把组
+ *          地址从 MAC 过滤中删除并释放组成员；否则只递减引用计数。
+ *
+ * @param[in] ifaddr    要离开组的接口地址，IP_ADDR_ANY 表示所有 IGMP 接口
+ * @param[in] groupaddr 要离开的组播组地址
+ *
+ * @return 至少在一个接口上离开成功返回 ERR_OK；地址非法或未加入任何组返回
+ *         ERR_VAL
  */
 err_t igmp_leavegroup(ip_addr_t *ifaddr, ip_addr_t *groupaddr)
 {
@@ -673,8 +727,10 @@ err_t igmp_leavegroup(ip_addr_t *ifaddr, ip_addr_t *groupaddr)
 }
 
 /**
- * The igmp timer function (both for NO_SYS=1 and =0)
- * Should be called every IGMP_TMR_INTERVAL milliseconds (100 ms is default).
+ * @brief IGMP 定时器，需每 IGMP_TMR_INTERVAL 毫秒调用一次。
+ *
+ * @details 遍历全局组成员链表，递减每个组的剩余定时器；减到 0 时调用
+ *          igmp_timeout() 处理该组的延迟报告。
  */
 void igmp_tmr(void)
 {
@@ -694,10 +750,12 @@ void igmp_tmr(void)
 }
 
 /**
- * Called if a timeout for one group is reached.
- * Sends a report for this group.
+ * @brief 组成员定时器到期处理：发送成员关系报告。
  *
- * @param group an igmp_group for which a timeout is reached
+ * @details 仅当组处于 IGMP_GROUP_DELAYING_MEMBER 状态时，累加 tx_report 统计
+ *          并向该组发送 V2 成员报告；其他状态不做处理。
+ *
+ * @param[in] group 定时器到期的组成员
  */
 static void igmp_timeout(struct igmp_group *group)
 {
@@ -713,11 +771,16 @@ static void igmp_timeout(struct igmp_group *group)
 }
 
 /**
- * Start a timer for an igmp group
+ * @brief 为一个组成员启动延迟报告定时器。
  *
- * @param group the igmp_group for which to start a timer
- * @param max_time the time in multiples of IGMP_TMR_INTERVAL (decrease with
- *        every call to igmp_tmr())
+ * @details max_time 为 0 时先提升为 1，然后取 1 ~ (max_time - 1) 之间的随机
+ *          值作为 tick 数，由 igmp_tmr() 每次调用递减。
+ *
+ * @param[in] group    要启动定时器的组成员
+ * @param[in] max_time 定时器上限，单位为 IGMP_TMR_INTERVAL 的倍数
+ *
+ * @note 当 max_time 等于 1 时，表达式 LWIP_RAND() % (max_time - 1) 会对 0 取
+ *       模，属于未定义行为（通常触发除零异常）。属代码现状，本批仅登记不改。
  */
 static void igmp_start_timer(struct igmp_group *group, u8_t max_time)
 {
@@ -731,10 +794,14 @@ static void igmp_start_timer(struct igmp_group *group, u8_t max_time)
 }
 
 /**
- * Delaying membership report for a group if necessary
+ * @brief 按查询中的最大响应时间安排延迟成员报告。
  *
- * @param group the igmp_group for which "delaying" membership report
- * @param maxresp query delay
+ * @details 若组当前空闲，或已处于延迟状态但定时器已停/新的 maxresp 更小，则
+ *          以 maxresp 为上限重新启动随机定时器，并把状态置为
+ *          IGMP_GROUP_DELAYING_MEMBER。
+ *
+ * @param[in] group   要安排报告的组成员
+ * @param[in] maxresp 查询报文中的最大响应时间
  */
 static void igmp_delaying_member(struct igmp_group *group, u8_t maxresp)
 {
@@ -746,22 +813,18 @@ static void igmp_delaying_member(struct igmp_group *group, u8_t maxresp)
 }
 
 /**
- * Sends an IP packet on a network interface. This function constructs the IP header
- * and calculates the IP header checksum. If the source IP address is NULL,
- * the IP address of the outgoing network interface is filled in as source address.
+ * @brief 在指定接口上发送带 Router Alert 选项的 IGMP 报文。
  *
- * @param p the packet to send (p->payload points to the data, e.g. next
-            protocol header; if dest == IP_HDRINCL, p already includes an IP
-            header and p->payload points to that IP header)
- * @param src the source IP address to send from (if src == IP_ADDR_ANY, the
- *         IP  address of the netif used to send is used as source address)
- * @param dest the destination IP address to send the packet to
- * @param ttl the TTL value to be set in the IP header
- * @param proto the PROTOCOL to be set in the IP header
- * @param netif the netif on which to send this packet
- * @return ERR_OK if the packet was sent OK
- *         ERR_BUF if p doesn't have enough space for IP/LINK headers
- *         returns errors returned by netif->output
+ * @details 构造 4 字节的 Router Alert 选项（0x9404，值 0），累加 igmp.xmit
+ *          统计后调用 ip_output_if_opt()，以 TTL=1、TOS=0、协议号
+ *          IP_PROTO_IGMP 发出。
+ *
+ * @param[in] p     待发送的 IGMP 报文
+ * @param[in] src   源 IP 地址
+ * @param[in] dest  目的 IP 地址
+ * @param[in] netif 发送所用的网络接口
+ *
+ * @return 发送结果，返回值含义见 ip_output_if_opt()
  */
 static err_t igmp_ip_output_if(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, struct netif *netif)
 {
@@ -774,10 +837,16 @@ static err_t igmp_ip_output_if(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, 
 }
 
 /**
- * Send an igmp packet to a specific group.
+ * @brief 构造并发送一个 IGMP 报文。
  *
- * @param group the group to which to send the packet
- * @param type the type of igmp packet to send
+ * @details 从 PBUF_RAM 分配 IGMP_MINLEN 字节的报文，源地址取接口地址。V2
+ *          成员报告发往组地址并置 last_reporter_flag；离开报文发往 allrouters
+ *          组。两种情况都写入消息类型、maxresp=0、计算 IGMP 校验和，再通过
+ *          igmp_ip_output_if() 发出。其他类型不实际发送。最后释放临时 pbuf；
+ *          分配失败时累加 memerr 统计。
+ *
+ * @param[in] group 报文所属的组成员
+ * @param[in] type  要发送的 IGMP 消息类型
  */
 static void igmp_send(struct igmp_group *group, u8_t type)
 {

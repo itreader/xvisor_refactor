@@ -111,6 +111,15 @@ struct aw_vic {
 
 static struct aw_vic awvic;
 
+/**
+ * @brief Allwinner INTC 中断应答
+ *
+ * @details 由硬件中断号确定所属 bank（0/1/2）与 bank 内位号，然后对该
+ *          bank 关闭使能位、置位屏蔽位并回写挂起寄存器清除该中断。
+ *          中断号超出 96（0..95）时不做任何操作。
+ *
+ * @param[in] d 主机中断描述符，使用 hw_irq_num
+ */
 static void aw_irq_ack(vmm_host_irq_t *d)
 {
     uint32_t mask = 1 << (d->hw_irq_num & 0x1f);
@@ -130,7 +139,15 @@ static void aw_irq_ack(vmm_host_irq_t *d)
     }
 }
 
-/* Mask an IRQ line, which means disabling the IRQ line */
+/**
+ * @brief 屏蔽一路 Allwinner INTC 中断
+ *
+ * @details 该控制器同时提供 enable 与 mask 两套寄存器，二者语义相反：
+ *          清除 enable 中的位并把 mask 中对应位置 1，才真正禁止中断。
+ *          中断号超出 96 时不做操作。
+ *
+ * @param[in] d 主机中断描述符，使用 hw_irq_num
+ */
 static void aw_irq_mask(vmm_host_irq_t *d)
 {
     uint32_t mask = 1 << (d->hw_irq_num & 0x1f);
@@ -147,6 +164,15 @@ static void aw_irq_mask(vmm_host_irq_t *d)
     }
 }
 
+/**
+ * @brief 使能一路 Allwinner INTC 中断
+ *
+ * @details 置位 enable 中对应位并清除 mask 中对应位。若使能的是 0 号
+ *          中断（AW_INT_IRQNO_ENMI，外部 NMI 源），还必须回写挂起
+ *          寄存器清除其挂起位，否则会立刻再次触发。
+ *
+ * @param[in] d 主机中断描述符，使用 hw_irq_num
+ */
 static void aw_irq_unmask(vmm_host_irq_t *d)
 {
     uint32_t mask = 1 << (d->hw_irq_num & 0x1f);
@@ -175,6 +201,19 @@ static vmm_host_irq_chip_t aw_vic_chip = {
     .irq_unmask = aw_irq_unmask,
 };
 
+/**
+ * @brief 扫描挂起寄存器得到当前应处理的中断
+ *
+ * @details 依次读取 bank0..2 的 IRQ 挂起寄存器，取第一个非零者；先用
+ *          4 位一组跳过全零的 nibble，再用 1 位步进定位最低置位，从而
+ *          得到 bank 内偏移，加上 bank 基号后换算为主机中断号。这种
+ *          分级扫描比逐位判断更快。
+ *
+ * @param[in] cpu_irq_no 平台给出的 CPU 中断号（本实现未使用）
+ * @param[in] prev_irq 上一次处理的中断号（本实现未使用）
+ *
+ * @return 主机中断号；三个 bank 均无挂起中断时返回 UINT_MAX
+ */
 static uint32_t aw_intc_irq_active(uint32_t cpu_irq_no, uint32_t prev_irq)
 {
     register uint32_t i, s;
@@ -208,6 +247,23 @@ static uint32_t aw_intc_irq_active(uint32_t cpu_irq_no, uint32_t prev_irq)
     return UINT_MAX;
 }
 
+/**
+ * @brief 解析 Allwinner INTC 的两单元中断描述
+ *
+ * @details 要求 intsize 为 2，第一单元为 bank 号（0..2），第二单元为
+ *          bank 内位号（0..31）；越界通过 WARN_ON 记录并返回
+ *          VMM_ERR_INVALID。成功后按 bank*32+bit 得到硬件中断号，类型
+ *          置为 VMM_IRQ_TYPE_NONE。
+ *
+ * @param[in] d 目标 IRQ 域（未使用）
+ * @param[in] ctrlr 中断控制器节点（未使用）
+ * @param[in] intspec 中断描述数组
+ * @param[in] intsize 描述单元个数
+ * @param[out] out_hw_irq 计算出的硬件中断号
+ * @param[out] out_type 中断触发类型
+ *
+ * @return 0 表示成功，VMM_ERR_INVALID 表示描述非法
+ */
 static int aw_intc_xlate(
     struct vmm_host_irq_domain *d, vmm_device_tree_node_t *ctrlr, const uint32_t *intspec, uint32_t intsize, uint64_t *out_hw_irq, uint32_t *out_type)
 {
@@ -224,7 +280,7 @@ static int aw_intc_xlate(
     }
 
     *out_hw_irq = intspec[0] * AW_IRQS_PER_BANK + intspec[1];
-    *out_type  = VMM_IRQ_TYPE_NONE;
+    *out_type   = VMM_IRQ_TYPE_NONE;
 
     return 0;
 }
@@ -233,6 +289,21 @@ static struct vmm_host_irq_domain_ops aw_intc_ops = {
     .xlate = aw_intc_xlate,
 };
 
+/**
+ * @brief 初始化 Allwinner Sun4i 中断控制器
+ *
+ * @details 读取可选 "irq_start" 作为域起始号，创建 96 路中断域并映射
+ *          寄存器，预先算出各 bank 的使能/屏蔽/挂起寄存器地址。随后
+ *          关闭全部中断、屏蔽全部中断、清除 IRQ 与 FIQ 挂起位、开启
+ *          保护模式并把外部中断源类型配置为 0。最后为 96 个中断建立
+ *          映射，统一绑定 aw_vic_chip 与电平中断处理，并注册 active
+ *          IRQ 回调。
+ *
+ * @param[in] node "allwinner,sun4i-ic" 节点
+ *
+ * @return VMM_OK 表示成功；域创建失败返回 VMM_ERR_FAIL，寄存器映射
+ *         失败返回该错误码并回滚已创建的域
+ */
 static int __init aw_intc_device_tree_init(vmm_device_tree_node_t *node)
 {
     int      hirq, rc;

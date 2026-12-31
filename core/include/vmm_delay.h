@@ -18,7 +18,11 @@
  *
  * @file vmm_delay.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief 软延迟子系统头文件
+ * @brief 软延迟接口
+ *
+ * @details 提供两类时间控制接口：vmm_*sleep() 通过等待队列定时器
+ *          主动让出 CPU，vmm_*delay() 基于校准后的延时循环忙等待。
+ *          延时循环参数在系统启动及 CPU 热插拔上线时校准。
  */
 #ifndef _VMM_DELAY_H__
 #define _VMM_DELAY_H__
@@ -26,69 +30,102 @@
 #include <vmm_types.h>
 
 /**
- * @brief usleep
- * @param usecs 微秒值
+ * @brief 微秒级睡眠
+ *
+ * 基于等待队列定时器实现，睡眠期间当前 VCPU 被挂起。
+ *
+ * @param usecs 睡眠的微秒数
  */
 void vmm_usleep(uint64_t usecs);
 
 /**
- * @brief msleep
- * @param msecs 毫秒值
+ * @brief 毫秒级睡眠
+ *
+ * 基于等待队列定时器实现，睡眠期间当前 VCPU 被挂起。
+ *
+ * @param msecs 睡眠的毫秒数
  */
 void vmm_msleep(uint64_t msecs);
 
 /**
- * @brief ssleep
- * @param secs 秒数
+ * @brief 秒级睡眠
+ *
+ * 基于等待队列定时器实现，睡眠期间当前 VCPU 被挂起。
+ *
+ * @param secs 睡眠的秒数
  */
 void vmm_ssleep(uint64_t secs);
 
 /**
- * @brief ndelay
- * @param nsecs 时间值（纳秒）
+ * @brief 纳秒级忙等待延迟
+ *
+ * 基于校准后的延时循环忙等待，不休眠当前 VCPU。
+ *
+ * @param nsecs 延迟的纳秒数
  */
 void vmm_ndelay(uint64_t nsecs);
 
 /**
- * @brief udelay
- * @param usecs 微秒值
+ * @brief 微秒级忙等待延迟
+ *
+ * 基于校准后的延时循环忙等待，不休眠当前 VCPU。
+ *
+ * @param usecs 延迟的微秒数
  */
 void vmm_udelay(uint64_t usecs);
 
 /**
- * @brief mdelay
- * @param msecs 毫秒值
+ * @brief 毫秒级忙等待延迟
+ *
+ * 基于校准后的延时循环忙等待，不休眠当前 VCPU。
+ *
+ * @param msecs 延迟的毫秒数
  */
 void vmm_mdelay(uint64_t msecs);
 
 /**
- * @brief sdelay
- * @param secs 秒数
+ * @brief 秒级忙等待延迟
+ *
+ * 基于校准后的延时循环忙等待，不休眠当前 VCPU。
+ *
+ * @param secs 延迟的秒数
  */
 void vmm_sdelay(uint64_t secs);
 
 /**
- * @brief 估算CPU主频（MHz），用于校准延迟循环
- * @param cpu CPU编号
- * @return 返回64位无符号整数值
+ * @brief 估算指定 CPU 的频率（MHz）
+ *
+ * 根据该 CPU 已校准的“每微秒延时循环次数”换算。
+ *
+ * @param cpu CPU 编号
+ * @return 估算的 CPU 频率（MHz）
  */
 uint64_t vmm_delay_estimate_cpu_mhz(uint32_t cpu);
 
 /**
- * @brief 估算CPU主频（KHz），用于校准延迟循环
- * @param cpu CPU编号
- * @return 返回64位无符号整数值
+ * @brief 估算指定 CPU 的频率（KHz）
+ *
+ * 根据该 CPU 已校准的“每毫秒延时循环次数”换算。
+ *
+ * @param cpu CPU 编号
+ * @return 估算的 CPU 频率（KHz）
  */
 uint64_t vmm_delay_estimate_cpu_khz(uint32_t cpu);
 
 /**
- * @brief 重新校准延迟循环参数
+ * @brief 重新校准当前 CPU 的延时循环参数
+ *
+ * 在关中断状态下测量执行 1000000 次延时循环的耗时，据此计算
+ * 每纳秒、微秒、毫秒对应的循环次数。
  */
 void vmm_delay_recaliberate(void);
 
 /**
- * @brief 初始化延迟
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 初始化软延迟子系统
+ *
+ * 注册 CPU 热插拔通知器，使每个 CPU 上线时重新校准延时循环参数。
+ *
+ * @return VMM_OK 表示成功；否则返回 CPU 热插拔通知器注册的错误码
  */
 int vmm_delay_init(void);
 

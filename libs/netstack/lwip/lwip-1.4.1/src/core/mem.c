@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file mem.c
+ * @brief lwIP 动态内存管理器（标准 C 库 malloc 的轻量替代实现）。
+ *
  * Dynamic memory manager
  *
  * This is a lightweight replacement for the standard C library malloc().
@@ -69,11 +71,18 @@
 /* lwIP head implemented with different sized pools */
 
 /**
- * Allocate memory: determine the smallest pool that is big enough
- * to contain an element of 'size' and get an element from that pool.
+ * @brief 从尺寸合适的静态内存池中分配一块内存。
  *
- * @param size the size in bytes of the memory needed
- * @return a pointer to the allocated memory or NULL if the pool is empty
+ * @details 先把请求尺寸加上 memp_malloc_helper 头部（按对齐取整）得到
+ *          required_size，再从 MEMP_POOL_FIRST 向上找到第一个池容量不小于
+ *          required_size 的池，并调用 memp_malloc() 取出一个元素；随后记录元素
+ *          所属池号，返回元素头部之后可供用户使用的地址。若没有池足够大，
+ *          触发断言并返回 NULL；若开启 MEM_USE_POOLS_TRY_BIGGER_POOL，则在
+ *          当前池为空时继续尝试更大的池。
+ *
+ * @param[in] size 请求分配的内存字节数
+ *
+ * @return 成功时返回分配到的内存指针；池为空或没有池能容纳该尺寸时返回 NULL
  */
 void *mem_malloc(mem_size_t size)
 {
@@ -124,11 +133,13 @@ void *mem_malloc(mem_size_t size)
 }
 
 /**
- * Free memory previously allocated by mem_malloc. Loads the pool number
- * and calls memp_free with that pool number to put the element back into
- * its pool
+ * @brief 释放由池版本 mem_malloc() 分配的内存。
  *
- * @param rmem the memory element to free
+ * @details 由用户指针回退 LWIP_MEM_ALIGN_SIZE(sizeof(struct memp_malloc_helper))
+ *          字节得到元素头，从中读出保存的池号，再调用 memp_free() 把整个元素
+ *          归还到对应池。传入指针必须来自池版本 mem_malloc()，且保持对齐。
+ *
+ * @param[in] rmem 待释放的内存指针（mem_malloc() 的返回值）
  */
 void mem_free(void *rmem)
 {
@@ -224,15 +235,17 @@ static volatile u8_t mem_free_count;
 #endif /* LWIP_ALLOW_MEM_FREE_FROM_OTHER_CONTEXT */
 
 /**
- * "Plug holes" by combining adjacent empty struct mems.
- * After this function is through, there should not exist
- * one empty struct mem pointing to another empty struct mem.
+ * @brief 合并相邻的空闲内存块，消除堆中的空洞。
  *
- * @param mem this points to a struct mem which just has been freed
- * @internal this function is only called by mem_free() and mem_trim()
+ * @details 先向后合并：若 mem 的下一个块未使用且不是堆尾，则把下一块并入 mem，
+ *          修正后继块的 prev 指针，并在必要时把 lfree 指向 mem；再向前合并：
+ *          若前一块未使用，则把 mem 并入前一块，同样修正后继块 prev 并在必要时
+ *          更新 lfree。函数返回后不存在“空闲块指向另一个空闲块”的情况。
  *
- * This assumes access to the heap is protected by the calling function
- * already.
+ * @param[in,out] mem 刚被释放、需要与邻居合并的内存块
+ *
+ * @note 调用者必须已经持有堆访问保护（信号量或 SYS_ARCH_PROTECT），
+ *       函数内部不再加锁。
  */
 static void plug_holes(struct mem *mem)
 {
@@ -273,7 +286,13 @@ static void plug_holes(struct mem *mem)
 }
 
 /**
- * Zero the heap and initialize start, end and lowest-free
+ * @brief 初始化堆：清零空闲链表并设置堆首、堆尾与最低空闲块指针。
+ *
+ * @details 把 LWIP_RAM_HEAP_POINTER 按 MEM_ALIGNMENT 对齐后作为 ram；初始化
+ *          ram 处的第一个 struct mem（next 指向堆尾、prev 为 0、未使用）以及
+ *          ram_end（used 置 1，next/prev 均指向自身偏移 MEM_SIZE_ALIGNED），
+ *          并把 lfree 指向堆首；随后更新可用内存统计，最后创建 mem_mutex，
+ *          创建失败时触发断言。
  */
 void mem_init(void)
 {
@@ -305,10 +324,15 @@ void mem_init(void)
 }
 
 /**
- * Put a struct mem back on the heap
+ * @brief 把 mem_malloc() 分配的块归还堆，并合并相邻空闲块。
  *
- * @param rmem is the data portion of a struct mem as returned by a previous
- *             call to mem_malloc()
+ * @details 拒绝 NULL 指针（仅打印调试信息后返回）；校验指针对齐及是否落在
+ *          [ram, ram_end) 范围内，非法地址只累加 illegal 统计并返回。合法时
+ *          由用户指针减去 SIZEOF_STRUCT_MEM 得到块头，将 used 清零；若该块
+ *          地址低于 lfree 则更新 lfree，递减已用内存统计，最后调用 plug_holes()
+ *          与前后空闲块合并。
+ *
+ * @param[in] rmem 待释放的内存指针，必须是 mem_malloc() 的返回值
  */
 void mem_free(void *rmem)
 {
@@ -359,14 +383,21 @@ void mem_free(void *rmem)
 }
 
 /**
- * Shrink memory returned by mem_malloc().
+ * @brief 就地缩小一块已分配内存。
  *
- * @param rmem pointer to memory allocated by mem_malloc the is to be shrinked
- * @param newsize required size after shrinking (needs to be smaller than or
- *                equal to the previous size)
- * @return for compatibility reasons: is always == rmem, at the moment
- *         or NULL if newsize is > old size, in which case rmem is NOT touched
- *         or freed!
+ * @details 先把 newsize 按 MEM_ALIGNMENT 取整并至少提升到 MIN_SIZE_ALIGNED；
+ *          newsize 超过整个堆容量时返回 NULL。校验指针合法后计算当前块可用的
+ *          数据区大小 size：newsize 大于 size 时返回 NULL 且不改动内存，
+ *          newsize 等于 size 时直接返回。缩小后若下一块空闲，则把空闲块头整体
+ *          前移并修正链表；若下一块已使用但剩余空间仍能容纳一个块头和
+ *          MIN_SIZE_ALIGNED 数据，则拆分出新的空闲块；否则剩余空间留在原块内
+ *          不作处理。
+ *
+ * @param[in] rmem    由 mem_malloc() 返回、需要缩小的内存指针
+ * @param[in] newsize 缩小后的目标字节数（不得大于原大小）
+ *
+ * @return 成功时返回 rmem（指针不变）；newsize 大于原大小或超过堆容量时返回
+ *         NULL，此时原内存既不被修改也不被释放
  */
 void *mem_trim(void *rmem, mem_size_t newsize)
 {
@@ -496,13 +527,20 @@ void *mem_trim(void *rmem, mem_size_t newsize)
 }
 
 /**
- * Adam's mem_malloc() plus solution for bug #17922
- * Allocate a block of memory with a minimum of 'size' bytes.
+ * @brief 从堆中分配至少 size 字节的连续内存。
  *
- * @param size is the minimum size of the requested block in bytes.
- * @return pointer to allocated memory or NULL if no free memory was found.
+ * @details size 为 0、或对齐并提升到 MIN_SIZE_ALIGNED 后超过堆容量时返回
+ *          NULL。加锁后从 lfree 开始沿 next 链扫描空闲块：若空闲块的数据区
+ *          除请求尺寸外还能容纳一个块头和 MIN_SIZE_ALIGNED 数据，就拆分出
+ *          新的空闲块（mem2），否则整块分配。若被分配的块正是 lfree，则继续
+ *          向后寻找下一个空闲块并更新 lfree。开启
+ *          LWIP_ALLOW_MEM_FREE_FROM_OTHER_CONTEXT 时，若扫描期间有 mem_free()
+ *          或 mem_trim() 插入，则重新开始扫描。
  *
- * Note that the returned value will always be aligned (as defined by MEM_ALIGNMENT).
+ * @param[in] size 请求分配的最小字节数
+ *
+ * @return 成功时返回按 MEM_ALIGNMENT 对齐的内存指针；找不到足够大的空闲块时
+ *         返回 NULL 并累加 err 统计
  */
 void *mem_malloc(mem_size_t size)
 {
@@ -655,14 +693,19 @@ void *mem_malloc(mem_size_t size)
 
 #endif /* MEM_USE_POOLS */
 /**
- * Contiguously allocates enough space for count objects that are size bytes
- * of memory each and returns a pointer to the allocated memory.
+ * @brief 分配 count 个 size 字节的对象并把内存清零。
  *
- * The allocated memory is filled with bytes of value zero.
+ * @details 以 count * size 调用 mem_malloc()，分配成功后用 memset() 把整块
+ *          内存置 0。
  *
- * @param count number of objects to allocate
- * @param size size of the objects to allocate
- * @return pointer to allocated memory / NULL pointer if there is an error
+ * @param[in] count 对象个数
+ * @param[in] size  每个对象的字节数
+ *
+ * @return 成功时返回清零后的内存指针；分配失败时返回 NULL
+ *
+ * @note count * size 未做溢出检查：乘积在 mem_size_t 上回绕时 mem_malloc()
+ *       只分配回绕后的大小，而 memset() 仍按 size_t 计算长度，可能越界清零。
+ *       属代码现状，本批仅登记不改。
  */
 void *mem_calloc(mem_size_t count, mem_size_t size)
 {

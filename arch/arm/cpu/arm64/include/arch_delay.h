@@ -25,11 +25,25 @@
 
 #include <vmm_types.h>
 
-/** Low-level delay loop */
+/**
+ * @brief 低层空转延迟循环
+ *
+ * @param count 循环执行次数（每次递减并判断，直至减到 0）
+ *
+ * @details 汇编实现（cpu_delay.S）：sub + b.hi 组成的自减循环，
+ *          不保证精确时间，仅用于粗粒度忙等待。
+ */
 void arch_delay_loop(uint64_t count);
 
-/** Estimated cycles for given loop count
- *  Note: This can be processor specific
+/**
+ * @brief 由延迟循环次数估算消耗的机器周期数
+ *
+ * @param count 延迟循环次数
+ * @return 估算的机器周期数
+ *
+ * @details 汇编实现：ARM64 上按每次循环 3 个周期计算，
+ *          即返回值 = count * 3。
+ * @note 该换算比例与具体处理器相关
  */
 uint64_t arch_delay_loop_cycles(uint64_t count);
 

@@ -27,6 +27,9 @@
  * Implementation of the ARM RealView clock trees.
  */
 
+/*
+ * RealView OSC0/OSC4 共用的 ICST307 参数表，参考频率 24MHz。
+ */
 static const struct icst_params realview_oscvco_params = {
     .ref     = 24000000,
     .vco_max = ICST307_VCO_MAX,
@@ -39,20 +42,36 @@ static const struct icst_params realview_oscvco_params = {
     .idx2s   = icst307_idx2s,
 };
 
+/*
+ * OSC0 描述：PB1176 使用，偏移 0x0C。
+ */
 static const struct clock_icst_desc __initdata realview_osc0_desc = {
     .params      = &realview_oscvco_params,
     .vco_offset  = REALVIEW_SYS_OSC0_OFFSET,
     .lock_offset = REALVIEW_SYS_LOCK_OFFSET,
 };
 
+/*
+ * OSC4 描述：其余 RealView 板使用，偏移 0x1C。
+ */
 static const struct clock_icst_desc __initdata realview_osc4_desc = {
     .params      = &realview_oscvco_params,
     .vco_offset  = REALVIEW_SYS_OSC4_OFFSET,
     .lock_offset = REALVIEW_SYS_LOCK_OFFSET,
 };
 
-/*
- * realview_clock_init() - set up the RealView clock tree
+/**
+ * @brief 建立 RealView 开发板的时钟树
+ *
+ * @details 注册 dummy APB 时钟、24MHz 与 1MHz 固定时钟，并为 UART、KMI、
+ *          MMC、SSP、LCD 等设备登记别名；随后按板型选择 OSC0 或 OSC4
+ *          寄存器偏移注册 ICST VCO 时钟，再给两个 LCD 控制器登记时钟。
+ *
+ * @param[in] sysbase   系统控制器寄存器基址
+ * @param[in] is_pb1176 为真表示 PB1176 板，UART3/4 位于 dev 芯片而不是 FPGA
+ *
+ * @note 所有注册调用的返回值都没有检查，失败时错误指针仍会传给后续
+ *       的 clock_register_clockdev。属代码现状，本批仅登记不改。
  */
 void __init realview_clock_init(void __iomem *sysbase, bool is_pb1176)
 {

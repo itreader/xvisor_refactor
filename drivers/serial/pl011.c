@@ -40,6 +40,16 @@
 #define MODULE_INIT      pl011_driver_init
 #define MODULE_EXIT      pl011_driver_exit
 
+/**
+ * @brief 查询 PL011 接收 FIFO 是否有可读数据
+ *
+ * @details 读取标志寄存器 FR，检查 RXFE（接收 FIFO 空）位。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 有数据返回 TRUE；FIFO 为空返回 FALSE
+ */
+
 bool pl011_lowlevel_can_getc(virtual_addr_t base)
 {
     if (vmm_in_8((void *)(base + UART_PL011_FR)) & UART_PL011_FR_RXFE) {
@@ -49,13 +59,28 @@ bool pl011_lowlevel_can_getc(virtual_addr_t base)
     return TRUE;
 }
 
+/**
+ * @brief 阻塞地从 PL011 读取一个字节
+ *
+ * @details 先自旋等待接收 FIFO 非空，再从数据寄存器 DR 读取 16 位数据；
+ *          若高位携带错误标志（帧错误、奇偶错误、溢出等），写 ECR 清错误
+ *          并返回 -1。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 读到的字节（低 8 位）
+ *
+ * @note 返回值类型为 uint8_t，错误分支的 -1 会被截断成 0xFF，调用者无法
+ *       区分错误与真实数据 0xFF。
+ */
+
 uint8_t pl011_lowlevel_getc(virtual_addr_t base)
 {
     uint16_t data;
 
     /* Wait until there is data in the FIFO */
-    while (!pl011_lowlevel_can_getc(base))
-        ;
+    while (!pl011_lowlevel_can_getc(base)) {
+    }
 
     data = vmm_in_le16((void *)(base + UART_PL011_DR));
 
@@ -69,6 +94,16 @@ uint8_t pl011_lowlevel_getc(virtual_addr_t base)
     return (char)(data & 0xFF);
 }
 
+/**
+ * @brief 查询 PL011 发送 FIFO 是否可写
+ *
+ * @details 读取标志寄存器 FR，检查 TXFF（发送 FIFO 满）位。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 可写返回 TRUE；FIFO 已满返回 FALSE
+ */
+
 bool pl011_lowlevel_can_putc(virtual_addr_t base)
 {
     if (vmm_in_8((void *)(base + UART_PL011_FR)) & UART_PL011_FR_TXFF) {
@@ -78,15 +113,43 @@ bool pl011_lowlevel_can_putc(virtual_addr_t base)
     return TRUE;
 }
 
+/**
+ * @brief 阻塞地向 PL011 写入一个字节
+ *
+ * @details 自旋等待发送 FIFO 有空位，然后把 ch 写入数据寄存器 DR。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] ch 待发送字节
+ */
+
 void pl011_lowlevel_putc(virtual_addr_t base, uint8_t ch)
 {
     /* Wait until there is space in the FIFO */
-    while (!pl011_lowlevel_can_putc(base))
-        ;
+    while (!pl011_lowlevel_can_putc(base)) {
+    }
 
     /* Send the character */
     vmm_out_8((void *)(base + UART_PL011_DR), ch);
 }
+
+/**
+ * @brief 初始化 PL011 控制器
+ *
+ * @details 实现要点：
+ *          1. 先清零控制寄存器 CR 关闭 UART；
+ *          2. skip_baudrate_config 为 FALSE 时按
+ *             IBRD = clk / (16 * baud)、FBRD = round(64 * clk mod (16 * baud)
+ *             / (16 * baud)) 计算并写入分频寄存器，为 TRUE 时沿用引导
+ *             程序已配置的波特率；
+ *          3. LCRH 配置为 8 数据位、1 停止位、无校验、使能 FIFO；
+ *          4. 清 IFLS 中的 RXIFL 字段，使 RX FIFO 达到 1/8 满即触发中断；
+ *          5. 最后写入 CR，使能 UART、发送与接收。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] skip_baudrate_config 是否跳过波特率寄存器配置
+ * @param[in] baudrate 目标波特率
+ * @param[in] input_clock UART 输入时钟频率
+ */
 
 void pl011_lowlevel_init(virtual_addr_t base, bool skip_baudrate_config, uint32_t baudrate, uint32_t input_clock)
 {
@@ -146,6 +209,20 @@ struct pl011_port {
     uint16_t       mask;
 };
 
+/**
+ * @brief PL011 中断处理程序
+ *
+ * @details 读取屏蔽后的中断状态 MIS：
+ *          1. 若 RXMIS 或 RTMIS 置位，则循环从 RX FIFO 取字节并通过
+ *             serial_rx 投递给串口框架；
+ *          2. 最后把读到的状态位写回 ICR 清除中断。
+ *
+ * @param[in] irq_no 中断号（本实现未使用）
+ * @param[in] dev 指向 struct pl011_port
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
+ */
+
 static vmm_irq_return_t pl011_irq_handler(int irq_no, void *dev)
 {
     uint8_t            ch;
@@ -170,6 +247,19 @@ static vmm_irq_return_t pl011_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief PL011 发送回调，供串口框架写出数据
+ *
+ * @details 逐字节检查发送 FIFO 是否可写，可写则写入；FIFO 满时提前退出，
+ *          因此返回值可能小于 len。
+ *
+ * @param[in] p 串口实例，用于取出 tx private（struct pl011_port）
+ * @param[in] src 待发送数据
+ * @param[in] len 待发送字节数
+ *
+ * @return 实际写入 FIFO 的字节数
+ */
+
 static uint32_t pl011_tx(struct serial *p, uint8_t *src, size_t len)
 {
     uint32_t           i;
@@ -185,6 +275,23 @@ static uint32_t pl011_tx(struct serial *p, uint8_t *src, size_t len)
 
     return i;
 }
+
+/**
+ * @brief PL011 驱动 probe：解析设备树并初始化串口
+ *
+ * @details 实现要点：
+ *          1. 分配 struct pl011_port，申请寄存器映射；
+ *          2. 读取 "baudrate" 属性，缺失时默认 115200；
+ *          3. 读取输入时钟频率，失败则置 skip_baudrate_config 跳过分频配置；
+ *          4. 解析并注册中断，调用 pl011_lowlevel_init 完成底层初始化；
+ *          5. 以 256 字节接收 FIFO 创建串口框架实例，保存到 dev->private；
+ *          6. 使能 RXIM/RTIM 接收中断。
+ *          失败路径按 free_irq / free_reg / free_port 逆序回收资源。
+ *
+ * @param[in] dev 设备模型中的 PL011 设备
+ *
+ * @return VMM_OK 表示成功，否则为负错误码
+ */
 
 static int pl011_driver_probe(vmm_device_t *dev)
 {
@@ -256,6 +363,17 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief PL011 驱动 remove：关闭中断并释放资源
+ *
+ * @details 屏蔽 RX 接收中断后，依次销毁串口框架实例、注销中断、
+ *          释放寄存器映射与端口结构，并把 dev->private 置空。
+ *
+ * @param[in] dev 设备模型中的 PL011 设备
+ *
+ * @return 恒为 VMM_OK；dev->private 为空时直接返回
+ */
+
 static int pl011_driver_remove(vmm_device_t *dev)
 {
     struct pl011_port *port = dev->private;
@@ -290,10 +408,22 @@ static vmm_driver_t pl011_driver = {
     .remove      = pl011_driver_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 PL011 设备驱动
+ *
+ * @details 以 compatible = "arm,pl011" 匹配表注册 vmm_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init pl011_driver_init(void)
 {
     return vmm_device_driver_register_driver(&pl011_driver);
 }
+
+/**
+ * @brief 模块退出：注销 PL011 设备驱动
+ */
 
 static void __exit pl011_driver_exit(void)
 {

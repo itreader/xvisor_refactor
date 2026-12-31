@@ -59,6 +59,24 @@ static const uint32_t cfb_tab16_le[] = {0x00000000, 0xffff0000, 0x0000ffff, 0xff
 
 static const uint32_t cfb_tab32[]    = {0x00000000, 0xffffffff};
 
+/**
+ * @brief 把 8 位/像素的颜色图像逐点展开到系统内存帧缓冲
+ *
+ * @details 与 @c cfbimgblt.c 中的同名函数一致，但目标位于普通系统内存，
+ *          直接通过指针读写而不用 @c FB_READL/@c FB_WRITEL。每个源字节
+ *          作为颜色值，TRUECOLOR/DIRECTCOLOR 模式下先经 @c pseudo_palette
+ *          查表；像素按 32 位字打包，字满即写出，行首/行尾用掩码合并以
+ *          保留相邻像素。@p pitch_index 非零时每行都要重新对齐目标地址。
+ *
+ * @param[in] image 源图像描述，@c data 按字节存放颜色索引
+ * @param[in] p 目标帧缓冲信息，提供 @c pseudo_palette、像素序与行跨度
+ * @param[in,out] dst1 本行起始写地址
+ * @param[in] start_index 本行首像素在目标字内的位偏移
+ * @param[in] pitch_index 行跨度相对于 4 字节对齐的余量（以位计），0 表示行首天然对齐
+ *
+ * @return 无
+ */
+
 static void color_imageblit(
     const struct frame_buffer_image *image, struct frame_buffer_info *p, void *dst1, uint32_t start_index, uint32_t pitch_index)
 {
@@ -123,6 +141,25 @@ static void color_imageblit(
         }
     }
 }
+
+/**
+ * @brief 以逐像素方式把 1 位黑白图像展开到系统内存帧缓冲
+ *
+ * @details 与 @c cfbimgblt.c 中的同名函数算法相同：逐行逐位读取源位图，
+ *          按位值选择前景/背景色并拼装入 32 位字，字满写出；行首与行尾
+ *          通过位掩码读-改-写，保证不破坏同一字内的其它像素。源位图每
+ *          行按字节对齐，适用于任意 bpp 与任意对齐场景。
+ *
+ * @param[in] image 源图像描述，@c data 为按行字节对齐的 1bpp 位图
+ * @param[in] p 目标帧缓冲信息，提供像素序、行跨度与每像素位数
+ * @param[in,out] dst1 本行起始写地址
+ * @param[in] fgcolor 前景色（1 位）
+ * @param[in] bgcolor 背景色（0 位）
+ * @param[in] start_index 本行首像素在目标字内的位偏移
+ * @param[in] pitch_index 行跨度相对于 4 字节对齐的余量（以位计），0 表示行首天然对齐
+ *
+ * @return 无
+ */
 
 static void slow_imageblit(
     const struct frame_buffer_image *image, struct frame_buffer_info *p, void *dst1, uint32_t fgcolor, uint32_t bgcolor, uint32_t start_index,
@@ -194,13 +231,22 @@ static void slow_imageblit(
     }
 }
 
-/*
- * fast_imageblit - optimized monochrome color expansion
+/**
+ * @brief 在满足对齐与位宽前提时批量展开 1 位黑白图像
  *
- * Only if:  bits_per_pixel == 8, 16, or 32
- *           image->width is divisible by pixel/dword (ppw);
- *           fix->line_legth is divisible by 4;
- *           beginning and end of a scanline is dword aligned
+ * @details 仅用于每像素位数 8/16/32、图像宽度为每字像素数 @c ppw 的
+ *          整数倍、且目标地址与行跨度均 4 字节对齐的场合。先按 @c ppw
+ *          把前景/背景色复制填满整字得到 @c fgx/@c bgx 及其异或值
+ *          @c eorx，再借助 @c cfb_tab* 查表把每个源字节转换为颜色掩码，
+ *          以 @c (mask & eorx) ^ bgx 直接生成整字写出，省去读-改-写。
+ *
+ * @param[in] image 源图像描述，@c data 为按行字节对齐的 1bpp 位图
+ * @param[in] p 目标帧缓冲信息，提供像素序、行跨度与每像素位数
+ * @param[in,out] dst1 本行起始写地址，必须 4 字节对齐
+ * @param[in] fgcolor 前景色（1 位）
+ * @param[in] bgcolor 背景色（0 位）
+ *
+ * @return 无
  */
 static void fast_imageblit(const struct frame_buffer_image *image, struct frame_buffer_info *p, void *dst1, uint32_t fgcolor, uint32_t bgcolor)
 {
@@ -258,6 +304,22 @@ static void fast_imageblit(const struct frame_buffer_image *image, struct frame_
         s += spitch;
     }
 }
+
+/**
+ * @brief 把一幅图像绘制到系统内存帧缓冲的指定位置
+ *
+ * @details 由目标坐标与每像素位数计算起点位偏移，拆分为 4 字节对齐
+ *          基址和字内起始位偏移 @c start_index，并计算行跨度对齐余量
+ *          @c pitch_index。帧缓冲状态非 RUNNING 时直接返回；否则调用
+ *          驱动可选的 @c fb_sync。@c image->depth 为 1 时按视觉类型取
+ *          前景/背景色，条件满足走 @c fast_imageblit，否则走
+ *          @c slow_imageblit；其它深度交给 @c color_imageblit。
+ *
+ * @param[in] p 目标帧缓冲信息，要求 @c screen_base 与 @c fbops 已就绪
+ * @param[in] image 图像描述，含目标坐标、宽高、深度、颜色与像素数据
+ *
+ * @return 无
+ */
 
 void sys_imageblit(struct frame_buffer_info *p, const struct frame_buffer_image *image)
 {

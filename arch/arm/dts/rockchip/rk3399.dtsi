@@ -1133,6 +1133,35 @@
 			status = "disabled";
 		};
 	
+		pcie: pcie@f8000000 {
+			compatible = "rockchip,rk3399-pcie", "snps,dw-pcie";
+			reg = <0x0 0xf8000000 0x0 0x2000000>,
+			      <0x0 0xfd000000 0x0 0x1000000>;
+			reg-names = "axi-base", "apb-base";
+			#address-cells = <3>;
+			#size-cells = <2>;
+			#interrupt-cells = <1>;
+			device_type = "pci";
+			bus-range = <0x0 0x1f>;
+			ranges = <0x82000000 0x0 0xfa000000
+			          0x0 0xfa000000
+			          0x0 0x1e00000
+			          0x81000000 0x0 0xfbe00000
+			          0x0 0xfbe00000
+			          0x0 0x100000>;
+			interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-map-mask = <0x0 0x0 0x0 0x7>;
+			interrupt-map =
+				<0x0 0x0 0x0 0x1 &gic GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH 0
+				 0x0 0x0 0x0 0x2 &gic GIC_SPI 50 IRQ_TYPE_LEVEL_HIGH 0
+				 0x0 0x0 0x0 0x3 &gic GIC_SPI 51 IRQ_TYPE_LEVEL_HIGH 0
+				 0x0 0x0 0x0 0x4 &gic GIC_SPI 52 IRQ_TYPE_LEVEL_HIGH 0>;
+			num-lanes = <4>;
+			resets = <&cru SRST_PCIEPHY>;
+			reset-names = "phy";
+			status = "disabled";
+		};
+	
 	};
 
 	clocks {

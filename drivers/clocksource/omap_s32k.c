@@ -32,6 +32,17 @@
 
 #define S32K_CR      0x10
 
+/**
+ * @brief 读取 OMAP 32K 同步计数器的当前计数值
+ *
+ * @details 计数器寄存器基址保存在 clocksource 的 private 字段中，
+ *          读取偏移 S32K_CR(0x10) 处的 32 位递增计数值，作为时钟源原始计数。
+ *
+ * @param[in] cs 时钟源描述符，private 必须是已映射的寄存器基址
+ *
+ * @return 32 位计数器当前值
+ */
+
 static uint64_t s32k_clocksource_read(vmm_clocksource_t *cs)
 {
     return vmm_readl((void *)(cs->private + S32K_CR));
@@ -39,6 +50,20 @@ static uint64_t s32k_clocksource_read(vmm_clocksource_t *cs)
 
 static vmm_clocksource_t s32k_clock_src = {
     .name = "s32k_clock_src", .rating = 200, .shift = 15, .mask = VMM_CLOCKSOURCE_MASK(32), .read = &s32k_clocksource_read};
+
+/**
+ * @brief 初始化 OMAP 32K 同步计数器时钟源
+ *
+ * @details 实现要点：
+ *          1. 从设备树节点请求第 0 个寄存器区域的映射；
+ *          2. 把映射基址记录到静态时钟源 s32k_clock_src 的 private 中；
+ *          3. 固定频率为 32768Hz，按 10 秒最大换算跨度计算 mult/shift；
+ *          4. 注册时钟源，注册失败时释放寄存器映射并返回错误码。
+ *
+ * @param[in] node 设备树节点（compatible 为 "ti,omap-counter32k"）
+ *
+ * @return VMM_OK 表示成功，否则为映射或注册失败的错误码
+ */
 
 int __init s32k_clocksource_init(vmm_device_tree_node_t *node)
 {

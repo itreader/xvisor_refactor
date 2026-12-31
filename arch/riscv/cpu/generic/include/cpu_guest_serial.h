@@ -18,7 +18,7 @@
  *
  * @file cpu_guest_serial.h
  * @author Atish Patra(atish.patra@wdc.com)
- * @brief RISC-V guest serial header
+ * @brief RISC-V 客户机串口头文件
  */
 
 #ifndef _CPU_GUEST_SERIAL_H__
@@ -27,9 +27,21 @@
 #include <vio/vmm_vserial.h>
 #include <vmm_notifier.h>
 
+struct vmm_guest;
+typedef struct vmm_guest vmm_guest_t;
+
+/**
+ * @brief RISC-V 客户机串口实例
+ *
+ * @details 将客户机与虚拟串口（vserial）绑定，并通过通知回调感知
+ * 虚拟串口的创建/销毁事件。
+ */
 struct riscv_guest_serial {
-    char                 name[VMM_FIELD_NAME_SIZE];
+    /** @brief 所属的客户机 */
+    vmm_guest_t         *guest;
+    /** @brief 虚拟串口事件通知客户端 */
     vmm_notifier_block_t vser_client;
+    /** @brief 关联的虚拟串口 */
     struct vmm_vserial  *vserial;
 };
 

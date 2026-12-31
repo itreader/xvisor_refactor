@@ -18,7 +18,10 @@
  *
  * @file vmm_macros.h
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
- * @brief VMM预处理宏定义
+ * @brief VMM 常用预处理宏
+ *
+ * @details 提供类型检查的 min/max/clamp、对齐与按 2 的幂取整、容器结构
+ *          转换、字节复制等通用宏；部分宏依赖 GCC 语句表达式扩展。
  */
 
 #ifndef __VMM_MACROS_H__
@@ -26,6 +29,13 @@
 
 #include <vmm_compiler.h>
 
+/**
+ * @brief 计算成员在结构体中的字节偏移
+ *
+ * @param TYPE 结构体类型
+ * @param MEMBER 成员名称
+ * @return 成员相对于结构体起始地址的字节偏移
+ */
 #undef offsetof
 #ifdef __compiler_offsetof
 #define offsetof(TYPE, MEMBER) __compiler_offsetof(TYPE, MEMBER)
@@ -33,11 +43,15 @@
 #define offsetof(TYPE, MEMBER) ((size_t) & ((TYPE *)0)->MEMBER)
 #endif
 
-/*
- * abs() handles unsigned and signed longs, ints, shorts and chars.  For all
- * input types abs() returns a signed long.
- * abs() should not be used for 64-bit types (int64_t, uint64_t, long long) - use abs64()
- * for those.
+/**
+ * @brief 求绝对值，结果为 signed long
+ *
+ * @param x 待求绝对值的值（char/short/int/long，可有符号或无符号）
+ * @return x 的绝对值
+ *
+ * 根据 sizeof(x) 是否等于 sizeof(long) 选择 long 或 int 临时变量，
+ * 返回值类型固定为 signed long。64 位类型请使用 abs64()；对大于
+ * LONG_MAX 的无符号值，结果受 long 的表示范围限制。
  */
 #define abs(x)                                                                                                                                       \
     ({                                                                                                                                               \
@@ -52,6 +66,12 @@
         ret;                                                                                                                                         \
     })
 
+/**
+ * @brief 求 64 位有符号整数的绝对值
+ *
+ * @param x 待求绝对值的值
+ * @return x 的绝对值，类型为 int64_t
+ */
 #define abs64(x)                                                                                                                                     \
     ({                                                                                                                                               \
         int64_t __x = (x);                                                                                                                           \
@@ -59,9 +79,17 @@
     })
 
 /*
- * min()/max()/clamp() macros that also do
- * strict type-checking.. See the
- * "unnecessary" pointer comparison.
+ * min()/max()/clamp() 系列宏在比较前进行严格的类型检查，实现方式是对
+ * 两个临时变量的地址做一次“看似无用”的比较；若类型不一致，编译器会
+ * 产生指针类型不匹配的告警。
+ */
+
+/**
+ * @brief 求两个值中的较小值，要求两者类型一致
+ *
+ * @param x 值1
+ * @param y 值2
+ * @return 较小值
  */
 #define min(x, y)                                                                                                                                    \
     ({                                                                                                                                               \
@@ -71,6 +99,13 @@
         _min1 < _min2 ? _min1 : _min2;                                                                                                               \
     })
 
+/**
+ * @brief 求两个值中的较大值，要求两者类型一致
+ *
+ * @param x 值1
+ * @param y 值2
+ * @return 较大值
+ */
 #define max(x, y)                                                                                                                                    \
     ({                                                                                                                                               \
         typeof(x) _max1 = (x);                                                                                                                       \
@@ -79,6 +114,14 @@
         _max1 > _max2 ? _max1 : _max2;                                                                                                               \
     })
 
+/**
+ * @brief 求三个值中的最小值，要求三者类型一致
+ *
+ * @param x 值1
+ * @param y 值2
+ * @param z 值3
+ * @return 最小值
+ */
 #define min3(x, y, z)                                                                                                                                \
     ({                                                                                                                                               \
         typeof(x) _min1 = (x);                                                                                                                       \
@@ -89,6 +132,14 @@
         _min1 < _min2 ? (_min1 < _min3 ? _min1 : _min3) : (_min2 < _min3 ? _min2 : _min3);                                                           \
     })
 
+/**
+ * @brief 求三个值中的最大值，要求三者类型一致
+ *
+ * @param x 值1
+ * @param y 值2
+ * @param z 值3
+ * @return 最大值
+ */
 #define max3(x, y, z)                                                                                                                                \
     ({                                                                                                                                               \
         typeof(x) _max1 = (x);                                                                                                                       \
@@ -100,9 +151,11 @@
     })
 
 /**
- * min_not_zero - return the minimum that is _not_ zero, unless both are zero
- * @x: value1
- * @y: value2
+ * @brief 返回两个值中非零的那个，两者都非零时返回较小值
+ *
+ * @param x 值1
+ * @param y 值2
+ * @return 两者都非零时返回较小值；仅一个为零时返回另一个；两者均为零时返回 0
  */
 #define min_not_zero(x, y)                                                                                                                           \
     ({                                                                                                                                               \
@@ -112,13 +165,15 @@
     })
 
 /**
- * clamp - return a value clamped to a given range with strict typechecking
- * @val: current value
- * @min: minimum allowable value
- * @max: maximum allowable value
+ * @brief 将值限制到指定区间，并进行严格类型检查
  *
- * This macro does strict typechecking of min/max to make sure they are of the
- * same type as val.  See the unnecessary pointer comparisons.
+ * @param val 当前值
+ * @param min 允许的最小值
+ * @param max 允许的最大值
+ * @return 限制在 [min, max] 区间内的值
+ *
+ * 该宏对 min/max 做严格类型检查，确保它们与 val 类型一致（参见其中看似
+ * 无用的指针比较）。
  */
 #define clamp(val, min, max)                                                                                                                         \
     ({                                                                                                                                               \
@@ -132,10 +187,17 @@
     })
 
 /*
- * ..and if you can't take the strict
- * types, you can specify one yourself.
+ * 如果不能接受严格类型检查，可以显式指定比较所用的类型。
+ * 当然也可以完全不使用 min/max/clamp。
+ */
+
+/**
+ * @brief 使用指定类型求两个值中的较小值
  *
- * Or not use min/max/clamp at all, of course.
+ * @param type 临时变量与比较使用的类型
+ * @param x 值1
+ * @param y 值2
+ * @return 较小值
  */
 #define min_t(type, x, y)                                                                                                                            \
     ({                                                                                                                                               \
@@ -144,6 +206,14 @@
         __min1 < __min2 ? __min1 : __min2;                                                                                                           \
     })
 
+/**
+ * @brief 使用指定类型求两个值中的较大值
+ *
+ * @param type 临时变量与比较使用的类型
+ * @param x 值1
+ * @param y 值2
+ * @return 较大值
+ */
 #define max_t(type, x, y)                                                                                                                            \
     ({                                                                                                                                               \
         type __max1 = (x);                                                                                                                           \
@@ -152,14 +222,15 @@
     })
 
 /**
- * clamp_t - return a value clamped to a given range using a given type
- * @type: the type of variable to use
- * @val: current value
- * @min: minimum allowable value
- * @max: maximum allowable value
+ * @brief 使用指定类型将值限制到指定区间
  *
- * This macro does no typechecking and uses temporary variables of type
- * 'type' to make all the comparisons.
+ * @param type 临时变量使用的类型
+ * @param val 当前值
+ * @param min 允许的最小值
+ * @param max 允许的最大值
+ * @return 限制在 [min, max] 区间内的值
+ *
+ * 该宏不做类型检查，所有比较均使用 type 类型的临时变量完成。
  */
 #define clamp_t(type, val, min, max)                                                                                                                 \
     ({                                                                                                                                               \
@@ -171,15 +242,15 @@
     })
 
 /**
- * clamp_val - return a value clamped to a given range using val's type
- * @val: current value
- * @min: minimum allowable value
- * @max: maximum allowable value
+ * @brief 使用 val 的类型将值限制到指定区间
  *
- * This macro does no typechecking and uses temporary variables of whatever
- * type the input argument 'val' is.  This is useful when val is an unsigned
- * type and min and max are literals that will otherwise be assigned a signed
- * integer type.
+ * @param val 当前值
+ * @param min 允许的最小值
+ * @param max 允许的最大值
+ * @return 限制在 [min, max] 区间内的值
+ *
+ * 该宏不做类型检查，临时变量类型取自参数 val。当 val 为无符号类型，
+ * 而 min/max 以无后缀字面量给出（默认推断为有符号整型）时尤其有用。
  */
 #define clamp_val(val, min, max)                                                                                                                     \
     ({                                                                                                                                               \
@@ -190,8 +261,13 @@
         __val > __max ? __max : __val;                                                                                                   \
     })
 
-/*
- * swap - swap value of @a and @b
+/**
+ * @brief 交换两个变量的值
+ *
+ * @param a 变量 a
+ * @param b 变量 b
+ *
+ * 两个变量必须类型一致；宏通过一个临时变量完成交换。
  */
 #define swap(a, b)                                                                                                                                   \
     do {                                                                                                                                             \
@@ -200,21 +276,33 @@
         (b)             = __tmp;                                                                                                                     \
     } while (0)
 
-#define __align_vmm(x, a)         __align_vmm_mask(x, (typeof(x))(a) - 1)
-#define __align_vmm_mask(x, mask) (((x) + (mask)) & ~(mask))
-#define align(x, a)               __align_vmm((x), (a))
-#define __align_mask(x, mask)     __align_vmm_mask((x), (mask))
-#define ptr_align(p, a)           ((typeof(p))align((uint64_t)(p), (a)))
-#define is_aligned(x, a)          (((x) & ((typeof(x))(a) - 1)) == 0)
+/** @name 对齐辅助宏
+ *
+ * 对齐粒度 a 必须为 2 的幂，否则基于掩码的实现不成立。
+ *  @{ */
+#define __align_vmm(x, a)         __align_vmm_mask(x, (typeof(x))(a) - 1) /**< 把 x 向上对齐到 a 的整数倍 */
+#define __align_vmm_mask(x, mask) (((x) + (mask)) & ~(mask))              /**< 用掩码 mask 把 x 向上对齐 */
+#define align(x, a)               __align_vmm((x), (a))                   /**< 把 x 向上对齐到 a 的整数倍 */
+#define __align_mask(x, mask)     __align_vmm_mask((x), (mask))           /**< 用掩码 mask 把 x 向上对齐 */
+#define ptr_align(p, a)           ((typeof(p))align((uint64_t)(p), (a)))  /**< 把指针 p 向上对齐到 a 字节，返回原指针类型 */
+#define is_aligned(x, a)          (((x) & ((typeof(x))(a) - 1)) == 0)     /**< 判断 x 是否按 a 字节对齐 */
+/** @} */
 
+/**
+ * @brief 将字节值复制到机器字的每个字节
+ *
+ * @param x 待复制的字节值，应只使用低 8 位（0~0xFF）
+ * @return 每个字节均为 x 低 8 位的机器字
+ */
 #define repeat_byte(x)            ((~0ul / 0xff) * (x))
 
 /**
- * container_of - cast a member of a structure out to the containing structure
- * @ptr:    the pointer to the member.
- * @type:   the type of the container struct this is embedded in.
- * @member: the name of the member within the struct.
+ * @brief 由结构体成员的指针得到宿主结构体的指针
  *
+ * @param ptr 成员指针
+ * @param type 成员所嵌入的宿主结构体类型
+ * @param member 成员在结构体中的名称
+ * @return 宿主结构体指针
  */
 #define container_of(ptr, type, member)                                                                                                              \
     ({                                                                                                                                               \
@@ -222,33 +310,87 @@
         (type *)((char *)__mptr - offsetof(type, member));                                                                                           \
     })
 
+/**
+ * @brief 计算数组元素个数
+ *
+ * @param x 数组对象（不能是指针）
+ * @return 数组元素个数
+ */
 #define array_size(x)                 (sizeof(x) / sizeof((x)[0]))
 
+/**
+ * @brief 计算结构体成员的大小
+ *
+ * @param t 结构体类型
+ * @param f 成员名称
+ * @return 该成员所占的字节数
+ */
 #define field_sizeof(t, f)            (sizeof(((t *)0)->f))
 
 /*
- * This looks more complex than it should be. But we need to
- * get the type for the ~ right in round_down (it needs to be
- * as wide as the result!), and we want to evaluate the macro
- * arguments just once each.
+ * 下面的实现看起来比必要的更复杂：round_down 中取反的掩码必须与结果
+ * 具有相同的宽度，同时每个宏参数只能求值一次。
  */
-#define __round_mask(x, y)            ((__typeof__(x))((y) - 1))
+#define __round_mask(x, y)            ((__typeof__(x))((y) - 1)) /**< 生成 (y-1) 的 x 类型掩码（y 为 2 的幂时即低 log2(y) 位全 1） */
+
+/**
+ * @brief 将 x 向上取整为 y 的整数倍
+ *
+ * @param x 待取整的值
+ * @param y 取整粒度，必须为 2 的幂
+ * @return 不小于 x 且为 y 整数倍的最小值
+ */
 #define round_up(x, y)                ((((x) - 1) | __round_mask(x, y)) + 1)
+/**
+ * @brief 将 x 向下取整为 y 的整数倍
+ *
+ * @param x 待取整的值
+ * @param y 取整粒度，必须为 2 的幂
+ * @return 不大于 x 且为 y 整数倍的最大值
+ */
 #define round_down(x, y)              ((x) & ~__round_mask(x, y))
 
-/** Size of 2^order sized chunk */
+/**
+ * @brief 返回 2^order 个单元组成的一块的大小
+ *
+ * @param order 以 2 为底的指数
+ * @return 2^order
+ */
 #define order_size(order)             (0x01UL << (order))
 
-/** Mask of 2^order sized chunk */
+/**
+ * @brief 返回 2^order 大小块的偏移掩码
+ *
+ * @param order 以 2 为底的指数
+ * @return 低 order 位全 1 的掩码
+ */
 #define order_mask(order)             (order_size(order) - 1)
 
-/** Convert address x to 2^order aligned address */
+/**
+ * @brief 将 x 向下对齐到 2^order 的整数倍
+ *
+ * @param x 待对齐的地址或数值
+ * @param order 以 2 为底的对齐指数
+ * @return 向下对齐后的值
+ */
 #define order_align(x, order)         ((x) & ~order_mask(order))
 
-/** Roundup size x to multiple of 2^order */
+/**
+ * @brief 将大小 x 向上取整为 2^order 的整数倍
+ *
+ * @param x 待取整的大小
+ * @param order 以 2 为底的取整指数
+ * @return 向上取整后的大小
+ */
 #define roundup2_order_size(x, order) (((x) & order_mask(order)) ? order_align(x, order) + order_size(order) : (x))
 
-/** Calulate number of 2^order sized chunks required to cover size x */
+/**
+ * @brief 计算覆盖大小 x 所需的 2^order 大小块的数量
+ *
+ * @param x 待覆盖的大小
+ * @param order 以 2 为底的块大小指数
+ * @return 所需块数（x 为 0 时返回 0）
+ */
 #define size_to_order(x, order)       (((x) >> (order)) + (((x) & order_mask(order)) ? 1 : 0))
 
 #endif /* __VMM_MACROS_H__ */

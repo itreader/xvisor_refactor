@@ -18,7 +18,7 @@
  *
  * @file cpu_init.h
  * @author Anup Patel (anup.patel@wdc.com)
- * @brief RISC-V CPU init functions
+ * @brief RISC-V CPU 初始化函数
  */
 
 #ifndef _CPU_INIT_H__
@@ -26,7 +26,9 @@
 
 #include <vmm_types.h>
 
-/* Init function called from low-level boot-up */
+/**
+ * @brief 由底层启动代码调用的 CPU 初始化入口
+ */
 void cpu_init(void);
 
 #endif

@@ -18,7 +18,7 @@
  *
  * @file virtio_host_mmio.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief VirtIO host MMIO transport driver.
+ * @brief VirtIO 主机侧 MMIO 传输驱动。
  *
  * The source has been largely adapted from Linux
  * drivers/virtio/virtio_mmio.c
@@ -89,7 +89,16 @@ struct virtio_host_mmio_vq_info {
     double_list_t node;
 };
 
-/* Configuration interface */
+/**
+ * @brief 读取设备支持的功能位图（64 位）
+ *
+ * @details VirtIO MMIO 寄存器为 32 位，需分两次读取：先把功能选择器
+ *          置 1 读高 32 位，再置 0 读低 32 位，拼成 64 位功能集。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ *
+ * @return 设备支持的功能位图
+ */
 
 static uint64_t vm_get_features(struct virtio_host_device *vdev)
 {
@@ -105,6 +114,19 @@ static uint64_t vm_get_features(struct virtio_host_device *vdev)
 
     return features;
 }
+
+/**
+ * @brief 向设备写入驱动最终确定的功能集
+ *
+ * @details 先让 virtio-ring 处理并裁剪功能位；版本 2 设备必须协商
+ *          VIRTIO_F_VERSION_1，否则拒绝并报错。随后分高低 32 位写入
+ *          驱动功能寄存器。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ *
+ * @return 成功返回 0，版本 2 设备缺少 VIRTIO_F_VERSION_1 返回
+ *         @c VMM_ERR_INVALID
+ */
 
 static int vm_finalize_features(struct virtio_host_device *vdev)
 {
@@ -129,6 +151,19 @@ static int vm_finalize_features(struct virtio_host_device *vdev)
 
     return 0;
 }
+
+/**
+ * @brief 从设备配置空间读取数据
+ *
+ * @details 版本 1 设备逐字节读取；版本 2 设备按 1、2、4、8 字节宽度
+ *          访问，宽于 1 字节的读取会先做小端到 CPU 序的转换，其它
+ *          长度视为非法并触发 BUG。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ * @param[in] offset 配置空间内偏移
+ * @param[out] buf 接收缓冲区
+ * @param[in] len 读取长度（版本 2 仅支持 1/2/4/8）
+ */
 
 static void vm_get(struct virtio_host_device *vdev, unsigned offset, void *buf, unsigned len)
 {
@@ -177,6 +212,19 @@ static void vm_get(struct virtio_host_device *vdev, unsigned offset, void *buf, 
     }
 }
 
+/**
+ * @brief 向设备配置空间写入数据
+ *
+ * @details 版本 1 设备逐字节写入；版本 2 设备按 1、2、4、8 字节宽度
+ *          访问，宽于 1 字节的写入会先做 CPU 序到小端的转换，其它
+ *          长度视为非法并触发 BUG。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ * @param[in] offset 配置空间内偏移
+ * @param[in] buf 待写入数据
+ * @param[in] len 写入长度（版本 2 仅支持 1/2/4/8）
+ */
+
 static void vm_set(struct virtio_host_device *vdev, unsigned offset, const void *buf, unsigned len)
 {
     struct virtio_host_mmio_device *vm_dev = to_virtio_host_mmio_device(vdev);
@@ -224,6 +272,17 @@ static void vm_set(struct virtio_host_device *vdev, unsigned offset, const void 
     }
 }
 
+/**
+ * @brief 读取设备配置空间的代际号
+ *
+ * @details 版本 1 设备无该字段，恒返回 0；版本 2 设备读取配置代际
+ *          寄存器，用于判断配置内容是否已被设备更新。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ *
+ * @return 配置代际号
+ */
+
 static uint32_t vm_generation(struct virtio_host_device *vdev)
 {
     struct virtio_host_mmio_device *vm_dev = to_virtio_host_mmio_device(vdev);
@@ -235,12 +294,30 @@ static uint32_t vm_generation(struct virtio_host_device *vdev)
     }
 }
 
+/**
+ * @brief 读取设备状态字节
+ *
+ * @param[in] vdev VirtIO 主机设备
+ *
+ * @return 设备状态寄存器低 8 位
+ */
+
 static uint8_t vm_get_status(struct virtio_host_device *vdev)
 {
     struct virtio_host_mmio_device *vm_dev = to_virtio_host_mmio_device(vdev);
 
     return vmm_readl(vm_dev->base + VMM_VIRTIO_MMIO_STATUS) & 0xff;
 }
+
+/**
+ * @brief 写入设备状态字节
+ *
+ * @details 向状态寄存器写入 0 表示复位，因此状态为 0 在此处属于非法
+ *          调用并触发 BUG；复位应走 vm_reset()。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ * @param[in] status 新状态值（不可为 0）
+ */
 
 static void vm_set_status(struct virtio_host_device *vdev, uint8_t status)
 {
@@ -252,6 +329,14 @@ static void vm_set_status(struct virtio_host_device *vdev, uint8_t status)
     vmm_writel(status, vm_dev->base + VMM_VIRTIO_MMIO_STATUS);
 }
 
+/**
+ * @brief 复位设备
+ *
+ * @details 向状态寄存器写入 0，按 VirtIO 规范即表示设备复位。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ */
+
 static void vm_reset(struct virtio_host_device *vdev)
 {
     struct virtio_host_mmio_device *vm_dev = to_virtio_host_mmio_device(vdev);
@@ -262,7 +347,15 @@ static void vm_reset(struct virtio_host_device *vdev)
 
 /* Transport interface */
 
-/* The notify function used when creating a virt queue */
+/**
+ * @brief 通知设备某个 virtqueue 有新请求
+ *
+ * @details 把队列索引写入通知寄存器，触发设备侧处理。
+ *
+ * @param[in] vq 待通知的 virtqueue
+ *
+ * @return 恒返回 @c TRUE
+ */
 static bool vm_notify(struct virtio_host_queue *vq)
 {
     struct virtio_host_mmio_device *vm_dev = to_virtio_host_mmio_device(vq->vdev);
@@ -273,7 +366,18 @@ static bool vm_notify(struct virtio_host_queue *vq)
     return TRUE;
 }
 
-/* Notify all virtqueues on an interrupt. */
+/**
+ * @brief VirtIO MMIO 设备的中断处理
+ *
+ * @details 读取并回写中断状态寄存器以应答中断；配置变更中断转交
+ *          virtio_host_config_changed()，vring 中断则在自旋锁保护下
+ *          遍历该设备的所有队列逐个派发。
+ *
+ * @param[in] irq 中断号
+ * @param[in] opaque 设备私有数据（virtio_host_mmio_device）
+ *
+ * @return 中断处理结果，无匹配中断源时返回 @c VMM_IRQ_NONE
+ */
 static vmm_irq_return_t vm_interrupt(int irq, void *opaque)
 {
     struct virtio_host_mmio_device  *vm_dev = opaque;
@@ -299,6 +403,16 @@ static vmm_irq_return_t vm_interrupt(int irq, void *opaque)
 
     return ret;
 }
+
+/**
+ * @brief 销毁单个 virtqueue
+ *
+ * @details 先从设备的队列链表中摘除，再按版本选择队列停用方式：
+ *          版本 1 清零队列 PFN，版本 2 清除 READY 位并确认已生效；
+ *          随后销毁 vring 并释放队列描述信息。
+ *
+ * @param[in] vq 待销毁的 virtqueue
+ */
 
 static void vm_del_vq(struct virtio_host_queue *vq)
 {
@@ -326,12 +440,36 @@ static void vm_del_vq(struct virtio_host_queue *vq)
     vmm_free(info);
 }
 
+/**
+ * @brief 销毁设备的全部 virtqueue
+ *
+ * @details 遍历设备队列链表并逐个调用 vm_del_vq()。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ */
+
 static void vm_del_vqs(struct virtio_host_device *vdev)
 {
     struct virtio_host_queue *vq, *n;
 
     list_for_each_entry_safe(vq, n, &vdev->vqs, head) vm_del_vq(vq);
 }
+
+/**
+ * @brief 创建并激活一个 virtqueue
+ *
+ * @details 选择目标队列，确认其尚未激活，读取设备支持的最大队列长度，
+ *          创建 vring 后按版本激活：版本 1 写入对齐值与页帧号，版本 2
+ *          写入描述符、可用环、已用环的物理地址并置 READY。成功后把
+ *          队列加入设备的队列链表。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ * @param[in] index 队列索引
+ * @param[in] callback 队列回调
+ * @param[in] name 队列名称，为空时直接失败
+ *
+ * @return 成功返回队列指针，失败返回经 @c VMM_ERR_RR_PTR 编码的错误指针
+ */
 
 static struct virtio_host_queue *vm_setup_vq(struct virtio_host_device *vdev, unsigned index, virtio_host_queue_callback_t callback, const char *name)
 {
@@ -425,6 +563,21 @@ error_available:
     return VMM_ERR_RR_PTR(err);
 }
 
+/**
+ * @brief 依次创建并激活多个 virtqueue
+ *
+ * @details 按索引顺序逐个创建队列；任一个失败则销毁此前已创建的全部
+ *          队列并返回该错误。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ * @param[in] nvqs 队列数量
+ * @param[out] vqs 返回队列指针数组
+ * @param[in] callbacks 各队列的回调数组
+ * @param[in] names 各队列的名称数组
+ *
+ * @return 成功返回 0，失败返回首个出错队列的错误码
+ */
+
 static int vm_find_vqs(
     struct virtio_host_device *vdev, unsigned nvqs, struct virtio_host_queue **vqs, virtio_host_queue_callback_t *callbacks, char **names)
 {
@@ -441,6 +594,16 @@ static int vm_find_vqs(
 
     return 0;
 }
+
+/**
+ * @brief 获取 VirtIO 设备所在总线名称
+ *
+ * @details 直接返回底层平台设备的名称。
+ *
+ * @param[in] vdev VirtIO 主机设备
+ *
+ * @return 平台设备名称字符串
+ */
 
 static const char *vm_bus_name(struct virtio_host_device *vdev)
 {
@@ -462,6 +625,20 @@ static const struct virtio_host_config_ops virtio_host_mmio_config_ops = {
     .finalize_features = vm_finalize_features,
     .bus_name          = vm_bus_name,
 };
+
+/**
+ * @brief 探测并初始化 VirtIO MMIO 设备
+ *
+ * @details 分配并初始化设备私有数据，解析并注册中断，映射寄存器后
+ *          校验魔数、版本与设备 ID，版本 1 还需设置来宾页大小，最后
+ *          注册到 VirtIO 主机总线。任一阶段失败都会按已完成的步骤
+ *          逐级回滚。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 成功返回 @c VMM_OK，失败返回相应错误码；设备 ID 为 0 的
+ *         占位设备返回 @c VMM_ERR_NODEV
+ */
 
 static int virtio_host_mmio_probe(vmm_device_t *dev)
 {
@@ -558,6 +735,16 @@ fail:
     return ret;
 }
 
+/**
+ * @brief 卸载 VirtIO MMIO 设备
+ *
+ * @details 注销 VirtIO 主机设备，解除寄存器映射并注销中断。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 恒返回 0
+ */
+
 static int virtio_host_mmio_remove(vmm_device_t *dev)
 {
     struct virtio_host_mmio_device *vm_dev = vmm_device_driver_get_data(dev);
@@ -581,10 +768,20 @@ static vmm_driver_t virtio_host_mmio_driver = {
     .remove      = virtio_host_mmio_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 VirtIO MMIO 驱动
+ *
+ * @return 驱动注册结果
+ */
+
 static int __init virtio_host_mmio_init(void)
 {
     return vmm_device_driver_register_driver(&virtio_host_mmio_driver);
 }
+
+/**
+ * @brief 模块退出：注销 VirtIO MMIO 驱动
+ */
 
 static void __exit virtio_host_mmio_exit(void)
 {

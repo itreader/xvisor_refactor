@@ -18,7 +18,10 @@
  *
  * @file cpu_init.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief intialization functions for CPU
+ * @brief RISC-V CPU 的初始化函数
+ *
+ * @details 提供代码段地址查询、设备树 CPU 节点解析、ISA 字符串生成与
+ *          解析，以及 nascent/early/final 各阶段的 CPU 初始化流程。
  */
 
 #include <arch_cpu.h>
@@ -41,21 +44,44 @@ extern uint8_t         _code_end;
 extern physical_addr_t _load_start;
 extern physical_addr_t _load_end;
 
+/**
+ * @brief 获取代码段的虚拟起始地址
+ *
+ * @return 代码段起始虚拟地址
+ */
 virtual_addr_t arch_code_vaddr_start(void)
 {
     return (virtual_addr_t)&_code_start;
 }
 
+/**
+ * @brief 获取代码段的加载物理起始地址
+ *
+ * @return 代码段加载物理地址
+ */
 physical_addr_t arch_code_paddr_start(void)
 {
     return (physical_addr_t)_load_start;
 }
 
+/**
+ * @brief 获取代码段大小
+ *
+ * @return 代码段大小（字节）
+ */
 virtual_size_t arch_code_size(void)
 {
     return (virtual_size_t)(&_code_end - &_code_start);
 }
 
+/**
+ * @brief 从设备树 CPU 节点解析 HART ID
+ *
+ * @param node 设备树 CPU 节点
+ * @param hart_id 输出：HART ID；为 NULL 时仅校验节点
+ * @return 成功返回 VMM_OK，节点为空返回 VMM_ERR_INVALID，
+ *         节点不兼容返回 VMM_ERR_NODEV，读取属性失败返回对应错误码
+ */
 int riscv_node_to_hartid(vmm_device_tree_node_t *node, uint32_t *hart_id)
 {
     int rc;
@@ -68,10 +94,10 @@ int riscv_node_to_hartid(vmm_device_tree_node_t *node, uint32_t *hart_id)
         return VMM_ERR_NODEV;
     }
 
-    if (hart_id) {
+    if (hart_id != NULL) {
         rc = vmm_device_tree_read_u32(node, "reg", hart_id);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     }
@@ -79,12 +105,27 @@ int riscv_node_to_hartid(vmm_device_tree_node_t *node, uint32_t *hart_id)
     return VMM_OK;
 }
 
-/* Host ISA bitmap */
+/** @brief 宿主 ISA 扩展位图 */
 static DECLARE_BITMAP(riscv_isa, RISCV_ISA_EXT_MAX) = {0};
 
+/**
+ * @brief 根据 ISA 扩展位图生成 ISA 字符串
+ *
+ * @param xlen 目标 XLEN（32 或 64）
+ * @param isa_bitmap ISA 扩展位图；为 NULL 时使用宿主 ISA 位图
+ * @param out 输出缓冲区
+ * @param out_sz 输出缓冲区大小（至少 16 字节）
+ * @return 成功返回 VMM_OK，参数非法返回 VMM_ERR_INVALID
+ *
+ * @details 输出形如 "rv64..." 的字符串，依次追加单字母扩展和
+ *          smaia、smstateen、ssaia、sstc 等多字母扩展。
+ */
 int riscv_isa_populate_string(uint64_t xlen, const uint64_t *isa_bitmap, char *out, size_t out_sz)
 {
-    size_t          i, pos, index, valid_isa_len;
+    size_t          i;
+    size_t          pos;
+    size_t          index;
+    size_t          valid_isa_len;
     const char     *valid_isa_order = "IEMAFDQCLBJTPVNSUHKORWXYZG";
     const uint64_t *bmap            = (isa_bitmap) ? isa_bitmap : riscv_isa;
 
@@ -113,15 +154,17 @@ int riscv_isa_populate_string(uint64_t xlen, const uint64_t *isa_bitmap, char *o
         }
     }
 
+/** @brief 若扩展位已置位，则向 ISA 字符串追加对应扩展名 */
 #define SET_ISA_EXT_MAP(name, bit)                                                                                                                   \
     do {                                                                                                                                             \
-        if (test_bit(bit, bmap)) {                                                                                                                   \
-            strncat(&out[pos], "_" name, out_sz - pos - 1);                                                                                          \
+        if (test_bit((bit), bmap)) {                                                                                                                 \
+            strncat(&out[pos], "_" name, (out_sz) - pos - 1);                                                                                        \
             pos += strlen("_" name);                                                                                                                 \
         }                                                                                                                                            \
     } while (false)
 
     SET_ISA_EXT_MAP("smaia", RISCV_ISA_EXT_SMAIA);
+    SET_ISA_EXT_MAP("smstateen", RISCV_ISA_EXT_SMSTATEEN);
     SET_ISA_EXT_MAP("ssaia", RISCV_ISA_EXT_SSAIA);
     SET_ISA_EXT_MAP("sstc", RISCV_ISA_EXT_SSTC);
 #undef SET_ISA_EXT_MAP
@@ -129,9 +172,23 @@ int riscv_isa_populate_string(uint64_t xlen, const uint64_t *isa_bitmap, char *o
     return VMM_OK;
 }
 
+/**
+ * @brief 解析 ISA 字符串为 XLEN 与扩展位图
+ *
+ * @param isa ISA 字符串
+ * @param out_xlen 输出：解析得到的 XLEN
+ * @param out_bitmap 输出：扩展位图
+ * @param out_bitmap_sz 位图大小（bit）
+ * @return 成功返回 VMM_OK，格式非法或参数无效返回 VMM_ERR_INVALID
+ *
+ * @details 支持 "rv32..."/"rv64..." 前缀、单字母扩展，以及以下划线
+ *          分隔的多字母扩展（smaia、smstateen、ssaia、sstc）。
+ */
 int riscv_isa_parse_string(const char *isa, uint64_t *out_xlen, uint64_t *out_bitmap, size_t out_bitmap_sz)
 {
-    size_t i, j, isa_len;
+    size_t i;
+    size_t j;
+    size_t isa_len;
     char   mstr[RISCV_ISA_EXT_NAME_LEN_MAX];
 
     if (!isa || !out_xlen || !out_bitmap || (out_bitmap_sz < __riscv_xlen)) {
@@ -144,13 +201,13 @@ int riscv_isa_parse_string(const char *isa, uint64_t *out_xlen, uint64_t *out_bi
     i       = 0;
     isa_len = strlen(isa);
 
-    if (isa[i] == 'r' || isa[i] == 'R') {
+    if ((isa[i] == 'r') || (isa[i] == 'R')) {
         i++;
     } else {
         return VMM_ERR_INVALID;
     }
 
-    if (isa[i] == 'v' || isa[i] == 'V') {
+    if ((isa[i] == 'v') || (isa[i] == 'V')) {
         i++;
     } else {
         return VMM_ERR_INVALID;
@@ -171,11 +228,11 @@ int riscv_isa_parse_string(const char *isa, uint64_t *out_xlen, uint64_t *out_bi
             break;
         }
 
-        if ('a' <= isa[i] && isa[i] <= 'z') {
+        if (('a' <= isa[i]) && (isa[i] <= 'z')) {
             __set_bit(isa[i] - 'a', out_bitmap);
         }
 
-        if ('A' <= isa[i] && isa[i] <= 'Z') {
+        if (('A' <= isa[i]) && (isa[i] <= 'Z')) {
             __set_bit(isa[i] - 'A', out_bitmap);
         }
     }
@@ -186,10 +243,10 @@ int riscv_isa_parse_string(const char *isa, uint64_t *out_xlen, uint64_t *out_bi
             continue;
         }
 
-        /* Skip the '_' character */
+        /* 跳过 '_' 字符 */
         i++;
 
-        /* Extract the multi-letter extension name */
+        /* 提取多字母扩展名 */
         j = 0;
 
         while ((i < isa_len) && (isa[i] != '_') && (j < (sizeof(mstr) - 1))) {
@@ -198,20 +255,22 @@ int riscv_isa_parse_string(const char *isa, uint64_t *out_xlen, uint64_t *out_bi
 
         mstr[j] = '\0';
 
-        /* Skip empty multi-letter extension name */
+        /* 跳过空的多字母扩展名 */
         if (!j) {
             continue;
         }
 
+/** @brief 若扩展名匹配，则设置对应的扩展位 */
 #define SET_ISA_EXT_MAP(name, bit)                                                                                                                   \
     do {                                                                                                                                             \
-        if (!strcmp(mstr, name)) {                                                                                                                   \
-            __set_bit(bit, out_bitmap);                                                                                                              \
+        if (!strcmp(mstr, (name))) {                                                                                                                 \
+            __set_bit((bit), out_bitmap);                                                                                                            \
             continue;                                                                                                                                \
         }                                                                                                                                            \
     } while (false)
 
         SET_ISA_EXT_MAP("smaia", RISCV_ISA_EXT_SMAIA);
+        SET_ISA_EXT_MAP("smstateen", RISCV_ISA_EXT_SMSTATEEN);
         SET_ISA_EXT_MAP("ssaia", RISCV_ISA_EXT_SSAIA);
         SET_ISA_EXT_MAP("sstc", RISCV_ISA_EXT_SSTC);
 #undef SET_ISA_EXT_MAP
@@ -220,11 +279,23 @@ int riscv_isa_parse_string(const char *isa, uint64_t *out_xlen, uint64_t *out_bi
     return VMM_OK;
 }
 
+/**
+ * @brief 获取宿主 ISA 扩展位图
+ *
+ * @return 指向宿主 ISA 扩展位图的指针
+ */
 const uint64_t *riscv_isa_extension_host(void)
 {
     return riscv_isa;
 }
 
+/**
+ * @brief 判断指定 ISA 扩展是否可用
+ *
+ * @param isa_bitmap ISA 扩展位图；为 NULL 时使用宿主位图
+ * @param bit 扩展的逻辑 ID
+ * @return 扩展可用返回 true，否则返回 false
+ */
 bool __riscv_isa_extension_available(const uint64_t *isa_bitmap, int bit)
 {
     const uint64_t *bmap = (isa_bitmap) ? isa_bitmap : riscv_isa;
@@ -236,31 +307,49 @@ bool __riscv_isa_extension_available(const uint64_t *isa_bitmap, int bit)
     return test_bit(bit, bmap) ? true : false;
 }
 
+/** @brief RISC-V 的 XLEN（寄存器位宽） */
 uint64_t riscv_xlen = 0;
 #ifdef CONFIG_64BIT
+/** @brief 第二阶段 MMU 模式（默认 Sv39x4） */
 uint64_t riscv_stage2_mode = HGATP_MODE_SV39X4;
 #else
+/** @brief 第二阶段 MMU 模式（默认 Sv32x4） */
 uint64_t riscv_stage2_mode = HGATP_MODE_SV32X4;
 #endif
+/** @brief 第二阶段 VMID 的位数 */
 uint64_t riscv_stage2_vmid_bits   = 0;
+/** @brief 可用于嵌套虚拟化的第二阶段 VMID 数量 */
 uint64_t riscv_stage2_vmid_nested = 0;
+/** @brief 是否使用硬件 VMID */
 bool     riscv_stage2_use_vmid    = false;
+/** @brief 定时器的时间基准频率（Hz） */
 uint64_t riscv_timer_hz           = 0;
 
+/**
+ * @brief CPU nascent 阶段初始化
+ *
+ * @return 成功返回 VMM_OK，失败返回相应错误码
+ *
+ * @details 初始化 SBI，解析设备树 cpus 节点获取定时器频率和各 HART 的
+ *          ISA 扩展交集，并探测第二阶段 MMU 模式与 VMID 位数。
+ */
 int __init arch_cpu_nascent_init(void)
 {
     DECLARE_BITMAP(this_isa, RISCV_ISA_EXT_MAX);
-    vmm_device_tree_node_t *dn, *cpus;
-    const char             *isa, *str;
-    uint64_t                val, this_xlen;
+    vmm_device_tree_node_t *dn;
+    vmm_device_tree_node_t *cpus;
+    const char             *isa;
+    const char             *str;
+    uint64_t                val;
+    uint64_t                this_xlen;
     int                     rc = VMM_OK;
     uint32_t                tmp;
 
-    /* Host addr_space, Heap, and Device tree available. */
+    /* 此时宿主地址空间、堆和设备树已可用。 */
 
     rc = sbi_init();
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: SBI init failed (error %d)\n", __func__, rc);
         return rc;
     }
@@ -274,7 +363,7 @@ int __init arch_cpu_nascent_init(void)
 
     rc = vmm_device_tree_read_u32(cpus, "timebase-frequency", &tmp);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_device_tree_dref_node(cpus);
         vmm_printf(
             "%s: Failed to read timebase-frequency from "
@@ -299,7 +388,7 @@ int __init arch_cpu_nascent_init(void)
             continue;
         }
 
-        if (strcmp(str, VMM_DEVICE_TREE_DEVICE_TYPE_VAL_CPU)) {
+        if (strcmp(str, VMM_DEVICE_TREE_DEVICE_TYPE_VAL_CPU) != 0) {
             continue;
         }
 
@@ -314,12 +403,12 @@ int __init arch_cpu_nascent_init(void)
 
         rc = riscv_isa_parse_string(isa, &this_xlen, this_isa, RISCV_ISA_EXT_MAX);
 
-        if (rc) {
+        if (rc != 0) {
             vmm_device_tree_dref_node(dn);
             break;
         }
 
-        if (riscv_xlen) {
+        if (riscv_xlen != 0) {
             if (riscv_xlen != this_xlen || riscv_xlen != __riscv_xlen) {
                 vmm_device_tree_dref_node(dn);
                 rc = VMM_ERR_INVALID;
@@ -333,13 +422,13 @@ int __init arch_cpu_nascent_init(void)
         }
 
         /*
-         * TODO: What should be done if a single hart doesn't have
-         * hyp enabled. Keep a mask and not let guests boot on those.
+         * TODO: 若某个 HART 未开启 H 扩展应当如何处理；
+         * 可维护一个掩码，禁止客户机在这些 HART 上启动。
          */
     }
     vmm_device_tree_dref_node(cpus);
 
-    /* Setup Stage2 mode and Stage2 VMID bits */
+    /* 设置第二阶段模式与第二阶段 VMID 位数 */
     if (riscv_isa_extension_available(NULL, h)) {
         csr_write(CSR_HGATP, HGATP_VMID);
         val                      = csr_read(CSR_HGATP) & HGATP_VMID;
@@ -347,7 +436,7 @@ int __init arch_cpu_nascent_init(void)
         riscv_stage2_vmid_nested = (1UL << riscv_stage2_vmid_bits) / 2;
 
 #ifdef CONFIG_64BIT
-        /* Try Sv57x4 MMU mode */
+        /* 尝试 Sv57x4 模式 */
         csr_write(CSR_HGATP, HGATP_VMID | (HGATP_MODE_SV57X4 << HGATP_MODE_SHIFT));
         val = csr_read(CSR_HGATP) >> HGATP_MODE_SHIFT;
 
@@ -356,7 +445,7 @@ int __init arch_cpu_nascent_init(void)
             goto skip_hgatp_sv48x4_test;
         }
 
-        /* Try Sv48x4 MMU mode */
+        /* 尝试 Sv48x4 模式 */
         csr_write(CSR_HGATP, HGATP_VMID | (HGATP_MODE_SV48X4 << HGATP_MODE_SHIFT));
         val = csr_read(CSR_HGATP) >> HGATP_MODE_SHIFT;
 
@@ -374,6 +463,14 @@ int __init arch_cpu_nascent_init(void)
     return rc;
 }
 
+/**
+ * @brief CPU early 阶段初始化
+ *
+ * @return 成功返回 VMM_OK，失败返回相应错误码
+ *
+ * @details 此时宿主虚拟内存、设备树、堆和宿主中断已可用；在此解析启动
+ *          参数并初始化 SBI IPI。
+ */
 int __init arch_cpu_early_init(void)
 {
     int                     rc;
@@ -381,9 +478,9 @@ int __init arch_cpu_early_init(void)
     vmm_device_tree_node_t *node;
 
     /*
-     * Host virtual memory, device tree, heap, and host irq available.
-     * Do necessary early stuff like iomapping devices
-     * memory or boot time memory reservation here.
+     * 此时宿主虚拟内存、设备树、堆和宿主中断已可用。
+     * 可在此完成必要的早期工作，例如 IO 设备内存映射
+     * 或启动阶段内存预留。
      */
 
     node = vmm_device_tree_getnode(VMM_DEVICE_TREE_PATH_SEPARATOR_STRING VMM_DEVICE_TREE_CHOSEN_NODE_NAME);
@@ -400,7 +497,7 @@ int __init arch_cpu_early_init(void)
 
     rc = sbi_ipi_init();
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: SBI IPI init failed (error %d)\n", __func__, rc);
         return rc;
     }
@@ -408,11 +505,27 @@ int __init arch_cpu_early_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 打印指定 CPU 的信息
+ *
+ * @param cdev 输出字符设备（当前未使用）
+ * @param cpu CPU 编号（当前未使用）
+ *
+ * @details 当前尚未实现，保留为空函数。
+ */
 void arch_cpu_print(vmm_char_device_t *cdev, uint32_t cpu)
 {
-    /* FIXME: To be implemented. */
+    /* FIXME: 待实现。 */
 }
 
+/**
+ * @brief 打印 CPU 概要信息
+ *
+ * @param cdev 输出字符设备
+ *
+ * @details 输出 ISA 字符串、第一/第二阶段 MMU 模式、第二阶段 VMID
+ *          位数以及定时器频率。
+ */
 void arch_cpu_print_summary(vmm_char_device_t *cdev)
 {
     char isa[256];
@@ -477,18 +590,30 @@ void arch_cpu_print_summary(vmm_char_device_t *cdev)
     vmm_cdev_printf(cdev, "%-25s: %ld Hz\n", "CPU Time Base", riscv_timer_hz);
 }
 
+/**
+ * @brief CPU final 阶段初始化
+ *
+ * @return 始终返回 VMM_OK
+ *
+ * @details 此时全部 VMM API 均可用，可在此注册 CPU 相关资源。
+ */
 int __init arch_cpu_final_init(void)
 {
-    /* All VMM API's are available here */
-    /* We can register a CPU specific resources here */
+    /* 此时所有 VMM API 均可用 */
+    /* 可在此注册 CPU 相关资源 */
     return VMM_OK;
 }
 
+/**
+ * @brief CPU 初始化入口
+ *
+ * @details 初始化 VMM；该函数不会返回。
+ */
 void __init cpu_init(void)
 {
-    /* Initialize VMM (APIs only available after this) */
+    /* 初始化 VMM（此后 API 才可用） */
     vmm_init();
 
-    /* We will never come back here. */
+    /* 不会从这里返回 */
     vmm_hang();
 }

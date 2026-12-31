@@ -18,7 +18,7 @@
  *
  * @file pl061.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief PrimeCell PL061 GPIO Controller Emulator.
+ * @brief Arm PrimeCell PL061 GPIO控制器模拟器，兼容Luminary Micro Stellaris扩展位。
  *
  * The source has been largely adapted from QEMU hw/pl061.c
  *
@@ -53,42 +53,54 @@
 #define MODULE_INIT      pl061_emulator_init
 #define MODULE_EXIT      pl061_emulator_exit
 
+/**
+ * @brief PL061 GPIO控制器状态结构体
+ *
+ * 保存设备/客户机指针、自旋锁、外设ID以及各GPIO寄存器镜像与中断映射。
+ */
 struct pl061_state {
-    vmm_emulate_device_t *edev;
-    struct vmm_guest     *guest;
-    vmm_spinlock_t        lock;
+    vmm_emulate_device_t *edev;     /**<  关联的模拟设备 */
+    struct vmm_guest     *guest;    /**<  所属客户机 */
+    vmm_spinlock_t        lock;     /**<  保护寄存器状态的自旋锁 */
 
-    uint8_t  id[12];
-    uint32_t locked;
-    uint32_t data;
-    uint32_t old_out_data;
-    uint32_t old_in_data;
-    uint32_t dir;
-    uint32_t isense;
-    uint32_t ibe;
-    uint32_t iev;
-    uint32_t im;
-    uint32_t istate;
-    uint32_t afsel;
-    uint32_t dr2r;
-    uint32_t dr4r;
-    uint32_t dr8r;
-    uint32_t odr;
-    uint32_t pur;
-    uint32_t pdr;
-    uint32_t slr;
-    uint32_t den;
-    uint32_t cr;
-    uint32_t float_high;
-    uint32_t amsel;
+    uint8_t  id[12];                /**<  外设ID寄存器（0xFD0起） */
+    uint32_t locked;                /**<  提交保护锁定标志 */
+    uint32_t data;                  /**<  端口数据寄存器 */
+    uint32_t old_out_data;          /**<  上次输出的引脚电平快照 */
+    uint32_t old_in_data;           /**<  上次输入的引脚电平快照 */
+    uint32_t dir;                   /**<  方向寄存器（1输出/0输入） */
+    uint32_t isense;                /**<  中断触发类型（1电平/0边沿） */
+    uint32_t ibe;                   /**<  双沿中断使能 */
+    uint32_t iev;                   /**<  中断事件极性 */
+    uint32_t im;                    /**<  中断屏蔽 */
+    uint32_t istate;                /**<  原始中断状态 */
+    uint32_t afsel;                 /**<  复用功能选择 */
+    uint32_t dr2r;                  /**<  2mA驱动能力 */
+    uint32_t dr4r;                  /**<  4mA驱动能力 */
+    uint32_t dr8r;                  /**<  8mA驱动能力 */
+    uint32_t odr;                   /**<  开漏输出 */
+    uint32_t pur;                   /**<  上使能 */
+    uint32_t pdr;                   /**<  下拉使能 */
+    uint32_t slr;                   /**<  转换速率控制 */
+    uint32_t den;                   /**<  数字使能 */
+    uint32_t cr;                    /**<  提交寄存器（允许改动复用功能） */
+    uint32_t float_high;            /**<  输出悬空置高标志 */
+    uint32_t amsel;                 /**<  模拟模式选择 */
 
-    uint32_t irq;
-    uint32_t in_invert[8];
-    uint32_t in_irq[8];
-    uint32_t out_irq[8];
+    uint32_t irq;                   /**<  控制器中断号 */
+    uint32_t in_invert[8];          /**<  各输入线是否反相 */
+    uint32_t in_irq[8];             /**<  各输入线对应的IRQ号 */
+    uint32_t out_irq[8];            /**<  各输出线对应的IRQ号 */
 };
 
-/* Call update function with lock held */
+/**
+ * @brief 重新计算中断并向上层传播GPIO变化
+ * @param s PL061状态指针
+ * @details 需在持有 s->lock 时调用：比较新旧输出/输入电平，逐位向
+ * 子设备同步输出中断、根据边沿/电平配置更新 istate，最后按屏蔽位
+ * 注入控制器中断。
+ * @note 输出悬空置高逻辑为板级相关，当前对所有方向位强制置高。
+ */
 static void pl061_update(struct pl061_state *s)
 {
     int     i;
@@ -150,6 +162,17 @@ static void pl061_update(struct pl061_state *s)
     vmm_device_emulate_emulate_irq(s->guest, s->irq, (s->istate & s->im) != 0);
 }
 
+/**
+ * @brief 读取PL061寄存器
+ * @param s PL061状态指针
+ * @param offset 寄存器偏移
+ * @param dst 输出32位寄存器值
+ * @return VMM_OK 成功，VMM_ERR_FAIL 未知偏移
+ * @details 读取前向子GPIO设备同步输入电平；0xFD0~0xFFF返回外设ID，
+ * 0x000~0x3FF将数据寄存器与（offset>>2）按位与后返回，0x400以上按偏移
+ * 匹配各控制寄存器。
+ * @note 0x418屏蔽中断状态按 istate|im 计算，而非硬件语义的 istate&im。
+ */
 static int pl061_reg_read(struct pl061_state *s, uint32_t offset, uint32_t *dst)
 {
     int                  i, rc = VMM_OK;
@@ -256,6 +279,17 @@ static int pl061_reg_read(struct pl061_state *s, uint32_t offset, uint32_t *dst)
     return rc;
 }
 
+/**
+ * @brief 写入PL061寄存器
+ * @param s PL061状态指针
+ * @param offset 寄存器偏移
+ * @param regmask 位掩码（寄存器先与regmask相与清掉待改写位，再或上regval的低8位）
+ * @param regval 写入值（控制寄存器仅取低8位参与写入）
+ * @return VMM_OK 成功，VMM_ERR_FAIL 未知偏移
+ * @details 0x000~0x3FF按方向位写数据；方向寄存器改动后向子设备同步
+ * 各线方向；复用功能受提交寄存器cr约束，锁定寄存器写入特定魔数才解锁。
+ * @note 写成功后调用 pl061_update 重新传播中断。
+ */
 static int pl061_reg_write(struct pl061_state *s, uint32_t offset, uint32_t regmask, uint32_t regval)
 {
     uint8_t              mask;
@@ -390,6 +424,14 @@ static int pl061_reg_write(struct pl061_state *s, uint32_t offset, uint32_t regm
     return rc;
 }
 
+/**
+ * @brief PL061设备8位读取
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param dst 输出字节
+ * @return VMM_OK 成功，VMM_ERR_FAIL 无效偏移
+ * @details 先读取完整32位寄存器值，再截取低8位写入dst。
+ */
 static int pl061_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t *dst)
 {
     int      rc;
@@ -404,6 +446,14 @@ static int pl061_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t offs
     return rc;
 }
 
+/**
+ * @brief PL061设备16位读取
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param dst 输出16位值
+ * @return VMM_OK 成功，VMM_ERR_FAIL 无效偏移
+ * @details 先读取完整32位寄存器值，再截取低16位写入dst。
+ */
 static int pl061_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t *dst)
 {
     int      rc;
@@ -418,26 +468,65 @@ static int pl061_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t off
     return rc;
 }
 
+/**
+ * @brief PL061设备32位读取
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param dst 输出32位值
+ * @return VMM_OK 成功，VMM_ERR_FAIL 无效偏移
+ */
 static int pl061_emulator_read32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst)
 {
     return pl061_reg_read(edev->private, offset, dst);
 }
 
+/**
+ * @brief PL061设备8位写入
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param src 写入字节
+ * @return VMM_OK 成功，VMM_ERR_FAIL 无效偏移
+ * @details 以0xFFFFFF00作regmask保留寄存器高24位，仅改写低位。
+ */
 static int pl061_emulator_write8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t src)
 {
     return pl061_reg_write(edev->private, offset, 0xFFFFFF00, src);
 }
 
+/**
+ * @brief PL061设备16位写入
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param src 写入16位值
+ * @return VMM_OK 成功，VMM_ERR_FAIL 无效偏移
+ * @details 以0xFFFF0000作regmask保留寄存器高16位，仅改写低位。
+ */
 static int pl061_emulator_write16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t src)
 {
     return pl061_reg_write(edev->private, offset, 0xFFFF0000, src);
 }
 
+/**
+ * @brief PL061设备32位写入
+ * @param edev 模拟设备指针
+ * @param offset 访问偏移
+ * @param src 写入32位值
+ * @return VMM_OK 成功，VMM_ERR_FAIL 无效偏移
+ * @details regmask传0表示寄存器旧位全部清零；控制寄存器最终仅写入
+ * src的低8位。
+ */
 static int pl061_emulator_write32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t src)
 {
     return pl061_reg_write(edev->private, offset, 0x00000000, src);
 }
 
+/**
+ * @brief PL061设备复位
+ * @param edev 模拟设备指针
+ * @return VMM_OK 成功
+ * @details 在持锁下将数据、方向、中断及驱动等寄存器恢复为上电默认值
+ * （dr2r=0xFF、locked=1、cr=0xFF，其余清零）。
+ */
 static int pl061_emulator_reset(vmm_emulate_device_t *edev)
 {
     struct pl061_state *s = edev->private;
@@ -471,7 +560,16 @@ static int pl061_emulator_reset(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
-/* Process IRQ asserted in device emulation framework */
+/**
+ * @brief 处理设备模拟框架上报的GPIO中断
+ * @param irq 触发的IRQ号
+ * @param cpu 触发中断的CPU（未使用）
+ * @param level 中断电平
+ * @param opaque 指向PL061状态结构体的私有指针
+ * @details 在输入线映射表中定位irq对应引脚，按反相标志校正电平后，
+ * 若该引脚为输入则更新数据寄存器并调用 pl061_update 传播中断。
+ * @note 未匹配到输入线时直接返回；cpu参数当前未被使用。
+ */
 static void pl061_irq_handle(uint32_t irq, int cpu, int level, void *opaque)
 {
     uint8_t             mask;
@@ -512,11 +610,22 @@ static void pl061_irq_handle(uint32_t irq, int cpu, int level, void *opaque)
     vmm_spin_unlock(&s->lock);
 }
 
+/** @brief PL061输入线中断处理芯片描述 */
 static struct vmm_device_emulation_irqchip pl061_irqchip = {
     .name   = "PL061",
     .handle = pl061_irq_handle,
 };
 
+/**
+ * @brief PL061设备探测
+ * @param guest 客户机指针
+ * @param edev 模拟设备指针
+ * @param eid 设备树匹配节点ID（其data可提供外设ID）
+ * @return VMM_OK 成功，VMM_ERR_FAIL 内存分配失败，其他值表示设备树读取失败
+ * @details 分配状态结构体，从eid.data载入外设ID，读取中断号及
+ * 输入反相/输入IRQ/输出IRQ数组，初始化锁并为8条输入线注册中断芯片。
+ * @note 中断芯片注册的返回值未被检查。
+ */
 static int pl061_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     int                 rc = VMM_OK;
@@ -591,6 +700,12 @@ pl061_emulator_probe_done:
     return rc;
 }
 
+/**
+ * @brief PL061设备移除
+ * @param edev 模拟设备指针
+ * @return VMM_OK 成功，VMM_ERR_FAIL 私有数据为空
+ * @details 注销8条输入线的中断芯片并释放状态结构体。
+ */
 static int pl061_emulator_remove(vmm_emulate_device_t *edev)
 {
     struct pl061_state *s = edev->private;
@@ -613,8 +728,10 @@ static int pl061_emulator_remove(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
+/** @brief PL061默认外设ID字节序列 */
 static uint8_t pl061_id[12]                              = {0x00, 0x00, 0x00, 0x00, 0x61, 0x10, 0x04, 0x00, 0x0d, 0xf0, 0x05, 0xb1};
 
+/** @brief PL061模拟器设备树匹配表 */
 static struct vmm_device_tree_nodeid pl061_emuid_table[] = {
     {
      .type       = "gpio",
@@ -624,6 +741,7 @@ static struct vmm_device_tree_nodeid pl061_emuid_table[] = {
     {/* end of list */},
 };
 
+/** @brief PL061设备模拟器实例 */
 static vmm_emulator_t pl061_emulator = {
     .name        = "pl061",
     .match_table = pl061_emuid_table,
@@ -639,11 +757,22 @@ static vmm_emulator_t pl061_emulator = {
     .remove      = pl061_emulator_remove,
 };
 
+/**
+ * @brief PL061模拟器模块初始化
+ * @return vmm_device_emulate_register_emulator的返回值，成功为VMM_OK
+ *
+ * 注册PL061 GPIO设备模拟器。
+ */
 static int __init pl061_emulator_init(void)
 {
     return vmm_device_emulate_register_emulator(&pl061_emulator);
 }
 
+/**
+ * @brief PL061模拟器模块退出
+ *
+ * 注销PL061 GPIO设备模拟器。
+ */
 static void __exit pl061_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&pl061_emulator);

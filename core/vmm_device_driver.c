@@ -35,10 +35,10 @@
  * @brief 设备驱动子系统控制结构，管理总线、设备和驱动的注册状态
  */
 struct vmm_device_driver_ctrl {
-    vmm_mutex_t   class_lock; /**< 类锁 */
-    double_list_t class_list; /**< 类链表 */
-    vmm_mutex_t   bus_lock; /**< 总线锁 */
-    double_list_t bus_list; /**< 总线链表 */
+    vmm_mutex_t   class_lock;          /**< 类锁 */
+    double_list_t class_list;          /**< 类链表 */
+    vmm_mutex_t   bus_lock;            /**< 总线锁 */
+    double_list_t bus_list;            /**< 总线链表 */
 
     vmm_mutex_t   deferred_probe_lock; /**< 延迟探测锁 */
     double_list_t deferred_probe_list; /**< 延迟探测链表 */
@@ -73,7 +73,7 @@ static void deferred_probe_work_func(vmm_work_t *work)
 
         vmm_mutex_unlock(&ddctrl.deferred_probe_lock);
 
-        if (d->bus) {
+        if (d->bus != NULL) {
             vmm_mutex_lock(&d->bus->lock);
             __bus_probe_this_device(d->bus, d);
             vmm_mutex_unlock(&d->bus->lock);
@@ -180,7 +180,7 @@ static int __bus_probe_device_driver(vmm_bus_t *bus, vmm_device_t *dev, vmm_driv
      */
     dev->driver = drv;
 
-    if (bus->probe) {
+    if (bus->probe != NULL) {
 #if defined(CONFIG_VERBOSE_MODE)
         vmm_printf(
             "devdrv: bus=\"%s\" device=\"%s\" "
@@ -188,7 +188,7 @@ static int __bus_probe_device_driver(vmm_bus_t *bus, vmm_device_t *dev, vmm_driv
             bus->name, dev->name, dev->driver->name);
 #endif
         rc = bus->probe(dev);
-    } else if (drv->probe) {
+    } else if (drv->probe != NULL) {
 #if defined(CONFIG_VERBOSE_MODE)
         vmm_printf(
             "devdrv: bus=\"%s\" device=\"%s\" "
@@ -196,9 +196,10 @@ static int __bus_probe_device_driver(vmm_bus_t *bus, vmm_device_t *dev, vmm_driv
             bus->name, dev->name, dev->driver->name);
 #endif
         rc = drv->probe(dev);
+    } else {
     }
 
-    if (rc) {
+    if (rc != 0) {
 #if defined(CONFIG_VERBOSE_MODE)
 
         if (rc != VMM_ERR_PROBE_DEFER) {
@@ -237,7 +238,7 @@ static void __bus_remove_device_driver(vmm_bus_t *bus, vmm_device_t *dev)
     /* Notify bus event listeners */
     vmm_blocking_notifier_call(&bus->event_listeners, VMM_BUS_NOTIFY_UNBIND_DRIVER, dev);
 
-    if (bus->remove) {
+    if (bus->remove != NULL) {
 #if defined(CONFIG_VERBOSE_MODE)
         vmm_printf(
             "devdrv: bus=\"%s\" device=\"%s\" "
@@ -245,7 +246,7 @@ static void __bus_remove_device_driver(vmm_bus_t *bus, vmm_device_t *dev)
             bus->name, dev->name, dev->driver->name);
 #endif
         rc = bus->remove(dev);
-    } else if (dev->driver->remove) {
+    } else if (dev->driver->remove != NULL) {
 #if defined(CONFIG_VERBOSE_MODE)
         vmm_printf(
             "devdrv: bus=\"%s\" device=\"%s\" "
@@ -253,9 +254,10 @@ static void __bus_remove_device_driver(vmm_bus_t *bus, vmm_device_t *dev)
             bus->name, dev->name, dev->driver->name);
 #endif
         rc = dev->driver->remove(dev);
+    } else {
     }
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "devdrv: bus=\"%s\" device=\"%s\" "
             "remove error %d\n",
@@ -268,7 +270,7 @@ static void __bus_remove_device_driver(vmm_bus_t *bus, vmm_device_t *dev)
     /* Purge all managed resources */
     rc = vmm_device_resource_release_all(dev);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "devdrv: bus=\"%s\" device=\"%s\" "
             "resource remove all error %d\n",
@@ -286,7 +288,7 @@ static void __bus_remove_device_driver(vmm_bus_t *bus, vmm_device_t *dev)
  */
 static void __bus_shutdown_device_driver(vmm_bus_t *bus, vmm_device_t *dev)
 {
-    if (bus->shutdown) {
+    if (bus->shutdown != NULL) {
 #if defined(CONFIG_VERBOSE_MODE)
         vmm_printf(
             "devdrv: bus=\"%s\" device=\"%s\" "
@@ -368,7 +370,7 @@ static void __bus_probe_this_driver(vmm_bus_t *bus, vmm_driver_t *drv)
     list_for_each_entry(dev, &bus->device_list, bus_head)
     {
         /* If already probed then continue */
-        if (dev->driver) {
+        if (dev->driver != NULL) {
             continue;
         }
 
@@ -426,7 +428,7 @@ static void __bus_shutdown(vmm_bus_t *bus)
         vmm_blocking_notifier_call(&bus->event_listeners, VMM_BUS_NOTIFY_DEL_DEVICE, d);
 
         /* Update parent child list */
-        if (d->parent) {
+        if (d->parent != NULL) {
             vmm_mutex_lock(&d->parent->child_list_lock);
             list_del(&d->child_head);
             vmm_mutex_unlock(&d->parent->child_list_lock);
@@ -459,7 +461,7 @@ static void __class_release(vmm_class_t *cls)
         d = list_entry(l, vmm_device_t, class_head);
 
         /* Update parent child list */
-        if (d->parent) {
+        if (d->parent != NULL) {
             vmm_mutex_lock(&d->parent->child_list_lock);
             list_del(&d->child_head);
             vmm_mutex_unlock(&d->parent->child_list_lock);
@@ -628,7 +630,7 @@ int vmm_device_driver_class_iterate(vmm_class_t *start, void *data, int (*fn)(vm
         return VMM_ERR_INVALID;
     }
 
-    if (start) {
+    if (start != NULL) {
         return VMM_ERR_INVALID;
     }
 
@@ -646,7 +648,7 @@ int vmm_device_driver_class_iterate(vmm_class_t *start, void *data, int (*fn)(vm
 
         rc = fn(c, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -723,7 +725,7 @@ static int devdrv_class_register_device(vmm_class_t *cls, vmm_device_t *dev)
     dev->is_registered = TRUE;
 
     /* Update parent child list */
-    if (dev->parent) {
+    if (dev->parent != NULL) {
         vmm_device_driver_ref_device(dev->parent);
         vmm_mutex_lock(&dev->parent->child_list_lock);
         list_add_tail(&dev->child_head, &dev->parent->child_list);
@@ -752,7 +754,7 @@ static int devdrv_class_unregister_device(vmm_class_t *cls, vmm_device_t *dev)
 
     vmm_mutex_lock(&cls->lock);
 
-    if (list_empty(&cls->device_list)) {
+    if (list_empty(&cls->device_list) != 0) {
         vmm_mutex_unlock(&cls->lock);
         return VMM_ERR_FAIL;
     }
@@ -774,7 +776,7 @@ static int devdrv_class_unregister_device(vmm_class_t *cls, vmm_device_t *dev)
     }
 
     /* Update parent child list */
-    if (d->parent) {
+    if (d->parent != NULL) {
         vmm_mutex_lock(&d->parent->child_list_lock);
         list_del(&d->child_head);
         vmm_mutex_unlock(&d->parent->child_list_lock);
@@ -820,7 +822,7 @@ vmm_device_t *vmm_device_driver_class_find_device(vmm_class_t *cls, void *data, 
 
     list_for_each_entry(d, &cls->device_list, class_head)
     {
-        if (match(d, data)) {
+        if (match(d, data) != 0) {
             found = TRUE;
             break;
         }
@@ -914,7 +916,7 @@ int vmm_device_driver_class_device_iterate(vmm_class_t *cls, vmm_device_t *start
 
         rc = fn(d, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -1111,7 +1113,7 @@ int vmm_device_driver_bus_iterate(vmm_bus_t *start, void *data, int (*fn)(vmm_bu
         return VMM_ERR_INVALID;
     }
 
-    if (start) {
+    if (start != NULL) {
         return VMM_ERR_INVALID;
     }
 
@@ -1129,7 +1131,7 @@ int vmm_device_driver_bus_iterate(vmm_bus_t *start, void *data, int (*fn)(vmm_bu
 
         rc = fn(b, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -1206,7 +1208,7 @@ static int devdrv_bus_register_device(vmm_bus_t *bus, vmm_device_t *dev)
     dev->is_registered = TRUE;
 
     /* Update parent child list */
-    if (dev->parent) {
+    if (dev->parent != NULL) {
         vmm_device_driver_ref_device(dev->parent);
         vmm_mutex_lock(&dev->parent->child_list_lock);
         list_add_tail(&dev->child_head, &dev->parent->child_list);
@@ -1241,7 +1243,7 @@ static int devdrv_bus_unregister_device(vmm_bus_t *bus, vmm_device_t *dev)
 
     vmm_mutex_lock(&bus->lock);
 
-    if (list_empty(&bus->device_list)) {
+    if (list_empty(&bus->device_list) != 0) {
         vmm_mutex_unlock(&bus->lock);
         return VMM_ERR_FAIL;
     }
@@ -1269,7 +1271,7 @@ static int devdrv_bus_unregister_device(vmm_bus_t *bus, vmm_device_t *dev)
     vmm_blocking_notifier_call(&bus->event_listeners, VMM_BUS_NOTIFY_DEL_DEVICE, d);
 
     /* Update parent child list */
-    if (d->parent) {
+    if (d->parent != NULL) {
         vmm_mutex_lock(&d->parent->child_list_lock);
         list_del(&d->child_head);
         vmm_mutex_unlock(&d->parent->child_list_lock);
@@ -1294,7 +1296,7 @@ static int devdrv_bus_unregister_device(vmm_bus_t *bus, vmm_device_t *dev)
  * @param bus 设备总线结构体指针
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*match 指针参数
+ * @param match 指针参数
  * @return 成功返回匹配的对象指针，未找到返回NULL
  */
 vmm_device_t *vmm_device_driver_bus_find_device(vmm_bus_t *bus, vmm_device_t *start, void *data, int (*match)(vmm_device_t *, void *))
@@ -1319,7 +1321,7 @@ vmm_device_t *vmm_device_driver_bus_find_device(vmm_bus_t *bus, vmm_device_t *st
             }
         }
 
-        if (match(d, data)) {
+        if (match(d, data) != 0) {
             found = TRUE;
             break;
         }
@@ -1385,7 +1387,7 @@ vmm_device_t *vmm_device_driver_bus_find_device_by_node(vmm_bus_t *bus, vmm_devi
  * @param bus 设备总线结构体指针
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_device_driver_bus_device_iterate(vmm_bus_t *bus, vmm_device_t *start, void *data, int (*fn)(vmm_device_t *dev, void *data))
@@ -1416,7 +1418,7 @@ int vmm_device_driver_bus_device_iterate(vmm_bus_t *bus, vmm_device_t *start, vo
 
         rc = fn(d, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -1515,7 +1517,7 @@ int vmm_device_driver_bus_unregister_driver(vmm_bus_t *bus, vmm_driver_t *drv)
 
     vmm_mutex_lock(&bus->lock);
 
-    if (list_empty(&bus->driver_list)) {
+    if (list_empty(&bus->driver_list) != 0) {
         vmm_mutex_unlock(&bus->lock);
         return VMM_ERR_FAIL;
     }
@@ -1587,7 +1589,7 @@ vmm_driver_t *vmm_device_driver_bus_find_driver(vmm_bus_t *bus, const char *dnam
  * @param bus 设备总线结构体指针
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_device_driver_bus_driver_iterate(vmm_bus_t *bus, vmm_driver_t *start, void *data, int (*fn)(vmm_driver_t *drv, void *data))
@@ -1618,7 +1620,7 @@ int vmm_device_driver_bus_driver_iterate(vmm_bus_t *bus, vmm_driver_t *start, vo
 
         rc = fn(d, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -1737,7 +1739,7 @@ static void __devdrv_device_free(struct xref *ref)
 
     released          = TRUE;
 
-    if (dev->release) {
+    if (dev->release != NULL) {
         dev->release(dev);
     } else if (dev->type && dev->type->release) {
         dev->type->release(dev);
@@ -1758,7 +1760,7 @@ static void __devdrv_device_free(struct xref *ref)
  */
 void vmm_device_driver_dref_device(vmm_device_t *dev)
 {
-    if (dev) {
+    if (dev != NULL) {
         xref_put(&dev->ref_count, __devdrv_device_free);
     }
 }
@@ -1787,7 +1789,7 @@ bool vmm_device_driver_isattached_device(vmm_device_t *dev)
  * @brief 遍历设备的所有子设备，对每个子设备执行回调
  * @param dev 设备结构体指针
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_device_driver_for_each_child(vmm_device_t *dev, void *data, int (*fn)(vmm_device_t *dev, void *data))
@@ -1827,6 +1829,7 @@ int vmm_device_driver_register_device(vmm_device_t *dev)
 
     } else if (dev && !dev->bus && dev->class) {
         return devdrv_class_register_device(dev->class, dev);
+    } else {
     }
 
     return VMM_ERR_FAIL;
@@ -1896,6 +1899,7 @@ int vmm_device_driver_unregister_device(vmm_device_t *dev)
 
     } else if (dev && !dev->bus && dev->class) {
         return devdrv_class_unregister_device(dev->class, dev);
+    } else {
     }
 
     return VMM_ERR_FAIL;

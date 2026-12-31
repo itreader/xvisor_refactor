@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
  * Code from Linux kernel 3.16, originally from
@@ -15,7 +15,7 @@
  *
  * @file bitrev.c
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief Bit ordering reversal functions
+ * @brief 位序反转函数
  */
 
 #include <libs/bitrev.h>
@@ -35,14 +35,31 @@ const uint8_t byte_rev_table[256] = {
     0x0f, 0x8f, 0x4f, 0xcf, 0x2f, 0xaf, 0x6f, 0xef, 0x1f, 0x9f, 0x5f, 0xdf, 0x3f, 0xbf, 0x7f, 0xff,
 };
 
+/**
+ * @brief 反转 16 位整数中的位顺序
+ *
+ * @details 分别反转高、低字节内部的位序后交换两字节位置,
+ *          即逐位查表 bitrev8() 两次并拼接。
+ *
+ * @param[in] x 待反转的 16 位值
+ *
+ * @return 位序反转后的 16 位值
+ */
+
 uint16_t bitrev16(uint16_t x)
 {
     return (bitrev8(x & 0xff) << 8) | bitrev8(x >> 8);
 }
 
 /**
- * bitrev32 - reverse the order of bits in a uint32_t value
- * @x: value to be bit-reversed
+ * @brief 反转 32 位整数中的位顺序
+ *
+ * @details 分别反转高、低 16 位内部的位序后交换两半位置,
+ *          复用 bitrev16() 实现。
+ *
+ * @param[in] x 待反转的 32 位值
+ *
+ * @return 位序反转后的 32 位值
  */
 uint32_t bitrev32(uint32_t x)
 {

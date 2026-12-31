@@ -70,11 +70,23 @@ struct device;
 
 /* Stubs if we're not using pinctrl */
 
+/**
+ * @brief 未启用 PINCTRL 时绑定设备默认引脚状态的桩
+ *
+ * @param[in] dev 目标设备，本实现未使用
+ * @return 恒为 0，让 probe 流程照常继续
+ */
 static inline int pinctrl_bind_pins(vmm_device_t *dev)
 {
     return 0;
 }
 
+/**
+ * @brief 未启用 PINCTRL 时宣告设备引脚初始化完成的桩
+ *
+ * @param[in] dev 目标设备，本实现未使用
+ * @return 恒为 0
+ */
 static inline int pinctrl_init_done(vmm_device_t *dev)
 {
     return 0;

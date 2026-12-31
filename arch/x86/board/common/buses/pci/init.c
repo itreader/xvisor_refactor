@@ -36,6 +36,15 @@ physical_addr_t pci_mem_start = 0xdeadbeeffadedeedull;
 
 /* arch_initcall has too random ordering, so call the initializers
    in the right sequence from here. */
+/**
+ * @brief 按固定顺序初始化 x86 PCI 配置空间访问方式
+ *
+ * 依次完成 MMCFG（ECAM）早期初始化、BIOS 方式初始化与直接访问方式
+ * 初始化；若两种底层访问函数均未就绪则打印致命错误，最后执行 DMI
+ * quirk 检查。
+ *
+ * @return 恒返回 0（初始化失败仅打印告警，不向上返回错误）
+ */
 int __init pci_arch_init(void)
 {
 #ifdef CONFIG_PCI_DIRECT

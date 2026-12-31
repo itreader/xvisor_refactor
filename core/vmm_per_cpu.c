@@ -18,7 +18,7 @@
  *
  * @file vmm_per_cpu.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Per-CPU区域实现
+ * @brief Per-CPU 数据区域初始化实现
  */
 
 #include <arch_sections.h>
@@ -35,13 +35,18 @@ virtual_addr_t __per_cpu_vaddr[CONFIG_CPU_COUNT]  = {0};
 virtual_addr_t __per_cpu_offset[CONFIG_CPU_COUNT] = {0};
 
 /**
- * @brief 初始化每CPU数据
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化 Per-CPU 数据区（SMP）
+ *
+ * CPU0 直接使用静态分配的首个 Per-CPU 数据区作为基准，
+ * 其余每个可能 CPU 从普通页池分配一页对齐的数据区，
+ * 并记录各 CPU 相对基准地址的偏移（__per_cpu_offset）。
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_NOMEM 表示内存分配失败
  */
 int __init vmm_per_cpu_init(void)
 {
-    uint32_t cpu;
-    uint32_t pgcount;
+    uint32_t       cpu;
+    uint32_t       pgcount;
     virtual_addr_t base = arch_per_cpu_vaddr();
     virtual_size_t size = arch_per_cpu_size();
 
@@ -69,8 +74,11 @@ int __init vmm_per_cpu_init(void)
 #else
 
 /**
- * @brief 初始化每CPU数据
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化 Per-CPU 数据区（UP 空实现）
+ *
+ * @return         始终返回 VMM_OK
+ *
+ * @note           单核（UP）场景下无需分配 Per-CPU 数据区
  */
 int __init vmm_per_cpu_init(void)
 {

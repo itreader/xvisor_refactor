@@ -20,6 +20,7 @@
  *
  * @author Jean Guyomarc'h (jean.guyomarch@openwide.fr)
  * @file mxc_hdmi_core.c
+ * @brief MXC HDMI（i.MX6）控制器核心驱动
  */
 
 #include <linux/clk.h>
@@ -84,6 +85,18 @@ static spinlock_t          hdmi_audio_lock, hdmi_blank_state_lock, hdmi_cable_st
 static struct snd_pcm_substream *hdmi_audio_stream_playback;
 #endif
 
+/**
+ * @brief 设置 HDMI 线缆连接状态（音频重启用）
+ *
+ * @details 原本应在持锁状态下记录 hdmi_cable_state，并在状态满足时
+ *          重启被中止的音频流；当前音频支持被 FIXME 注释掉（逻辑位于
+ *          \#if 0 中），因此本函数是空实现，只返回 0，状态不会被更新。
+ *
+ * @param[in] state 期望记录的线缆状态（当前未使用）
+ *
+ * @return 恒为 0
+ */
+
 uint32_t hdmi_set_cable_state(uint32_t state)
 {
 #if 0
@@ -104,6 +117,18 @@ uint32_t hdmi_set_cable_state(uint32_t state)
 }
 
 EXPORT_SYMBOL(hdmi_set_cable_state);
+
+/**
+ * @brief 设置 HDMI 消隐状态（音频重启用）
+ *
+ * @details 原本应在持锁状态下记录 hdmi_blank_state，并在状态满足时
+ *          重启被中止的音频流；当前音频逻辑位于 \#if 0 中未编译，
+ *          因此本函数是空实现，只返回 0，状态不会被更新。
+ *
+ * @param[in] state 期望记录的消隐状态（当前未使用）
+ *
+ * @return 恒为 0
+ */
 
 uint32_t hdmi_set_blank_state(uint32_t state)
 {
@@ -127,6 +152,16 @@ uint32_t hdmi_set_blank_state(uint32_t state)
 EXPORT_SYMBOL(hdmi_set_blank_state);
 
 #if 0
+/**
+ * @brief 中止指定的 PCM 音频流
+ *
+ * @details 该函数整体位于 \#if 0 中，未参与编译。其原始逻辑为：
+ *          对 substream 加流锁，若音频流正在运行，则置 hdmi_abort_state
+ *          为 1 并调用 substream 的 trigger 回调发送 STOP，最后解锁。
+ *
+ * @param[in] substream 要中止的 PCM 子流
+ */
+
 static void hdmi_audio_abort_stream(struct snd_pcm_substream *substream)
 {
     uint64_t flags;
@@ -141,6 +176,16 @@ static void hdmi_audio_abort_stream(struct snd_pcm_substream *substream)
     snd_pcm_stream_unlock_irq_restore(substream, flags);
 }
 #endif
+
+/**
+ * @brief 中止 HDMI 播放音频流
+ *
+ * @details 原本应在 hdmi_audio_lock 保护下对已登记的播放子流调用
+ *          hdmi_audio_abort_stream()；当前音频支持位于 \#if 0 中，
+ *          函数体为空，只返回 0。
+ *
+ * @return 恒为 0
+ */
 
 int mxc_hdmi_abort_stream(void)
 {
@@ -157,6 +202,16 @@ int mxc_hdmi_abort_stream(void)
 }
 
 EXPORT_SYMBOL(mxc_hdmi_abort_stream);
+
+/**
+ * @brief 查询 HDMI 是否同时处于连接且非消隐状态
+ *
+ * @details 先取线缆状态锁、再取消隐状态锁（嵌套加锁顺序固定），
+ *          返回 hdmi_cable_state && hdmi_blank_state，然后按相反顺序
+ *          解锁。
+ *
+ * @return 两个状态均非 0 时返回 1，否则返回 0
+ */
 
 int check_hdmi_state(void)
 {
@@ -177,6 +232,20 @@ int check_hdmi_state(void)
 EXPORT_SYMBOL(check_hdmi_state);
 
 #if 0
+/**
+ * @brief 登记 HDMI 播放音频流
+ *
+ * @details 该函数整体位于 \#if 0 中，未参与编译。其原始逻辑为：
+ *          加流锁后检查 substream 与 HDMI 状态，在 hdmi_audio_lock
+ *          保护下确保没有已登记的播放流（若有则返回 -EINVAL），
+ *          然后记录 substream、清除 abort 标志；条件不满足时返回 -EINVAL。
+ *          成功返回 0。
+ *
+ * @param[in] substream 要登记的 PCM 子流
+ *
+ * @return 0 表示登记成功，-EINVAL 表示条件不满足或已有播放流
+ */
+
 int mxc_hdmi_register_audio(struct snd_pcm_substream *substream)
 {
     uint64_t flags, flags1;
@@ -204,6 +273,16 @@ int mxc_hdmi_register_audio(struct snd_pcm_substream *substream)
 }
 EXPORT_SYMBOL(mxc_hdmi_register_audio);
 
+/**
+ * @brief 注销 HDMI 播放音频流
+ *
+ * @details 该函数整体位于 \#if 0 中，未参与编译。其原始逻辑为：
+ *          在 hdmi_audio_lock 保护下清除已登记的播放流指针与
+ *          hdmi_abort_state 标志。
+ *
+ * @param[in] substream 要注销的 PCM 子流（原始实现未使用）
+ */
+
 void mxc_hdmi_unregister_audio(struct snd_pcm_substream *substream)
 {
     uint64_t flags;
@@ -216,6 +295,17 @@ void mxc_hdmi_unregister_audio(struct snd_pcm_substream *substream)
 EXPORT_SYMBOL(mxc_hdmi_unregister_audio);
 #endif
 
+/**
+ * @brief 读取一个 HDMI 寄存器字节
+ *
+ * @details 使用 __raw_readb() 直接访问 hdmi_base 加偏移处，
+ *          不包含字节序转换与内存屏障。
+ *
+ * @param[in] reg 寄存器偏移
+ *
+ * @return 读到的字节
+ */
+
 uint8_t hdmi_readb(uint32_t reg)
 {
     uint8_t value;
@@ -227,12 +317,34 @@ uint8_t hdmi_readb(uint32_t reg)
 
 EXPORT_SYMBOL(hdmi_readb);
 
+/**
+ * @brief 写入一个 HDMI 寄存器字节
+ *
+ * @details 使用 __raw_writeb() 直接写 hdmi_base 加偏移处，
+ *          不包含字节序转换与内存屏障。
+ *
+ * @param[in] value 要写入的字节
+ * @param[in] reg   寄存器偏移
+ */
+
 void hdmi_writeb(uint8_t value, uint32_t reg)
 {
     __raw_writeb(value, hdmi_base + reg);
 }
 
 EXPORT_SYMBOL(hdmi_writeb);
+
+/**
+ * @brief 按掩码改写 HDMI 寄存器中的位域
+ *
+ * @details 读回寄存器，清除 mask 指定的位，再把 data 左移 shift 位
+ *          并与 mask 相与后写入，其余位保持不变。
+ *
+ * @param[in] data  位域新值（未移位）
+ * @param[in] reg   寄存器偏移
+ * @param[in] shift 位域起始位号
+ * @param[in] mask  位域掩码
+ */
 
 void hdmi_mask_writeb(uint8_t data, uint32_t reg, uint8_t shift, uint8_t mask)
 {
@@ -243,6 +355,16 @@ void hdmi_mask_writeb(uint8_t data, uint32_t reg, uint8_t shift, uint8_t mask)
 
 EXPORT_SYMBOL(hdmi_mask_writeb);
 
+/**
+ * @brief 从连续 4 个字节寄存器拼装 32 位值
+ *
+ * @details 按小端顺序组合：reg 为最低字节，reg+3 为最高字节。
+ *
+ * @param[in] reg 起始寄存器偏移
+ *
+ * @return 拼装出的 32 位值
+ */
+
 uint32_t hdmi_read4(uint32_t reg)
 {
     /* read a four byte address from registers */
@@ -250,6 +372,15 @@ uint32_t hdmi_read4(uint32_t reg)
 }
 
 EXPORT_SYMBOL(hdmi_read4);
+
+/**
+ * @brief 把 32 位值拆分写入连续 4 个字节寄存器
+ *
+ * @details 按小端顺序写入：value 最低字节写 reg，最高字节写 reg+3。
+ *
+ * @param[in] value 要写入的 32 位值
+ * @param[in] reg   起始寄存器偏移
+ */
 
 void hdmi_write4(uint32_t value, uint32_t reg)
 {
@@ -261,6 +392,21 @@ void hdmi_write4(uint32_t value, uint32_t reg)
 }
 
 EXPORT_SYMBOL(hdmi_write4);
+
+/**
+ * @brief 初始化 HDMI 中断控制器的屏蔽设置
+ *
+ * @details 实现要点：
+ *          - 先置位 IH_MUTE 的 WAKEUP 与 ALL 两个顶级屏蔽位，避免
+ *            配置过程中产生中断；
+ *          - 把 VP/FC/PHY/AUD/GP/CEC/I2CM 等各模块的中断屏蔽寄存器
+ *            全部写 0xff；
+ *          - 把 IH_MUTE_* 状态寄存器全部写 0xff；
+ *          - 最后清除两个顶级屏蔽位，恢复中断输出。
+ *
+ * @note 启动默认值为 IH_MUTE=0x03（屏蔽）、IH_MUTE_*=0x00（未屏蔽），
+ *       本函数会把所有子中断重新屏蔽。
+ */
 
 static void initialize_hdmi_ih_mutes(void)
 {
@@ -311,6 +457,19 @@ static void initialize_hdmi_ih_mutes(void)
     hdmi_writeb(ih_mute, HDMI_IH_MUTE);
 }
 
+/**
+ * @brief 设置音频时钟再生器的 N 值
+ *
+ * @details 实现要点：
+ *          - 若 DMA 未运行，先把 N1/N2/N3 清零，避免在写入过程中
+ *            使用残留值；
+ *          - 再把 20 位 N 值分三段写入 AUD_N1（bit7:0）、AUD_N2
+ *            （bit15:8）、AUD_N3（bit19:16）；
+ *          - 最后清除 AUD_CTS3 中的 N_SHIFT 字段（nshift 因子为 0）。
+ *
+ * @param[in] value N 值
+ */
+
 static void hdmi_set_clock_regenerator_n(uint32_t value)
 {
     uint8_t val;
@@ -331,6 +490,18 @@ static void hdmi_set_clock_regenerator_n(uint32_t value)
     hdmi_writeb(val, HDMI_AUD_CTS3);
 }
 
+/**
+ * @brief 设置音频时钟再生器的 CTS 值
+ *
+ * @details 实现要点：
+ *          - 若 DMA 未运行，先把 CTS1/CTS2/CTS3 清零；
+ *          - 必须先清除 AUD_CTS3 的 CTS_MANUAL 位，再写 CTS 值；
+ *          - 把 19 位 CTS 分三段写入 CTS1、CTS2、CTS3（bit19:16 保留
+ *            掩码内），最后连同 CTS_MANUAL 位一起写回 AUD_CTS3。
+ *
+ * @param[in] cts CTS 值
+ */
+
 static void hdmi_set_clock_regenerator_cts(uint32_t cts)
 {
     uint8_t val;
@@ -350,6 +521,23 @@ static void hdmi_set_clock_regenerator_cts(uint32_t cts)
     hdmi_writeb((cts >> 8) & 0xff, HDMI_AUD_CTS2);
     hdmi_writeb(((cts >> 16) & HDMI_AUD_CTS3_AUDCTS19_16_MASK) | HDMI_AUD_CTS3_CTS_MANUAL, HDMI_AUD_CTS3);
 }
+
+/**
+ * @brief 计算音频时钟再生器的 N 值
+ *
+ * @details 实现要点：
+ *          - 基础值为 128 * freq / 1000；
+ *          - 对 32k/44.1k/48k 采样率，按像素时钟与 N/CTS 比例
+ *            （100 或 150）查表选取更精确的 N 值；
+ *          - 88.2k/96k 取对应基频结果乘 2，176.4k/192k 乘 4；
+ *          - 其他采样率直接返回基础值。
+ *
+ * @param[in] freq        音频采样率（Hz）
+ * @param[in] pixel_clock 像素时钟（Hz）
+ * @param[in] ratio       N/CTS 比例（通常为 100 或 150）
+ *
+ * @return 计算出的 N 值
+ */
 
 static uint32_t hdmi_compute_n(uint32_t freq, uint64_t pixel_clock, uint32_t ratio)
 {
@@ -425,6 +613,23 @@ static uint32_t hdmi_compute_n(uint32_t freq, uint64_t pixel_clock, uint32_t rat
 
     return n;
 }
+
+/**
+ * @brief 计算音频时钟再生器的 CTS 值
+ *
+ * @details 实现要点：
+ *          - 32kHz 仅在 297MHz 与 25.174MHz 像素时钟下有专用值，
+ *            其余像素时钟故意贯穿到 48k 分支按 pixel_clock/1000 计算；
+ *          - 48k/96k/192k 与 44.1k/88.2k/176.4k 分别按像素时钟
+ *            查表得到 CTS，未列出的 TMDS 时钟保持 0；
+ *          - ratio 为 100 时直接返回 CTS，否则按比例缩放。
+ *
+ * @param[in] freq        音频采样率（Hz）
+ * @param[in] pixel_clock 像素时钟（Hz）
+ * @param[in] ratio       N/CTS 比例（通常为 100 或 150）
+ *
+ * @return 计算出的 CTS 值，0 表示该像素时钟不受支持
+ */
 
 static uint32_t hdmi_compute_cts(uint32_t freq, uint64_t pixel_clock, uint32_t ratio)
 {
@@ -521,6 +726,13 @@ static uint32_t hdmi_compute_cts(uint32_t freq, uint64_t pixel_clock, uint32_t r
     }
 }
 
+/**
+ * @brief 按当前采样率、像素时钟与比例刷新时钟再生器
+ *
+ * @details 计算 N 与 CTS；若 CTS 为 0（像素时钟不受支持），打印
+ *          调试信息并直接返回，不修改硬件；否则先写 CTS 再写 N。
+ */
+
 static void hdmi_set_clock_regenerator(void)
 {
     uint32_t clock_n, clock_cts;
@@ -539,6 +751,18 @@ static void hdmi_set_clock_regenerator(void)
     hdmi_set_clock_regenerator_cts(clock_cts);
     hdmi_set_clock_regenerator_n(clock_n);
 }
+
+/**
+ * @brief 从设备树读取 HDMI 核心的 IPU/显示通道编号
+ *
+ * @details 依次读取 "ipu_id" 与 "disp_id" 两个 u32 属性，任一失败
+ *          即返回该错误且不改动全局变量；全部成功后才写入
+ *          mxc_hdmi_ipu_id 与 mxc_hdmi_disp_id。
+ *
+ * @param[in] dev 设备，使用其 of_node
+ *
+ * @return 0 表示成功，否则为属性读取错误码
+ */
 
 static int hdmi_core_get_of_property(vmm_device_t *dev)
 {
@@ -565,8 +789,13 @@ static int hdmi_core_get_of_property(vmm_device_t *dev)
     return err;
 }
 
-/* Need to run this before phy is enabled the first time to prevent
- * overflow condition in HDMI_IH_FC_STAT2 */
+/**
+ * @brief 首次使能 PHY 前初始化音频时钟再生器
+ *
+ * @details 若像素时钟尚未设置（pixel_clock_rate 为 0），按默认
+ *          74.25MHz 记录并编程时钟再生器，以避免 HDMI_IH_FC_STAT2
+ *          溢出；已设置过则不做任何操作。
+ */
 void hdmi_init_clock_regenerator(void)
 {
     if (pixel_clock_rate == 0) {
@@ -576,6 +805,15 @@ void hdmi_init_clock_regenerator(void)
 }
 
 EXPORT_SYMBOL(hdmi_init_clock_regenerator);
+
+/**
+ * @brief 更新像素时钟并刷新音频时钟再生器
+ *
+ * @details 把以皮秒为单位的 pixclock 经 PICOS2KHZ 换算后再乘 1000
+ *          得到 Hz，保存到 pixel_clock_rate，随后重新编程 N/CTS。
+ *
+ * @param[in] pixclock 像素时钟周期（皮秒）
+ */
 
 void hdmi_clock_regenerator_update_pixel_clock(uint32_t pixclock)
 {
@@ -587,6 +825,15 @@ void hdmi_clock_regenerator_update_pixel_clock(uint32_t pixclock)
 
 EXPORT_SYMBOL(hdmi_clock_regenerator_update_pixel_clock);
 
+/**
+ * @brief 记录音频 DMA 运行状态并刷新时钟再生器
+ *
+ * @details 保存 dma_running 标志后立即重新编程 N/CTS；该标志决定
+ *          写入前是否先把 N/CTS 寄存器清零。
+ *
+ * @param[in] dma_running 非 0 表示 DMA 正在运行
+ */
+
 void hdmi_set_dma_mode(uint32_t dma_running)
 {
     hdmi_dma_running = dma_running;
@@ -595,12 +842,30 @@ void hdmi_set_dma_mode(uint32_t dma_running)
 
 EXPORT_SYMBOL(hdmi_set_dma_mode);
 
+/**
+ * @brief 记录音频采样率
+ *
+ * @details 仅保存 sample_rate，不会立即改写硬件；需要时钟再生器
+ *          重新编程时由调用者触发。
+ *
+ * @param[in] rate 采样率（Hz）
+ */
+
 void hdmi_set_sample_rate(uint32_t rate)
 {
     sample_rate = rate;
 }
 
 EXPORT_SYMBOL(hdmi_set_sample_rate);
+
+/**
+ * @brief 保存 EDID 配置副本
+ *
+ * @details 在 edid_spinlock 保护下把 cfg 内容复制到全局
+ *          hdmi_core_edid_cfg。
+ *
+ * @param[in] cfg 要保存的 EDID 配置
+ */
 
 void hdmi_set_edid_cfg(struct mxc_edid_cfg *cfg)
 {
@@ -613,6 +878,15 @@ void hdmi_set_edid_cfg(struct mxc_edid_cfg *cfg)
 
 EXPORT_SYMBOL(hdmi_set_edid_cfg);
 
+/**
+ * @brief 获取 EDID 配置副本
+ *
+ * @details 在 edid_spinlock 保护下把全局 hdmi_core_edid_cfg 复制到
+ *          调用者提供的缓冲区。
+ *
+ * @param[out] cfg 输出缓冲区
+ */
+
 void hdmi_get_edid_cfg(struct mxc_edid_cfg *cfg)
 {
     uint64_t flags;
@@ -624,6 +898,12 @@ void hdmi_get_edid_cfg(struct mxc_edid_cfg *cfg)
 
 EXPORT_SYMBOL(hdmi_get_edid_cfg);
 
+/**
+ * @brief 设置 HDMI 核心驱动已注册标志
+ *
+ * @param[in] registered 非 0 表示已注册
+ */
+
 void hdmi_set_registered(int registered)
 {
     hdmi_core_init = registered;
@@ -631,12 +911,42 @@ void hdmi_set_registered(int registered)
 
 EXPORT_SYMBOL(hdmi_set_registered);
 
+/**
+ * @brief 查询 HDMI 核心驱动是否已注册
+ *
+ * @return hdmi_core_init 标志的当前值
+ */
+
 int hdmi_get_registered(void)
 {
     return hdmi_core_init;
 }
 
 EXPORT_SYMBOL(hdmi_get_registered);
+
+/**
+ * @brief 探测并初始化 MXC HDMI 核心设备
+ *
+ * @details 实现要点：
+ *          - 清零注册与 DMA 运行标志，映射第 0 个寄存器区域；
+ *          - 读取 ipu_id/disp_id 属性，分配并清零私有数据；
+ *          - 复位采样率（48kHz）、像素时钟（未设置）、比例（100）
+ *            等默认值，初始化 5 把自旋锁并把线缆、消隐、abort 状态清零；
+ *          - 取 "hdmi_isfr" 与 "hdmi_iahb" 两个时钟并 prepare+enable，
+ *            记录寄存器基址后初始化中断屏蔽；
+ *          - 随即 disable_unprepare 两个时钟，等视频/音频子驱动就绪后
+ *            再自行使能；
+ *          - 最后把私有数据挂到设备上。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 0 表示成功，否则为映射、属性读取、分配或时钟错误码
+ *
+ * @note 属代码现状，本批仅登记不改：失败路径没有调用
+ *       vmm_device_tree_regunmap_release() 释放已映射的寄存器区域；
+ *       且对 vmm_devm_zalloc() 分配的内存直接调用 vmm_free()，
+ *       设备资源回收时会再次释放，存在重复释放风险。
+ */
 
 static int mxc_hdmi_core_probe(vmm_device_t *dev)
 {
@@ -758,6 +1068,19 @@ fail:
     return ret;
 }
 
+/**
+ * @brief 移除 MXC HDMI 核心设备
+ *
+ * @details 当前为空实现，不注销任何资源即返回成功。
+ *
+ * @param[in] dev 平台设备（未使用）
+ *
+ * @return VMM_OK
+ *
+ * @note 属代码现状，本批仅登记不改：probe 中映射的寄存器区域与
+ *       获取的时钟在此均未释放。
+ */
+
 static int __exit mxc_hdmi_core_remove(vmm_device_t *dev)
 {
     return VMM_OK;
@@ -780,10 +1103,25 @@ static vmm_driver_t mxc_hdmi_core_driver = {
     .remove      = mxc_hdmi_core_remove,
 };
 
+/**
+ * @brief 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 mxc_hdmi_core_driver，匹配
+ *          "fsl,imx6q-hdmi-core" 与 "fsl,imx6dl-hdmi-core"。
+ *
+ * @return 注册结果，0 表示成功
+ */
+
 static int __init mxc_hdmi_core_init(void)
 {
     return vmm_device_driver_register_driver(&mxc_hdmi_core_driver);
 }
+
+/**
+ * @brief 驱动模块退出
+ *
+ * @details 从设备驱动框架注销 mxc_hdmi_core_driver。
+ */
 
 static void __exit mxc_hdmi_core_exit(void)
 {

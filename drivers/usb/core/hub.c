@@ -81,6 +81,18 @@ struct usb_hub_work {
     struct usb_device *dev;
 };
 
+/**
+ * @brief 就地初始化一个 hub 工作项
+ *
+ * @details 初始化链表节点，记录回调函数、释放标志与关联的 USB 设备。freeup 为
+ *      TRUE 表示工作项由堆分配、处理完需释放；栈上或静态工作项应传 FALSE。
+ *
+ * @param[out] work 待初始化的工作项。
+ * @param[in] func 工作处理函数。
+ * @param[in] freeup 处理完成后是否释放 work。
+ * @param[in] dev 该工作关联的 USB 设备，可为 NULL。
+ */
+
 static void usb_hub_init_work(struct usb_hub_work *work, int (*func)(struct usb_hub_work *), bool freeup, struct usb_device *dev)
 {
     INIT_LIST_HEAD(&work->head);
@@ -88,6 +100,18 @@ static void usb_hub_init_work(struct usb_hub_work *work, int (*func)(struct usb_
     work->freeup    = freeup;
     work->dev       = dev;
 }
+
+/**
+ * @brief 从堆上分配一个 hub 工作项
+ *
+ * @details vmm_zalloc() 分配后调用 usb_hub_init_work()，freeup 固定为 TRUE，
+ *      因此处理完成后会自动释放。
+ *
+ * @param[in] func 工作处理函数。
+ * @param[in] dev 该工作关联的 USB 设备，可为 NULL。
+ *
+ * @return 成功返回初始化好的工作项；内存不足返回 NULL。
+ */
 
 static struct usb_hub_work *usb_hub_alloc_work(int (*func)(struct usb_hub_work *), struct usb_device *dev)
 {
@@ -104,6 +128,15 @@ static struct usb_hub_work *usb_hub_alloc_work(int (*func)(struct usb_hub_work *
     return work;
 }
 
+/**
+ * @brief 释放一个 hub 工作项
+ *
+ * @details 仅当 work 非空且其 freeup 为 TRUE 时调用 vmm_free()；对栈上或
+ *      静态工作项调用是安全的空操作。
+ *
+ * @param[in] work 待释放的工作项，可为 NULL。
+ */
+
 static void usb_hub_free_work(struct usb_hub_work *work)
 {
     if (!work || !work->freeup) {
@@ -112,6 +145,17 @@ static void usb_hub_free_work(struct usb_hub_work *work)
 
     vmm_free(work);
 }
+
+/**
+ * @brief 把工作项挂到 hub 工作队列并唤醒工作线程
+ *
+ * @details work 为空直接返回；未设置处理函数的工作项会被立即释放而不是入队。
+ *      否则在关闭中断的自旋锁保护下重新初始化链表节点、追加到全局
+ *      usb_hub_work_list 尾部，然后完成 usb_hub_work_avail 完成量唤醒
+ *      usb_hub_worker_main()。
+ *
+ * @param[in] work 要排队的工作项。
+ */
 
 static void usb_hub_queue_work(struct usb_hub_work *work)
 {
@@ -136,6 +180,13 @@ static void usb_hub_queue_work(struct usb_hub_work *work)
     vmm_completion_complete(&usb_hub_work_avail);
 };
 
+/**
+ * @brief 丢弃工作队列中的全部工作项
+ *
+ * @details 在关闭中断的自旋锁保护下反复 list_pop() 取队首，逐个
+ *      usb_hub_free_work()；正在执行的工作项不受影响。
+ */
+
 static void usb_hub_flush_all_work(void)
 {
     irq_flags_t          flags;
@@ -154,6 +205,16 @@ static void usb_hub_flush_all_work(void)
     vmm_spin_unlock_irq_restore(&usb_hub_work_list_lock, flags);
 }
 
+/**
+ * @brief 丢弃某个 USB 设备相关的所有待处理工作
+ *
+ * @details 反复扫描 usb_hub_work_list，每次只摘除第一个 work->dev 等于 dev 的
+ *      节点，解锁后释放，再重新扫描，直到没有匹配项。采用“每次重新加锁扫描”
+ *      避免长时间持锁，也避免与工作线程并发释放冲突。
+ *
+ * @param[in] dev 目标 USB 设备。
+ */
+
 static void usb_hub_flush_dev_work(struct usb_device *dev)
 {
     bool                 found;
@@ -161,7 +222,7 @@ static void usb_hub_flush_dev_work(struct usb_device *dev)
     double_list_t       *l;
     struct usb_hub_work *work;
 
-    while (1) {
+    for (;;) {
         found = FALSE;
         work  = NULL;
 
@@ -188,6 +249,18 @@ static void usb_hub_flush_dev_work(struct usb_device *dev)
     }
 }
 
+/**
+ * @brief hub 工作线程主循环
+ *
+ * @details 无限循环等待 usb_hub_work_avail 完成量，被唤醒后在锁内从队列取出
+ *      一个工作项；队列为空则继续等待。取出后调用 work_func 执行，失败打印
+ *      错误，最后按 freeup 标志释放工作项。
+ *
+ * @param[in] data 创建线程时传入的参数，本实现未使用。
+ *
+ * @return 永不返回；线程被 vmm_threads_stop() 终止。
+ */
+
 static int usb_hub_worker_main(void *data)
 {
     int                  err;
@@ -195,7 +268,7 @@ static int usb_hub_worker_main(void *data)
     double_list_t       *l;
     struct usb_hub_work *work;
 
-    while (1) {
+    for (;;) {
         vmm_completion_wait(&usb_hub_work_avail);
 
         work = NULL;
@@ -232,6 +305,14 @@ static int usb_hub_worker_main(void *data)
 static DEFINE_MUTEX(usb_hub_list_lock);
 static LIST_HEAD(usb_hub_list);
 
+/**
+ * @brief 分配一个 hub 设备实例
+ *
+ * @details vmm_zalloc() 清零后初始化链表节点，并把 configured 置为 FALSE。
+ *
+ * @return 成功返回新实例；内存不足返回 NULL。
+ */
+
 static struct usb_hub_device *usb_hub_alloc(void)
 {
     struct usb_hub_device *hub;
@@ -248,6 +329,15 @@ static struct usb_hub_device *usb_hub_alloc(void)
     return hub;
 }
 
+/**
+ * @brief 把已配置的 hub 加入全局 hub 链表
+ *
+ * @details 在 usb_hub_list_lock 保护下先 usb_ref_device() 固定 hub->dev，再把
+ *      节点追加到 usb_hub_list，保证 hub 在链表期间设备对象不被释放。
+ *
+ * @param[in,out] hub 已配置完成的 hub 实例。
+ */
+
 static void usb_hub_add(struct usb_hub_device *hub)
 {
     vmm_mutex_lock(&usb_hub_list_lock);
@@ -256,6 +346,15 @@ static void usb_hub_add(struct usb_hub_device *hub)
     vmm_mutex_unlock(&usb_hub_list_lock);
 }
 
+/**
+ * @brief 从全局链表移除 hub 并解除设备引用
+ *
+ * @details 在 usb_hub_list_lock 保护下摘除链表节点并 usb_dref_device()，与
+ *      usb_hub_add() 的引用成对释放。
+ *
+ * @param[in,out] hub 要移除的 hub 实例。
+ */
+
 static void usb_hub_remove(struct usb_hub_device *hub)
 {
     vmm_mutex_lock(&usb_hub_list_lock);
@@ -263,6 +362,19 @@ static void usb_hub_remove(struct usb_hub_device *hub)
     usb_dref_device(hub->dev);
     vmm_mutex_unlock(&usb_hub_list_lock);
 }
+
+/**
+ * @brief 按设备查找已注册的 hub 实例
+ *
+ * @details 在 usb_hub_list_lock 保护下遍历全局链表，比较 thub->dev 与 dev。
+ *
+ * @param[in] dev 目标 USB 设备。
+ * @param[in] intf 目标接口，本实现未参与比较。
+ *
+ * @return 匹配的 hub 实例；未找到返回 NULL。
+ *
+ * @note 由于忽略 intf，同一设备上若有多个 hub 接口只会返回第一个匹配项。
+ */
 
 static struct usb_hub_device *usb_hub_find(struct usb_device *dev, struct usb_interface *intf)
 {
@@ -285,6 +397,17 @@ static struct usb_hub_device *usb_hub_find(struct usb_device *dev, struct usb_in
 
     return hub;
 }
+
+/**
+ * @brief 按序号获取全局链表中的 hub
+ *
+ * @details index 为负直接返回 NULL；否则在 usb_hub_list_lock 保护下遍历，
+ *      返回第 index 个节点（从 0 开始）。
+ *
+ * @param[in] index hub 序号。
+ *
+ * @return 对应 hub 实例；序号越界或为负返回 NULL。
+ */
 
 static struct usb_hub_device *usb_hub_get(int index)
 {
@@ -314,6 +437,14 @@ static struct usb_hub_device *usb_hub_get(int index)
     return hub;
 }
 
+/**
+ * @brief 统计当前已注册的 hub 数量
+ *
+ * @details 在 usb_hub_list_lock 保护下遍历 usb_hub_list 计数。
+ *
+ * @return 链表中的 hub 个数。
+ */
+
 static uint32_t usb_hub_count(void)
 {
     uint32_t       ret = 0;
@@ -331,13 +462,29 @@ static uint32_t usb_hub_count(void)
     return ret;
 }
 
+/**
+ * @brief 释放 hub 实例内存
+ *
+ * @details 直接 vmm_free()，不做链表摘除或设备引用释放，调用者必须先
+ *      usb_hub_remove()。
+ *
+ * @param[in] hub 待释放的 hub 实例。
+ */
+
 static void usb_hub_free(struct usb_hub_device *hub)
 {
     vmm_free(hub);
 }
 
-/*
- * ==================== USB Device Helper Routines ====================
+/**
+ * @brief 打印设备的一个可选字符串字段
+ *
+ * @details 字符串为空或首字符为 NUL 时静默返回，否则以“设备名: 字段 = 值”
+ *      格式输出，用于枚举时展示产品名、厂商名与序列号。
+ *
+ * @param[in] udev 目标设备，提供设备名。
+ * @param[in] id 字段标签。
+ * @param[in] string 字段内容，可为 NULL。
  */
 
 static void show_string(struct usb_device *udev, char *id, char *string)
@@ -348,6 +495,16 @@ static void show_string(struct usb_device *udev, char *id, char *string)
 
     vmm_printf("%s: %s = %s\n", udev->dev.name, id, string);
 }
+
+/**
+ * @brief 打印新发现的 USB 设备信息
+ *
+ * @details 根据 udev->speed 选择 super-speed、high-speed、low-speed 或
+ *     默认的 full-speed 字符串，输出设备名、VID/PID，并依次打印
+ *     Product、Manufacturer、SerialNumber（show_string 会跳过空串）。
+ *
+ * @param[in] udev 已读取描述符的 USB 设备。
+ */
 
 static void usb_announce_device(struct usb_device *udev)
 {
@@ -383,11 +540,35 @@ static void usb_announce_device(struct usb_device *udev)
     show_string(udev, "SerialNumber", udev->serial);
 }
 
+/**
+ * @brief 向设备发送 SET_ADDRESS 标准请求
+ *
+ * @details 使用默认控制管道 usb_snddefctrl()，地址放在 wValue，无数据阶段，
+ *     超时为 USB_CNTL_TIMEOUT（100 ms）。
+ *
+ * @param[in,out] dev 目标 USB 设备。
+ * @param[in] addr 待分配的 7 位设备地址。
+ *
+ * @return usb_control_msg() 的结果，成功为非负值，失败为负错误码。
+ */
+
 static int usb_set_address(struct usb_device *dev, uint8_t addr)
 {
     DPRINTF("%s: set address %d\n", __func__, addr);
     return usb_control_msg(dev, usb_snddefctrl(dev), USB_REQ_SET_ADDRESS, 0, addr, 0, NULL, 0, NULL, USB_CNTL_TIMEOUT);
 }
+
+/**
+ * @brief 向设备发送 SET_CONFIGURATION 标准请求
+ *
+ * @details 使用端点 0 的发送管道，配置值放在 wValue，无数据阶段。请求成功后
+ *     清零 dev->toggle[0] 与 dev->toggle[1]，使后续批量传输从 DATA0 重新开始。
+ *
+ * @param[in,out] dev 目标 USB 设备。
+ * @param[in] configuration 配置值。
+ *
+ * @return 请求失败时返回底层错误码；成功返回 VMM_OK。
+ */
 
 static int usb_set_configuration(struct usb_device *dev, int configuration)
 {
@@ -408,16 +589,17 @@ static int usb_set_configuration(struct usb_device *dev, int configuration)
     return VMM_OK;
 }
 
-/*
- * The routine usb_set_maxpacket_ep() is extracted from the loop of routine
- * usb_set_maxpacket(), because the optimizer of GCC 4.x chokes on this routine
- * when it is inlined in 1 single routine. What happens is that the register r3
- * is used as loop-count 'i', but gets overwritten later on.
- * This is clearly a compiler bug, but it is easier to workaround it here than
- * to update the compiler (Occurs with at least several GCC 4.{1,2},x
- * CodeSourcery compilers like e.g. 2007q3, 2008q1, 2008q3 lite editions on ARM)
+/**
+ * @brief 从一个端点描述符更新设备的最大包长表
  *
- * NOTE: Similar behaviour was observed with GCC4.6 on ARMv5.
+ * @details 取 bEndpointAddress 的低 4 位作为端点号。控制端点被视为双向，
+ *     同时写入 epmaxpacketout 与 epmaxpacketin；非控制端点按方向只更新
+ *     对应方向，且仅当新值更大时才覆盖。GCC 4.x 内联该循环会生成错误代码，
+ *     因此单独成函数。
+ *
+ * @param[in,out] dev 目标 USB 设备，保存 epmaxpacketout/epmaxpacketin 表。
+ * @param[in] if_idx 接口在 dev->config.intf[] 中的下标。
+ * @param[in] ep_idx 端点在接口 ep_desc[] 中的下标。
  */
 static void usb_set_maxpacket_ep(struct usb_device *dev, int if_idx, int ep_idx)
 {
@@ -452,8 +634,15 @@ static void usb_set_maxpacket_ep(struct usb_device *dev, int if_idx, int ep_idx)
     } /* if control */
 }
 
-/*
- * set the max packed value of all endpoints in the given configuration
+/**
+ * @brief 遍历配置中的所有接口与端点，汇总最大包长
+ *
+ * @details 外层按 dev->config.desc.bNumInterfaces，内层按每个接口的
+ *     desc.bNumEndpoints 调用 usb_set_maxpacket_ep()。
+ *
+ * @param[in,out] dev 目标 USB 设备。
+ *
+ * @return 始终返回 VMM_OK。
  */
 static int usb_set_maxpacket(struct usb_device *dev)
 {
@@ -468,9 +657,27 @@ static int usb_set_maxpacket(struct usb_device *dev)
     return VMM_OK;
 }
 
-/*
- * Parse the config, located in buffer, and fills the dev->config structure.
- * Note that all little/big endian swapping are done automatically.
+/**
+ * @brief 解析配置描述符及其后的接口、端点描述符
+ *
+ * @details 首个描述符必须是 USB_DT_CONFIG，否则返回 VMM_ERR_INVALID。把配置
+ *     描述符按 bLength 复制到 dev->config，转换 wTotalLength，然后从
+ *     bLength 处开始线性遍历：遇到新的 bInterfaceNumber 时初始化
+ *     vmm_device（名称形如 dev-intfN）、复制描述符并把 num_altsetting 置 1；
+ *     同一接口号再次出现时只累加 num_altsetting。端点描述符复制到接口的
+ *     ep_desc[] 并转换 wMaxPacketSize；USB_DT_SS_ENDPOINT_COMP 复制到
+ *     ss_ep_comp_desc[]。未知类型遇到 bLength 为 0 时提前返回，DEBUG 编译
+ *     下还会按字节打印描述符。
+ *
+ * @param[out] dev 目标设备，其结果写入 dev->configno 与 dev->config。
+ * @param[in] buffer 包含完整配置描述符集合的缓冲。
+ * @param[in] cfgno 配置编号，记录到 dev->configno。
+ *
+ * @return 解析成功返回 VMM_OK；首描述符类型错误返回 VMM_ERR_INVALID。
+ *
+ * @note 属代码现状，本批仅登记不改：接口数、端点数与各描述符 bLength 均未
+ *     与 USB_MAXINTERFACES、USB_MAXENDPOINTS 及数组容量比较，恶意或损坏的
+ *     描述符可造成 dev->config 内部数组越界，并使遍历越过 wTotalLength。
  */
 static int usb_parse_config(struct usb_device *dev, uint8_t *buffer, int cfgno)
 {
@@ -575,8 +782,17 @@ static int usb_parse_config(struct usb_device *dev, uint8_t *buffer, int cfgno)
     return VMM_OK;
 }
 
-/*
- * ==================== USB Hub Helper Routines ====================
+/**
+ * @brief 读取 hub 类描述符
+ *
+ * @details GET_DESCRIPTOR 请求，bmRequestType 为 USB_DIR_IN 与 USB_RT_HUB，
+ *     wValue 为 USB_DT_HUB 左移 8 位，读取 size 字节到 data。
+ *
+ * @param[in] dev hub 设备。
+ * @param[out] data 接收描述符的缓冲。
+ * @param[in] size 请求读取的字节数。
+ *
+ * @return usb_control_msg() 的结果。
  */
 
 static int usb_hub_get_descriptor(struct usb_device *dev, void *data, int size)
@@ -585,15 +801,53 @@ static int usb_hub_get_descriptor(struct usb_device *dev, void *data, int size)
         dev, usb_rcvctrlpipe(dev, 0), USB_REQ_GET_DESCRIPTOR, USB_DIR_IN | USB_RT_HUB, USB_DT_HUB << 8, 0, data, size, NULL, USB_CNTL_TIMEOUT);
 }
 
+/**
+ * @brief 清除 hub 端口的一个特性
+ *
+ * @details CLEAR_FEATURE 请求，bmRequestType 为 USB_RT_PORT，wValue 为特性
+ *     选择子，wIndex 为 1 起始的端口号，无数据阶段。
+ *
+ * @param[in] dev hub 设备。
+ * @param[in] port 端口号，调用者传入从 1 开始的值。
+ * @param[in] feature 端口特性选择子，如 USB_PORT_FEAT_POWER。
+ *
+ * @return usb_control_msg() 的结果。
+ */
+
 static int usb_hub_clear_port_feature(struct usb_device *dev, int port, int feature)
 {
     return usb_control_msg(dev, usb_sndctrlpipe(dev, 0), USB_REQ_CLEAR_FEATURE, USB_RT_PORT, feature, port, NULL, 0, NULL, USB_CNTL_TIMEOUT);
 }
 
+/**
+ * @brief 设置 hub 端口的一个特性
+ *
+ * @details SET_FEATURE 请求，bmRequestType 为 USB_RT_PORT，wValue 为特性
+ *     选择子，wIndex 为 1 起始的端口号，无数据阶段。
+ *
+ * @param[in] dev hub 设备。
+ * @param[in] port 端口号，调用者传入从 1 开始的值。
+ * @param[in] feature 端口特性选择子。
+ *
+ * @return usb_control_msg() 的结果。
+ */
+
 static int usb_hub_set_port_feature(struct usb_device *dev, int port, int feature)
 {
     return usb_control_msg(dev, usb_sndctrlpipe(dev, 0), USB_REQ_SET_FEATURE, USB_RT_PORT, feature, port, NULL, 0, NULL, USB_CNTL_TIMEOUT);
 }
+
+/**
+ * @brief 读取 hub 类状态
+ *
+ * @details GET_STATUS 请求，bmRequestType 为 USB_DIR_IN 与 USB_RT_HUB，
+ *     读取 sizeof(struct usb_hub_status) 字节到 data。
+ *
+ * @param[in] dev hub 设备。
+ * @param[out] data 至少可容纳 struct usb_hub_status 的缓冲。
+ *
+ * @return usb_control_msg() 的结果。
+ */
 
 static int usb_hub_get_status(struct usb_device *dev, void *data)
 {
@@ -601,12 +855,38 @@ static int usb_hub_get_status(struct usb_device *dev, void *data)
         dev, usb_rcvctrlpipe(dev, 0), USB_REQ_GET_STATUS, USB_DIR_IN | USB_RT_HUB, 0, 0, data, sizeof(struct usb_hub_status), NULL, USB_CNTL_TIMEOUT);
 }
 
+/**
+ * @brief 读取指定端口的状态
+ *
+ * @details GET_STATUS 请求，bmRequestType 为 USB_DIR_IN 与 USB_RT_PORT，
+ *     wIndex 为 1 起始的端口号。请求长度使用 sizeof(struct usb_hub_status)，
+ *     与 struct usb_port_status 同为 4 字节。
+ *
+ * @param[in] dev hub 设备。
+ * @param[in] port 端口号，调用者传入从 1 开始的值。
+ * @param[out] data 接收端口状态的缓冲。
+ *
+ * @return usb_control_msg() 的结果。
+ */
+
 static int usb_hub_get_port_status(struct usb_device *dev, int port, void *data)
 {
     return usb_control_msg(
         dev, usb_rcvctrlpipe(dev, 0), USB_REQ_GET_STATUS, USB_DIR_IN | USB_RT_PORT, 0, port, data, sizeof(struct usb_hub_status), NULL,
         USB_CNTL_TIMEOUT);
 }
+
+/**
+ * @brief 把端口状态中的速度位转换成可读字符串
+ *
+ * @details 仅掩码 USB_PORT_STAT_LOW_SPEED 与 USB_PORT_STAT_HIGH_SPEED：
+ *     两位均置位（0x600，super-speed 编码）返回 5 Gb/s，仅高速度位返回
+ *     480 Mb/s，仅低速度位返回 1.5 Mb/s，其余返回 12 Mb/s。
+ *
+ * @param[in] portstatus 端口状态字。
+ *
+ * @return 指向静态字符串的速度描述。
+ */
 
 static inline const char *usb_hub_portspeed(int portstatus)
 {
@@ -633,6 +913,24 @@ static inline const char *usb_hub_portspeed(int portstatus)
 
     return speed_str;
 }
+
+/**
+ * @brief 复位并启用一个 hub 端口
+ *
+ * @details 最多尝试 5 次：置位 USB_PORT_FEAT_RESET，等待 200 ms，读取端口
+ *     状态。若连接发生变化或已无连接则失败；若端口已 ENABLE 则跳出，否则
+ *     再等 200 ms 重试。成功后清除 C_RESET 并把最终状态写入 portstat。
+ *
+ * @param[in] dev hub 设备。
+ * @param[in] port 从 0 开始的端口下标，发送请求时使用 port + 1。
+ * @param[out] portstat 成功时写入端口状态字。
+ *
+ * @return 成功返回 VMM_OK；分配失败返回 VMM_ERR_NOMEM；读取状态失败返回
+ *     底层错误码；连接丢失或超过重试次数返回 VMM_ERR_FAIL。
+ *
+ * @note 属代码现状，本批仅登记不改：连接变化或连接丢失的失败分支直接返回
+ *     VMM_ERR_FAIL，未释放已分配的 portsts，造成内存泄漏。
+ */
 
 static int usb_hub_port_reset(struct usb_device *dev, int port, unsigned short *portstat)
 {
@@ -700,6 +998,17 @@ static int usb_hub_port_reset(struct usb_device *dev, int port, unsigned short *
 
     return VMM_OK;
 }
+
+/**
+ * @brief 重新给 hub 的所有端口上电
+ *
+ * @details 分配状态缓冲并引用设备；先对所有端口清除 USB_PORT_FEAT_POWER，
+ *     等待 bPwrOn2PwrGood 乘 2 毫秒后再读回状态确认，然后对所有端口置位
+ *     POWER，最后等待至少 USB_HUB_MIN_POWER_ON_DELAY 与电源稳定时间中的
+ *     较大者。任何读状态失败都会提前释放资源返回。
+ *
+ * @param[in,out] hub 已解析描述符的 hub 设备，使用 hub->dev 与端口数。
+ */
 
 static void usb_hub_power_on(struct usb_hub_device *hub)
 {
@@ -775,6 +1084,29 @@ static void usb_hub_power_on(struct usb_hub_device *hub)
     vmm_free(portsts);
     usb_dref_device(dev);
 }
+
+/**
+ * @brief 初始化并注册一个 hub 设备
+ *
+ * @details 先读 4 字节 hub 描述符取得 bLength，再按
+ *     min(bLength, sizeof(struct usb_hub_descriptor)) 读取完整描述符，复制到
+ *     hub->desc 并转换 wHubCharacteristics；以 0xff 初始化 DeviceRemovable 与
+ *     PortPwrCtrlMask 后按位图覆盖，设置 dev->maxchild，打印供电模式、复合
+ *     设备、过流保护等特性；读取 hub 状态、给端口上电，最后置
+ *     hub->configured 并加入全局 hub 列表。失败路径释放 hub 与缓冲。
+ *
+ * @param[in,out] dev hub 设备，读取后设置 maxchild。
+ * @param[in] intf hub 所绑定的接口。
+ *
+ * @return 成功返回 VMM_OK；内存不足返回 VMM_ERR_NOMEM；控制传输失败或状态
+ *     过大返回底层错误码或 VMM_ERR_FAIL。
+ *
+ * @note 属代码现状，本批仅登记不改：完整描述符的第二次读取虽用 length 限长，
+ *     但 memcpy 仍按设备报告的 descriptor->bLength 复制到固定大小的
+ *     hub->desc，bLength 超过 sizeof(struct usb_hub_descriptor) 时会越界；
+ *     同时未校验 bNbrPorts 不超过 USB_MAXCHILDREN，dev->maxchild 过大将使
+ *     后续 children[] 访问越界。
+ */
 
 static int usb_hub_configure(struct usb_device *dev, struct usb_interface *intf)
 {
@@ -866,6 +1198,8 @@ static int usb_hub_configure(struct usb_device *dev, struct usb_interface *intf)
         case 0x03:
             DPRINTF("%s: reserved power switching mode\n", __func__);
             break;
+        default:
+            break;
     }
 
     if (hubCharacteristics & HUB_CHAR_COMPOUND) {
@@ -886,6 +1220,8 @@ static int usb_hub_configure(struct usb_device *dev, struct usb_interface *intf)
         case 0x10:
         case 0x18:
             DPRINTF("%s: no over-current protection\n", __func__);
+            break;
+        default:
             break;
     }
 
@@ -935,6 +1271,28 @@ done:
 
     return err;
 }
+
+/**
+ * @brief 枚举 hub 端口上新插入的设备
+ *
+ * @details 要求设备仍处于 USB_STATE_NOTATTACHED，否则直接失败。先在地址 0
+ *     读取 8 字节设备描述符，按 bMaxPacketSize0（低速固定 8，其余先按 64）
+ *     设置端点 0 的最大包长与 PACKET_SIZE 枚举；校验 bMaxPacketSize0 只能为
+ *     8/16/32/64。把状态推进到 ATTACHED；若有父 hub，则在 children[] 中查找
+ *     本设备所在端口并再次复位该端口。随后置 POWERED，用分配的设备号发送
+ *     SET_ADDRESS，等待 10 ms 后置 ADDRESS，读取完整设备描述符并转换多字节
+ *     字段，读取并解析配置、汇总最大包长、下发 SET_CONFIGURATION，再按需读取
+ *     厂商、产品与序列号字符串，置 CONFIGURED，打印公告信息，向设备模型注册
+ *     设备及所有接口，最后对非根 hub 设备发送 USB_DEVICE_ADD 通知。
+ *
+ * @param[in,out] parent 设备所连接的父 hub，根 hub 枚举时为 NULL。
+ * @param[in,out] dev 待枚举的设备，函数会更新其描述符、状态、包长与配置。
+ *
+ * @return 成功返回 VMM_OK；状态不符返回 VMM_ERR_INVALID；内存不足返回
+ *     VMM_ERR_NOMEM；描述符读取、配置读取或设置失败时返回底层错误码；
+ *     bMaxPacketSize0 非法返回 VMM_ERR_IO；找不到端口或端口复位失败返回
+ *     VMM_ERR_FAIL。
+ */
 
 static int usb_hub_detect_new_device(struct usb_device *parent, struct usb_device *dev)
 {
@@ -1173,6 +1531,18 @@ done:
     return err;
 }
 
+/**
+ * @brief 递归断开一个设备及其全部子设备
+ *
+ * @details 在 children_lock 保护下遍历子设备，先解锁再递归处理，避免递归
+ *     期间持有父锁；遍历完成后把 maxchild 清零。随后把设备状态置为
+ *     NOTATTACHED（会递归标记子树），注销所有接口设备，对非根设备发送
+ *     USB_DEVICE_REMOVE，注销设备模型节点，冲刷与该设备相关的 hub 工作，
+ *     最后递减设备引用计数。
+ *
+ * @param[in,out] dev 待断开的设备。
+ */
+
 static void usb_recursively_disconnect(struct usb_device *dev)
 {
     int                   i;
@@ -1218,6 +1588,28 @@ static void usb_recursively_disconnect(struct usb_device *dev)
     /* Free the device */
     usb_dref_device(dev);
 }
+
+/**
+ * @brief 处理 hub 端口的连接或使能变化
+ *
+ * @details 先清除 C_CONNECTION 变化位；若既无连接变化也无使能变化则直接
+ *     返回。若端口原有子设备且当前已无连接，则递归断开旧设备。否则等待
+ *     200 ms 后复位端口，再等待 200 ms，分配新的 usb_device，依据端口状态中的
+ *     低速/高速位确定速度，把设备登记到父设备的 children[port]，最后交给
+ *     usb_hub_detect_new_device() 枚举；枚举失败时递减引用、清空槽位并清除
+ *     端口 ENABLE。
+ *
+ * @param[in,out] hub 端口所属的 hub。
+ * @param[in] portsts 本次读取到的端口状态。
+ * @param[in] port 从 0 开始的端口下标。
+ *
+ * @note 属代码现状，本批仅登记不改：usb_alloc_device() 可能返回 NULL，
+ *     这里未检查便写入 usb->speed，存在空指针解引用；此外
+ *     usb_alloc_device() 把设备放在 children[port]，随后又令
+ *     usb->portnum = port + 1，而 usb_release_device() 直接用 portnum 作为
+ *     父设备 children[] 的下标，导致释放时清错槽位（末端口还会越界），枚举
+ *     失败路径同样会误清相邻端口。
+ */
 
 static void usb_hub_port_connect_change(struct usb_hub_device *hub, struct usb_port_status *portsts, int port)
 {
@@ -1311,6 +1703,19 @@ done:
     usb_dref_device(dev);
 }
 
+/**
+ * @brief 轮询一个 hub 的所有端口状态并处理变化
+ *
+ * @details hub 未配置时返回 VMM_ERR_INVALID。逐个读取端口状态，单个端口读取
+ *     失败只跳过该端口。连接变化交给 usb_hub_port_connect_change()；使能变化
+ *     清除 C_ENABLE；检测到挂起状态时清除 SUSPEND；过流变化清除
+ *     C_OVER_CURRENT 并重新给所有端口上电；复位变化清除 C_RESET。
+ *
+ * @param[in,out] hub 待轮询的 hub。
+ *
+ * @return 未配置时返回 VMM_ERR_INVALID，其余情况返回 VMM_OK。
+ */
+
 static int usb_hub_poll_status(struct usb_hub_device *hub)
 {
     int                                        i, err;
@@ -1378,6 +1783,17 @@ static int usb_hub_poll_status(struct usb_hub_device *hub)
 static struct usb_hub_work usb_hub_mon_work;
 static vmm_timer_event_t   usb_hub_mon_event;
 
+/**
+ * @brief hub 周期性监控工作项的处理函数
+ *
+ * @details 统计当前 hub 数量并按下标逐个取出、轮询；遇到空指针提前结束。
+ *     无论各 hub 轮询结果如何，最后都重新启动 2 秒的监控定时器。
+ *
+ * @param[in] work 工作项本身，函数未使用其字段。
+ *
+ * @return 始终返回 VMM_OK。
+ */
+
 static int usb_hub_mon_work_func(struct usb_hub_work *work)
 {
     int                    i, err;
@@ -1403,13 +1819,31 @@ static int usb_hub_mon_work_func(struct usb_hub_work *work)
     return VMM_OK;
 }
 
+/**
+ * @brief hub 监控定时器到期回调
+ *
+ * @details 把静态的 usb_hub_mon_work 放入 hub 工作队列，由 hubd 线程执行实际
+ *     轮询。
+ *
+ * @param[in] ev 到期的定时器事件，未使用。
+ */
+
 static void usb_hub_mon_event_func(vmm_timer_event_t *ev)
 {
     usb_hub_queue_work(&usb_hub_mon_work);
 }
 
-/*
- * ==================== USB Hub Device Driver ====================
+/**
+ * @brief hub 驱动探测回调
+ *
+ * @details 依次校验接口类为 USB_CLASS_HUB、子类为 0 或 1、恰好一个端点、
+ *     端点为 IN 方向且传输类型为中断；任一条件不满足返回 VMM_ERR_NODEV。
+ *     校验通过后打印发现信息并调用 usb_hub_configure()。
+ *
+ * @param[in,out] intf 待探测的接口，成功后其 hub 被配置。
+ * @param[in] id 匹配到的设备 ID，未使用。
+ *
+ * @return 不匹配返回 VMM_ERR_NODEV；否则返回 usb_hub_configure() 的结果。
  */
 
 static int usb_hub_driver_probe(struct usb_interface *intf, const struct usb_device_id *id)
@@ -1450,6 +1884,15 @@ static int usb_hub_driver_probe(struct usb_interface *intf, const struct usb_dev
     return usb_hub_configure(dev, intf);
 }
 
+/**
+ * @brief hub 驱动断开回调
+ *
+ * @details 按设备与接口查找 hub 实例，找到后从全局链表摘除并释放其内存；
+ *     未找到则直接返回。
+ *
+ * @param[in] intf 正在断开的接口。
+ */
+
 static void usb_hub_driver_disconnect(struct usb_interface *intf)
 {
     struct usb_hub_device *hub = usb_hub_find(interface_to_usbdev(intf), intf);
@@ -1478,8 +1921,16 @@ static struct usb_driver usb_hub_driver = {
     .disconnect = usb_hub_driver_disconnect,
 };
 
-/*
- * ==================== USB Hub Notification Handling ====================
+/**
+ * @brief 新设备枚举工作项的处理函数
+ *
+ * @details 从 work->dev 取得设备，若其设备模型有父节点则转换为 usb_device
+ *     作为父 hub，否则父 hub 为 NULL（根 hub 情形），然后调用
+ *     usb_hub_detect_new_device()。
+ *
+ * @param[in] work 携带目标设备的工作项。
+ *
+ * @return 枚举结果，含义同 usb_hub_detect_new_device()。
  */
 
 static int usb_new_device_work(struct usb_hub_work *work)
@@ -1489,6 +1940,15 @@ static int usb_new_device_work(struct usb_hub_work *work)
 
     return usb_hub_detect_new_device(parent, dev);
 }
+
+/**
+ * @brief 异步启动新设备枚举
+ *
+ * @details 为 usb_new_device_work 分配工作项并投入 hub 工作队列；分配失败时
+ *     静默放弃。
+ *
+ * @param[in,out] dev 待枚举的设备。
+ */
 
 static void usb_new_device(struct usb_device *dev)
 {
@@ -1500,6 +1960,17 @@ static void usb_new_device(struct usb_device *dev)
         usb_hub_queue_work(w);
     }
 }
+
+/**
+ * @brief 设备断开工作项的处理函数
+ *
+ * @details 仅当设备状态为 USB_STATE_NOTATTACHED 时才执行递归断开，否则返回
+ *     VMM_ERR_INVALID，避免重复或错误地拆除仍连接的设备。
+ *
+ * @param[in] work 携带目标设备的工作项。
+ *
+ * @return 成功返回 VMM_OK；状态不符返回 VMM_ERR_INVALID。
+ */
 
 static int usb_disconnect_work(struct usb_hub_work *work)
 {
@@ -1516,6 +1987,15 @@ static int usb_disconnect_work(struct usb_hub_work *work)
     return VMM_OK;
 }
 
+/**
+ * @brief 异步启动设备断开流程
+ *
+ * @details 为 usb_disconnect_work 分配工作项并投入 hub 工作队列；分配失败时
+ *     静默放弃。
+ *
+ * @param[in,out] dev 待断开的设备。
+ */
+
 static void usb_disconnect(struct usb_device *dev)
 {
     struct usb_hub_work *w;
@@ -1526,6 +2006,20 @@ static void usb_disconnect(struct usb_device *dev)
         usb_hub_queue_work(w);
     }
 }
+
+/**
+ * @brief 处理 USB 核心事件通知
+ *
+ * @details 只关心没有父设备的根 hub：收到 USB_DEVICE_ADD 时异步枚举该根 hub，
+ *     收到 USB_DEVICE_REMOVE 时异步断开它，两种情况都返回 NOTIFY_OK；其他
+ *     事件或非根设备返回 NOTIFY_DONE。
+ *
+ * @param[in] nb 通知块本身，未使用。
+ * @param[in] event 事件编号，如 USB_DEVICE_ADD、USB_DEVICE_REMOVE。
+ * @param[in,out] data 事件关联的 usb_device。
+ *
+ * @return NOTIFY_OK 表示事件已处理，NOTIFY_DONE 表示不关心。
+ */
 
 static int usb_hub_notifier_call(vmm_notifier_block_t *nb, uint64_t event, void *data)
 {
@@ -1565,8 +2059,17 @@ static vmm_notifier_block_t usb_hub_nb = {
     .notifier_call = usb_hub_notifier_call,
 };
 
-/*
- * ==================== USB Hub Init/Exit ====================
+/**
+ * @brief 初始化 USB hub 子系统
+ *
+ * @details 注册 hub 驱动，创建并启动名为 hubd 的工作线程，初始化 2 秒周期的
+ *     监控工作项与定时器，最后注册根 hub 事件通知。
+ *
+ * @return 全部成功返回 VMM_OK；驱动注册失败返回其错误码；线程创建失败返回
+ *     VMM_ERR_FAIL。
+ *
+ * @note 属代码现状，本批仅登记不改：线程创建失败时直接返回，未调用
+ *     usb_deregister() 撤销已注册的 hub 驱动。
  */
 
 int __init usb_hub_init(void)
@@ -1599,6 +2102,13 @@ int __init usb_hub_init(void)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 反初始化 USB hub 子系统
+ *
+ * @details 依次注销事件通知、停止监控定时器、停止并销毁 hubd 线程、冲刷所有
+ *     待处理工作项，最后注销 hub 驱动。
+ */
 
 void __exit usb_hub_exit(void)
 {

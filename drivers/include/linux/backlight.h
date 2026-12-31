@@ -118,6 +118,14 @@ struct backlight_device {
     int use_count;
 };
 
+/**
+ * @brief 在更新锁保护下调用驱动的下层状态更新回调
+ *
+ * 取 `update_lock` 互斥锁后仅在 `ops->update_status` 存在时调用它，
+ * 不检查返回值；因此本层不会把驱动错误上报给调用者。
+ *
+ * @param[in,out] bd 背光设备，要求非空（本函数不校验）
+ */
 static inline void backlight_update_status(struct backlight_device *bd)
 {
     mutex_lock(&bd->update_lock);
@@ -143,6 +151,14 @@ extern int  backlight_unregister_notifier(struct notifier_block *nb);
 
 #define to_backlight_device(obj) container_of(obj, struct backlight_device, dev)
 
+/**
+ * @brief 取得背光设备登记的驱动私有数据
+ *
+ * 直接转发到内嵌 `struct device` 的 drvdata。
+ *
+ * @param[in] bl_dev 背光设备
+ * @return 注册时传入的私有数据指针
+ */
 static inline void *bl_get_data(struct backlight_device *bl_dev)
 {
     return dev_get_drvdata(&bl_dev->dev);
@@ -160,6 +176,12 @@ struct generic_bl_info {
 #ifdef CONFIG_OF
 struct backlight_device *of_find_backlight_by_node(struct device_node *node);
 #else
+/**
+ * @brief 未启用设备树时按节点查找背光设备的桩
+ *
+ * @param[in] node 目标设备节点，本实现未使用
+ * @return 恒为 NULL
+ */
 static inline struct backlight_device *of_find_backlight_by_node(struct device_node *node)
 {
     return NULL;

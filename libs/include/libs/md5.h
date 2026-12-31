@@ -25,6 +25,8 @@
 #ifndef __MD5_H
 #define __MD5_H
 
+#include <vmm_types.h>
+
 typedef struct md5_context {
     uint32_t buf[4];
     uint32_t bits[2];

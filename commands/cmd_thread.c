@@ -19,7 +19,11 @@
  * @file cmd_thread.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
  * @author Anup Patel (anup@brainfault.org)
- * @brief Command file for hypervisor threads control.
+ * @brief thread 命令的实现
+ *
+ * @details 向命令管理器（command manager）注册 `thread` 命令，用于查看
+ *          虚拟机管理器自身的线程：`help` 打印用法，`list` 按索引遍历线程
+ *          链表并打印每个线程的 ID、优先级、状态与名称。
  */
 
 #include <libs/stringlib.h>
@@ -37,6 +41,11 @@
 #define MODULE_INIT      cmd_thread_init
 #define MODULE_EXIT      cmd_thread_exit
 
+/**
+ * @brief 向终端打印 `thread` 命令的用法说明。
+ *
+ * @param[in] cdev 接收用法文本的虚拟字符设备（输出终端）
+ */
 static void cmd_thread_usage(vmm_char_device_t *cdev)
 {
     vmm_cdev_printf(cdev, "Usage:\n");
@@ -44,6 +53,25 @@ static void cmd_thread_usage(vmm_char_device_t *cdev)
     vmm_cdev_printf(cdev, "   thread list\n");
 }
 
+/**
+ * @brief 处理 `thread list`：以表格打印当前全部 hypervisor 线程。
+ *
+ * @details 先用两段 40 字符分隔线夹住表头（ID、Prio、State、Name），随后取
+ *          vmm_threads_count() 得到线程总数，按索引 0 到 count-1 用
+ *          vmm_threads_index2thread() 逐个取出线程：状态列由
+ *          vmm_threads_get_state()（其底层是线程 VCPU 的管理状态）映射为
+ *          Created、Running、Sleeping、Stopped，未知状态及返回 -1 时填
+ *          Invalid；名称列取自 vmm_threads_get_name()，失败时填 `(NA)`；
+ *          ID 与优先级分别来自 vmm_threads_get_id() 和
+ *          vmm_threads_get_priority()。
+ *
+ * @note 若线程在取到总数之后、按索引查询之前被销毁，
+ *       vmm_threads_index2thread() 返回 NULL，此时该行退化为 ID 0、
+ *       优先级 0、State 为 Invalid、Name 为 `(NA)`。
+ *       本批为纯注释批次，未修改该代码。
+ *
+ * @param[in] cdev 接收表格文本的虚拟字符设备（输出终端）
+ */
 static void cmd_thread_list(vmm_char_device_t *cdev)
 {
     int           rc, index, count;
@@ -95,6 +123,18 @@ static void cmd_thread_list(vmm_char_device_t *cdev)
               "----------------------------------------\n");
 }
 
+/**
+ * @brief `thread` 命令入口：分发 help 与 list 子命令。
+ *
+ * @details 只接受恰好两个 token 的命令行；裸命令 `thread`、未知子命令以及带
+ *          多余参数的写法都只打印用法并返回失败。
+ *
+ * @param[in] cdev 接收输出的虚拟字符设备（输出终端）
+ * @param[in] argc 命令行 token 数（argv[0] 为 "thread"）
+ * @param[in] argv 命令行 token 数组
+ *
+ * @return help/list 执行完成返回 VMM_OK；其它情况返回 VMM_ERR_FAIL
+ */
 static int cmd_thread_exec(vmm_char_device_t *cdev, int argc, char **argv)
 {
     if (argc == 2) {
@@ -118,11 +158,20 @@ static vmm_command_t cmd_thread = {
     .exec  = cmd_thread_exec,
 };
 
+/**
+ * @brief 模块初始化：向命令管理器注册 `thread` 命令。
+ *
+ * @return vmm_command_manager_register_cmd() 的结果（成功为 VMM_OK；
+ *         已存在同名命令时为 VMM_ERR_INVALID）
+ */
 static int __init cmd_thread_init(void)
 {
     return vmm_command_manager_register_cmd(&cmd_thread);
 }
 
+/**
+ * @brief 模块退出：从命令管理器注销 `thread` 命令。
+ */
 static void __exit cmd_thread_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_thread);

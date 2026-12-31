@@ -1,6 +1,6 @@
 /**
- * @file
- * Functions common to all TCP/IPv4 modules, such as the byte order functions.
+ * @file inet.c
+ * @brief TCP/IPv4 各模块共用的通用函数（字节序转换等）。
  *
  */
 

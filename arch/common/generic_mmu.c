@@ -81,6 +81,13 @@ static struct mmu_ctrl mmuctrl;
 uint8_t __aligned(STAGE1_ROOT_ALIGN) stage1_page_table_root[STAGE1_ROOT_SIZE]           = {0};
 uint8_t __aligned(STAGE1_NONROOT_ALIGN) stage1_page_table_nonroot[INIT_PAGE_TABLE_SIZE] = {0};
 
+/**
+ * @brief 从页表池分配一个空闲页表
+ *
+ * @param stage MMU 阶段（页表池只服务第一阶段，当前未使用）
+ * @param level 页表层级（当前未使用，池内页表尺寸固定）
+ * @return 成功返回页表结构指针；空闲链表为空（池已耗尽）时返回 NULL
+ */
 static struct mmu_page_table *mmu_page_table_pool_alloc(int stage, int level)
 {
     irq_flags_t            flags;
@@ -103,6 +110,13 @@ static struct mmu_page_table *mmu_page_table_pool_alloc(int stage, int level)
     return page_table;
 }
 
+/**
+ * @brief 按页表物理地址在页表池（含初始页表区）中查找页表
+ *
+ * @param stage MMU 阶段（页表池只服务第一阶段，当前未使用）
+ * @param table_pa 页表物理地址，先按非根页表大小对齐再换算池内索引
+ * @return 找到返回对应的页表指针；地址落在池区间之外或索引越界时返回 NULL
+ */
 static struct mmu_page_table *mmu_page_table_pool_find(int stage, physical_addr_t table_pa)
 {
     int index;
@@ -130,6 +144,13 @@ static struct mmu_page_table *mmu_page_table_pool_find(int stage, physical_addr_
     return NULL;
 }
 
+/**
+ * @brief 统计页表池中指定阶段、指定层级的页表数量
+ *
+ * @param stage 待统计的 MMU 阶段
+ * @param level 待统计的页表层级
+ * @return 初始页表区与页表池中阶段、层级均匹配的页表个数
+ */
 static uint64_t mmu_page_table_pool_count(int stage, int level)
 {
     int         i;
@@ -155,6 +176,11 @@ static uint64_t mmu_page_table_pool_count(int stage, int level)
     return count;
 }
 
+/**
+ * @brief 获取页表池当前已分配的页表数量
+ *
+ * @return 已从池中取出且尚未归还的页表个数
+ */
 static uint64_t mmu_page_table_pool_alloc_count(void)
 {
     uint64_t    count;
@@ -167,6 +193,12 @@ static uint64_t mmu_page_table_pool_alloc_count(void)
     return count;
 }
 
+/**
+ * @brief 将页表归还到页表池空闲链表
+ *
+ * @param stage MMU 阶段（页表池只服务第一阶段，当前未使用）
+ * @param page_table 待归还的页表指针，必须来自页表池分配
+ */
 static void mmu_page_table_pool_free(int stage, struct mmu_page_table *page_table)
 {
     irq_flags_t flags;
@@ -182,6 +214,13 @@ struct mmu_page_table_nonpool {
     struct mmu_page_table page_table;
 };
 
+/**
+ * @brief 分配一个非池页表（用于第二阶段等不走页表池的阶段）
+ *
+ * @param stage MMU 阶段，决定页表大小、对齐阶数以及基数树索引的移位量
+ * @param level 页表层级，与 stage 共同决定页表大小
+ * @return 成功返回页表结构指针；描述结构、宿主对齐页分配或基数树登记失败时返回 NULL
+ */
 static struct mmu_page_table *mmu_page_table_nonpool_alloc(int stage, int level)
 {
     irq_flags_t                    flags;
@@ -223,6 +262,13 @@ static struct mmu_page_table *mmu_page_table_nonpool_alloc(int stage, int level)
     return page_table;
 }
 
+/**
+ * @brief 按页表物理地址在非池基数树中查找页表
+ *
+ * @param stage MMU 阶段，用于计算基数树索引的最小对齐阶数
+ * @param table_pa 页表物理地址
+ * @return 找到返回页表指针；未登记或查找失败时返回 NULL
+ */
 static struct mmu_page_table *mmu_page_table_nonpool_find(int stage, physical_addr_t table_pa)
 {
     irq_flags_t                    flags;
@@ -242,6 +288,13 @@ static struct mmu_page_table *mmu_page_table_nonpool_find(int stage, physical_ad
     return page_table;
 }
 
+/**
+ * @brief 统计非池页表中指定阶段、指定层级的页表数量
+ *
+ * @param stage 待统计的 MMU 阶段
+ * @param level 待统计的页表层级
+ * @return 阶段与层级均匹配的非池页表个数
+ */
 static uint64_t mmu_page_table_nonpool_count(int stage, int level)
 {
     uint64_t                       count = 0;
@@ -262,6 +315,12 @@ static uint64_t mmu_page_table_nonpool_count(int stage, int level)
     return count;
 }
 
+/**
+ * @brief 释放非池页表的底层宿主页、基数树登记与描述结构
+ *
+ * @param stage MMU 阶段，用于计算基数树删除索引
+ * @param page_table 待释放的页表指针，必须来自非池分配
+ */
 static void mmu_page_table_nonpool_free(int stage, struct mmu_page_table *page_table)
 {
     irq_flags_t                    flags;
@@ -280,6 +339,13 @@ static void mmu_page_table_nonpool_free(int stage, struct mmu_page_table *page_t
     vmm_free(npage_table);
 }
 
+/**
+ * @brief 获取指定阶段、指定层级已使用的页表数量
+ *
+ * @param stage MMU 阶段；第一阶段统计页表池，其余阶段统计非池页表
+ * @param level 页表层级
+ * @return 该层级页表数量；第一阶段且层级为起始层级时额外计入根页表 1 个
+ */
 uint64_t mmu_page_table_count(int stage, int level)
 {
     if (stage == MMU_STAGE1) {
@@ -289,6 +355,13 @@ uint64_t mmu_page_table_count(int stage, int level)
     return mmu_page_table_nonpool_count(stage, level);
 }
 
+/**
+ * @brief 按页表物理地址查找页表结构
+ *
+ * @param stage MMU 阶段；第一阶段从页表池查找，其余阶段从非池基数树查找
+ * @param table_pa 页表起始物理地址
+ * @return 找到返回页表指针；未找到返回 NULL
+ */
 struct mmu_page_table *mmu_page_table_find(int stage, physical_addr_t table_pa)
 {
     if (stage == MMU_STAGE1) {
@@ -298,11 +371,25 @@ struct mmu_page_table *mmu_page_table_find(int stage, physical_addr_t table_pa)
     return mmu_page_table_nonpool_find(stage, table_pa);
 }
 
+/**
+ * @brief 判断子页表是否已挂接到父页表
+ *
+ * @param child 待检查的子页表指针
+ * @return 已挂接（parent 非空）返回 TRUE；子页表为空或尚未挂接返回 FALSE
+ */
 static inline bool mmu_page_table_isattached(struct mmu_page_table *child)
 {
     return ((child != NULL) && (child->parent != NULL));
 }
 
+/**
+ * @brief 将子页表挂接到父页表中指定输入地址对应的表项
+ *
+ * @param parent 父页表指针
+ * @param map_ia 子页表所覆盖的输入地址，用于计算父表项索引并回填子页表的映射基址
+ * @param child 待挂接的子页表指针，挂接成功后其层级被设为父层级减一
+ * @return VMM_OK 挂接成功；VMM_ERR_EXIST 目标表项已有效；VMM_ERR_FAIL 参数为空、子页表已挂接、父层级为 0 或父子阶段不一致
+ */
 static int mmu_page_table_attach(struct mmu_page_table *parent, physical_addr_t map_ia, struct mmu_page_table *child)
 {
     int         index;
@@ -346,6 +433,12 @@ static int mmu_page_table_attach(struct mmu_page_table *parent, physical_addr_t 
     return VMM_OK;
 }
 
+/**
+ * @brief 将子页表从父页表解除挂接并清除对应的页表项
+ *
+ * @param child 待解除挂接的子页表指针
+ * @return VMM_OK 解除成功；VMM_ERR_FAIL 子页表为空、未挂接或父表项已无效
+ */
 static int mmu_page_table_deattach(struct mmu_page_table *child)
 {
     int                    index;
@@ -381,6 +474,15 @@ static int mmu_page_table_deattach(struct mmu_page_table *child)
     return VMM_OK;
 }
 
+/**
+ * @brief 分配一个页表并初始化其描述字段，同时清零页表内容
+ *
+ * @param stage MMU 阶段；不在 MMU_STAGE1 ~ MMU_STAGE2 范围内时分配失败
+ * @param level 页表层级；为负数时取该阶段的起始层级
+ * @param attr 页表属性标志（MMU_ATTR_REMOTE_TLB_FLUSH、MMU_ATTR_HW_TAG_VALID）
+ * @param hw_tag 硬件标签（如 ASID/VMID），供远端 TLB 刷新使用
+ * @return 成功返回初始化完成的页表指针；阶段非法或底层分配失败时返回 NULL
+ */
 struct mmu_page_table *mmu_page_table_alloc(int stage, int level, uint32_t attr, uint32_t hw_tag)
 {
     struct mmu_page_table *page_table;
@@ -418,6 +520,12 @@ struct mmu_page_table *mmu_page_table_alloc(int stage, int level, uint32_t attr,
     return page_table;
 }
 
+/**
+ * @brief 释放页表：先解除自身挂接，再递归解除并释放全部子页表
+ *
+ * @param page_table 待释放的页表指针
+ * @return VMM_OK 释放成功；VMM_ERR_FAIL 页表为空或解除挂接失败；其它值为由子页表释放递归返回的错误码
+ */
 int mmu_page_table_free(struct mmu_page_table *page_table)
 {
     int                    stage, rc = VMM_OK;
@@ -468,6 +576,14 @@ int mmu_page_table_free(struct mmu_page_table *page_table)
     return VMM_OK;
 }
 
+/**
+ * @brief 获取（必要时创建）父页表中指定输入地址指向的子页表
+ *
+ * @param parent 父页表指针；层级为 0 的页表没有子页表
+ * @param map_ia 用于定位父表项索引的输入地址
+ * @param create 表项无效时是否分配并挂接新的子页表
+ * @return 成功返回子页表指针；表项指向叶子映射、子页表不合法、不允许创建或分配/挂接失败时返回 NULL
+ */
 struct mmu_page_table *mmu_page_table_get_child(struct mmu_page_table *parent, physical_addr_t map_ia, bool create)
 {
     int                    rc, index;
@@ -538,6 +654,14 @@ struct mmu_page_table *mmu_page_table_get_child(struct mmu_page_table *parent, p
     return child;
 }
 
+/**
+ * @brief 逐级遍历页表，获取输入地址对应的页映射信息
+ *
+ * @param page_table 遍历起点的页表指针
+ * @param ia 输入地址（第一阶段为虚拟地址，第二阶段为客户机物理地址）
+ * @param pg 输出参数，命中时填写映射的输入地址、输出地址、块大小与缓存等属性
+ * @return VMM_OK 查询成功；VMM_ERR_FAIL 参数为空、表项无效或表项与层级不一致（层级为 0 却指向页表、子页表缺失）
+ */
 int mmu_get_page(struct mmu_page_table *page_table, physical_addr_t ia, struct mmu_page *pg)
 {
     int                    index;
@@ -587,6 +711,13 @@ int mmu_get_page(struct mmu_page_table *page_table, physical_addr_t ia, struct m
     return VMM_OK;
 }
 
+/**
+ * @brief 取消映射指定页，清除表项并刷新对应 TLB
+ *
+ * @param page_table 执行取消映射的页表指针；块大小大于目标页时向下递归并在表项清空后回收空页表
+ * @param pg 待取消映射的页信息，其 ia 与 size 用于定位表项层级与索引
+ * @return VMM_OK 取消映射成功；VMM_ERR_FAIL 参数为空、块大小非法、pg->size 超过本层块大小或目标表项无效
+ */
 int mmu_unmap_page(struct mmu_page_table *page_table, struct mmu_page *pg)
 {
     int                    start_level;
@@ -671,6 +802,13 @@ int mmu_unmap_page(struct mmu_page_table *page_table, struct mmu_page *pg)
     return VMM_OK;
 }
 
+/**
+ * @brief 在页表中建立一页映射，写表项并刷新对应 TLB
+ *
+ * @param page_table 执行映射的页表指针；块大小大于目标页时按需创建子页表并向下递归
+ * @param pg 待映射的页信息，包含输入地址、输出地址、块大小与缓存等属性
+ * @return VMM_OK 映射成功；VMM_ERR_INVALID pg->size 不是合法块大小；VMM_ERR_FAIL 参数为空、pg->size 大于本层块大小、表项已被占用或子页表创建失败
+ */
 int mmu_map_page(struct mmu_page_table *page_table, struct mmu_page *pg)
 {
     int                    index;
@@ -731,6 +869,15 @@ int mmu_map_page(struct mmu_page_table *page_table, struct mmu_page *pg)
     return VMM_OK;
 }
 
+/**
+ * @brief 逐级遍历页表，定位输入地址对应的页表项及其所属页表
+ *
+ * @param page_table 遍历起点的页表指针
+ * @param ia 输入地址，必须落在该页表的映射区间内
+ * @param ptep 输出参数，指向命中的页表项
+ * @param page_tablep 输出参数，指向该页表项所属的页表
+ * @return VMM_OK 查找成功；VMM_ERR_FAIL 参数为空、地址超出映射区间、表项无效或子页表缺失
+ */
 int mmu_find_pte(struct mmu_page_table *page_table, physical_addr_t ia, arch_pte_t **ptep, struct mmu_page_table **page_tablep)
 {
     int                    index;
@@ -785,6 +932,18 @@ int mmu_find_pte(struct mmu_page_table *page_table, physical_addr_t ia, arch_pte
     return VMM_OK;
 }
 
+/**
+ * @brief 以客户机页表为对象逐级读取页表项，获取输入地址对应的页映射信息
+ *
+ * @param page_table_guest_pa 当前层级页表所在的客户机物理地址，递归时来自上级表项
+ * @param stage 客户机页表的 MMU 阶段
+ * @param level 当前页表层级；为负数时取该阶段的起始层级
+ * @param ops 页表遍历回调，提供客户机物理地址到宿主物理地址的转换与访存异常设置
+ * @param opaque 传给 ops 回调的私有上下文（如客户机地址空间）
+ * @param guest_ia 待转换的客户机输入地址
+ * @param pg 输出参数，命中时填写映射的输入地址、输出地址、块大小与属性
+ * @return VMM_OK 读取成功；VMM_ERR_INVALID 阶段/层级非法或 ops、pg 为空；VMM_ERR_FAULT 访存失败或表项无效（已通过 ops->setfault 注入异常）；其它值为 ops->gpa2hpa 返回的错误码
+ */
 int mmu_get_guest_page(
     physical_addr_t page_table_guest_pa, int stage, int level, const struct mmu_get_guest_page_ops *ops, void *opaque, physical_addr_t guest_ia,
     struct mmu_page *pg)
@@ -843,6 +1002,14 @@ int mmu_get_guest_page(
     return VMM_OK;
 }
 
+/**
+ * @brief 沿输入地址逐级遍历页表，对每一级命中的页表项调用回调函数
+ *
+ * @param page_table 遍历起点的页表指针
+ * @param ia 目标输入地址，超出该页表映射区间时立即结束
+ * @param fn 回调函数，依次收到当前页表、该页表中对应 ia 的页表项与 opaque
+ * @param opaque 传递给回调函数的不透明上下文
+ */
 void mmu_walk_address(struct mmu_page_table *page_table, physical_addr_t ia, void (*fn)(struct mmu_page_table *, arch_pte_t *, void *), void *opaque)
 {
     int                    index;
@@ -895,6 +1062,13 @@ void mmu_walk_address(struct mmu_page_table *page_table, physical_addr_t ia, voi
     vmm_spin_unlock_irq_restore_lite(&page_table->table_lock, flags);
 }
 
+/**
+ * @brief 深度优先遍历页表树，对路径上的每个页表调用回调函数
+ *
+ * @param page_table 遍历起点的页表指针
+ * @param fn 回调函数，依次收到当前页表与 opaque
+ * @param opaque 传递给回调函数的不透明上下文
+ */
 void mmu_walk_tables(struct mmu_page_table *page_table, void (*fn)(struct mmu_page_table *page_table, void *), void *opaque)
 {
     irq_flags_t            flags;
@@ -925,6 +1099,12 @@ struct free_address_walk {
     physical_addr_t *addr;
 };
 
+/**
+ * @brief 页表遍历回调：在目标层级的页表中查找首个未被占用且不小于下限地址的空闲表项
+ *
+ * @param page_table 当前被遍历的页表；层级与搜索目标不一致时直接返回
+ * @param opaque 指向 struct free_address_walk 的搜索参数，命中时回填 found 与 addr
+ */
 static void free_address_walk(struct mmu_page_table *page_table, void *opaque)
 {
     arch_pte_t               *pte;
@@ -964,6 +1144,15 @@ static void free_address_walk(struct mmu_page_table *page_table, void *opaque)
     return;
 }
 
+/**
+ * @brief 在页表映射的地址空间中查找一段满足大小要求的空闲地址
+ *
+ * @param page_table 作为搜索根的页表指针
+ * @param min_addr 允许返回的最小地址下限
+ * @param page_order 所需空闲区域的字节数以 2 为底的对数，用于挑选块大小足够的页表层级
+ * @param addr 输出参数，返回找到的空闲地址
+ * @return VMM_OK 找到空闲地址并写入 addr；VMM_ERR_INVALID 参数为空或不存在块大小足够的层级；VMM_ERR_NOTAVAIL 各级页表均已占满
+ */
 int mmu_find_free_address(struct mmu_page_table *page_table, physical_addr_t min_addr, int page_order, physical_addr_t *addr)
 {
     int                      level;
@@ -1009,6 +1198,12 @@ struct idmap_nested_page_table_walk {
     int                    error;
 };
 
+/**
+ * @brief 页表遍历回调：在第二阶段页表中为被遍历的第一阶段页表本身建立恒等映射
+ *
+ * @param page_table 当前被遍历的第一阶段页表，其物理地址区间即被映射区间
+ * @param opaque 指向 struct idmap_nested_page_table_walk 的映射参数，失败时回填 error
+ */
 static void idmap_nested_page_table_walk(struct mmu_page_table *page_table, void *opaque)
 {
     int             rc;
@@ -1046,6 +1241,15 @@ static void idmap_nested_page_table_walk(struct mmu_page_table *page_table, void
     }
 }
 
+/**
+ * @brief 在第二阶段页表中为一阶段页表的全部页表建立恒等映射
+ *
+ * @param s2_page_table 目标第二阶段页表（客户机物理地址到宿主物理地址），必须为 MMU_STAGE2
+ * @param s1_page_table 需要被映射的第一阶段根页表，必须为 MMU_STAGE1
+ * @param map_size 恒等映射的块大小，必须与第二阶段某一层级的块大小相等
+ * @param reg_flags 写入第二阶段表项的寄存器级访问与缓存属性标志
+ * @return VMM_OK 映射成功；VMM_ERR_INVALID 阶段不符或没有块大小匹配的层级；其它值为映射过程中记录的错误码
+ */
 int mmu_idmap_nested_page_table(
     struct mmu_page_table *s2_page_table, struct mmu_page_table *s1_page_table, physical_size_t map_size, uint32_t reg_flags)
 {
@@ -1081,6 +1285,17 @@ int mmu_idmap_nested_page_table(
     return iw.error;
 }
 
+/**
+ * @brief 用硬件嵌套页表遍历测试给定地址，校验转换结果与异常标志是否符合预期
+ *
+ * @param s2_page_table 第二阶段页表（客户机物理地址到宿主物理地址），必须为 MMU_STAGE2
+ * @param s1_page_table 第一阶段页表，可为 NULL 表示只测试第二阶段转换
+ * @param flags 测试标志（访问宽度、读/写/执行等），不得包含 MMU_TEST_VALID_MASK 以外的位
+ * @param addr 待测试的输入地址，需满足 flags 指定的访问宽度对齐
+ * @param expected_output_addr 期望转换得到的宿主物理地址
+ * @param expected_fault_flags 期望出现的页表异常标志位集合
+ * @return VMM_OK 实际输出地址与异常标志均与预期一致；VMM_ERR_INVALID 阶段、标志或地址对齐非法；VMM_ERR_FAIL 结果与预期不符；其它值为架构层遍历返回的错误码
+ */
 int mmu_test_nested_page_table(
     struct mmu_page_table *s2_page_table, struct mmu_page_table *s1_page_table, uint32_t flags, virtual_addr_t addr,
     physical_addr_t expected_output_addr, uint32_t expected_fault_flags)
@@ -1135,21 +1350,45 @@ int mmu_test_nested_page_table(
     return VMM_OK;
 }
 
+/**
+ * @brief 在宿主根页表中查询虚拟地址对应的映射信息
+ *
+ * @param va 待查询的宿主虚拟地址
+ * @param pg 输出参数，命中时填写该页的映射信息
+ * @return VMM_OK 查询成功；VMM_ERR_FAIL 未找到有效映射或参数非法
+ */
 int mmu_get_hypervisor_page(virtual_addr_t va, struct mmu_page *pg)
 {
     return mmu_get_page(&mmuctrl.hyp_page_table, va, pg);
 }
 
+/**
+ * @brief 在宿主根页表中取消一页映射
+ *
+ * @param pg 待取消映射的页信息，其输入地址与大小决定表项位置
+ * @return VMM_OK 取消映射成功；VMM_ERR_FAIL 参数非法、块大小不匹配或目标表项无效
+ */
 int mmu_unmap_hypervisor_page(struct mmu_page *pg)
 {
     return mmu_unmap_page(&mmuctrl.hyp_page_table, pg);
 }
 
+/**
+ * @brief 在宿主根页表中建立一页映射
+ *
+ * @param pg 待映射的页信息，包含输入地址、输出地址、大小与缓存属性
+ * @return VMM_OK 映射成功；VMM_ERR_INVALID 块大小非法；VMM_ERR_FAIL 参数为空、表项已被占用或子页表创建失败
+ */
 int mmu_map_hypervisor_page(struct mmu_page *pg)
 {
     return mmu_map_page(&mmuctrl.hyp_page_table, pg);
 }
 
+/**
+ * @brief 获取宿主第一阶段根页表
+ *
+ * @return 宿主根页表结构指针，指向静态控制块内成员，恒为非空
+ */
 struct mmu_page_table *mmu_hypervisor_page_table(void)
 {
     return &mmuctrl.hyp_page_table;
@@ -1163,6 +1402,16 @@ static arch_pte_t            *mem_rw_pte[CONFIG_CPU_COUNT];
 static arch_page_flags_t      mem_rw_pgflags_cache[CONFIG_CPU_COUNT];
 static arch_page_flags_t      mem_rw_pgflags_nocache[CONFIG_CPU_COUNT];
 
+/**
+ * @brief 借本 CPU 的临时映射页表项读取宿主物理地址上的数据
+ *
+ * @param tmp_va 预先映射好的临时虚拟地址，其页表项被临时改写
+ * @param src 待读取数据的宿主物理地址
+ * @param dst 读取结果的落地缓冲区
+ * @param len 读取字节数，1/2/4/8 走单次访问，其余长度走 memcpy
+ * @param cacheable TRUE 使用缓存属性页标志，FALSE 使用非缓存属性页标志
+ * @return 固定返回 VMM_OK；访问前后保存并恢复原页表项，同时刷新临时地址的 TLB
+ */
 int arch_cpu_addr_space_memory_read(virtual_addr_t tmp_va, physical_addr_t src, void *dst, uint32_t len, bool cacheable)
 {
     arch_pte_t         old_pte_val;
@@ -1207,6 +1456,16 @@ int arch_cpu_addr_space_memory_read(virtual_addr_t tmp_va, physical_addr_t src, 
     return VMM_OK;
 }
 
+/**
+ * @brief 借本 CPU 的临时映射页表项向宿主物理地址写入数据
+ *
+ * @param tmp_va 预先映射好的临时虚拟地址，其页表项被临时改写
+ * @param dst 待写入数据的宿主物理地址
+ * @param src 待写入数据的来源缓冲区
+ * @param len 写入字节数，1/2/4/8 走单次访问，其余长度走 memcpy
+ * @param cacheable TRUE 使用缓存属性页标志，FALSE 使用非缓存属性页标志
+ * @return 固定返回 VMM_OK；访问前后保存并恢复原页表项，同时刷新临时地址的 TLB
+ */
 int arch_cpu_addr_space_memory_write(virtual_addr_t tmp_va, physical_addr_t dst, void *src, uint32_t len, bool cacheable)
 {
     arch_pte_t         old_pte_val;
@@ -1251,6 +1510,12 @@ int arch_cpu_addr_space_memory_write(virtual_addr_t tmp_va, physical_addr_t dst,
     return VMM_OK;
 }
 
+/**
+ * @brief 初始化本 CPU 用于非可信访存的临时映射页表项及其缓存属性标志
+ *
+ * @param tmp_va 本 CPU 专用的临时虚拟地址，先在宿主页表中为其建立映射再定位对应页表项
+ * @return VMM_OK 初始化成功；其它值为建立映射或查找页表项失败返回的错误码
+ */
 int __cpuinit arch_cpu_addr_space_memory_rwinit(virtual_addr_t tmp_va)
 {
     int             rc;
@@ -1286,6 +1551,11 @@ int __cpuinit arch_cpu_addr_space_memory_rwinit(virtual_addr_t tmp_va)
 
 #endif
 
+/**
+ * @brief 打印页表池占用情况及各阶段、各层级页表数量的统计信息
+ *
+ * @param cdev 接收输出文本的字符设备
+ */
 void arch_cpu_addr_space_print_info(vmm_char_device_t *cdev)
 {
     uint64_t count, total;
@@ -1314,11 +1584,25 @@ void arch_cpu_addr_space_print_info(vmm_char_device_t *cdev)
     }
 }
 
+/**
+ * @brief 获取宿主大页大小（以 2 为底的对数）
+ *
+ * @return 第一阶段层级 1 的块大小对数，即大页字节数的以 2 为底的对数
+ */
 uint32_t arch_cpu_addr_space_huge_page_log2size(void)
 {
     return arch_mmu_level_block_shift(MMU_STAGE1, 1);
 }
 
+/**
+ * @brief 在宿主地址空间中建立一段页或大页映射
+ *
+ * @param page_va 映射的宿主虚拟地址
+ * @param page_sz 映射大小，必须等于第一阶段层级 0（页）或层级 1（大页）的块大小
+ * @param page_pa 映射到的宿主物理地址
+ * @param memory_flags 内存缓存属性标志，用于填写页访问标志
+ * @return VMM_OK 映射成功；VMM_ERR_INVALID 大小不匹配页或大页；其它值为底层映射失败的错误码
+ */
 int arch_cpu_addr_space_map(virtual_addr_t page_va, virtual_size_t page_sz, physical_addr_t page_pa, uint32_t memory_flags)
 {
     struct mmu_page p;
@@ -1336,6 +1620,12 @@ int arch_cpu_addr_space_map(virtual_addr_t page_va, virtual_size_t page_sz, phys
     return mmu_map_hypervisor_page(&p);
 }
 
+/**
+ * @brief 取消宿主地址空间中给定虚拟地址所在的映射
+ *
+ * @param page_va 待取消映射的宿主虚拟地址
+ * @return VMM_OK 取消映射成功；其它值为查询或取消映射阶段返回的错误码
+ */
 int arch_cpu_addr_space_unmap(virtual_addr_t page_va)
 {
     int             rc;
@@ -1350,6 +1640,13 @@ int arch_cpu_addr_space_unmap(virtual_addr_t page_va)
     return mmu_unmap_hypervisor_page(&p);
 }
 
+/**
+ * @brief 依据宿主页表把宿主虚拟地址转换为宿主物理地址
+ *
+ * @param va 待转换的宿主虚拟地址
+ * @param pa 输出参数，写入转换得到的宿主物理地址（页输出地址加上页内偏移）
+ * @return VMM_OK 转换成功；其它值为查询宿主页表失败返回的错误码
+ */
 int arch_cpu_addr_space_virtualAddr_to_physicalAddr(virtual_addr_t va, physical_addr_t *pa)
 {
     int             rc = VMM_OK;
@@ -1364,16 +1661,32 @@ int arch_cpu_addr_space_virtualAddr_to_physicalAddr(virtual_addr_t va, physical_
     return VMM_OK;
 }
 
+/**
+ * @brief 获取宿主虚拟地址池的起始地址
+ *
+ * @return 虚拟地址池起始地址，即宿主代码的起始虚拟地址
+ */
 virtual_addr_t __init arch_cpu_addr_space_virtual_address_pool_start(void)
 {
     return arch_code_vaddr_start();
 }
 
+/**
+ * @brief 估算宿主虚拟地址池的总大小
+ *
+ * @param total_ram 系统物理内存总量（当前未使用，池大小由配置固定）
+ * @return 由 CONFIG_VIRTUAL_ADDR_POOL_SIZE_MB 换算得到的虚拟地址池字节数
+ */
 virtual_size_t __init arch_cpu_addr_space_virtual_address_pool_estimate_size(physical_size_t total_ram)
 {
     return CONFIG_VIRTUAL_ADDR_POOL_SIZE_MB << 20;
 }
 
+/**
+ * @brief 递归扫描初始（编译进镜像的）第一阶段页表，重建页表树的父子关系与计数
+ *
+ * @param page_table 待扫描的页表指针；发现表项越界等非法状态时进入死循环以停在启动早期现场
+ */
 static void __init mmu_scan_initial_page_table(struct mmu_page_table *page_table)
 {
     int                    i, child_idx;
@@ -1401,31 +1714,31 @@ static void __init mmu_scan_initial_page_table(struct mmu_page_table *page_table
 
         /* Current page table level has to be non-zero */
         if (!page_table->level) {
-            while (1)
-                ;
+            for (;;) {
+            }
         }
 
         /* Find child page table address */
         child_pa = arch_mmu_pte_table_addr(pte, page_table->stage, page_table->level);
 
         if ((child_pa < ipage_table_start) || (ipage_table_end <= child_pa)) {
-            while (1)
-                ;
+            for (;;) {
+            }
         }
 
         /* Find child page table pointer */
         child_idx = (child_pa - ipage_table_start) >> STAGE1_NONROOT_ORDER;
 
         if (INIT_PAGE_TABLE_COUNT <= child_idx) {
-            while (1)
-                ;
+            for (;;) {
+            }
         }
 
         child = &mmuctrl.ipage_table_pool_array[child_idx];
 
         if (page_table == child) {
-            while (1)
-                ;
+            for (;;) {
+            }
         }
 
         /* Handcraft child page table */
@@ -1448,6 +1761,17 @@ static void __init mmu_scan_initial_page_table(struct mmu_page_table *page_table
     }
 }
 
+/**
+ * @brief 主核初始化宿主地址空间：建立页表池、重建根页表树并把保留空间映射进宿主页表
+ *
+ * @param core_resv_pa 输出参数，核心保留区的宿主物理起始地址
+ * @param core_resv_va 输出参数，核心保留区的宿主虚拟起始地址
+ * @param core_resv_sz 输入/输出参数，请求的核心保留区大小，按层级 0 块大小向上对齐后回填
+ * @param arch_resv_pa 输出参数，架构保留区（页表池）的宿主物理起始地址
+ * @param arch_resv_va 输出参数，架构保留区的宿主虚拟起始地址
+ * @param arch_resv_sz 输出参数，架构保留区的总大小
+ * @return VMM_OK 初始化成功；VMM_ERR_INVALID 不满足通用 MMU 的页表尺寸约束；VMM_ERR_FAIL 保留空间映射失败（默认值）或底层映射返回的错误码
+ */
 int __init arch_cpu_addr_space_primary_init(
     physical_addr_t *core_resv_pa, virtual_addr_t *core_resv_va, virtual_size_t *core_resv_sz, physical_addr_t *arch_resv_pa,
     virtual_addr_t *arch_resv_va, virtual_size_t *arch_resv_sz)
@@ -1609,6 +1933,11 @@ mmu_init_error:
     return rc;
 }
 
+/**
+ * @brief 从核初始化宿主地址空间
+ *
+ * @return 固定返回 VMM_OK；地址空间与页表池已由主核统一建立，从核无需额外操作
+ */
 int __cpuinit arch_cpu_addr_space_secondary_init(void)
 {
     /* Nothing to do here. */

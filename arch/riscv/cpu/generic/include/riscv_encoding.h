@@ -18,9 +18,12 @@
  *
  * @file riscv_encoding.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief CSR macros & defines for shared by all C & Assembly code
+ * @brief 供 C 与汇编代码共享的 RISC-V CSR 与指令编码宏定义
  *
- * The source has been largely adapted from OpenSBI 0.3 or higher:
+ * @details 汇集 mstatus/sstatus/hstatus、CSR 地址、中断号、异常原因、
+ *          页表项字段和指令编码等常量，供架构代码与汇编代码共同使用。
+ *
+ * 本文件主要改编自 OpenSBI 0.3 及更高版本：
  * includ/sbi/riscv_encodnig.h
  *
  * Copyright (c) 2019 Western Digital Corporation or its affiliates.
@@ -36,7 +39,9 @@
 
 #include <vmm_const.h>
 
-/* Status register flags */
+/** @name 状态寄存器（mstatus）标志
+ * @{
+ */
 #define MSTATUS_SIE        _UL(0x00000002)
 #define MSTATUS_MIE        _UL(0x00000008)
 #define MSTATUS_SPIE_SHIFT 5
@@ -47,6 +52,7 @@
 #define MSTATUS_SPP        (_UL(1) << MSTATUS_SPP_SHIFT)
 #define MSTATUS_MPP_SHIFT  11
 #define MSTATUS_MPP        (_UL(3) << MSTATUS_MPP_SHIFT)
+#define MSTATUS_VS         _UL(0x00000600)
 #define MSTATUS_FS         _UL(0x00006000)
 #define MSTATUS_XS         _UL(0x00018000)
 #define MSTATUS_MPRV       _UL(0x00020000)
@@ -68,6 +74,7 @@
 #define MSTATUSH_MBE _UL(0x00000020)
 #define MSTATUSH_MTL _UL(0x00000040)
 #define MSTATUSH_MPV _UL(0x00000080)
+/** @} */
 #endif
 #define MSTATUS32_SD _UL(0x80000000)
 #define MSTATUS64_SD _ULL(0x8000000000000000)
@@ -82,6 +89,11 @@
 #define MSTATUS_FS_INITIAL _UL(0x00002000)
 #define MSTATUS_FS_CLEAN   _UL(0x00004000)
 #define MSTATUS_FS_DIRTY   _UL(0x00006000)
+
+#define MSTATUS_VS_OFF     _UL(0x00000000)
+#define MSTATUS_VS_INITIAL _UL(0x00000200)
+#define MSTATUS_VS_CLEAN   _UL(0x00000400)
+#define MSTATUS_VS_DIRTY   _UL(0x00000600)
 
 #define MSTATUS_XS_OFF     _UL(0x00000000)
 #define MSTATUS_XS_INITIAL _UL(0x00008000)
@@ -114,6 +126,12 @@
 #define SSTATUS_FS_CLEAN   MSTATUS_FS_CLEAN
 #define SSTATUS_FS_DIRTY   MSTATUS_FS_DIRTY
 
+#define SSTATUS_VS         MSTATUS_VS
+#define SSTATUS_VS_OFF     MSTATUS_VS_OFF
+#define SSTATUS_VS_INITIAL MSTATUS_VS_INITIAL
+#define SSTATUS_VS_CLEAN   MSTATUS_VS_CLEAN
+#define SSTATUS_VS_DIRTY   MSTATUS_VS_DIRTY
+
 #define SSTATUS_XS         MSTATUS_XS
 #define SSTATUS_XS_OFF     MSTATUS_XS_OFF
 #define SSTATUS_XS_INITIAL MSTATUS_XS_INITIAL
@@ -141,7 +159,9 @@
 #define HSTATUS_GVA         _UL(0x00000040)
 #define HSTATUS_VSBE        _UL(0x00000020)
 
-/* Interrupt Numbers */
+/** @name 中断号
+ * @{
+ */
 #define IRQ_S_SOFT          1
 #define IRQ_VS_SOFT         2
 #define IRQ_M_SOFT          3
@@ -153,7 +173,10 @@
 #define IRQ_M_EXT           11
 #define IRQ_S_GUEST_EXT     12
 
-/* Interrupt Enable and Interrupt Pending flags */
+/** @} */
+/** @name 中断使能与挂起标志
+ * @{
+ */
 #define MIP_SSIP            (_UL(1) << IRQ_S_SOFT)
 #define MIP_VSSIP           (_UL(1) << IRQ_VS_SOFT)
 #define MIP_MSIP            (_UL(1) << IRQ_M_SOFT)
@@ -196,20 +219,26 @@
      (_UL(1) << CAUSE_MISALIGNED_LOAD) | (_UL(1) << CAUSE_LOAD_ACCESS) | (_UL(1) << CAUSE_MISALIGNED_STORE) | (_UL(1) << CAUSE_STORE_ACCESS) |       \
      (_UL(1) << CAUSE_USER_ECALL) | (_UL(1) << CAUSE_FETCH_PAGE_FAULT) | (_UL(1) << CAUSE_LOAD_PAGE_FAULT) | (_UL(1) << CAUSE_STORE_PAGE_FAULT))
 #define HEDELEG_DEFAULT                                                                                                                              \
-    ((_UL(1) << CAUSE_MISALIGNED_FETCH) | (_UL(1) << CAUSE_BREAKPOINT) | (_UL(1) << CAUSE_USER_ECALL) | (_UL(1) << CAUSE_FETCH_PAGE_FAULT) |         \
-     (_UL(1) << CAUSE_LOAD_PAGE_FAULT) | (_UL(1) << CAUSE_STORE_PAGE_FAULT))
+    ((_UL(1) << CAUSE_MISALIGNED_FETCH) | (_UL(1) << CAUSE_ILLEGAL_INSTRUCTION) | (_UL(1) << CAUSE_BREAKPOINT) | (_UL(1) << CAUSE_USER_ECALL) |      \
+     (_UL(1) << CAUSE_FETCH_PAGE_FAULT) | (_UL(1) << CAUSE_LOAD_PAGE_FAULT) | (_UL(1) << CAUSE_STORE_PAGE_FAULT))
 
 #define HCOUNTEREN_WRITEABLE _UL(0xffffffff)
 #define HCOUNTEREN_DEFAULT   HCOUNTEREN_WRITEABLE
 
 #define VSIE_WRITEABLE       (SIE_SSIE | SIE_STIE | SIE_SEIE)
 
-/* Privilege Modes */
+/** @} */
+/** @name 特权模式
+ * @{
+ */
 #define PRV_U                _UL(0)
 #define PRV_S                _UL(1)
 #define PRV_M                _UL(3)
 
-/* Address Translation and Protection */
+/** @} */
+/** @name 地址转换与保护
+ * @{
+ */
 #define SATP32_MODE          _UL(0x80000000)
 #define SATP32_MODE_SHIFT    31
 #define SATP32_ASID          _UL(0x7FC00000)
@@ -271,18 +300,24 @@
 #define HGATP_VMID       HGATP32_VMID
 #define HGATP_MODE_SHIFT HGATP32_MODE_SHIFT
 #define HGATP_MODE       HGATP32_MODE
+/** @} */
 #endif
 
-/* Exception Cause */
+/** @name 异常原因
+ * @{
+ */
 #ifdef CONFIG_64BIT
 #define SCAUSE_INTERRUPT_MASK _ULL(0x8000000000000000)
 #define SCAUSE_EXC_MASK       _ULL(0x7FFFFFFFFFFFFFFF)
 #else
 #define SCAUSE_INTERRUPT_MASK _UL(0x80000000)
 #define SCAUSE_EXC_MASK       _UL(0x7FFFFFFF)
+/** @} */
 #endif
 
-/* Physical Memory Protection */
+/** @name 物理内存保护
+ * @{
+ */
 #define PMP_R          _UL(0x01)
 #define PMP_W          _UL(0x02)
 #define PMP_X          _UL(0x04)
@@ -295,7 +330,10 @@
 #define PMP_SHIFT      2
 #define PMP_COUNT      16
 
-/* Page table entry (PTE) fields */
+/** @} */
+/** @name 页表项（PTE）字段
+ * @{
+ */
 #define PTE_V          _UL(0x001) /* Valid */
 #define PTE_R          _UL(0x002) /* Read */
 #define PTE_W          _UL(0x004) /* Write */
@@ -317,9 +355,12 @@
 #define PTE_LEVEL_BITS 9
 #else
 #define PTE_LEVEL_BITS 10
+/** @} */
 #endif
 
-/* AIA CSR bits */
+/** @name AIA 控制状态寄存器位
+ * @{
+ */
 #define TOPI_IID_SHIFT                 16
 #define TOPI_IID_MASK                  0xfff
 #define TOPI_IPRIO_MASK                0xff
@@ -339,7 +380,10 @@
 #define HVICTL_IPRIOM                  0x00000100
 #define HVICTL_IPRIO                   0x000000ff
 
-/* xENVCFG flags */
+/** @} */
+/** @name xENVCFG 环境配置标志
+ * @{
+ */
 #define ENVCFG_STCE                    (_AC(1, ULL) << 63)
 #define ENVCFG_PBMTE                   (_AC(1, ULL) << 62)
 #define ENVCFG_CBZE                    (_AC(1, UL) << 7)
@@ -354,26 +398,70 @@
 #define ENVCFGH_STCE                   (_AC(1, UL) << 31)
 #define ENVCFGH_PBMTE                  (_AC(1, UL) << 30)
 
-/* ===== User-level CSRs ===== */
+/** @} */
+/** @name Smstateen 状态使能位
+ * @{
+ */
+#define SMSTATEEN0_AIA_IMSIC_SHIFT     58
+#define SMSTATEEN0_AIA_IMSIC           (_ULL(1) << SMSTATEEN0_AIA_IMSIC_SHIFT)
+#define SMSTATEEN0_AIA_SHIFT           59
+#define SMSTATEEN0_AIA                 (_ULL(1) << SMSTATEEN0_AIA_SHIFT)
+#define SMSTATEEN0_CSRIND_SHIFT        60
+#define SMSTATEEN0_CSRIND              (_ULL(1) << SMSTATEEN0_CSRIND_SHIFT)
+#define SMSTATEEN0_HSENVCFG_SHIFT      62
+#define SMSTATEEN0_HSENVCFG            (_ULL(1) << SMSTATEEN0_HSENVCFG_SHIFT)
+#define SMSTATEEN0_SSTATEEN0_SHIFT     63
+#define SMSTATEEN0_SSTATEEN0           (_ULL(1) << SMSTATEEN0_SSTATEEN0_SHIFT)
 
-/* User Trap Setup (N-extension) */
+/** @} */
+/* ===== 用户级控制状态寄存器（CSR） ===== */
+
+/** @name 用户陷阱设置（N 扩展）
+ * @{
+ */
 #define CSR_USTATUS                    0x000
 #define CSR_UIE                        0x004
 #define CSR_UTVEC                      0x005
 
-/* User Trap Handling (N-extension) */
+/** @} */
+/** @name 用户陷阱处理（N 扩展）
+ * @{
+ */
 #define CSR_USCRATCH                   0x040
 #define CSR_UEPC                       0x041
 #define CSR_UCAUSE                     0x042
 #define CSR_UTVAL                      0x043
 #define CSR_UIP                        0x044
 
-/* User Floating-point CSRs */
+/** @} */
+/** @name 用户浮点控制状态寄存器
+ * @{
+ */
 #define CSR_FFLAGS                     0x001
 #define CSR_FRM                        0x002
 #define CSR_FCSR                       0x003
 
-/* User Counters/Timers */
+/** @} */
+/** @name 用户向量控制状态寄存器
+ * @{
+ */
+#define CSR_VSTART                     0x008
+#define CSR_VXSAT                      0x009
+#define CSR_VXRM                       0x00a
+#define CSR_VCSR                       0x00f
+
+/** @} */
+/** @name 向量只读状态
+ * @{
+ */
+#define CSR_VL                         0xc20
+#define CSR_VTYPE                      0xc21
+#define CSR_VLENB                      0xc22
+
+/** @} */
+/** @name 用户计数器/定时器
+ * @{
+ */
 #define CSR_CYCLE                      0xc00
 #define CSR_TIME                       0xc01
 #define CSR_INSTRET                    0xc02
@@ -439,9 +527,12 @@
 #define CSR_HPMCOUNTER30H              0xc9e
 #define CSR_HPMCOUNTER31H              0xc9f
 
-/* ===== Supervisor-level CSRs ===== */
+/** @} */
+/* ===== 监管者级控制状态寄存器（CSR） ===== */
 
-/* Supervisor Trap Setup */
+/** @name 监管者陷阱设置
+ * @{
+ */
 #define CSR_SSTATUS                    0x100
 #define CSR_SEDELEG                    0x102
 #define CSR_SIDELEG                    0x103
@@ -449,41 +540,74 @@
 #define CSR_STVEC                      0x105
 #define CSR_SCOUNTEREN                 0x106
 
-/* Supervisor Trap Handling */
+/** @} */
+/** @name 监管者陷阱处理
+ * @{
+ */
 #define CSR_SSCRATCH                   0x140
 #define CSR_SEPC                       0x141
 #define CSR_SCAUSE                     0x142
 #define CSR_STVAL                      0x143
 #define CSR_SIP                        0x144
 
-/* Supervisor Protection and Translation */
+/** @} */
+/** @name 监管者保护与地址转换
+ * @{
+ */
 #define CSR_SATP                       0x180
 
-/* Supervisor-Level Window to Indirectly Accessed Registers (AIA) */
+/** @} */
+/** @name 监管者级间接访问寄存器窗口（AIA）
+ * @{
+ */
 #define CSR_SISELECT                   0x150
 #define CSR_SIREG                      0x151
 
-/* Supervisor-Level Interrupts (AIA) */
+/** @} */
+/** @name 监管者级中断（AIA）
+ * @{
+ */
 #define CSR_STOPEI                     0x15c
 #define CSR_STOPI                      0xdb0
 
-/* Supervisor-Level High-Half CSRs (AIA) */
+/** @} */
+/** @name 监管者级高半区 CSR（AIA）
+ * @{
+ */
 #define CSR_SIEH                       0x114
 #define CSR_SIPH                       0x154
 
-/* Supervisor Configuration */
+/** @} */
+/** @name 监管者配置
+ * @{
+ */
 #define CSR_SENVCFG                    0x10a
 
-/* Counter Overflow CSR */
+/** @} */
+/** @name 监管者 stateen CSR
+ * @{
+ */
+#define CSR_SSTATEEN0                  0x10c
+
+/** @} */
+/** @name 计数器溢出 CSR
+ * @{
+ */
 #define CSR_SCOUNTOVF                  0xda0
 
-/* Supervisor Time Compare (Sstc) */
+/** @} */
+/** @name 监管者时间比较（Sstc）
+ * @{
+ */
 #define CSR_STIMECMP                   0x14D
 #define CSR_STIMECMPH                  0x15D
 
-/* ===== Hypervisor-level CSRs ===== */
+/** @} */
+/* ===== Hypervisor 级控制状态寄存器（CSR） ===== */
 
-/* Hypervisor Trap Setup (H-extension) */
+/** @name Hypervisor 陷阱设置（H 扩展）
+ * @{
+ */
 #define CSR_HSTATUS                    0x600
 #define CSR_HEDELEG                    0x602
 #define CSR_HIDELEG                    0x603
@@ -491,25 +615,47 @@
 #define CSR_HCOUNTEREN                 0x606
 #define CSR_HGEIE                      0x607
 
-/* Hypervisor Trap Handling (H-extension) */
+/** @} */
+/** @name Hypervisor 陷阱处理（H 扩展）
+ * @{
+ */
 #define CSR_HTVAL                      0x643
 #define CSR_HIP                        0x644
 #define CSR_HVIP                       0x645
 #define CSR_HTINST                     0x64a
 #define CSR_HGEIP                      0xe12
 
-/* Hypervisor Protection and Translation (H-extension) */
+/** @} */
+/** @name Hypervisor 保护与地址转换（H 扩展）
+ * @{
+ */
 #define CSR_HGATP                      0x680
 
-/* Hypervisor Counter/Timer Virtualization Registers (H-extension) */
+/** @} */
+/** @name Hypervisor 计数器/定时器虚拟化寄存器（H 扩展）
+ * @{
+ */
 #define CSR_HTIMEDELTA                 0x605
 #define CSR_HTIMEDELTAH                0x615
 
-/* Hypervisor Configuration (H-extension) */
+/** @} */
+/** @name Hypervisor 配置（H 扩展）
+ * @{
+ */
 #define CSR_HENVCFG                    0x60a
 #define CSR_HENVCFGH                   0x61a
 
-/* Virtual Supervisor Registers (H-extension) */
+/** @} */
+/** @name Hypervisor stateen CSR
+ * @{
+ */
+#define CSR_HSTATEEN0                  0x60c
+#define CSR_HSTATEEN0H                 0x61c
+
+/** @} */
+/** @name 虚拟监管者寄存器（H 扩展）
+ * @{
+ */
 #define CSR_VSSTATUS                   0x200
 #define CSR_VSIE                       0x204
 #define CSR_VSTVEC                     0x205
@@ -520,21 +666,33 @@
 #define CSR_VSIP                       0x244
 #define CSR_VSATP                      0x280
 
-/* Virtual Interrupts and Interrupt Priorities (H-extension with AIA) */
+/** @} */
+/** @name 虚拟中断与中断优先级（带 AIA 的 H 扩展）
+ * @{
+ */
 #define CSR_HVIEN                      0x608
 #define CSR_HVICTL                     0x609
 #define CSR_HVIPRIO1                   0x646
 #define CSR_HVIPRIO2                   0x647
 
-/* VS-Level Window to Indirectly Accessed Registers (H-extension with AIA) */
+/** @} */
+/** @name VS 级间接访问寄存器窗口（带 AIA 的 H 扩展）
+ * @{
+ */
 #define CSR_VSISELECT                  0x250
 #define CSR_VSIREG                     0x251
 
-/* VS-Level Interrupts (H-extension with AIA) */
+/** @} */
+/** @name VS 级中断（带 AIA 的 H 扩展）
+ * @{
+ */
 #define CSR_VSTOPEI                    0x25c
 #define CSR_VSTOPI                     0xeb0
 
-/* Hypervisor and VS-Level High-Half CSRs (H-extension with AIA) */
+/** @} */
+/** @name Hypervisor 与 VS 级高半区 CSR（带 AIA 的 H 扩展）
+ * @{
+ */
 #define CSR_HIDELEGH                   0x613
 #define CSR_HVIENH                     0x618
 #define CSR_HVIPH                      0x655
@@ -543,19 +701,28 @@
 #define CSR_VSIEH                      0x214
 #define CSR_VSIPH                      0x254
 
-/* Virtual Supervisor Time Compare (Sstc) */
+/** @} */
+/** @name 虚拟监管者时间比较（Sstc）
+ * @{
+ */
 #define CSR_VSTIMECMP                  0x24D
 #define CSR_VSTIMECMPH                 0x25D
 
-/* ===== Machine-level CSRs ===== */
+/** @} */
+/* ===== 机器级控制状态寄存器（CSR） ===== */
 
-/* Machine Information Registers */
+/** @name 机器信息寄存器
+ * @{
+ */
 #define CSR_MVENDORID                  0xf11
 #define CSR_MARCHID                    0xf12
 #define CSR_MIMPID                     0xf13
 #define CSR_MHARTID                    0xf14
 
-/* Machine Trap Setup */
+/** @} */
+/** @name 机器陷阱设置
+ * @{
+ */
 #define CSR_MSTATUS                    0x300
 #define CSR_MISA                       0x301
 #define CSR_MEDELEG                    0x302
@@ -565,7 +732,10 @@
 #define CSR_MCOUNTEREN                 0x306
 #define CSR_MSTATUSH                   0x310
 
-/* Machine Trap Handling */
+/** @} */
+/** @name 机器陷阱处理
+ * @{
+ */
 #define CSR_MSCRATCH                   0x340
 #define CSR_MEPC                       0x341
 #define CSR_MCAUSE                     0x342
@@ -574,7 +744,10 @@
 #define CSR_MTINST                     0x34a
 #define CSR_MTVAL2                     0x34b
 
-/* Machine Memory Protection */
+/** @} */
+/** @name 机器内存保护
+ * @{
+ */
 #define CSR_PMPCFG0                    0x3a0
 #define CSR_PMPCFG1                    0x3a1
 #define CSR_PMPCFG2                    0x3a2
@@ -656,7 +829,10 @@
 #define CSR_PMPADDR62                  0x3ee
 #define CSR_PMPADDR63                  0x3ef
 
-/* Machine Counters/Timers */
+/** @} */
+/** @name 机器计数器/定时器
+ * @{
+ */
 #define CSR_MCYCLE                     0xb00
 #define CSR_MINSTRET                   0xb02
 #define CSR_MHPMCOUNTER3               0xb03
@@ -720,7 +896,10 @@
 #define CSR_MHPMCOUNTER30H             0xb9e
 #define CSR_MHPMCOUNTER31H             0xb9f
 
-/* Machine Counter Setup */
+/** @} */
+/** @name 机器计数器设置
+ * @{
+ */
 #define CSR_MCOUNTINHIBIT              0x320
 #define CSR_MHPMEVENT3                 0x323
 #define CSR_MHPMEVENT4                 0x324
@@ -752,7 +931,10 @@
 #define CSR_MHPMEVENT30                0x33e
 #define CSR_MHPMEVENT31                0x33f
 
-/* For RV32 */
+/** @} */
+/** @name RV32 专用定义
+ * @{
+ */
 #define CSR_MHPMEVENT3H                0x723
 #define CSR_MHPMEVENT4H                0x724
 #define CSR_MHPMEVENT5H                0x725
@@ -783,42 +965,64 @@
 #define CSR_MHPMEVENT30H               0x73e
 #define CSR_MHPMEVENT31H               0x73f
 
-/* Machine Configuration */
+/** @} */
+/** @name 机器配置
+ * @{
+ */
 #define CSR_MENVCFG                    0x30a
 #define CSR_MENVCFGH                   0x31a
 
-/* Debug/Trace Registers */
+/** @} */
+/** @name 调试/跟踪寄存器
+ * @{
+ */
 #define CSR_TSELECT                    0x7a0
 #define CSR_TDATA1                     0x7a1
 #define CSR_TDATA2                     0x7a2
 #define CSR_TDATA3                     0x7a3
 
-/* Debug Mode Registers */
+/** @} */
+/** @name 调试模式寄存器
+ * @{
+ */
 #define CSR_DCSR                       0x7b0
 #define CSR_DPC                        0x7b1
 #define CSR_DSCRATCH0                  0x7b2
 #define CSR_DSCRATCH1                  0x7b3
 
-/* Machine-Level Window to Indirectly Accessed Registers (AIA) */
+/** @} */
+/** @name 机器级间接访问寄存器窗口（AIA）
+ * @{
+ */
 #define CSR_MISELECT                   0x350
 #define CSR_MIREG                      0x351
 
-/* Machine-Level Interrupts (AIA) */
+/** @} */
+/** @name 机器级中断（AIA）
+ * @{
+ */
 #define CSR_MTOPEI                     0x35c
 #define CSR_MTOPI                      0xfb0
 
-/* Virtual Interrupts for Supervisor Level (AIA) */
+/** @} */
+/** @name 监管者级虚拟中断（AIA）
+ * @{
+ */
 #define CSR_MVIEN                      0x308
 #define CSR_MVIP                       0x309
 
-/* Machine-Level High-Half CSRs (AIA) */
+/** @} */
+/** @name 机器级高半区 CSR（AIA）
+ * @{
+ */
 #define CSR_MIDELEGH                   0x313
 #define CSR_MIEH                       0x314
 #define CSR_MVIENH                     0x318
 #define CSR_MVIPH                      0x319
 #define CSR_MIPH                       0x354
 
-/* ===== Trap/Exception Causes ===== */
+/** @} */
+/* ===== 陷入/异常原因 ===== */
 
 #define CAUSE_MISALIGNED_FETCH         0x0
 #define CAUSE_FETCH_ACCESS             0x1
@@ -840,7 +1044,7 @@
 #define CAUSE_VIRTUAL_INST_FAULT       0x16
 #define CAUSE_STORE_GUEST_PAGE_FAULT   0x17
 
-/* ===== Instruction Encodings ===== */
+/* ===== 指令编码 ===== */
 
 #define INSN_OPCODE_MASK               0x007c
 #define INSN_OPCODE_SHIFT              2
@@ -1111,12 +1315,17 @@
 #define INSN_GET_C_SW_IMM(insn)           INSN_GET_C_LW_IMM(insn)
 #define INSN_GET_C_SD_IMM(insn)           INSN_GET_C_LD_IMM(insn)
 
-/* RVC Quadrants */
+/** @name RVC 象限
+ * @{
+ */
 #define INSN_C_OP_QUAD0                   0x0
 #define INSN_C_OP_QUAD1                   0x1
 #define INSN_C_OP_QUAD2                   0x2
 
-/* RVC Quadrant 0 */
+/** @} */
+/** @name RVC 象限 0
+ * @{
+ */
 #define INSN_C_FUNC_ADDI4SPN              0x0
 #define INSN_C_FUNC_FLD_LQ                0x1
 #define INSN_C_FUNC_LW                    0x2
@@ -1125,7 +1334,10 @@
 #define INSN_C_FUNC_SW                    0x6
 #define INSN_C_FUNC_FSW_SD                0x7
 
-/* RVC Quadrant 2 */
+/** @} */
+/** @name RVC 象限 2
+ * @{
+ */
 #define INSN_C_FUNC_SLLI_SLLI64           0x0
 #define INSN_C_FUNC_FLDSP_LQSP            0x1
 #define INSN_C_FUNC_LWSP                  0x2
@@ -1135,4 +1347,5 @@
 #define INSN_C_FUNC_SWSP                  0x6
 #define INSN_C_FUNC_FSWSP_SDSP            0x7
 
+/** @} */
 #endif

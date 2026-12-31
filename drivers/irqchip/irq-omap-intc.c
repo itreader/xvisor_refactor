@@ -143,6 +143,19 @@ static struct omap_intc intc;
 #define intc_write(reg, val) vmm_writel((val), (void *)(intc.base + (reg)))
 #define intc_read(reg)       vmm_readl((void *)(intc.base + (reg)))
 
+/**
+ * @brief 由 SIR 寄存器取得 OMAP INTC 当前活动中断
+ *
+ * @details 仅处理两种 ARMv7-A 外部中断类型：普通 IRQ 读 INTC_SIR_IRQ，
+ *          FIQ 读 INTC_SIR_FIQ。若寄存器中虚假中断标志位被置位，或
+ *          解码出的中断号不小于控制器支持的中断数，则视为无效并返回
+ *          UINT_MAX；否则经 IRQ 域换算为主机中断号。
+ *
+ * @param[in] cpu_irq CPU 外部中断类型（IRQ 或 FIQ）
+ * @param[in] prev_irq 上一次处理的中断号（本实现未使用）
+ *
+ * @return 主机中断号；虚假中断、越界或类型未知时返回 UINT_MAX
+ */
 static uint32_t intc_active_irq(uint32_t cpu_irq, uint32_t prev_irq)
 {
     uint32_t hw_irq_num, ret = UINT_MAX;
@@ -183,16 +196,40 @@ done:
     return ret;
 }
 
+/**
+ * @brief 屏蔽单个 OMAP INTC 中断
+ *
+ * @details 每个 MIR 寄存器管理 32 个中断，用中断号除以 32 选择寄存器，
+ *          用中断号对 32 取模得到位号，写 1 到该位即屏蔽。
+ *
+ * @param[in] irq 主机中断描述符，使用 hw_irq_num
+ */
 static void intc_mask(vmm_host_irq_t *irq)
 {
     intc_write(INTC_MIR((irq->hw_irq_num / INTC_BITS_PER_REG)), 0x1 << (irq->hw_irq_num & (INTC_BITS_PER_REG - 1)));
 }
 
+/**
+ * @brief 使能单个 OMAP INTC 中断
+ *
+ * @details 与屏蔽对称：向 INTC_MIR_CLEAR 对应寄存器写入该中断位，
+ *          清除屏蔽。
+ *
+ * @param[in] irq 主机中断描述符，使用 hw_irq_num
+ */
 static void intc_unmask(vmm_host_irq_t *irq)
 {
     intc_write(INTC_MIR_CLEAR((irq->hw_irq_num / INTC_BITS_PER_REG)), 0x1 << (irq->hw_irq_num & (INTC_BITS_PER_REG - 1)));
 }
 
+/**
+ * @brief 通知 OMAP INTC 中断处理结束
+ *
+ * @details 向 INTC_CONTROL 写入 NEWIRQAGR 位，允许控制器向 CPU 再次
+ *          上报新的 IRQ。控制器没有针对单个中断的 EOI，因此忽略 irq。
+ *
+ * @param[in] irq 主机中断描述符（本实现未使用）
+ */
 static void intc_eoi(vmm_host_irq_t *irq)
 {
     intc_write(INTC_CONTROL, INTC_CONTROL_NEWIRQAGR_M);
@@ -209,6 +246,23 @@ static struct vmm_host_irq_domain_ops intc_ops = {
     .xlate = vmm_host_irq_domain_xlate_onecell,
 };
 
+/**
+ * @brief 初始化 OMAP3 中断控制器
+ *
+ * @details 读取可选 "irq_start" 作为域起始号，按 nr_irqs 创建中断域
+ *          并映射寄存器；随后置 SOFTRST 位软复位控制器，忙等
+ *          SYSSTATUS 的 RESETDONE 位，再开启 autoidle。最后为该范围
+ *          内每个中断建立映射，统一绑定 intc_chip 与 fast-EOI 处理
+ *          方式，并注册 active IRQ 回调。
+ *
+ * @param[in] node 设备树节点
+ * @param[in] nr_irqs 控制器支持的中断数量
+ *
+ * @return VMM_OK 表示成功；域创建失败返回 VMM_ERR_FAIL，寄存器映射
+ *         失败返回该错误码并回滚已创建的域
+ *
+ * @note 等待复位完成的循环没有超时，硬件异常时会一直自旋。
+ */
 static int __init intc_init(vmm_device_tree_node_t *node, uint32_t nr_irqs)
 {
     int      hirq, rc;
@@ -239,8 +293,8 @@ static int __init intc_init(vmm_device_tree_node_t *node, uint32_t nr_irqs)
     intc_write(INTC_SYSCONFIG, i);
 
     /* Wait for reset to complete */
-    while (!(intc_read(INTC_SYSSTATUS) & INTC_SYSSTATUS_RESETDONE_M))
-        ;
+    while (!(intc_read(INTC_SYSSTATUS) & INTC_SYSSTATUS_RESETDONE_M)) {
+    }
 
     /* Enable autoidle */
     intc_write(INTC_SYSCONFIG, INTC_SYSCONFIG_AUTOIDLE_M);
@@ -259,6 +313,15 @@ static int __init intc_init(vmm_device_tree_node_t *node, uint32_t nr_irqs)
     return VMM_OK;
 }
 
+/**
+ * @brief OMAP3 中断控制器设备树探测入口
+ *
+ * @details 以 INTC_OMAP3_NR_IRQS（96）作为中断数量调用 intc_init。
+ *
+ * @param[in] node "ti,omap3-intc" 节点
+ *
+ * @return 同 intc_init 的返回值
+ */
 static int __init intc_init_dt(vmm_device_tree_node_t *node)
 {
     return intc_init(node, INTC_OMAP3_NR_IRQS);

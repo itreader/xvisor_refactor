@@ -18,13 +18,25 @@
  *
  * @file cpu_vcpu_switch.S
  * @author Anup Patel (anup.patel@wdc.com)
- * @brief RISC-V low-level VCPU save/restore functions
+ * @brief RISC-V VCPU 浮点上下文的保存与恢复
+ *
+ * @details 在保存/恢复浮点寄存器前后临时使能 FS 字段，避免内核态
+ *          访问浮点单元时触发非法指令异常；FCSR 与浮点寄存器一同
+ *          保存在 VCPU 的私有状态区中。
  */
 
 #include <riscv_asm.h>
 #include <riscv_encoding.h>
 #include <arch_regs.h>
 
+	/**
+	 * @brief 保存单精度浮点寄存器与 FCSR
+	 *
+	 * @param a0 指向 VCPU 私有浮点上下文区的指针
+	 *
+	 * @details 临时置位 SSTATUS.FS，保存 f0-f31 和 FCSR，
+	 *          最后恢复原来的 SSTATUS。
+	 */
 	.align 3
 	.global __cpu_vcpu_fp_f_save
 __cpu_vcpu_fp_f_save:
@@ -68,6 +80,14 @@ __cpu_vcpu_fp_f_save:
 	csrw CSR_SSTATUS, t2
 	ret
 
+	/**
+	 * @brief 保存双精度浮点寄存器与 FCSR
+	 *
+	 * @param a0 指向 VCPU 私有浮点上下文区的指针
+	 *
+	 * @details 临时置位 SSTATUS.FS，保存 f0-f31 和 FCSR，
+	 *          最后恢复原来的 SSTATUS。
+	 */
 	.align 3
 	.global __cpu_vcpu_fp_d_save
 __cpu_vcpu_fp_d_save:
@@ -111,6 +131,14 @@ __cpu_vcpu_fp_d_save:
 	csrw CSR_SSTATUS, t2
 	ret
 
+	/**
+	 * @brief 恢复单精度浮点寄存器与 FCSR
+	 *
+	 * @param a0 指向 VCPU 私有浮点上下文区的指针
+	 *
+	 * @details 临时置位 SSTATUS.FS，恢复 f0-f31 和 FCSR，
+	 *          最后恢复原来的 SSTATUS。
+	 */
 	.align 3
 	.global __cpu_vcpu_fp_f_restore
 __cpu_vcpu_fp_f_restore:
@@ -154,6 +182,14 @@ __cpu_vcpu_fp_f_restore:
 	csrw CSR_SSTATUS, t2
 	ret
 
+	/**
+	 * @brief 恢复双精度浮点寄存器与 FCSR
+	 *
+	 * @param a0 指向 VCPU 私有浮点上下文区的指针
+	 *
+	 * @details 临时置位 SSTATUS.FS，恢复 f0-f31 和 FCSR，
+	 *          最后恢复原来的 SSTATUS。
+	 */
 	.align 3
 	.global __cpu_vcpu_fp_d_restore
 __cpu_vcpu_fp_d_restore:

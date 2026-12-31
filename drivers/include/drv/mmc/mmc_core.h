@@ -17,7 +17,7 @@
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  * @file mmc_core.h
- * @author Anup Patel (anup@brainfault.org)
+ * @author Anup Patel (anupbrainfault.org)
  * @brief MMC/SD/SDIO core framework interface.
  *
  * The source has been largely adapted from u-boot:
@@ -531,9 +531,9 @@ struct mmc_host_ops {
 /**
  * struct mmc_slot - MMC slot functions
  *
- * @cd_irq:     MMC/SD-card slot hotplug detection IRQ or -EINVAL
- * @lock:       protect the @handler_priv pointer
- * @handler_priv:   MMC/SD-card slot context
+ * - cd_irq：MMC/SD-card slot hotplug detection IRQ or -EINVAL
+ * - lock：protect the handler_priv pointer
+ * - handler_priv：MMC/SD-card slot context
  *
  * Some MMC/SD host controllers implement slot-functions like card and
  * write-protect detection natively. However, a large number of controllers
@@ -658,6 +658,15 @@ void mmc_free_host(struct mmc_host *host);
 
 /** Retrive mmc host controller specific private data
  *  Note: This function can be called from any context.
+ */
+/**
+ * @brief 取得 MMC 主控制器驱动私有数据区
+ *
+ * 返回紧随 `struct mmc_host` 之后的私有数据起始地址，由 `mmc_alloc_host()`
+ * 按私有长度一并分配；任何上下文（含中断上下文）均可调用。
+ *
+ * @param[in] host MMC 主控制器实例
+ * @return 指向私有数据区的指针，恒非 NULL（不校验 host）
  */
 static inline void *mmc_private(struct mmc_host *host)
 {

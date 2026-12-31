@@ -44,12 +44,44 @@
  * fscanf would read in 'scroll', and eventually that value would get used.
  */
 
+/**
+ * @file menubox.c
+ * @author Savio Lam (lam836@cs.cuhk.hk)
+ * @brief openconf 配置器的菜单框（menu box）控件实现
+ *
+ * @details 仅在构建期（`make menuconfig`）以 ncurses 运行，向 mconf 提供一个可滚动、
+ *          带 Select/Exit/Help 三按钮的选项菜单。dialog_menu() 依据 `getmaxy(stdscr)` /
+ *          `getmaxx(stdscr)` 计算整屏尺寸，再扣除 `height-4`、`width-5`、
+ *          `menu_height=height-10` 等边距，并把分隔线画在第 `height-3` 行；列表条目全部
+ *          来自 dialog.h 的共享 item 链表（item_count()/item_set()/item_str()/item_data()/
+ *          item_is_tag()）。do_print_item() 用静态全局 `menu_width`、`item_x` 排版单行，
+ *          print_arrows() 画上下滚动箭头，print_buttons() 画底部按钮。返回值为 mconf
+ *          解释的动作码：0 进入、1 Exit、2 Help、3/4/5 置 yes/no/module、6 空格切换、
+ *          7 搜索，KEY_ESC 退出，-ERRDISPLAYTOOSMALL 表示屏幕过小。
+ */
+
 #include "dialog.h"
 
-static int menu_width, item_x;
+static int menu_width, item_x; /**< 菜单区总宽与首列偏移；由 dialog_menu() 布局写入，供 do_print_item() 读取 */
 
-/*
- * Print menu item
+/**
+ * @brief 在菜单窗口的指定行绘制一个条目
+ *
+ * @details 先把 item 文本截断复制到本地缓冲 `menu_item`（长度 `menu_width - item_x`），
+ *          用 first_alpha() 在排除 "YyNnMmHh" 后定位快捷键字符列 j；随后按 selected 在
+ *          `dlg.item` 与 `dlg.item_selected` 间切换属性输出整行，hotkey 非 0 时再单独高亮
+ *          第 j 列的快捷键字符，选中时把光标移到 (line_y, item_x+1)。行首用 wclrtoeol()
+ *          （非 OLD_NCURSES）或逐格补空格清除上一个条目的残留。`menu_width`、`item_x` 取自
+ *          本文件静态全局，须在 dialog_menu() 布局后才有意义。
+ *
+ * @param[in] win      目标菜单子窗口
+ * @param[in] item     待显示的条目文本
+ * @param[in] line_y   绘制行号（窗口内相对坐标）
+ * @param[in] selected 非 0 表示该行为当前高亮项
+ * @param[in] hotkey   非 0 表示高亮快捷键首字母
+ *
+ * @note 依赖静态全局 `menu_width`、`item_x`，strncpy 会在超宽处截断；`malloc` 返回值未判空，
+ *       `wrefresh` 返回值被忽略——均属代码现状，本批仅登记不改。
  */
 static void do_print_item(WINDOW *win, const char *item, int line_y, int selected, int hotkey)
 {
@@ -96,8 +128,23 @@ static void do_print_item(WINDOW *win, const char *item, int line_y, int selecte
         do_print_item(menu, item_str(), choice, selected, !item_is_tag(':'));                                                                        \
     } while (0)
 
-/*
- * Print the scroll indicators.
+/**
+ * @brief 绘制菜单区上/下方的滚动指示箭头
+ *
+ * @details 在 (y, x) 处输出上箭头：`scroll>0` 时画 `ACS_UARROW` 加 "(-)"，否则画四段
+ *          `ACS_HLINE`；再移到 (y+height+1) 处输出下箭头：当 `height<item_no` 且
+ *          `scroll+height<item_no`（下方仍有未显示条目）时画 `ACS_DARROW` 加 "(+)"，
+ *          否则画 `ACS_HLINE`。进入前用 getyx() 记录、结束时 wmove() 还原光标，并两次
+ *          wrefresh 刷新。
+ *
+ * @param[in] win     对话框主窗口（非菜单子窗口）
+ * @param[in] item_no 条目总数 item_count()
+ * @param[in] scroll  当前列表顶部对应的条目下标
+ * @param[in] y       上箭头所在行（列表框顶）
+ * @param[in] x       箭头所在列
+ * @param[in] height  列表可见高度 menu_height
+ *
+ * @note `wmove`/`wrefresh` 返回值均未检查——属代码现状，本批仅登记不改。
  */
 static void print_arrows(WINDOW *win, int item_no, int scroll, int y, int x, int height)
 {
@@ -139,8 +186,19 @@ static void print_arrows(WINDOW *win, int item_no, int scroll, int y, int x, int
     wrefresh(win);
 }
 
-/*
- * Display the termination buttons.
+/**
+ * @brief 在菜单框底部绘制 Select / Exit / Help 三个按钮
+ *
+ * @details 按钮行 y=height-2，起始列 x=width/2-16，三按钮间隔 12 列，分别经 print_button()
+ *          输出 "Select"、" Exit "、" Help "；selected(0/1/2) 决定哪个按钮处于激活色，
+ *          最后把光标移到该按钮首列 (y, x+1+12*selected) 并 wrefresh。
+ *
+ * @param[in] win      对话框主窗口
+ * @param[in] height   对话框高度
+ * @param[in] width    对话框宽度
+ * @param[in] selected 当前激活按钮：0 Select、1 Exit、2 Help
+ *
+ * @note `wmove`/`wrefresh` 返回值未检查——属代码现状，本批仅登记不改。
  */
 static void print_buttons(WINDOW *win, int height, int width, int selected)
 {
@@ -155,7 +213,18 @@ static void print_buttons(WINDOW *win, int height, int width, int selected)
     wrefresh(win);
 }
 
-/* scroll up n lines (n may be negative) */
+/**
+ * @brief 让菜单窗口滚动 n 行并同步滚动计数
+ *
+ * @details 临时打开 scrollok 后用 wscrl(win, n) 滚动（n 可为负表示向下回滚），再把
+ *          `*scroll` 增加 n 并 wrefresh；scrollok 在前后成对开关，避免影响后续绘制。
+ *
+ * @param[in]     win    菜单子窗口
+ * @param[in,out] scroll 指向当前顶部条目下标的指针，滚动后按其更新
+ * @param[in]     n      滚动行数，正数上移、负数下移
+ *
+ * @note `scrollok`/`wscrl`/`wrefresh` 返回值均未检查——属代码现状，本批仅登记不改。
+ */
 static void do_scroll(WINDOW *win, int *scroll, int n)
 {
     /* Scroll menu up */
@@ -166,8 +235,36 @@ static void do_scroll(WINDOW *win, int *scroll, int n)
     wrefresh(win);
 }
 
-/*
- * Display a menu for choosing among a number of options
+/**
+ * @brief 弹出可滚动的选项菜单并阻塞等待用户按键
+ *
+ * @details 流程：
+ *          - `do_resize:` 标签在每次进入或 KEY_RESIZE 后重算布局：height=getmaxy(stdscr)、
+ *            width=getmaxx(stdscr)，小于 15 行 × 65 列直接返回 -ERRDISPLAYTOOSMALL；随后
+ *          `height-=4`、`width-=5`、`menu_height=height-10`，`max_choice` 取 `MIN(menu_height, item_count())`；
+ *          对话框居中于 (COLS-width)/2、(LINES-height)/2，第 height-3 行画分隔线。
+ *          - 菜单区为 dialog 的 subwin，`menu_width=width-6`；`item_x` 在 `menu_width>=80` 时取
+ *            (menu_width-70)/2 否则 4；先经 item_foreach() 用 `selected`（条目的 data 指针，与
+ *            item_data() 比较）定位默认 choice，再据 `*s_scroll` 恢复上次滚动位置并把 choice
+ *            折算到可见区。
+ *          - 主循环 wgetch(menu)：可打印字母按 first_alpha() 在各可见条目里匹配快捷键跳转；
+ *            上下/-/+ 与 PageUp/PageDown 移动高亮并 do_scroll；左右/TAB 在 Select/Exit/Help
+ *            三按钮间循环；'h'/'?' 置 button=2 后 fall-through 到回车分支返回。
+ *          - 每次正常退出前把最终 scroll 写回 `*s_scroll`，并 item_set_selected(1) 标记选中项，
+ *            供 mconf 下次进入同一菜单时恢复。
+ *
+ * @param[in]     title    对话框标题，可为 NULL
+ * @param[in]     prompt   标题下方的自动换行说明文本
+ * @param[in]     selected 当前条目对应的 data 指针，用于高亮默认项（与 item_data() 比较）
+ * @param[in,out] s_scroll 读写上次滚动位置：进入时读取、返回时写回
+ *
+ * @return mconf 解释的动作码：0=进入/确认选中项，1=Exit，2=Help（'h'/'?' 或焦点 Help 时回车），
+ *         3='y'/'s' 置 yes、4='n' 置 no、5='m' 置 module、6=空格切换/进入、7='/' 搜索，
+ *         KEY_ESC=ESC 或 'e'/'x' 退出，-ERRDISPLAYTOOSMALL=屏幕过小。
+ *
+ * @note `newwin()`/`subwin()`/`keypad()` 返回值均未判空；`do_resize:` 由 KEY_RESIZE 经 goto
+ *       复用，跳转后局部变量未全部重置；'h'/'?' 分支刻意 fall-through 复用回车返回逻辑——
+ *       均属代码现状，本批仅登记不改。
  */
 int dialog_menu(const char *title, const char *prompt, const void *selected, int *s_scroll)
 {
@@ -408,6 +505,8 @@ do_resize:
 
                     case '/':
                         return 7;
+                    default:
+                        break;
                 }
 
                 return 0;
@@ -438,6 +537,8 @@ do_resize:
                 delwin(menu);
                 delwin(dialog);
                 goto do_resize;
+            default:
+                break;
         }
     }
 

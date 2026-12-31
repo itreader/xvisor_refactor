@@ -30,7 +30,13 @@
 
 typedef uint64_t cycles_t;
 
-/* Returns the current value of the TSC counter. */
+/**
+ * @brief 读取当前 CPU 的时间戳计数器（TSC）值
+ *
+ * 通过 rdtscll 指令读取 64 位 TSC。
+ *
+ * @return TSC 的当前计数值（cycles_t，即 uint64_t）
+ */
 static __always_inline cycles_t get_tsc(void)
 {
     cycles_t ret = 0;
@@ -38,8 +44,13 @@ static __always_inline cycles_t get_tsc(void)
     return ret;
 }
 
-/* Serialized version of get_tsc. It ensures that all the previous instructions
- * have completed before reading the TSC.
+/**
+ * @brief 序列化地读取时间戳计数器（TSC）值
+ *
+ * 先执行 __sync() 屏障，确保之前所有指令完成后才读取 TSC，
+ * 避免乱序执行导致计数不准。
+ *
+ * @return TSC 的当前计数值（cycles_t，即 uint64_t）
  */
 static __always_inline cycles_t get_tsc_serialized(void)
 {

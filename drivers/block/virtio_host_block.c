@@ -85,6 +85,23 @@ struct virtio_host_block {
 
 static DEFINE_IDA(vd_index_ida);
 
+/**
+ * @brief 提交一次 VirtIO 块读请求
+ *
+ * @details 从空闲请求池取出一个请求项，填写 VirtIO 块请求头（类型为 IN、
+ *          ioprio 为 0、sector 为请求的 lba），把中间 iovec 指向请求数据缓冲
+ *          区、长度按块数乘以块大小计算，然后以 1 个出向描述符（请求头）加
+ *          2 个入向描述符（数据与状态）挂到第 0 个 VirtIO 队列并通知后端。
+ *          入队失败时把请求项归还空闲池并返回错误。
+ *
+ * @param[in] brq 块请求队列（实现中未使用）
+ * @param[in] r 块请求，使用 lba、bcnt 与 data
+ * @param[in] private 指向 struct virtio_host_block
+ *
+ * @return VMM_OK 表示请求已提交（完成情况由 done 回调异步上报）；
+ *         VMM_ERR_IO 表示空闲请求池已空；其他为 VirtIO 队列入队错误
+ */
+
 static int virtio_host_block_read(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     int                           rc;
@@ -121,6 +138,22 @@ static int virtio_host_block_read(vmm_block_request_queue_t *brq, vmm_request_t 
     return VMM_OK;
 }
 
+/**
+ * @brief 提交一次 VirtIO 块写请求
+ *
+ * @details 从空闲请求池取出一个请求项，填写 VirtIO 块请求头（类型为 OUT、
+ *          ioprio 为 0、sector 为请求的 lba），把中间 iovec 指向请求数据缓冲
+ *          区，然后以 2 个出向描述符（请求头与数据）加 1 个入向描述符（状态）
+ *          挂到第 0 个 VirtIO 队列并通知后端。入队失败时归还请求项。
+ *
+ * @param[in] brq 块请求队列（实现中未使用）
+ * @param[in] r 块请求，使用 lba、bcnt 与 data
+ * @param[in] private 指向 struct virtio_host_block
+ *
+ * @return VMM_OK 表示请求已提交；VMM_ERR_IO 表示空闲请求池已空；其他为
+ *         VirtIO 队列入队错误
+ */
+
 static int virtio_host_block_write(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     int                           rc;
@@ -156,6 +189,18 @@ static int virtio_host_block_write(vmm_block_request_queue_t *brq, vmm_request_t
 
     return VMM_OK;
 }
+
+/**
+ * @brief 提交一次 VirtIO 块缓存刷新请求
+ *
+ * @details 取出空闲请求项，填写类型为 FLUSH 的请求头，把第 1 个 iovec 指向
+ *          状态缓冲区（与第 2 个 iovec 相同），以 1 个出向描述符加 1 个入向
+ *          描述符提交到第 0 个 VirtIO 队列并通知后端；该请求不关联块请求，
+ *          完成后仅归还请求项。
+ *
+ * @param[in] brq 块请求队列（实现中未使用）
+ * @param[in] private 指向 struct virtio_host_block
+ */
 
 static void virtio_host_block_flush(vmm_block_request_queue_t *brq, void *private)
 {
@@ -194,6 +239,24 @@ static void virtio_host_block_flush(vmm_block_request_queue_t *brq, void *privat
 }
 
 #define VIRTIO_HOST_BLK_DONE_BUDGET 8
+
+/**
+ * @brief 处理已完成 VirtIO 块请求的工作队列回调
+ *
+ * @details 循环从第 0 个 VirtIO 队列取回已用缓冲区：若关联了块请求，则按
+ *          读、写、刷新三种可能的返回长度校验，再按设备状态码换算成
+ *          VMM_OK、VMM_ERR_IO、VMM_ERR_NOTSUPP 或 VMM_ERR_FAIL（长度不符时为
+ *          VMM_ERR_INVALID），通过异步完成接口回填结果；若关联了完成量则触发
+ *          它；最后归还请求项。本轮处理完后若队列仍有已用缓冲区，则重新排队
+ *          本工作项。
+ *
+ * @param[in] brq 块请求队列，用于异步完成请求与重新排队
+ * @param[in] private 指向 struct virtio_host_block
+ *
+ * @note 循环变量 i 在循环体内从未递增，while 条件恒为真，
+ *       VIRTIO_HOST_BLK_DONE_BUDGET 设定的预算实际不起作用，一次回调会清空
+ *       整个已完成队列；属代码现状，本批仅登记不改。
+ */
 
 static void virtio_host_block_done_work(vmm_block_request_queue_t *brq, void *private)
 {
@@ -274,12 +337,37 @@ static void virtio_host_block_done_work(vmm_block_request_queue_t *brq, void *pr
     }
 }
 
+/**
+ * @brief VirtIO 队列的完成通知回调
+ *
+ * @details 从队列取得所属 VirtIO 块设备，把 virtio_host_block_done_work 排入
+ *          块请求队列的工作队列，真正的处理在工作者上下文中完成。
+ *
+ * @param[in] vq 产生完成事件的 VirtIO 队列，其 vdev 的 private 指向块设备
+ */
+
 static void virtio_host_block_done(struct virtio_host_queue *vq)
 {
     struct virtio_host_block *vblk = vq->vdev->private;
 
     vmm_block_request_queue_queue_work(vblk->brq, virtio_host_block_done_work, vblk);
 }
+
+/**
+ * @brief 读取并格式化 VirtIO 块设备的序列号
+ *
+ * @details 取出空闲请求项，填写类型为 GET_ID 的请求头，把第 1 个 iovec 指向
+ *          raw_serial 缓冲区，以 1 个出向加 2 个入向描述符提交并通知后端，
+ *          然后阻塞等待本请求的本地完成量；返回后把序列号按字节倒序展开成
+ *          十六进制字符串存入 serial。
+ *
+ * @param[in,out] vblk VirtIO 块设备，输出写入 serial 字段
+ *
+ * @note 高半字节取的是 sc 右移 16 位（uint8_t 下恒为 0），应右移 4 位，导致
+ *       序列号每个字节的第二位十六进制字符恒为 0；另外描述符入队失败后没有
+ *       返回，仍会等待一个永远不会被触发的完成量；均属代码现状，本批仅登记
+ *       不改。
+ */
 
 static void virtio_host_block_read_serial(struct virtio_host_block *vblk)
 {
@@ -326,6 +414,19 @@ static void virtio_host_block_read_serial(struct virtio_host_block *vblk)
     }
 }
 
+/**
+ * @brief 初始化 VirtIO 块请求池
+ *
+ * @details 以第 0 个队列空闲描述符数的一半作为最大请求数（未使用间接描述符，
+ *          每个请求消耗两个描述符），分配请求数组并按该数量分配指针 FIFO；
+ *          随后初始化每个请求项的三个 iovec（请求头、数据、状态）与 iovec
+ *          指针数组，并把请求项全部压入空闲 FIFO。
+ *
+ * @param[in,out] vblk VirtIO 块设备，其 vqs[0] 必须已就绪
+ *
+ * @return VMM_OK 表示成功；VMM_ERR_NOMEM 表示请求数组或 FIFO 分配失败
+ */
+
 static int virtio_host_block_init_pool(struct virtio_host_block *vblk)
 {
     int                           i;
@@ -370,11 +471,36 @@ static int virtio_host_block_init_pool(struct virtio_host_block *vblk)
     return VMM_OK;
 }
 
+/**
+ * @brief 释放 VirtIO 块请求池
+ *
+ * @details 释放空闲 FIFO 与请求数组；调用前必须保证没有请求仍在队列中。
+ *
+ * @param[in] vblk VirtIO 块设备
+ */
+
 static void virtio_host_block_cleanup_pool(struct virtio_host_block *vblk)
 {
     fifo_free(vblk->reqs_fifo);
     vmm_free(vblk->reqs);
 }
+
+/**
+ * @brief 创建 VirtIO 块设备使用的虚拟队列
+ *
+ * @details 若后端声明了多队列特性则读取队列数，否则使用 1 个队列；分配队列
+ *          指针数组、回调数组与名称数组，为每个队列命名 vblk.N 并统一使用
+ *          virtio_host_block_done 作为完成回调，最后调用 virtio_host_find_vqs()
+ *          创建队列。成功路径释放名称与回调数组，失败路径按已分配的层级逐级
+ *          回滚。
+ *
+ * @param[in,out] vblk VirtIO 块设备，输出写入 num_vqs 与 vqs
+ *
+ * @return VMM_OK 表示成功；VMM_ERR_NOMEM 表示内存分配失败；其他为创建队列
+ *         返回的错误码
+ *
+ * @note 虽然可能创建多个队列，但收发与完成处理始终只使用 vqs[0]。
+ */
 
 static int virtio_host_block_init_vqs(struct virtio_host_block *vblk)
 {
@@ -462,11 +588,35 @@ fail:
     return rc;
 }
 
+/**
+ * @brief 销毁 VirtIO 块设备的虚拟队列
+ *
+ * @details 调用 virtio_host_del_vqs() 让后端释放队列，再释放队列指针数组。
+ *
+ * @param[in] vblk VirtIO 块设备
+ */
+
 static void virtio_host_block_cleanup_vqs(struct virtio_host_block *vblk)
 {
     virtio_host_del_vqs(vblk->vdev);
     vmm_free(vblk->vqs);
 }
+
+/**
+ * @brief 按磁盘编号生成块设备名
+ *
+ * @details 沿用 Linux 的命名规则：前缀后接以 26 为基、从 a 开始的字母序列
+ *          （0 对应 a，25 对应 z，26 对应 aa 等）。函数从缓冲区尾部向前写入
+ *          字母，写满到前缀末尾仍不够用时返回错误；随后把字母序列前移到前缀
+ *          之后并复制前缀。
+ *
+ * @param[in] prefix 设备名前缀，例如 vd
+ * @param[in] index 磁盘编号
+ * @param[out] buf 输出缓冲区
+ * @param[in] buflen 输出缓冲区长度，需容纳前缀、编号与结尾 0
+ *
+ * @return 0 表示成功；VMM_ERR_INVALID 表示缓冲区放不下该编号
+ */
 
 static int virtio_host_block_name_format(char *prefix, int index, char *buf, int buflen)
 {
@@ -497,6 +647,24 @@ static int virtio_host_block_name_format(char *prefix, int index, char *buf, int
 
 static vmm_block_request_queue_ops_t virtio_host_block_rq_ops = {
     .read = virtio_host_block_read, .write = virtio_host_block_write, .flush = virtio_host_block_flush};
+
+/**
+ * @brief VirtIO 块设备驱动探测
+ *
+ * @details 分配块设备实例并申请唯一编号；读取只读特性、必备的容量字段（为 0
+ *          视为无设备）以及可选的段大小与块大小（缺省分别为 U32_MAX 与 512），
+ *          块大小不为 512 时按 512 字节单位换算容量；接着创建虚拟队列与请求
+ *          池、分配并填写块设备（名称由编号生成、只读标志、父设备、块数与块
+ *          大小），创建深度为最大请求数的块请求队列；把实例挂到 VirtIO 设备的
+ *          private、标记设备就绪，注册块设备后读取序列号并打印信息。任一步
+ *          失败都按已完成的步骤逐级回滚。
+ *
+ * @param[in] vdev VirtIO 设备
+ *
+ * @return VMM_OK 表示成功；VMM_ERR_NOMEM 表示内存分配失败；VMM_ERR_NODEV
+ *         表示容量为 0；其他为编号申请、队列创建、名称生成或块设备注册的
+ *         错误码
+ */
 
 static int virtio_host_block_probe(struct virtio_host_device *vdev)
 {
@@ -607,19 +775,19 @@ static int virtio_host_block_probe(struct virtio_host_device *vdev)
 
     vblk->block_device->rq = vmm_block_request_queue_to_rq(vblk->brq);
 
+    /* Save VirtIO host block pointer in VirtIO device */
+    vblk->vdev->private    = vblk;
+
+    /* Make VirtIO device ready */
+    virtio_host_device_ready(vblk->vdev);
+
     /* Register block device instance */
-    rc                     = vmm_block_device_register(vblk->block_device);
+    rc = vmm_block_device_register(vblk->block_device);
 
     if (rc) {
         vmm_lerror(vdev->dev.name, "failed to register block device\n");
         goto fail_free_brq;
     }
-
-    /* Save VirtIO host block pointer in VirtIO device */
-    vblk->vdev->private = vblk;
-
-    /* Make VirtIO device ready */
-    virtio_host_device_ready(vblk->vdev);
 
     /* Read serial number */
     virtio_host_block_read_serial(vblk);
@@ -644,6 +812,16 @@ fail_free_vblk:
     vmm_free(vblk);
     return rc;
 }
+
+/**
+ * @brief VirtIO 块设备驱动移除
+ *
+ * @details 复位 VirtIO 设备，依次注销块设备、销毁块请求队列、释放块设备、
+ *          清理请求池与虚拟队列、归还设备编号并释放实例，最后清空
+ *          vdev->private。
+ *
+ * @param[in] vdev VirtIO 设备
+ */
 
 static void virtio_host_block_remove(struct virtio_host_device *vdev)
 {
@@ -685,10 +863,25 @@ static struct virtio_host_driver virtio_host_block_driver = {
     .remove                    = virtio_host_block_remove,
 };
 
+/**
+ * @brief VirtIO 块设备驱动模块初始化
+ *
+ * @details 向 VirtIO 宿主框架注册 virtio_host_block_driver，声明支持的设备
+ *          ID 与特性集合（段数、最大段大小、几何、只读、块大小、刷新）。
+ *
+ * @return VMM_OK 表示注册成功；否则为 VirtIO 框架返回的错误码
+ */
+
 static int __init virtio_host_block_init(void)
 {
     return virtio_host_register_driver(&virtio_host_block_driver);
 }
+
+/**
+ * @brief VirtIO 块设备驱动模块卸载
+ *
+ * @details 从 VirtIO 宿主框架注销 virtio_host_block_driver。
+ */
 
 static void __exit virtio_host_block_exit(void)
 {

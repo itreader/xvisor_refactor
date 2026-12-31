@@ -39,6 +39,16 @@
 
 DEFINE_X86_DEBUG_LOG_SUBSYS_LEVEL(x86_vm_helper, X86_DEBUG_LOG_LVL_INFO);
 
+/**
+ * @brief 为虚拟 CPU 分配并清零一张拦截表，返回其物理地址
+ *
+ * 按 size 折算页数调用 vmm_host_alloc_pages 分配普通内存，再将虚拟地址
+ * 换算为物理地址并把表内容清零，虚拟地址经输出参数写回。
+ *
+ * @param size 拦截表的字节大小
+ * @param table_vaddr 输出参数，成功时写入分配得到的虚拟地址
+ * @return 成功返回拦截表物理地址；物理地址换算失败时返回 0
+ */
 physical_addr_t cpu_create_vcpu_intercept_table(size_t size, virtual_addr_t *table_vaddr)
 {
     physical_addr_t phys = 0;
@@ -56,11 +66,29 @@ physical_addr_t cpu_create_vcpu_intercept_table(size_t size, virtual_addr_t *tab
     return phys;
 }
 
+/**
+ * @brief 释放虚拟 CPU 的拦截表所占页面
+ *
+ * @param vaddr 拦截表的虚拟地址
+ * @param size 拦截表的字节大小，按页折算后交给 vmm_host_free_pages
+ * @return 返回 vmm_host_free_pages 的执行结果（成功为 VMM_OK）
+ */
 int cpu_free_vcpu_intercept_table(virtual_addr_t vaddr, size_t size)
 {
     return vmm_host_free_pages(vaddr, VMM_SIZE_TO_PAGE(size));
 }
 
+/**
+ * @brief 按 flags 指定的位关闭 SVM VMCB 中的相应拦截
+ *
+ * USER_ITC_TASKSWITCH 清除 CR3 写拦截；USER_ITC_SWINT 与 USER_ITC_SYSCALL
+ * 均清除 general1_intercepts 的 INTRCPT_INTN 位；USER_ITC_IRET 清除
+ * INTRCPT_IRET 位；USER_SINGLE_STEPPING 清除虚拟标志中的 TF 位并取消
+ * 调试异常（INTRCPT_EXC_DB）拦截。
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，提供 vmcb
+ * @param flags USER_ITC_* 与 USER_SINGLE_STEPPING 标志位的组合
+ */
 void cpu_disable_vcpu_intercept(struct vcpu_hw_context *context, int flags)
 {
     /* disable taskswitch interception */
@@ -92,6 +120,16 @@ void cpu_disable_vcpu_intercept(struct vcpu_hw_context *context, int flags)
     }
 }
 
+/**
+ * @brief 按 flags 指定的位开启 SVM VMCB 中的相应拦截
+ *
+ * USER_ITC_TASKSWITCH 设置 CR3 写拦截（INTRCPT_WRITE_CR3）；
+ * USER_ITC_SWINT 与 USER_ITC_IRET 分别设置 general1_intercepts 的
+ * INTRCPT_INTN 与 INTRCPT_IRET 位；其余标志位当前被忽略。
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，提供 vmcb
+ * @param flags USER_ITC_* 标志位的组合
+ */
 void cpu_enable_vcpu_intercept(struct vcpu_hw_context *context, int flags)
 {
     /* enable taskswitch interception */
@@ -112,6 +150,15 @@ void cpu_enable_vcpu_intercept(struct vcpu_hw_context *context, int flags)
     }
 }
 
+/**
+ * @brief 开启客户机对某个 I/O 端口的访问拦截
+ *
+ * 在 I/O 拦截位图中把该端口对应的比特置 1：以 ioport >> 3 定位字节，
+ * 以 ioport & 0x7 定位字节内的位。
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，提供 io_table_virt
+ * @param ioport 需要拦截的 I/O 端口号
+ */
 void enable_ioport_intercept(struct vcpu_hw_context *context, uint32_t ioport)
 {
     uint32_t byte_offset = ioport >> 3;
@@ -121,6 +168,15 @@ void enable_ioport_intercept(struct vcpu_hw_context *context, uint32_t ioport)
     *iop_base |= (0x1 << port_offset);
 }
 
+/**
+ * @brief 关闭客户机对某个 I/O 端口的访问拦截
+ *
+ * 清除 enable_ioport_intercept() 所设置的同一比特，使该端口的访问不再
+ * 触发陷入。
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，提供 io_table_virt
+ * @param ioport 需要放开拦截的 I/O 端口号
+ */
 void disable_ioport_intercept(struct vcpu_hw_context *context, uint32_t ioport)
 {
     uint32_t byte_offset = ioport >> 3;
@@ -130,6 +186,19 @@ void disable_ioport_intercept(struct vcpu_hw_context *context, uint32_t ioport)
     *iop_base &= ~(0x1 << port_offset);
 }
 
+/**
+ * @brief 初始化虚拟 CPU 的硬件上下文
+ *
+ * 依次绑定 cpuinfo、从宿主页表控制器分配第二阶段影子页表、分配 32 位
+ * 客户机影子页表页池并取出首个页表页、创建 I/O 与 MSR 拦截表，最后按
+ * CPU 厂商分别调用 amd_setup_vm_control 或 intel_setup_vm_control 完成
+ * VM 控制结构设置；任一步失败则跳转到错误出口回收已分配资源。
+ *
+ * @param cpuinfo 该虚拟 CPU 所绑定物理 CPU 的信息，提供厂商识别
+ * @param context 待初始化的虚拟 CPU 硬件上下文
+ * @return 成功返回 VMM_OK；分配或 VM 控制设置失败时释放资源后返回
+ *         VMM_ERR_FAIL（厂商未知同样返回失败）
+ */
 int cpu_init_vcpu_hw_context(struct cpuinfo_x86 *cpuinfo, struct vcpu_hw_context *context)
 {
     int ret = VMM_ERR_FAIL;
@@ -225,6 +294,15 @@ _error:
  * Identify the CPU and enable the VM feature on it.
  * Only AMD processors are supported right now.
  */
+/**
+ * @brief 在当前物理 CPU 上识别厂商并使能虚拟化扩展
+ *
+ * AMD 厂商调用 amd_init 初始化 SVM，Intel 厂商调用 intel_init 初始化
+ * VMX；厂商未知时直接触发 vmm_panic。
+ *
+ * @param cpuinfo 当前物理 CPU 的信息，提供厂商字段
+ * @return 返回对应厂商初始化函数的执行结果；初始化失败时为相应错误码
+ */
 int cpu_enable_vm_extensions(struct cpuinfo_x86 *cpuinfo)
 {
     int ret = VMM_ERR_FAIL;
@@ -250,6 +328,14 @@ int cpu_enable_vm_extensions(struct cpuinfo_x86 *cpuinfo)
     return ret;
 }
 
+/**
+ * @brief 虚拟 CPU 生命周期入口：进入无限循环反复运行客户机
+ *
+ * 死循环中调用 context->vcpu_run 执行一次客户机运行（含 VM 陷入处理），
+ * 返回后继续下一轮，函数不会返回。
+ *
+ * @param context 目标虚拟 CPU 的硬件上下文，提供 vcpu_run 回调
+ */
 void cpu_boot_vcpu(struct vcpu_hw_context *context)
 {
     for (;;) {

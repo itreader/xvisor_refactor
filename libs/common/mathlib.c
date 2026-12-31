@@ -18,7 +18,7 @@
  *
  * @file mathlib.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Software implementation common math operations
+ * @brief 常用数学运算的软件实现
  */
 
 #include <libs/bitops.h>
@@ -38,6 +38,21 @@ static const unsigned char byte_reverse_table[] = {
     0x03, 0x83, 0x43, 0xC3, 0x23, 0xA3, 0x63, 0xE3, 0x13, 0x93, 0x53, 0xD3, 0x33, 0xB3, 0x73, 0xF3, 0x0B, 0x8B, 0x4B, 0xCB, 0x2B, 0xAB, 0x6B, 0xEB,
     0x1B, 0x9B, 0x5B, 0xDB, 0x3B, 0xBB, 0x7B, 0xFB, 0x07, 0x87, 0x47, 0xC7, 0x27, 0xA7, 0x67, 0xE7, 0x17, 0x97, 0x57, 0xD7, 0x37, 0xB7, 0x77, 0xF7,
     0x0F, 0x8F, 0x4F, 0xCF, 0x2F, 0xAF, 0x6F, 0xEF, 0x1F, 0x9F, 0x5F, 0xDF, 0x3F, 0xBF, 0x7F, 0xFF};
+
+/**
+ * @brief 求 64 位数值有效位宽的上界 (按偶数对齐)
+ *
+ * @details 逐级用掩码判断高半区是否有置位, 命中则累加对应位宽并右移,
+ *          结果是不小于 value 真实位宽的最小偶数值, value 为 0 时返回 0。
+ *          除法实现依赖该值作为移位数, 偏大只会多迭代几次, 不影响正确性。
+ *
+ * @param[in] value 待分析的 64 位数值
+ *
+ * @return value 有效位宽的上界 (0 到 64 之间的偶数)
+ *
+ * @note 函数名暗示 fls 语义, 但返回值与标准 fls() 并不相同
+ *       (例如 value 为 1 时返回 2)。属代码现状，本批仅登记不改。
+ */
 
 static inline uint32_t do_fls64(uint64_t value)
 {
@@ -81,6 +96,24 @@ static inline uint32_t do_fls64(uint64_t value)
     return num_bits;
 }
 
+/**
+ * @brief 软件实现 64 位无符号除法
+ *
+ * @details 先把被除数左移使最高有效位对齐到 64 位顶端, 再整体按位反转,
+ *          于是可从低位开始逐位做移位相减式的长除法, 得到商与余数;
+ *          被除数小于等于除数时直接给出 0 或 1 的特例结果。
+ *          用于架构没有硬件除法指令的场合。
+ *
+ * @param[in] dividend 被除数
+ * @param[in] divisor 除数
+ * @param[out] remainder 可选, 非 NULL 时写入余数
+ *
+ * @return 商
+ *
+ * @note divisor 为 0 时进入空死循环而不会返回, 调用者必须自行保证除数非零。
+ *       属代码现状，本批仅登记不改。
+ */
+
 uint64_t do_udiv64(uint64_t dividend, uint64_t divisor, uint64_t *remainder)
 {
     uint32_t          num_bits;
@@ -88,8 +121,8 @@ uint64_t do_udiv64(uint64_t dividend, uint64_t divisor, uint64_t *remainder)
     uint64_t          quotient, remaind;
 
     if (divisor == 0) {
-        while (1)
-            ;
+        for (;;) {
+        }
     }
 
     if (dividend <= divisor) {
@@ -139,6 +172,17 @@ uint64_t do_udiv64(uint64_t dividend, uint64_t divisor, uint64_t *remainder)
     return quotient;
 }
 
+/**
+ * @brief 求 32 位数值有效位宽的上界 (按偶数对齐)
+ *
+ * @details 与 do_fls64() 相同的逐级掩码判定方式, 只是位宽为 32 位;
+ *          返回值不小于 value 真实位宽且为偶数, value 为 0 时返回 0。
+ *
+ * @param[in] value 待分析的 32 位数值
+ *
+ * @return value 有效位宽的上界 (0 到 32 之间的偶数)
+ */
+
 static inline uint32_t do_fls32(uint32_t value)
 {
     uint32_t num_bits = 0;
@@ -171,14 +215,30 @@ static inline uint32_t do_fls32(uint32_t value)
     return num_bits;
 }
 
+/**
+ * @brief 软件实现 32 位无符号除法
+ *
+ * @details 与 do_udiv64() 相同的算法: 先左移对齐最高有效位, 按位反转后
+ *          从低位逐位做移位相减的长除法, 同时得到商和余数。
+ *
+ * @param[in] dividend 被除数
+ * @param[in] divisor 除数
+ * @param[out] remainder 可选, 非 NULL 时写入余数
+ *
+ * @return 商
+ *
+ * @note divisor 为 0 时进入空死循环而不会返回, 调用者必须自行保证除数非零。
+ *       属代码现状，本批仅登记不改。
+ */
+
 uint32_t do_udiv32(uint32_t dividend, uint32_t divisor, uint32_t *remainder)
 {
     register uint8_t *p, *q;
     uint32_t          num_bits, quotient, remaind;
 
     if (divisor == 0) {
-        while (1)
-            ;
+        for (;;) {
+        }
     }
 
     if (dividend <= divisor) {
@@ -226,6 +286,22 @@ uint32_t do_udiv32(uint32_t dividend, uint32_t divisor, uint32_t *remainder)
 
 #endif
 
+/**
+ * @brief 计算 64 位无符号整数的平方根 (向下取整)
+ *
+ * @details 采用逐位求根的经典算法: 从不超过 x 的最大 4 的幂开始,
+ *          每次尝试用当前候选根加上 one, 能减去则保留, 随后不断缩小
+ *          one 直到 1 为止。
+ *
+ * @param[in] x 被开方数
+ *
+ * @return floor(sqrt(x))
+ *
+ * @note 初始 one 用 1UL << (BITS_PER_LONG - 2) 计算, 在 BITS_PER_LONG 为 32
+ *       的架构上起点只有 2^30, 导致 x >= 2^32 时结果被截断为 65535。
+ *       属代码现状，本批仅登记不改。
+ */
+
 uint64_t int_sqrt(uint64_t x)
 {
     uint64_t op, res, one;
@@ -252,7 +328,17 @@ uint64_t int_sqrt(uint64_t x)
     return res;
 }
 
-/* Greatest common divisor */
+/**
+ * @brief 计算两个 64 位无符号整数的最大公约数
+ *
+ * @details 先交换使 a >= b, 再用辗转相除法 (欧几里得算法) 迭代求余,
+ *          余数为 0 时除数即为最大公约数。
+ *
+ * @param[in] a 第一个数
+ * @param[in] b 第二个数
+ *
+ * @return 两数的最大公约数; gcd(0, 0) 返回 0
+ */
 uint64_t gcd(uint64_t a, uint64_t b)
 {
     uint64_t r;

@@ -251,15 +251,47 @@ static struct arm_smmu_option_prop arm_smmu_options[] = {
     {0,                              NULL                               },
 };
 
+/**
+ * @brief 由通用 IOMMU 域取得 SMMU 私有域
+ *
+ * @details 通过 container_of() 把内嵌的 vmm_iommu_domain_t 成员还原为
+ *          所属的 arm_smmu_domain。
+ *
+ * @param[in] dom 通用 IOMMU 域指针
+ *
+ * @return 对应的 SMMU 私有域指针
+ */
+
 static struct arm_smmu_domain *to_smmu_domain(vmm_iommu_domain_t *dom)
 {
     return container_of(dom, struct arm_smmu_domain, domain);
 }
 
+/**
+ * @brief 由通用 IOMMU 控制器取得 SMMU 设备
+ *
+ * @details 通过 container_of() 把内嵌的 vmm_iommu_controller_t 成员还原为
+ *          所属的 arm_smmu_device。
+ *
+ * @param[in] ct 通用 IOMMU 控制器指针
+ *
+ * @return 对应的 SMMU 设备指针
+ */
+
 static struct arm_smmu_device *to_smmu_device(vmm_iommu_controller_t *ct)
 {
     return container_of(ct, struct arm_smmu_device, controller);
 }
+
+/**
+ * @brief 解析设备树中的驱动选项
+ *
+ * @details 依次检查 arm_smmu_options 表中的每个属性名，若设备树节点存在
+ *          该属性，则把对应的选项位加入 smmu->options 并打印日志；遇到
+ *          选项值为 0 的表项结束遍历。
+ *
+ * @param[in,out] smmu SMMU 设备
+ */
 
 static void parse_driver_options(struct arm_smmu_device *smmu)
 {
@@ -273,6 +305,17 @@ static void parse_driver_options(struct arm_smmu_device *smmu)
     } while (arm_smmu_options[++i].opt);
 }
 
+/**
+ * @brief 将第 idx 个流匹配寄存器写入硬件
+ *
+ * @details 用软件状态 smrs[idx] 的 id 与 mask 拼出寄存器值；当硬件不支持
+ *          显式 ID 且该表项有效时置 SMR_VALID 位，然后写入全局寄存器区。
+ *          ID 与 mask 的位宽由硬件探测得到。
+ *
+ * @param[in] smmu SMMU 设备
+ * @param[in] idx 流匹配表项索引
+ */
+
 static void arm_smmu_write_smr(struct arm_smmu_device *smmu, int idx)
 {
     struct arm_smmu_smr *smr = smmu->smrs + idx;
@@ -284,6 +327,17 @@ static void arm_smmu_write_smr(struct arm_smmu_device *smmu, int idx)
 
     vmm_writel_relaxed(reg, ARM_SMMU_GR0(smmu) + ARM_SMMU_GR0_SMR(idx));
 }
+
+/**
+ * @brief 将第 idx 个流到上下文寄存器写入硬件
+ *
+ * @details 由 s2crs[idx] 的 type、cbndx 与 privcfg 拼出寄存器值；当硬件支持
+ *          显式 ID 且对应 SMR 有效时置 S2CR_EXIDVALID 位，然后写入全局
+ *          寄存器区。
+ *
+ * @param[in] smmu SMMU 设备
+ * @param[in] idx 流到上下文表项索引
+ */
 
 static void arm_smmu_write_s2cr(struct arm_smmu_device *smmu, int idx)
 {
@@ -298,6 +352,16 @@ static void arm_smmu_write_s2cr(struct arm_smmu_device *smmu, int idx)
     vmm_writel_relaxed(reg, ARM_SMMU_GR0(smmu) + ARM_SMMU_GR0_S2CR(idx));
 }
 
+/**
+ * @brief 写入第 idx 组流映射表项
+ *
+ * @details 先写 S2CR；若设备具有 SMR 表，再写对应的 SMR，使寄存器和软件
+ *          状态保持一致。
+ *
+ * @param[in] smmu SMMU 设备
+ * @param[in] idx 表项索引
+ */
+
 static void arm_smmu_write_sme(struct arm_smmu_device *smmu, int idx)
 {
     arm_smmu_write_s2cr(smmu, idx);
@@ -307,9 +371,15 @@ static void arm_smmu_write_sme(struct arm_smmu_device *smmu, int idx)
     }
 }
 
-/*
- * The width of SMR's mask field depends on sCR0_EXIDENABLE, so this function
- * should be called after sCR0 is written.
+/**
+ * @brief 探测 SMR 中 ID 与 mask 字段的有效位宽
+ *
+ * @details 设备没有 SMR 表时直接返回。分别向 SMR0 写入全 1 的 ID 字段和
+ *          mask 字段并回读，依据硬件保留的位得到 streamid_mask 与
+ *          smr_mask_mask，供后续校验设备流 ID 是否越界。由于 mask 字段
+ *          宽度依赖 sCR0_EXIDENABLE，本函数必须在写 sCR0 之后调用。
+ *
+ * @param[in,out] smmu SMMU 设备
  */
 static void arm_smmu_test_smr_masks(struct arm_smmu_device *smmu)
 {
@@ -336,6 +406,16 @@ static void arm_smmu_test_smr_masks(struct arm_smmu_device *smmu)
     smmu->smr_mask_mask = smr >> SMR_MASK_SHIFT;
 }
 
+/**
+ * @brief 复位第 idx 组流映射表项
+ *
+ * @details 向 S2CR 写入类型 0x3（FAULT），向 SMR 写入 0，使该表项在设备
+ *          复位后不匹配任何流且不转发到上下文。
+ *
+ * @param[in] smmu SMMU 设备
+ * @param[in] idx 表项索引
+ */
+
 static void arm_smmu_reset_sme(struct arm_smmu_device *smmu, int idx)
 {
     uint32_t reg;
@@ -345,6 +425,21 @@ static void arm_smmu_reset_sme(struct arm_smmu_device *smmu, int idx)
     reg = 0x00;
     vmm_writel_relaxed(reg, ARM_SMMU_GR0(smmu) + ARM_SMMU_GR0_SMR(idx));
 }
+
+/**
+ * @brief 为流 ID 查找可用的流映射表项
+ *
+ * @details 设备没有 SMR 表（流索引模式）时直接以 id 为索引返回。否则遍历
+ *          全部表项：记录首个空闲项；若已有表项完全覆盖新请求则复用该项；
+ *          若存在任何非完全覆盖的重叠则说明会与已有流冲突，返回
+ *          VMM_ERR_INVALID。
+ *
+ * @param[in] smmu SMMU 设备
+ * @param[in] id 流 ID
+ * @param[in] mask 流 ID 掩码
+ *
+ * @return 可复用的表项索引；无空闲项返回 -1；冲突返回 VMM_ERR_INVALID
+ */
 
 static int arm_smmu_find_sme(struct arm_smmu_device *smmu, uint16_t id, uint16_t mask)
 {
@@ -394,6 +489,18 @@ static int arm_smmu_find_sme(struct arm_smmu_device *smmu, uint16_t id, uint16_t
     return free_idx;
 }
 
+/**
+ * @brief 释放第 idx 个流映射表项的一次引用
+ *
+ * @details 递减 s2crs[idx].count；仍有其他使用者时返回 FALSE。计数归零后
+ *          把 S2CR 恢复为初始值，并使对应 SMR 失效。
+ *
+ * @param[in,out] smmu SMMU 设备
+ * @param[in] idx 表项索引
+ *
+ * @return 表项已完全释放返回 TRUE；仍被其他主设备共享返回 FALSE
+ */
+
 static bool arm_smmu_free_sme(struct arm_smmu_device *smmu, int idx)
 {
     if (--smmu->s2crs[idx].count) {
@@ -408,6 +515,16 @@ static bool arm_smmu_free_sme(struct arm_smmu_device *smmu, int idx)
 
     return TRUE;
 }
+
+/**
+ * @brief 释放一个主设备占用的全部流映射表项
+ *
+ * @details 在 stream_map_mutex 保护下遍历该设备的所有流 ID，对已分配表项
+ *          调用 arm_smmu_free_sme()；若该表项已无其他使用者则同步写入硬件
+ *          并把软件记录置为 -1。
+ *
+ * @param[in,out] archdata 主设备的 SMMU 架构数据
+ */
 
 static void arm_smmu_master_free_smes(struct arm_smmu_archdata *archdata)
 {
@@ -426,6 +543,20 @@ static void arm_smmu_master_free_smes(struct arm_smmu_archdata *archdata)
     vmm_mutex_unlock(&smmu->stream_map_mutex);
 }
 
+/**
+ * @brief 在位图中分配一个空闲位
+ *
+ * @details 从 start 开始查找 [start, end) 内第一个零位并原子置位；若在查找
+ *          与置位之间被抢占导致置位失败则重新查找，直到成功或到达 end。
+ *          调用者需自行保证互斥。
+ *
+ * @param[in,out] map 位图
+ * @param[in] start 起始位
+ * @param[in] end 结束位（不含）
+ *
+ * @return 分配到的位索引；无空闲位时返回 VMM_ERR_NOSPC
+ */
+
 static int __arm_smmu_alloc_bitmap(uint64_t *map, int start, int end)
 {
     int idx;
@@ -441,12 +572,31 @@ static int __arm_smmu_alloc_bitmap(uint64_t *map, int start, int end)
     return idx;
 }
 
+/**
+ * @brief 释放位图中的指定位
+ *
+ * @details 清除 map 中索引 idx 对应的位，调用者需自行保证互斥。
+ *
+ * @param[in,out] map 位图
+ * @param[in] idx 待释放的位索引
+ */
+
 static void __arm_smmu_free_bitmap(uint64_t *map, int idx)
 {
     clear_bit(idx, map);
 }
 
-/* Wait for any pending TLB invalidations to complete */
+/**
+ * @brief 等待 TLB 失效操作完成
+ *
+ * @details 先向 sync 寄存器写 0 触发同步，然后轮询 status 的 GSACTIVE 位：
+ *          每轮自旋 TLB_SPIN_COUNT 次并调用 arch_cpu_relax()，未完成则按
+ *          指数增长的延时重试，总时长上限约 1 秒。超时后打印死锁告警。
+ *
+ * @param[in] smmu SMMU 设备
+ * @param[in] sync 同步命令寄存器地址
+ * @param[in] status 同步状态寄存器地址
+ */
 static void __arm_smmu_tlb_sync(struct arm_smmu_device *smmu, void *sync, void *status)
 {
     uint32_t spin_cnt, delay;
@@ -468,6 +618,15 @@ static void __arm_smmu_tlb_sync(struct arm_smmu_device *smmu, void *sync, void *
     vmm_lerror(smmu->node->name, "TLB sync timed out -- SMMU may be deadlocked\n");
 }
 
+/**
+ * @brief 执行全局 TLB 同步
+ *
+ * @details 在 global_sync_lock 保护并关中断的前提下，对全局 sTLBGSYNC 与
+ *          sTLBGSTATUS 寄存器调用 __arm_smmu_tlb_sync()。
+ *
+ * @param[in] smmu SMMU 设备
+ */
+
 static void arm_smmu_tlb_sync_global(struct arm_smmu_device *smmu)
 {
     void       *base = ARM_SMMU_GR0(smmu);
@@ -477,6 +636,16 @@ static void arm_smmu_tlb_sync_global(struct arm_smmu_device *smmu)
     __arm_smmu_tlb_sync(smmu, base + ARM_SMMU_GR0_sTLBGSYNC, base + ARM_SMMU_GR0_sTLBGSTATUS);
     vmm_spin_unlock_irq_restore(&smmu->global_sync_lock, flags);
 }
+
+/**
+ * @brief 执行指定域的上下文 TLB 同步
+ *
+ * @details cookie 为 arm_smmu_domain 指针；在其 cb_lock 保护并关中断的
+ *          前提下，对上下文基址的 CB_TLBSYNC 与 CB_TLBSTATUS 调用
+ *          __arm_smmu_tlb_sync()。
+ *
+ * @param[in] cookie SMMU 私有域指针
+ */
 
 static void arm_smmu_tlb_sync_context(void *cookie)
 {
@@ -490,12 +659,30 @@ static void arm_smmu_tlb_sync_context(void *cookie)
     vmm_spin_unlock_irq_restore(&smmu_domain->cb_lock, flags);
 }
 
+/**
+ * @brief 以全局同步方式完成 VMID 相关 TLB 操作
+ *
+ * @details 从 cookie 取出 SMMU 私有域，对其所属 SMMU 调用
+ *          arm_smmu_tlb_sync_global()。用于 v1 硬件的 stage-2 刷新。
+ *
+ * @param[in] cookie SMMU 私有域指针
+ */
+
 static void arm_smmu_tlb_sync_vmid(void *cookie)
 {
     struct arm_smmu_domain *smmu_domain = cookie;
 
     arm_smmu_tlb_sync_global(smmu_domain->smmu);
 }
+
+/**
+ * @brief 失效 stage-1 上下文的全部 TLB 项
+ *
+ * @details 向对应上下文基址的 CB_S1_TLBIASID 写入该上下文的 ASID，随后调用
+ *          arm_smmu_tlb_sync_context() 等待刷新完成。
+ *
+ * @param[in] cookie SMMU 私有域指针
+ */
 
 static void arm_smmu_tlb_inv_context_s1(void *cookie)
 {
@@ -507,6 +694,14 @@ static void arm_smmu_tlb_inv_context_s1(void *cookie)
     arm_smmu_tlb_sync_context(cookie);
 }
 
+/**
+ * @brief 失效 stage-2 域的 TLB 项
+ *
+ * @details 向全局 GR0_TLBIVMID 写入该域的 VMID，然后执行全局 TLB 同步。
+ *
+ * @param[in] cookie SMMU 私有域指针
+ */
+
 static void arm_smmu_tlb_inv_context_s2(void *cookie)
 {
     struct arm_smmu_domain *smmu_domain = cookie;
@@ -516,6 +711,23 @@ static void arm_smmu_tlb_inv_context_s2(void *cookie)
     vmm_writel_relaxed(smmu_domain->cfg.vmid, base + ARM_SMMU_GR0_TLBIVMID);
     arm_smmu_tlb_sync_global(smmu);
 }
+
+/**
+ * @brief 按地址区间失效 TLB，不等待完成
+ *
+ * @details 由 cbar 判断是否为 stage-1。stage-1 时根据上下文格式选择
+ *          CB_S1_TLBIVA/TLBIVAL：AArch32 格式清除地址低位后合入 ASID 并
+ *          逐 granule 写 32 位寄存器；AArch64 格式把地址右移 12 位、把
+ *          ASID 放到高 16 位并逐 granule 写 64 位寄存器。stage-2 时把地址
+ *          右移 12 位后逐 granule 原子写入 CB_S2_TLBIIPAS2/TLBIIPAS2L。
+ *          leaf 决定使用失效单页还是失效表项的寄存器。
+ *
+ * @param[in] iova 起始地址
+ * @param[in] size 失效长度
+ * @param[in] granule 页粒度
+ * @param[in] leaf 是否为叶子页表项
+ * @param[in] cookie SMMU 私有域指针
+ */
 
 static void arm_smmu_tlb_inv_range_nosync(uint64_t iova, size_t size, size_t granule, bool leaf, void *cookie)
 {
@@ -555,11 +767,18 @@ static void arm_smmu_tlb_inv_range_nosync(uint64_t iova, size_t size, size_t gra
     }
 }
 
-/*
- * On MMU-401 at least, the cost of firing off multiple TLBIVMIDs appears
- * almost negligible, but the benefit of getting the first one in as far ahead
- * of the sync as possible is significant, hence we don't just make this a
- * no-op and set .tlb_sync to arm_smmu_inv_context_s2() as you might think.
+/**
+ * @brief 按 VMID 失效 TLB，不等待完成
+ *
+ * @details 从 cookie 取出域，向全局 GR0_TLBIVMID 写入其 VMID。v1 硬件的
+ *          stage-2 刷新不区分地址区间，因此忽略 iova、size、granule 与
+ *          leaf 参数，真正的同步由 arm_smmu_tlb_sync_vmid() 完成。
+ *
+ * @param[in] iova 起始地址（未使用）
+ * @param[in] size 长度（未使用）
+ * @param[in] granule 粒度（未使用）
+ * @param[in] leaf 是否为叶子页表项（未使用）
+ * @param[in] cookie SMMU 私有域指针
  */
 static void arm_smmu_tlb_inv_vmid_nosync(uint64_t iova, size_t size, size_t granule, bool leaf, void *cookie)
 {
@@ -586,6 +805,20 @@ static const struct iommu_gather_ops arm_smmu_s2_tlb_ops_v1 = {
     .tlb_add_flush = arm_smmu_tlb_inv_vmid_nosync,
     .tlb_sync      = arm_smmu_tlb_sync_vmid,
 };
+
+/**
+ * @brief 上下文故障中断处理
+ *
+ * @details dev 为发生故障的通用 IOMMU 域。读取上下文 FSR，无 FSR_FAULT
+ *          标志时返回 VMM_IRQ_NONE；否则读取 FSYNR0 与 FAR，打印故障
+ *          信息（FSR、IOVA、FSYNR、上下文号）并写回 FSR 清除故障，返回
+ *          VMM_IRQ_HANDLED。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev 发生故障的 IOMMU 域
+ *
+ * @return 处理了故障返回 VMM_IRQ_HANDLED；非本设备故障返回 VMM_IRQ_NONE
+ */
 
 static vmm_irq_return_t arm_smmu_context_fault(int irq, void *dev)
 {
@@ -614,6 +847,19 @@ static vmm_irq_return_t arm_smmu_context_fault(int irq, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief 全局故障中断处理
+ *
+ * @details dev 为 SMMU 设备。从非安全别名读取 GFSR 及 GFSYNR0~2，GFSR 为 0
+ *          时返回 VMM_IRQ_NONE；否则用 lerror_once 打印一次故障信息并写回
+ *          GFSR 清除，返回 VMM_IRQ_HANDLED。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev SMMU 设备
+ *
+ * @return 处理了故障返回 VMM_IRQ_HANDLED；非本设备故障返回 VMM_IRQ_NONE
+ */
+
 static vmm_irq_return_t arm_smmu_global_fault(int irq, void *dev)
 {
     uint32_t                gfsr, gfsynr0, gfsynr1, gfsynr2;
@@ -636,6 +882,20 @@ static vmm_irq_return_t arm_smmu_global_fault(int irq, void *dev)
 
     return VMM_IRQ_HANDLED;
 }
+
+/**
+ * @brief 用页表配置填充上下文寄存器映像
+ *
+ * @details 把 cfg 记录到 cb->cfg，并按 stage 与上下文格式从
+ *          page_table_cfg 复制 TTBCR、TTBR 与 MAIR：stage-1 的 AArch32 短
+ *          描述符格式取 arm_v7s_cfg，其余 stage-1 格式取 arm_lpae_s1_cfg
+ *          （v2 还设置 TTBCR2 的分离位与 ASID 位）；stage-2 取
+ *          arm_lpae_s2_cfg。stage-1 的 TTBR 会合入 ASID。本函数只写软件
+ *          映像，实际写寄存器由 arm_smmu_write_context_bank() 完成。
+ *
+ * @param[in,out] smmu_domain SMMU 私有域
+ * @param[in] page_table_cfg 页表配置
+ */
 
 static void arm_smmu_init_context_bank(struct arm_smmu_domain *smmu_domain, struct io_page_table_cfg *page_table_cfg)
 {
@@ -688,6 +948,20 @@ static void arm_smmu_init_context_bank(struct arm_smmu_domain *smmu_domain, stru
         }
     }
 }
+
+/**
+ * @brief 把上下文寄存器映像写入硬件
+ *
+ * @details cfg 为空表示该上下文未分配，只需写 SCTLR 将其关闭。否则在 v2
+ *          及以上写 CBA2R（AArch64/AArch32 宽度、16 位 VMID），写 CBAR
+ *          （v1 放中断索引、stage-1 放最弱的共享性与内存属性、非 16 位
+ *          VMID 时放 8 位 VMID）；随后按顺序写 TTBCR2（stage-1 且 v2 以上）、
+ *          TTBCR、TTBR0/TTBR1（AArch32 短格式还写 CONTEXTIDR）、stage-1 的
+ *          MAIR，最后写使能故障中断、AF、地址翻译等位的 SCTLR。
+ *
+ * @param[in] smmu SMMU 设备
+ * @param[in] idx 上下文 bank 索引
+ */
 
 static void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
 {
@@ -787,6 +1061,28 @@ static void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
 
     vmm_writel_relaxed(reg, cb_base + ARM_SMMU_CB_SCTLR);
 }
+
+/**
+ * @brief 为 IOMMU 域初始化 SMMU 上下文
+ *
+ * @details 在 init_mutex 保护下完成一次性初始化：已初始化则直接返回。
+ *          IDENTITY 域置为 BYPASS；否则依据 SMMU 支持的翻译阶段修正
+ *          stage，并选择 AArch64、AArch32 长/短描述符中可用的上下文格式。
+ *          随后按 stage 设置 CBAR 类型、上下文 bank 起始索引、IAS/OAS、
+ *          页表格式与 TLB 操作集；在 context_map 中分配上下文 bank，计算
+ *          中断索引与 VMID/ASID；构造含页大小位图、IAS/OAS、TLB 回调的
+ *          页表配置（一致性表遍历时置 NO_DMA quirk）；分配页表操作集，
+ *          设置域的可映射范围，初始化并写入上下文 bank，最后注册上下文
+ *          故障中断并把页表操作集发布到域。
+ *
+ * @param[in,out] domain 通用 IOMMU 域
+ * @param[in] smmu SMMU 设备
+ *
+ * @return 成功返回 0；格式不支持、无空闲上下文或分配失败时返回负错误码
+ *
+ * @note 属代码现状，本批仅登记不改。页表操作集分配失败走
+ *       out_clear_smmu 时未释放已分配的上下文 bank 位图。
+ */
 
 static int arm_smmu_init_domain_context(vmm_iommu_domain_t *domain, struct arm_smmu_device *smmu)
 {
@@ -992,6 +1288,16 @@ out_unlock:
     return ret;
 }
 
+/**
+ * @brief 销毁 IOMMU 域对应的 SMMU 上下文
+ *
+ * @details 域未绑定 SMMU 或为 IDENTITY 域时直接返回；否则清空上下文寄存器
+ *          映像并写 SCTLR 关闭该 bank，注销上下文故障中断（若中断索引
+ *          有效），释放页表操作集并归还上下文 bank 位图。
+ *
+ * @param[in,out] domain 通用 IOMMU 域
+ */
+
 static void arm_smmu_destroy_domain_context(vmm_iommu_domain_t *domain)
 {
     struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
@@ -1018,6 +1324,22 @@ static void arm_smmu_destroy_domain_context(vmm_iommu_domain_t *domain)
     free_io_page_table_ops(smmu_domain->page_table_ops);
     __arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
 }
+
+/**
+ * @brief 解析设备树中属于指定 SMMU 的流 ID
+ *
+ * @details 依次解析设备 \#iommus 属性中第 i 个 phandle 及其
+ *          \#iommu-cells 参数，释放临时节点引用后要求该 phandle 指向
+ *          mmu->node 且参数个数为 1；成功则记录流 ID，初始化 sme 为 -1。
+ *
+ * @param[in] mmu SMMU 设备
+ * @param[in] dev 待解析的设备
+ * @param[out] sids 流 ID 数组
+ * @param[in] num_sid 需要解析的条目数
+ *
+ * @return 成功返回 0；解析失败返回设备树错误码；phandle 不匹配返回
+ *         VMM_ERR_INVALID
+ */
 
 static int arm_smmu_find_sids(struct arm_smmu_device *mmu, vmm_device_t *dev, struct arm_smmu_sid *sids, uint32_t num_sid)
 {
@@ -1050,6 +1372,24 @@ static int arm_smmu_find_sids(struct arm_smmu_device *mmu, vmm_device_t *dev, st
 
     return 0;
 }
+
+/**
+ * @brief 使用硬件地址翻译寄存器做 IOVA 到物理地址转换
+ *
+ * @details 在 cb_lock 保护并关中断的前提下，把页对齐的 IOVA 写入 ATS1PR
+ *          （v2 为 64 位原子写，v1 只支持 32 位），随后最多轮询 100 次、
+ *          每次间隔 5 微秒等待 ATSR 的 ACTIVE 位清零。超时则打印告警并
+ *          退回软件页表遍历。完成后读取 PAR：若带故障标志则打印信息并
+ *          返回 0，否则把 PAR 的物理页基址与 IOVA 的页内偏移拼接返回。
+ *
+ * @param[in] domain 通用 IOMMU 域
+ * @param[in] iova 待转换的 IOVA
+ *
+ * @return 转换得到的物理地址；翻译故障或超时退回软件遍历的结果
+ *
+ * @note 属代码现状，本批仅登记不改。超时退回软件遍历时直接返回，未释放
+ *       已获取的 cb_lock。
+ */
 
 static physical_addr_t arm_smmu_iova_to_phys_hard(vmm_iommu_domain_t *domain, physical_addr_t iova)
 {
@@ -1105,6 +1445,19 @@ static physical_addr_t arm_smmu_iova_to_phys_hard(vmm_iommu_domain_t *domain, ph
     return (phys & GENMASK_ULL(39, 12)) | (iova & 0xfff);
 }
 
+/**
+ * @brief 将 IOVA 转换为物理地址
+ *
+ * @details IDENTITY 域直接返回 iova；域尚未绑定页表操作集时返回 0。当
+ *          SMMU 支持地址翻译操作且域为 stage-1 时走硬件翻译，否则调用
+ *          页表操作集的 iova_to_phys 做软件遍历。
+ *
+ * @param[in] domain 通用 IOMMU 域
+ * @param[in] iova 待转换的 IOVA
+ *
+ * @return 对应的物理地址；无法转换时返回 0
+ */
+
 static physical_addr_t arm_smmu_iova_to_phys(vmm_iommu_domain_t *domain, physical_addr_t iova)
 {
     struct arm_smmu_domain   *smmu_domain = to_smmu_domain(domain);
@@ -1125,6 +1478,22 @@ static physical_addr_t arm_smmu_iova_to_phys(vmm_iommu_domain_t *domain, physica
     return ops->iova_to_phys(ops, iova);
 }
 
+/**
+ * @brief 在 IOMMU 域中建立映射
+ *
+ * @details 域未绑定页表操作集时返回 VMM_ERR_NODEV，否则把映射请求转交
+ *          页表操作集的 map 回调。
+ *
+ * @param[in,out] domain 通用 IOMMU 域
+ * @param[in] iova 目标 IOVA
+ * @param[in] paddr 物理地址
+ * @param[in] size 映射长度
+ * @param[in] prot 映射属性
+ *
+ * @return 成功返回 0；无页表操作集返回 VMM_ERR_NODEV；否则返回 map 回调的
+ *         错误码
+ */
+
 static int arm_smmu_map(vmm_iommu_domain_t *domain, physical_addr_t iova, physical_addr_t paddr, size_t size, int prot)
 {
     int                       ret;
@@ -1138,6 +1507,18 @@ static int arm_smmu_map(vmm_iommu_domain_t *domain, physical_addr_t iova, physic
     ret = ops->map(ops, iova, paddr, size, prot);
     return ret;
 }
+
+/**
+ * @brief 拆除 IOMMU 域中的映射
+ *
+ * @details 域未绑定页表操作集时返回 0，否则转交页表操作集的 unmap 回调。
+ *
+ * @param[in,out] domain 通用 IOMMU 域
+ * @param[in] iova 起始 IOVA
+ * @param[in] size 长度
+ *
+ * @return 实际拆除的字节数；无页表操作集时返回 0
+ */
 
 static size_t arm_smmu_unmap(vmm_iommu_domain_t *domain, physical_addr_t iova, size_t size)
 {
@@ -1153,6 +1534,15 @@ static size_t arm_smmu_unmap(vmm_iommu_domain_t *domain, physical_addr_t iova, s
     return ret;
 }
 
+/**
+ * @brief 释放 SMMU 私有域
+ *
+ * @details 先销毁上下文（包含页表与中断等资源），再释放 arm_smmu_domain
+ *          自身。调用前应确保所有设备已从该域分离。
+ *
+ * @param[in] domain 通用 IOMMU 域
+ */
+
 static void arm_smmu_domain_free(vmm_iommu_domain_t *domain)
 {
     struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
@@ -1164,6 +1554,27 @@ static void arm_smmu_domain_free(vmm_iommu_domain_t *domain)
     arm_smmu_destroy_domain_context(domain);
     vmm_free(smmu_domain);
 }
+
+/**
+ * @brief 为 SMMU 控制器分配一个 IOMMU 域
+ *
+ * @details 仅接受 UNMANAGED 与 IDENTITY 两种域类型；用 vmm_zalloc() 分配
+ *          arm_smmu_domain，初始化 init_mutex 与 cb_lock，随后调用
+ *          arm_smmu_init_domain_context() 建立上下文。失败时打印错误并释放
+ *          已分配内存。
+ *
+ * @param[in] type 域类型
+ * @param[in] ctrl SMMU 控制器（内嵌于 arm_smmu_device）
+ *
+ * @return 成功返回内嵌的通用 IOMMU 域指针；类型不支持、内存不足或上下文
+ *         初始化失败时返回 NULL
+ *
+ * @note 属代码现状，本批仅登记不改。type 参数没有写入内嵌 domain 的 type
+ *       字段，而上下文初始化在核心 vmm_iommu_domain_alloc() 赋值 type 之前
+ *       执行，此时 domain->type 恒为 0（VMM_IOMMU_DOMAIN_BLOCKED），
+ *       IDENTITY 分支不会生效；之后销毁上下文时又能看到正确的 type，会对
+ *       IDENTITY 域提前返回，导致页表操作集与上下文 bank 位图泄漏。
+ */
 
 static vmm_iommu_domain_t *arm_smmu_domain_alloc(uint32_t type, vmm_iommu_controller_t *ctrl)
 {
@@ -1196,6 +1607,22 @@ static vmm_iommu_domain_t *arm_smmu_domain_alloc(uint32_t type, vmm_iommu_contro
 
     return &smmu_domain->domain;
 }
+
+/**
+ * @brief 把设备绑定到 IOMMU 域
+ *
+ * @details 从设备私有数据取出 SMMU 架构数据；未关联 SMMU 时返回
+ *          VMM_ERR_NXIO。随后在 stream_map_mutex 保护下为设备的每个流 ID
+ *          查找流映射表项：出错则解锁并释放本次已占用的表项；表项首次使用
+ *          时写入 SMR 的 id、mask 与有效位，递增 S2CR 引用计数，记录表项
+ *          索引并写回硬件。全部成功后解锁并记录绑定的设备与域。
+ *
+ * @param[in] domain 目标 IOMMU 域
+ * @param[in,out] dev 待绑定的设备
+ *
+ * @return 成功返回 VMM_OK；设备未关联 SMMU 返回 VMM_ERR_NXIO；否则返回
+ *         查找表项的错误码
+ */
 
 static int arm_smmu_attach_device(vmm_iommu_domain_t *domain, vmm_device_t *dev)
 {
@@ -1250,6 +1677,15 @@ free_archdata_smes:
     return ret;
 }
 
+/**
+ * @brief 把设备从 IOMMU 域解绑
+ *
+ * @details 打印解绑日志后，释放该设备占用的全部流映射表项。
+ *
+ * @param[in] domain 原 IOMMU 域
+ * @param[in,out] dev 待解绑的设备
+ */
+
 static void arm_smmu_detach_device(vmm_iommu_domain_t *domain, vmm_device_t *dev)
 {
     struct arm_smmu_archdata *archdata = dev->iommu_private;
@@ -1263,6 +1699,22 @@ static void arm_smmu_detach_device(vmm_iommu_domain_t *domain, vmm_device_t *dev
 
     arm_smmu_master_free_smes(archdata);
 }
+
+/**
+ * @brief 将设备加入 SMMU 管理
+ *
+ * @details 统计设备树 \#iommus 条目数，为 0 则返回 VMM_ERR_NODEV；设备已
+ *          绑定其他 IOMMU 驱动时返回 VMM_ERR_INVALID。随后分配架构数据与
+ *          流 ID 数组，在 smmu_devices 链表（自旋锁保护）中寻找 phandle
+ *          匹配的 SMMU，并校验每个流 ID 与掩码未超出硬件位宽、把掩码限制
+ *          在 streamid_mask 内。最后分配 IOMMU 组、把设备加入组并提前释放
+ *          组引用，使组在设备全部移除后自动回收，并记录私有数据。
+ *
+ * @param[in,out] dev 待加入的设备
+ *
+ * @return 成功返回 0；无 \#iommus、无匹配 SMMU 或资源分配失败时返回负
+ *         错误码
+ */
 
 static int arm_smmu_add_device(vmm_device_t *dev)
 {
@@ -1381,6 +1833,15 @@ fail_free_archdata:
     return ret;
 }
 
+/**
+ * @brief 将设备移出 SMMU 管理
+ *
+ * @details 打印日志后清除设备的 IOMMU 私有数据，释放其占用的流映射表项，
+ *          把设备从 IOMMU 组移除，最后释放流 ID 数组与架构数据。
+ *
+ * @param[in,out] dev 待移除的设备
+ */
+
 static void arm_smmu_remove_device(vmm_device_t *dev)
 {
     struct arm_smmu_archdata *archdata = dev->iommu_private;
@@ -1411,6 +1872,17 @@ static vmm_iommu_ops_t arm_smmu_ops = {
     .pgsize_bitmap = -1UL,
 };
 
+/**
+ * @brief 把 ID 寄存器中的位宽编码转换为位数
+ *
+ * @details 编码 0~5 依次对应 32、36、40、42、44、48 位；大于 5 的取值按
+ *          48 位处理。
+ *
+ * @param[in] size 位宽编码
+ *
+ * @return 对应的地址位数
+ */
+
 static int arm_smmu_id_size_to_bits(int size)
 {
     switch (size) {
@@ -1434,6 +1906,25 @@ static int arm_smmu_id_size_to_bits(int size)
             return 48;
     }
 }
+
+/**
+ * @brief 探测 SMMU 硬件能力并填写设备参数
+ *
+ * @details 读取 ID0：记录 stage-1/stage-2/嵌套翻译支持，两者皆无则返回
+ *          VMM_ERR_NODEV；判断地址翻译操作支持与表遍历一致性；按显式 ID
+ *          或 NUMSIDB 计算流 ID 位宽与掩码；要求支持流匹配且 SMR 数量
+ *          非零，否则返回错误；记录 AArch32 长/短描述符格式支持。读取 ID1
+ *          得到页移位（4KB 或 64KB）、上下文 bank 数量与仅 stage-2 的
+ *          bank 数量，并对寄存器区大小与映射区不一致的情况告警；Cavium
+ *          型号分配全局唯一的 ASID/VMID 基址。读取 ID2 得到 IPA/PA 位宽、
+ *          16 位 VMID 支持、VA 位宽与 AArch64 4K/16K/64K 页格式支持。最后
+ *          按格式能力组装页大小位图并合并到全局 arm_smmu_ops。
+ *
+ * @param[in,out] smmu SMMU 设备
+ *
+ * @return 成功返回 VMM_OK；缺少翻译能力、流匹配能力或参数非法时返回负
+ *         错误码
+ */
 
 static int arm_smmu_device_cfg_probe(struct arm_smmu_device *smmu)
 {
@@ -1640,6 +2131,19 @@ static int arm_smmu_device_cfg_probe(struct arm_smmu_device *smmu)
     return VMM_OK;
 }
 
+/**
+ * @brief 复位并初始化 SMMU 全局状态
+ *
+ * @details 清除全局 FSR；把所有流映射表项复位为 SMR 无效、S2CR 故障；对
+ *          MMU-500 在 r2 及以上版本先清除 ACR 的 CACHE_LOCK 位，并开启
+ *          未匹配流的 bypass TLB 缓存；逐个关闭上下文 bank 并清除其 FSR，
+ *          MMU-500 还关闭预取器。随后失效全局 TLB，配置 sCR0 的故障上报、
+ *          禁止 TLB 广播与强制广播、允许客户端访问、不升级屏障，最后先做
+ *          全局同步再写回 sCR0。
+ *
+ * @param[in] smmu SMMU 设备
+ */
+
 static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 {
     void           *gr0_base = ARM_SMMU_GR0(smmu);
@@ -1725,6 +2229,37 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
     arm_smmu_tlb_sync_global(smmu);
     vmm_writel(reg, ARM_SMMU_GR0_NS(smmu) + ARM_SMMU_GR0_sCR0);
 }
+
+/**
+ * @brief 初始化一个 SMMU 设备
+ *
+ * @details 分配并清零 arm_smmu_device，记录节点引用、版本与型号，初始化
+ *          链表与自旋锁，解析驱动选项并依据设备树判断表遍历一致性。映射
+ *          寄存器区并读取其物理地址与大小，以大小的一半定位上下文寄存器
+ *          基址；解析 \#global-interrupts 并校验中断总数与上下文中断数，
+ *          逐个解析映射中断号。调用能力探测后校验 v2 的上下文 bank 与
+ *          中断数量匹配，分配 SMR、S2CR、上下文 bank 数组并初始化信号量
+ *          与中断索引。注册全部全局故障中断后复位设备、探测 SMR 字段宽度，
+ *          复制控制器名称并注册 IOMMU 控制器，把设备加入 smmu_devices，
+ *          若平台总线尚未设置 IOMMU 操作集则注册 arm_smmu_ops。
+ *
+ * @param[in] node SMMU 设备树节点
+ * @param[in] version SMMU 架构版本
+ * @param[in] model 具体实现型号
+ *
+ * @return 成功返回 VMM_OK；任一阶段失败返回负错误码
+ *
+ * @note 属代码现状，本批仅登记不改。读取寄存器物理地址时误用
+ *       vmm_device_tree_regsize() 填充 pa，随后又把尚未初始化的 size 赋给
+ *       reg_pa；应改用 vmm_device_tree_regaddr() 并赋值 pa。
+ *
+ * @note 属代码现状，本批仅登记不改。全局故障中断注册失败时的回滚循环在
+ *       i 减到 1 时停止，既注销了刚注册失败的那一项，又漏掉索引 0 的中断。
+ *
+ * @note 属代码现状，本批仅登记不改。控制器名称溢出或控制器注册失败走
+ *       fail_free_cbs 时，未注销此前已成功注册的全局故障中断，中断处理
+ *       函数会保留指向已释放 smmu 的指针。
+ */
 
 static int arm_smmu_init(vmm_device_tree_node_t *node, enum arm_smmu_arch_version version, enum arm_smmu_implementation model)
 {
@@ -1956,25 +2491,78 @@ fail:
     return ret;
 }
 
+/**
+ * @brief 初始化 ARM SMMU v1 设备
+ *
+ * @details 以 ARM_SMMU_V1 版本和 GENERIC_SMMU 型号调用 arm_smmu_init()。
+ *
+ * @param[in] node SMMU 设备树节点
+ *
+ * @return arm_smmu_init() 的返回值
+ */
+
 static int arm_smmu_v1_init(vmm_device_tree_node_t *node)
 {
     return arm_smmu_init(node, ARM_SMMU_V1, GENERIC_SMMU);
 }
+
+/**
+ * @brief 初始化 ARM SMMU v2 设备
+ *
+ * @details 以 ARM_SMMU_V2 版本和 GENERIC_SMMU 型号调用 arm_smmu_init()。
+ *
+ * @param[in] node SMMU 设备树节点
+ *
+ * @return arm_smmu_init() 的返回值
+ */
 
 static int arm_smmu_v2_init(vmm_device_tree_node_t *node)
 {
     return arm_smmu_init(node, ARM_SMMU_V2, GENERIC_SMMU);
 }
 
+/**
+ * @brief 初始化 ARM MMU-401 设备
+ *
+ * @details 以 ARM_SMMU_V1_64K 版本和 GENERIC_SMMU 型号调用
+ *          arm_smmu_init()，表示该实现支持 64KB 页。
+ *
+ * @param[in] node SMMU 设备树节点
+ *
+ * @return arm_smmu_init() 的返回值
+ */
+
 static int arm_smmu_401_init(vmm_device_tree_node_t *node)
 {
     return arm_smmu_init(node, ARM_SMMU_V1_64K, GENERIC_SMMU);
 }
 
+/**
+ * @brief 初始化 ARM MMU-500 设备
+ *
+ * @details 以 ARM_SMMU_V2 版本和 ARM_MMU500 型号调用 arm_smmu_init()，
+ *          使复位流程启用该型号专用的 ACR 与预取器处理。
+ *
+ * @param[in] node SMMU 设备树节点
+ *
+ * @return arm_smmu_init() 的返回值
+ */
+
 static int arm_smmu_500_init(vmm_device_tree_node_t *node)
 {
     return arm_smmu_init(node, ARM_SMMU_V2, ARM_MMU500);
 }
+
+/**
+ * @brief 初始化 Cavium SMMU v2 设备
+ *
+ * @details 以 ARM_SMMU_V2 版本和 CAVIUM_SMMUV2 型号调用 arm_smmu_init()，
+ *          使能力探测为 erratum 27704 分配全局唯一的 ASID/VMID 基址。
+ *
+ * @param[in] node SMMU 设备树节点
+ *
+ * @return arm_smmu_init() 的返回值
+ */
 
 static int cavium_smmu_v2_init(vmm_device_tree_node_t *node)
 {

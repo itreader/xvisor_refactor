@@ -39,6 +39,15 @@ typedef struct vmm_device_tree_node vmm_device_tree_node_t;
 #if defined(CONFIG_OF) && defined(CONFIG_COMMON_CLK)
 int of_clock_set_defaults(vmm_device_tree_node_t *node, bool clock_supplier);
 #else
+/**
+ * @brief 未启用设备树或通用时钟框架时的空实现
+ *
+ * `CONFIG_OF` 与 `CONFIG_COMMON_CLK` 未同时打开时使用，不做任何时钟设置。
+ *
+ * @param[in] node           目标时钟消费设备节点（桩内未使用）
+ * @param[in] clock_supplier 该节点自身即时钟提供方（桩内未使用）
+ * @return 恒为 0，表示"没有需要设置的默认时钟"
+ */
 static inline int of_clock_set_defaults(vmm_device_tree_node_t *node, bool clock_supplier)
 {
     return 0;

@@ -68,6 +68,18 @@
 
 #define PS_TO_REG                       200
 
+/**
+ * @brief 依据设备标志配置 KSZ8051 系列 RMII 参考时钟频率
+ *
+ * @details 仅当 dev_flags 带有 MICREL_PHY_50MHZ_CLK 或 MICREL_PHY_25MHZ_CLK
+ *          时动作：读取 MII_KSZPHY_CTRL，50MHz 标志置位 RMII 50MHz 位，
+ *          25MHz 标志清除该位，然后写回。未设置时钟标志时不做任何操作。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 未配置时返回 0，否则返回寄存器写入结果（负值表示失败）
+ */
+
 static int ksz_config_flags(struct phy_device *phydev)
 {
     int regval;
@@ -87,17 +99,53 @@ static int ksz_config_flags(struct phy_device *phydev)
     return 0;
 }
 
+/**
+ * @brief 通过厂商扩展寄存器间接写接口写入 16 位数据
+ *
+ * @details 先向 MII_KSZPHY_EXTREG 写入带 KSZPHY_EXTREG_WRITE 标志的扩展
+ *          寄存器号，再把数据写入 MII_KSZPHY_EXTREG_WRITE 触发实际写入。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] regnum 扩展寄存器号
+ * @param[in] val 待写入的 16 位值
+ *
+ * @return 返回最后一次寄存器写入的结果，负值表示失败
+ */
+
 static int kszphy_extended_write(struct phy_device *phydev, uint32_t regnum, uint16_t val)
 {
     phy_write(phydev, MII_KSZPHY_EXTREG, KSZPHY_EXTREG_WRITE | regnum);
     return phy_write(phydev, MII_KSZPHY_EXTREG_WRITE, val);
 }
 
+/**
+ * @brief 通过厂商扩展寄存器间接读接口读取数据
+ *
+ * @details 先向 MII_KSZPHY_EXTREG 写入扩展寄存器号以选中目标，再从
+ *          MII_KSZPHY_EXTREG_READ 读取数据。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] regnum 扩展寄存器号
+ *
+ * @return 读取到的寄存器值，负值表示失败
+ */
+
 static int kszphy_extended_read(struct phy_device *phydev, uint32_t regnum)
 {
     phy_write(phydev, MII_KSZPHY_EXTREG, regnum);
     return phy_read(phydev, MII_KSZPHY_EXTREG_READ);
 }
+
+/**
+ * @brief 应答（清除）KSZ PHY 的中断状态
+ *
+ * @details 读取 MII_KSZPHY_INTCS 即可清除读后清零的中断状态位，
+ *          因此只需一次读操作；读失败时原样返回错误码。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，读取失败返回负错误码
+ */
 
 static int kszphy_ack_interrupt(struct phy_device *phydev)
 {
@@ -109,12 +157,34 @@ static int kszphy_ack_interrupt(struct phy_device *phydev)
     return (rc < 0) ? rc : 0;
 }
 
+/**
+ * @brief 按 PHY 的中断使能状态设置 KSZ 中断掩码
+ *
+ * @details 当 @c phydev->interrupts 为 PHY_INTERRUPT_ENABLED 时写入
+ *          KSZPHY_INTCS_ALL（链路通/断），否则写入 0 关闭全部中断。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 寄存器写入结果，负值表示失败
+ */
+
 static int kszphy_set_interrupt(struct phy_device *phydev)
 {
     int temp;
     temp = (PHY_INTERRUPT_ENABLED == phydev->interrupts) ? KSZPHY_INTCS_ALL : 0;
     return phy_write(phydev, MII_KSZPHY_INTCS, temp);
 }
+
+/**
+ * @brief 配置 KSZ PHY 中断引脚为低有效并使能中断
+ *
+ * @details 读取 MII_KSZPHY_CTRL，清除 KSZPHY_CTRL_INT_ACTIVE_HIGH 位后写回，
+ *          再调用 kszphy_set_interrupt 按当前中断使能状态设置掩码。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，设置中断掩码失败返回负错误码
+ */
 
 static int kszphy_config_intr(struct phy_device *phydev)
 {
@@ -128,6 +198,17 @@ static int kszphy_config_intr(struct phy_device *phydev)
     return rc < 0 ? rc : 0;
 }
 
+/**
+ * @brief 配置 KSZ9021/KSZ9031 PHY 中断引脚为低有效并使能中断
+ *
+ * @details 读取 MII_KSZPHY_CTRL，清除该型号对应的
+ *          KSZ9021_CTRL_INT_ACTIVE_HIGH 位后写回，再设置中断掩码。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，设置中断掩码失败返回负错误码
+ */
+
 static int ksz9021_config_intr(struct phy_device *phydev)
 {
     int temp, rc;
@@ -140,6 +221,17 @@ static int ksz9021_config_intr(struct phy_device *phydev)
     return rc < 0 ? rc : 0;
 }
 
+/**
+ * @brief 配置 KS8737 PHY 中断引脚为低有效并使能中断
+ *
+ * @details 读取 MII_KSZPHY_CTRL，清除 KS8737_CTRL_INT_ACTIVE_HIGH 位后写回，
+ *          再设置中断掩码。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，设置中断掩码失败返回负错误码
+ */
+
 static int ks8737_config_intr(struct phy_device *phydev)
 {
     int temp, rc;
@@ -151,6 +243,20 @@ static int ks8737_config_intr(struct phy_device *phydev)
     rc = kszphy_set_interrupt(phydev);
     return rc < 0 ? rc : 0;
 }
+
+/**
+ * @brief 依据设备树属性设置 PHY 的 LED 模式
+ *
+ * @details 优先使用 PHY 设备自身的设备树节点，缺失时回退到父节点；读取
+ *          @c micrel,led-mode 属性，属性不存在直接返回 0。随后读取目标
+ *          寄存器，清空 @p shift 处的 2 位字段，写入属性值并写回寄存器。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] reg LED 控制寄存器地址
+ * @param[in] shift LED 字段在寄存器中的起始位
+ *
+ * @return 成功或无需配置返回 0，读取失败返回其错误码，写入失败返回负值
+ */
 
 static int kszphy_setup_led(struct phy_device *phydev, uint32_t reg, uint32_t shift)
 {
@@ -181,16 +287,48 @@ static int kszphy_setup_led(struct phy_device *phydev, uint32_t reg, uint32_t sh
     return rc < 0 ? rc : 0;
 }
 
+/**
+ * @brief KSZ PHY 的通用初始化钩子（空实现）
+ *
+ * @details 这些型号无需额外初始化，直接返回成功。
+ *
+ * @param[in] phydev 目标 PHY 设备（未使用）
+ *
+ * @return 恒返回 0
+ */
+
 static int kszphy_config_init(struct phy_device *phydev)
 {
     return 0;
 }
+
+/**
+ * @brief KSZ8041 等型号的初始化：配置单 LED 控制字段
+ *
+ * @details 调用 kszphy_setup_led 设置寄存器 0x1e 的第 15..14 位。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，配置失败返回负错误码
+ */
 
 static int kszphy_config_init_led8041(struct phy_device *phydev)
 {
     /* single led control, register 0x1e bits 15..14 */
     return kszphy_setup_led(phydev, 0x1e, 14);
 }
+
+/**
+ * @brief KSZ8021/KSZ8031 的初始化配置
+ *
+ * @details 先设置寄存器 0x1f 第 5..4 位的 LED 模式（失败仅打印错误不返回），
+ *          再按 dev_flags 配置时钟，最后向 MII_KSZPHY_OMSO 写入
+ *          “关闭广播 + RMII 覆盖”的操作模式。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，时钟配置或寄存器写入失败返回负错误码
+ */
 
 static int ksz8021_config_init(struct phy_device *phydev)
 {
@@ -213,6 +351,17 @@ static int ksz8021_config_init(struct phy_device *phydev)
     return rc < 0 ? rc : 0;
 }
 
+/**
+ * @brief KSZ8051 的初始化配置
+ *
+ * @details 设置寄存器 0x1f 第 5..4 位的 LED 模式（失败仅打印错误不返回），
+ *          再根据 dev_flags 配置 RMII 参考时钟。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，时钟配置失败返回负错误码
+ */
+
 static int ks8051_config_init(struct phy_device *phydev)
 {
     int rc;
@@ -226,6 +375,25 @@ static int ks8051_config_init(struct phy_device *phydev)
     rc = ksz_config_flags(phydev);
     return rc < 0 ? rc : 0;
 }
+
+/**
+ * @brief 从设备树读取 4 个可选的延时参数并写入 KSZ9021 扩展寄存器
+ *
+ * @details 逐个尝试读取 4 个属性，统计成功个数：一个都没有则直接返回 0；
+ *          部分提供时先读出寄存器现值作为基准，全部提供时基准为 0。随后把
+ *          每个已提供的时间值除以 PS_TO_REG、截取 4 位，依次放到寄存器的
+ *          第 0/4/8/12 位，最后整体写回。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] of_node 提供参数的设备树节点
+ * @param[in] reg 目标扩展寄存器号
+ * @param[in] field1 第 0 位字段对应的属性名
+ * @param[in] field2 第 4 位字段对应的属性名
+ * @param[in] field3 第 8 位字段对应的属性名
+ * @param[in] field4 第 12 位字段对应的属性名
+ *
+ * @return 无需配置返回 0，否则返回扩展寄存器写入结果（负值表示失败）
+ */
 
 static int ksz9021_load_values_from_of(
     struct phy_device *phydev, struct device_node *of_node, uint16_t reg, char *field1, char *field2, char *field3, char *field4)
@@ -289,6 +457,18 @@ static int ksz9021_load_values_from_of(
     return kszphy_extended_write(phydev, reg, newval);
 }
 
+/**
+ * @brief KSZ9021 的初始化：加载时钟、接收与发送通路的延时补偿
+ *
+ * @details 优先使用 PHY 自身的设备树节点，缺失时回退到父节点；找到节点后
+ *          分三组调用 ksz9021_load_values_from_of，分别配置时钟控制、
+ *          接收数据与发送数据的 pad skew。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 恒返回 0（各属性读取失败均被忽略）
+ */
+
 static int ksz9021_config_init(struct phy_device *phydev)
 {
     struct device      *dev     = &phydev->dev;
@@ -318,6 +498,22 @@ static int ksz9021_config_init(struct phy_device *phydev)
 #define MII_KSZ9031RN_TX_DATA_PAD_SKEW 6
 #define MII_KSZ9031RN_CLK_PAD_SKEW     8
 
+/**
+ * @brief 通过 MMD 间接访问机制写入 KSZ9031 的扩展寄存器
+ *
+ * @details 依次向 MMD 控制寄存器写设备地址、向数据寄存器写寄存器号，再把
+ *          (mode << 14) | dev_addr 写回控制寄存器以选定操作类型，最后写入
+ *          数据。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] mode 操作模式（如 OP_DATA）
+ * @param[in] dev_addr MMD 设备地址
+ * @param[in] regnum 目标寄存器号
+ * @param[in] val 待写入的 16 位值
+ *
+ * @return 返回最后一次写入的结果，负值表示失败
+ */
+
 static int ksz9031_extended_write(struct phy_device *phydev, uint8_t mode, uint32_t dev_addr, uint32_t regnum, uint16_t val)
 {
     phy_write(phydev, MII_KSZ9031RN_MMD_CTRL_REG, dev_addr);
@@ -326,6 +522,20 @@ static int ksz9031_extended_write(struct phy_device *phydev, uint8_t mode, uint3
     return phy_write(phydev, MII_KSZ9031RN_MMD_REGDATA_REG, val);
 }
 
+/**
+ * @brief 通过 MMD 间接访问机制读取 KSZ9031 的扩展寄存器
+ *
+ * @details 与写操作相同，先写设备地址、寄存器号，再写入带模式的控制字选中
+ *          目标，最后从 MMD 数据寄存器读出结果。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] mode 操作模式（如 OP_DATA）
+ * @param[in] dev_addr MMD 设备地址
+ * @param[in] regnum 目标寄存器号
+ *
+ * @return 读取到的寄存器值，负值表示失败
+ */
+
 static int ksz9031_extended_read(struct phy_device *phydev, uint8_t mode, uint32_t dev_addr, uint32_t regnum)
 {
     phy_write(phydev, MII_KSZ9031RN_MMD_CTRL_REG, dev_addr);
@@ -333,6 +543,25 @@ static int ksz9031_extended_read(struct phy_device *phydev, uint8_t mode, uint32
     phy_write(phydev, MII_KSZ9031RN_MMD_CTRL_REG, (mode << 14) | dev_addr);
     return phy_read(phydev, MII_KSZ9031RN_MMD_REGDATA_REG);
 }
+
+/**
+ * @brief 从设备树批量读取延时参数并写入 KSZ9031 扩展寄存器
+ *
+ * @details 逐个尝试读取 @p numfields 个属性并计数。全部缺失时返回 0；
+ *          部分提供时读取寄存器现值作为基准，全部提供时基准为 0。字段宽度
+ *          @p field_sz 为 4 时每位段 4 位（上限 0xf），为 5 时 5 位（上限
+ *          0x1f）。对每个已提供的值除以 KSZ9031_PS_TO_REG、按上限截断后写入
+ *          对应位段，其余位保持不变，最后写回寄存器。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] of_node 提供参数的设备树节点
+ * @param[in] reg 目标扩展寄存器号
+ * @param[in] field_sz 每个字段占用的位数（4 或 5）
+ * @param[in] field 属性名数组
+ * @param[in] numfields 属性个数
+ *
+ * @return 无需配置返回 0，否则返回扩展寄存器写入结果（负值表示失败）
+ */
 
 static int ksz9031_of_load_skew_values(
     struct phy_device *phydev, struct device_node *of_node, uint16_t reg, size_t field_sz, char *field[], uint8_t numfields)
@@ -377,6 +606,18 @@ static int ksz9031_of_load_skew_values(
     return ksz9031_extended_write(phydev, OP_DATA, 2, reg, newval);
 }
 
+/**
+ * @brief KSZ9031 的初始化：加载各组 pad skew 延时补偿
+ *
+ * @details 优先使用 PHY 自身的设备树节点，缺失时回退到父节点；随后依次
+ *          配置时钟（2 项、5 位）、控制信号（2 项、4 位）、接收数据（4 项、
+ *          4 位）与发送数据（4 项、4 位）的延时。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 恒返回 0（各属性读取失败均被忽略）
+ */
+
 static int ksz9031_config_init(struct phy_device *phydev)
 {
     struct device      *dev              = &phydev->dev;
@@ -407,6 +648,19 @@ static int ksz9031_config_init(struct phy_device *phydev)
 #define KSZ8873MLL_GLOBAL_CONTROL_4_DUPLEX (1 << 6)
 #define KSZ8873MLL_GLOBAL_CONTROL_4_SPEED  (1 << 4)
 
+/**
+ * @brief 读取 KSZ8873MLL 交换机的链路、速率与双工状态
+ *
+ * @details 对全局控制寄存器 4 做一次哑读以刷新状态，再读一次解析：
+ *          DUPLEX 位置位表示半双工，否则全双工；SPEED 位置位表示 10 Mbps，
+ *          否则 100 Mbps。该型号不具备标准链路状态寄存器，因此固定把
+ *          link 置 1，并清空 pause/asym_pause。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，就地写入 link/speed/duplex 等字段
+ *
+ * @return 恒返回 0
+ */
+
 static int ksz8873mll_read_status(struct phy_device *phydev)
 {
     int regval;
@@ -434,24 +688,64 @@ static int ksz8873mll_read_status(struct phy_device *phydev)
     return 0;
 }
 
+/**
+ * @brief KSZ8873MLL 的自协商配置钩子（空实现）
+ *
+ * @details 该交换机不支持标准自协商流程，直接返回成功。
+ *
+ * @param[in] phydev 目标 PHY 设备（未使用）
+ *
+ * @return 恒返回 0
+ */
+
 static int ksz8873mll_config_aneg(struct phy_device *phydev)
 {
     return 0;
 }
 
-/* This routine returns -1 as an indication to the caller that the
- * Micrel ksz9021 10/100/1000 PHY does not support standard IEEE
- * MMD extended PHY registers.
+/**
+ * @brief KSZ9021 的 MMD 间接读钩子，恒表示不支持
+ *
+ * @details KSZ9021 不支持标准 IEEE MMD 扩展寄存器，因此不做任何访问，
+ *          直接返回 -1 告知调用者改用厂商私有方式。
+ *
+ * @param[in] phydev 目标 PHY 设备（未使用）
+ * @param[in] ptrad PHY 地址（未使用）
+ * @param[in] devnum MMD 设备号（未使用）
+ * @param[in] regnum 寄存器号（未使用）
+ *
+ * @return 恒返回 -1
  */
 static int ksz9021_rd_mmd_phyreg(struct phy_device *phydev, int ptrad, int devnum, int regnum)
 {
     return -1;
 }
 
-/* This routine does nothing since the Micrel ksz9021 does not support
- * standard IEEE MMD extended PHY registers.
+/**
+ * @brief KSZ9021 的 MMD 间接写钩子（空实现）
+ *
+ * @details KSZ9021 不支持标准 IEEE MMD 扩展寄存器，写操作被忽略。
+ *
+ * @param[in] phydev 目标 PHY 设备（未使用）
+ * @param[in] ptrad PHY 地址（未使用）
+ * @param[in] devnum MMD 设备号（未使用）
+ * @param[in] regnum 寄存器号（未使用）
+ * @param[in] val 待写入值（未使用）
  */
 static void ksz9021_wr_mmd_phyreg(struct phy_device *phydev, int ptrad, int devnum, int regnum, uint32_t val) {}
+
+/**
+ * @brief KSZ8021/KSZ8031 的探测钩子：根据 RMII 参考时钟频率设置标志
+ *
+ * @details 获取名为 @c rmii-ref 的时钟；若获取成功，读取频率并判定：
+ *          24.5~25.5 MHz 置 MICREL_PHY_25MHZ_CLK，49.5~50.5 MHz 置
+ *          MICREL_PHY_50MHZ_CLK，超出范围打印错误并返回 -EINVAL。
+ *          时钟获取失败（含不存在）时不报错，直接返回成功。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，可能更新 dev_flags
+ *
+ * @return 成功返回 0，时钟频率不在支持范围返回 -EINVAL
+ */
 
 static int ksz8021_probe(struct phy_device *phydev)
 {
@@ -699,10 +993,24 @@ static struct phy_driver ksphy_driver[] = {
      }
 };
 
+/**
+ * @brief 模块初始化入口，注册全部 Micrel PHY 驱动
+ *
+ * @details 把 ksphy_driver 数组中的驱动一次性注册到 PHY 驱动框架。
+ *
+ * @return 注册结果，0 表示成功
+ */
+
 static int __init ksphy_init(void)
 {
     return phy_drivers_register(ksphy_driver, ARRAY_SIZE(ksphy_driver));
 }
+
+/**
+ * @brief 模块退出入口，注销全部 Micrel PHY 驱动
+ *
+ * @details 与 ksphy_init 对称，注销 ksphy_driver 数组中的驱动。
+ */
 
 static void __exit ksphy_exit(void)
 {

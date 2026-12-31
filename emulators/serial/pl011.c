@@ -18,8 +18,8 @@
  *
  * @file pl011.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief PrimeCell PL011 serial emulator.
- * @details This source file implements the PrimeCell PL011 serial emulator.
+ * @brief PrimeCell PL011 串口模拟器。
+ * @details 本源文件实现 PrimeCell PL011 串口模拟器。
  *
  * The source has been largely adapted from QEMU 0.14.xx hw/pl011.c
  *
@@ -47,35 +47,53 @@
 #define MODULE_INIT      pl011_emulator_init
 #define MODULE_EXIT      pl011_emulator_exit
 
-#define PL011_INT_TX     0x20
-#define PL011_INT_RX     0x10
+/** @name PL011 中断位定义
+ * @{
+ */
+#define PL011_INT_TX     0x20 /**< 发送中断位 */
+#define PL011_INT_RX     0x10 /**< 接收中断位 */
+/** @} */
 
-#define PL011_FLAG_TXFE  0x80
-#define PL011_FLAG_RXFF  0x40
-#define PL011_FLAG_TXFF  0x20
-#define PL011_FLAG_RXFE  0x10
+/** @name PL011 UARTFR 标志位定义
+ * @{
+ */
+#define PL011_FLAG_TXFE  0x80 /**< 发送 FIFO 空 */
+#define PL011_FLAG_RXFF  0x40 /**< 接收 FIFO 满 */
+#define PL011_FLAG_TXFF  0x20 /**< 发送 FIFO 满 */
+#define PL011_FLAG_RXFE  0x10 /**< 接收 FIFO 空 */
+/** @} */
 
+/**
+ * @brief PL011 模拟器设备状态
+ */
 struct pl011_state {
-    struct vmm_guest   *guest;
-    struct vmm_vserial *vser;
-    vmm_spinlock_t      lock;
-    uint8_t             id[8];
-    uint32_t            irq;
-    uint32_t            fifo_sz;
-    uint32_t            flags;
-    uint32_t            lcr;
-    uint32_t            cr;
-    uint32_t            dmacr;
-    uint32_t            int_enabled;
-    uint32_t            int_level;
-    uint32_t            ilpr;
-    uint32_t            ibrd;
-    uint32_t            fbrd;
-    uint32_t            ifl;
-    int                 rd_trig;
-    struct fifo        *rd_fifo;
+    struct vmm_guest   *guest;       /**< 所属客户机 */
+    struct vmm_vserial *vser;        /**< 关联的虚拟串口 */
+    vmm_spinlock_t      lock;        /**< 状态自旋锁 */
+    uint8_t             id[8];       /**< UARTPID 外设标识寄存器内容 */
+    uint32_t            irq;         /**< 连接虚拟机的中断号 */
+    uint32_t            fifo_sz;     /**< 接收 FIFO 深度 */
+    uint32_t            flags;       /**< UARTFR 标志寄存器值 */
+    uint32_t            lcr;         /**< UARTLCR_H 线路控制寄存器值 */
+    uint32_t            cr;          /**< UARTCR 控制寄存器值 */
+    uint32_t            dmacr;       /**< UARTDMACR DMA 控制寄存器值 */
+    uint32_t            int_enabled; /**< UARTIMSC 中断屏蔽寄存器值 */
+    uint32_t            int_level;   /**< UARTRIS 中断原始状态寄存器值 */
+    uint32_t            ilpr;        /**< UARTILPR 测试波特率分频寄存器值 */
+    uint32_t            ibrd;        /**< UARTIBRD 整数波特率分频寄存器值 */
+    uint32_t            fbrd;        /**< UARTFBRD 小数波特率分频寄存器值 */
+    uint32_t            ifl;         /**< UARTIFLS 中断 FIFO 电平寄存器值 */
+    int                 rd_trig;     /**< 接收中断触发阈值（FIFO 数据量） */
+    struct fifo        *rd_fifo;     /**< 接收数据 FIFO */
 };
 
+/**
+ * @brief 根据中断状态向虚拟机投递或撤销 PL011 中断
+ * @param s PL011 状态指针
+ * @param level 中断原始状态（int_level），与 enabled 按位与后决定电平
+ * @param enabled 中断屏蔽使能状态（int_enabled）
+ * @note level 与 enabled 同时非零（按位与非空）时才置高中断，否则置低。
+ */
 static void pl011_set_irq(struct pl011_state *s, uint32_t level, uint32_t enabled)
 {
     if (level & enabled) {
@@ -85,6 +103,12 @@ static void pl011_set_irq(struct pl011_state *s, uint32_t level, uint32_t enable
     }
 }
 
+/**
+ * @brief 重算接收中断触发阈值
+ * @param s PL011 状态指针
+ * @details 规范要求 FIFO 超过阈值才触发接收中断，但 Linux 仅在收到中断后
+ *          才读取 FIFO，因此这里始终将阈值固定为 1（FIFO 非空即触发）。
+ */
 static void pl011_set_read_trigger(struct pl011_state *s)
 {
 #if 0
@@ -100,6 +124,17 @@ static void pl011_set_read_trigger(struct pl011_state *s)
     s->rd_trig = 1;
 }
 
+/**
+ * @brief 读取 PL011 寄存器
+ * @param s PL011 状态指针
+ * @param offset 相对设备基址的字节偏移（按 4 字节寄存器译码）
+ * @param dst 输出参数，写入读出的寄存器值
+ * @return 成功返回 VMM_OK；地址落在 0xFE0~0xFFF 之外或为保留区时返回 VMM_ERR_FAIL
+ * @details 读 UARTDR 会出队一个接收字节并更新 FIFO 标志、接收中断状态；
+ *          读 0xFE0~0xFFF 区间返回 UARTPID 外设标识字节；case 1（偏移 0x04，
+ *          与 UARTCR 重叠的只读别名）恒返回 0。读取 UARTDR 后可能触发中断
+ *          电平更新。
+ */
 static int pl011_reg_read(struct pl011_state *s, uint32_t offset, uint32_t *dst)
 {
     int      rc         = VMM_OK;
@@ -196,6 +231,18 @@ static int pl011_reg_read(struct pl011_state *s, uint32_t offset, uint32_t *dst)
     return rc;
 }
 
+/**
+ * @brief 写入 PL011 寄存器
+ * @param s PL011 状态指针
+ * @param offset 相对设备基址的字节偏移（按 4 字节寄存器译码）
+ * @param src_mask 需保留的旧值位掩码；新值 = (旧值 & src_mask) | (src & ~src_mask)
+ * @param src 写入值（仅 ~src_mask 覆盖的位生效）；写 UARTDR 时为待发送字节
+ * @return 成功返回 VMM_OK；写入未知偏移返回 VMM_ERR_FAIL
+ * @details 写 UARTDR 将字节经 vmm_vserial 送入接收侧并置发送中断；
+ *          写 UARTFR 被忽略；写 UARTLCR_H/UARTIFLS 后重算接收触发阈值；
+ *          写 UARTIMSC、UARTICR 后更新中断电平；UARTDMACR 强制清除低 2 位
+ *          （DMA 未实现）。
+ */
 static int pl011_reg_write(struct pl011_state *s, uint32_t offset, uint32_t src_mask, uint32_t src)
 {
     uint8_t  val;
@@ -290,6 +337,11 @@ static int pl011_reg_write(struct pl011_state *s, uint32_t offset, uint32_t src_
     return rc;
 }
 
+/**
+ * @brief 虚拟串口发送回调：判断接收 FIFO 是否还能接收数据
+ * @param vser 虚拟串口指针（其私有数据为 PL011 状态）
+ * @return 接收 FIFO 未满返回 TRUE，已满返回 FALSE
+ */
 static bool pl011_vserial_can_send(struct vmm_vserial *vser)
 {
     struct pl011_state *s = vmm_vserial_private(vser);
@@ -308,6 +360,14 @@ static bool pl011_vserial_can_send(struct vmm_vserial *vser)
     return !fifo_isfull(s->rd_fifo);
 }
 
+/**
+ * @brief 虚拟串口发送回调：向虚拟机接收 FIFO 注入一个字节
+ * @param vser 虚拟串口指针（其私有数据为 PL011 状态）
+ * @param data 待注入的接收字节
+ * @return 恒返回 VMM_OK
+ * @details 数据入队后清除 RXFE 标志；若 UARTCR 接收使能位（bit4）置位或
+ *          FIFO 已满则置 RXFF；接收数据量达到阈值时置 RX 中断并更新中断电平。
+ */
 static int pl011_vserial_send(struct vmm_vserial *vser, uint8_t data)
 {
     bool                set_irq = FALSE;
@@ -340,6 +400,13 @@ static int pl011_vserial_send(struct vmm_vserial *vser, uint8_t data)
     return VMM_OK;
 }
 
+/**
+ * @brief 设备模拟器 8 位读回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param dst 输出参数，写入读出的低 8 位
+ * @return 成功返回 VMM_OK，失败返回 VMM_ERR_FAIL
+ */
 static int pl011_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t *dst)
 {
     int      rc;
@@ -354,6 +421,13 @@ static int pl011_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t offs
     return rc;
 }
 
+/**
+ * @brief 设备模拟器 16 位读回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param dst 输出参数，写入读出的低 16 位
+ * @return 成功返回 VMM_OK，失败返回 VMM_ERR_FAIL
+ */
 static int pl011_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t *dst)
 {
     int      rc;
@@ -368,26 +442,61 @@ static int pl011_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t off
     return rc;
 }
 
+/**
+ * @brief 设备模拟器 32 位读回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param dst 输出参数，写入读出的 32 位寄存器值
+ * @return 同 pl011_reg_read 的返回值（VMM_OK 或 VMM_ERR_FAIL）
+ */
 static int pl011_emulator_read32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst)
 {
     return pl011_reg_read(edev->private, offset, dst);
 }
 
+/**
+ * @brief 设备模拟器 8 位写回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param src 写入的低 8 位数据（src_mask 为 0xFFFFFF00，仅低字节生效）
+ * @return 同 pl011_reg_write 的返回值（VMM_OK 或 VMM_ERR_FAIL）
+ */
 static int pl011_emulator_write8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t src)
 {
     return pl011_reg_write(edev->private, offset, 0xFFFFFF00, src);
 }
 
+/**
+ * @brief 设备模拟器 16 位写回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param src 写入的低 16 位数据（src_mask 为 0xFFFF0000，仅低半字生效）
+ * @return 同 pl011_reg_write 的返回值（VMM_OK 或 VMM_ERR_FAIL）
+ */
 static int pl011_emulator_write16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t src)
 {
     return pl011_reg_write(edev->private, offset, 0xFFFF0000, src);
 }
 
+/**
+ * @brief 设备模拟器 32 位写回调
+ * @param edev 被模拟设备指针
+ * @param offset 相对设备基址的字节偏移
+ * @param src 写入的 32 位数据（src_mask 为 0，全字覆盖写入）
+ * @return 同 pl011_reg_write 的返回值（VMM_OK 或 VMM_ERR_FAIL）
+ */
 static int pl011_emulator_write32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t src)
 {
     return pl011_reg_write(edev->private, offset, 0x00000000, src);
 }
 
+/**
+ * @brief 设备模拟器复位回调
+ * @param edev 被模拟设备指针
+ * @return 恒返回 VMM_OK
+ * @details 将接收触发阈值恢复为 1、UARTIFLS 恢复为 0x12、UARTCR 恢复为
+ *          0x300、UARTFR 恢复为 0x90（TXFE|RXFE）。
+ */
 static int pl011_emulator_reset(vmm_emulate_device_t *edev)
 {
     struct pl011_state *s = edev->private;
@@ -404,6 +513,14 @@ static int pl011_emulator_reset(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
+/**
+ * @brief 设备模拟器探测回调：匹配设备树节点后创建 PL011 实例
+ * @param guest 所属客户机指针
+ * @param edev 被模拟设备指针，成功后写回 edev->private
+ * @param eid 匹配的设备树节点标识，其 data 指向 8 个外设 ID 字（UARTPID）
+ * @return 成功返回 VMM_OK；内存分配、设备树属性（中断号、fifo_size）读取
+ *         或虚拟串口创建失败时返回相应错误码
+ */
 static int pl011_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     int                 rc = VMM_OK;
@@ -476,6 +593,11 @@ pl011_emulator_probe_done:
     return rc;
 }
 
+/**
+ * @brief 设备模拟器移除回调：销毁 PL011 实例并释放资源
+ * @param edev 被模拟设备指针
+ * @return 恒返回 VMM_OK（edev->private 为空时不做任何操作）
+ */
 static int pl011_emulator_remove(vmm_emulate_device_t *edev)
 {
     struct pl011_state *s = edev->private;
@@ -490,6 +612,7 @@ static int pl011_emulator_remove(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
+/** @brief 外设 ID（UARTPID）配置表：前 8 项为 arm 平台，后 8 项为 luminary 平台 */
 static uint32_t pl011_configs[] = {
     /* === arm === */
     /* id0 */ 0x11,
@@ -540,11 +663,18 @@ static vmm_emulator_t pl011_emulator = {
     .remove      = pl011_emulator_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 PL011 模拟器
+ * @return 同 vmm_device_emulate_register_emulator 的返回值
+ */
 static int __init pl011_emulator_init(void)
 {
     return vmm_device_emulate_register_emulator(&pl011_emulator);
 }
 
+/**
+ * @brief 模块退出：注销 PL011 模拟器
+ */
 static void __exit pl011_emulator_exit(void)
 {
     vmm_device_emulate_unregister_emulator(&pl011_emulator);

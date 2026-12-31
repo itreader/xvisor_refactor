@@ -19,7 +19,7 @@
  *
  * @file image_loader.h
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief Simple image loader.
+ * @brief 简单的图像加载与绘制接口
  */
 
 #ifndef _IMAGE_LOADER_H
@@ -48,12 +48,41 @@ int image_draw(struct frame_buffer_info *info, const struct frame_buffer_image *
 
 #else
 
+/**
+ * @brief 加载图像（未启用图像加载器时的占位实现）
+ *
+ * @param[in]  path  图像文件路径（未使用）
+ * @param[out] fmt   输出像素格式（未使用）
+ * @param[out] image 输出图像数据（未使用）
+ *
+ * @return 恒为 VMM_ERR_NOTSUPP
+ */
+
 static inline int image_load(const char *path, struct image_format *fmt, struct frame_buffer_image *image)
 {
     return VMM_ERR_NOTSUPP;
 }
 
+/**
+ * @brief 释放图像（未启用图像加载器时的空实现）
+ *
+ * @param[in] image 图像数据（未使用）
+ */
+
 static inline void image_release(struct frame_buffer_image *image) {}
+
+/**
+ * @brief 绘制图像（未启用图像加载器时的占位实现）
+ *
+ * @param[in] info  帧缓冲信息（未使用）
+ * @param[in] image 图像数据（未使用）
+ * @param[in] x     左上角横坐标（未使用）
+ * @param[in] y     左上角纵坐标（未使用）
+ * @param[in] w     绘制宽度（未使用）
+ * @param[in] h     绘制高度（未使用）
+ *
+ * @return 恒为 VMM_ERR_NOTSUPP
+ */
 
 static inline int image_draw(struct frame_buffer_info *info, const struct frame_buffer_image *image, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {

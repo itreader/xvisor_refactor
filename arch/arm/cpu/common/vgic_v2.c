@@ -51,6 +51,15 @@ struct vgic_v2_priv {
 
 static struct vgic_v2_priv vgicp;
 
+/**
+ * @brief 将 GICv2 硬件状态复位为默认值
+ *
+ * @param hw 待复位的 GICv2 硬件状态（写入其 v2 成员）
+ * @param model 虚拟 GIC 模型类型（本实现未使用）
+ *
+ * @details 将 GICH_HCR 置为 GICH_HCR_EN，清零 GICH_VMCR、GICH_APR，
+ *          并按列表寄存器数量清零各 GICH_LR。
+ */
 static void vgic_v2_reset_state(struct vgic_hw_state *hw, enum vgic_model_type model)
 {
     uint32_t i;
@@ -64,6 +73,15 @@ static void vgic_v2_reset_state(struct vgic_hw_state *hw, enum vgic_model_type m
     }
 }
 
+/**
+ * @brief 保存 GICv2 接口寄存器状态并关闭硬件辅助接口
+ *
+ * @param hw 用于保存状态的 GICv2 硬件状态（写入其 v2 成员）
+ * @param model 虚拟 GIC 模型类型（本实现未使用）
+ *
+ * @details 依次读取 GICH_HCR、GICH_VMCR、GICH_APR 与各列表寄存器，并在读取
+ *          GICH_HCR 后将其清零以关闭硬件辅助接口。
+ */
 static void vgic_v2_save_state(struct vgic_hw_state *hw, enum vgic_model_type model)
 {
     uint32_t i;
@@ -78,6 +96,14 @@ static void vgic_v2_save_state(struct vgic_hw_state *hw, enum vgic_model_type mo
     }
 }
 
+/**
+ * @brief 恢复 GICv2 接口寄存器状态
+ *
+ * @param hw 包含待恢复值的 GICv2 硬件状态（读取其 v2 成员）
+ * @param model 虚拟 GIC 模型类型（本实现未使用）
+ *
+ * @details 将 GICH_HCR、GICH_VMCR、GICH_APR 与各列表寄存器的保存值写回硬件。
+ */
 static void vgic_v2_restore_state(struct vgic_hw_state *hw, enum vgic_model_type model)
 {
     uint32_t i;
@@ -91,6 +117,11 @@ static void vgic_v2_restore_state(struct vgic_hw_state *hw, enum vgic_model_type
     }
 }
 
+/**
+ * @brief 检查列表寄存器是否发生下溢（underflow）
+ *
+ * @return 发生下溢（GICH_MISR 的 U 位为 1）返回 TRUE，否则返回 FALSE
+ */
 static bool vgic_v2_check_underflow(void)
 {
     uint32_t misr;
@@ -98,6 +129,12 @@ static bool vgic_v2_check_underflow(void)
     return (misr & GICH_MISR_U) ? TRUE : FALSE;
 }
 
+/**
+ * @brief 使能 GICv2 列表寄存器下溢维护中断
+ *
+ * @details 置位 GICH_HCR 的 UIE 位，当列表寄存器被取空时产生维护中断，
+ *          由虚拟 GIC 在下溢中断中补充注入待处理中断。
+ */
 static void vgic_v2_enable_underflow(void)
 {
     uint32_t hcr;
@@ -106,6 +143,11 @@ static void vgic_v2_enable_underflow(void)
     vmm_writel_relaxed(hcr, (void *)vgicp.hctrl_va + GICH_HCR);
 }
 
+/**
+ * @brief 关闭 GICv2 列表寄存器下溢维护中断
+ *
+ * @details 清除 GICH_HCR 的 UIE 位，停止因列表寄存器下溢产生维护中断。
+ */
 static void vgic_v2_disable_underflow(void)
 {
     uint32_t hcr;
@@ -114,6 +156,12 @@ static void vgic_v2_disable_underflow(void)
     vmm_writel_relaxed(hcr, (void *)vgicp.hctrl_va + GICH_HCR);
 }
 
+/**
+ * @brief 读取空列表状态寄存器（ELSR）
+ *
+ * @param elrsr0 输出参数，写入 GICH_ELRSR0 的空列表状态位图（低 32 个列表寄存器）
+ * @param elrsr1 输出参数，列表寄存器数量大于 32 时写入 GICH_ELRSR1 的位图（高 32 个），否则固定写入 0x0
+ */
 static void vgic_v2_read_elrsr(uint32_t *elrsr0, uint32_t *elrsr1)
 {
     *elrsr0 = vmm_readl_relaxed((void *)vgicp.hctrl_va + GICH_ELRSR0);
@@ -125,6 +173,12 @@ static void vgic_v2_read_elrsr(uint32_t *elrsr0, uint32_t *elrsr1)
     }
 }
 
+/**
+ * @brief 读取异常列表状态寄存器（EISR）
+ *
+ * @param eisr0 输出参数，写入 GICH_EISR0 的异常列表状态位图（低 32 个列表寄存器）
+ * @param eisr1 输出参数，列表寄存器数量大于 32 时写入 GICH_EISR1 的位图（高 32 个），否则固定写入 0x0
+ */
 static void vgic_v2_read_eisr(uint32_t *eisr0, uint32_t *eisr1)
 {
     *eisr0 = vmm_readl_relaxed((void *)vgicp.hctrl_va + GICH_EISR0);
@@ -136,6 +190,13 @@ static void vgic_v2_read_eisr(uint32_t *eisr0, uint32_t *eisr1)
     }
 }
 
+/**
+ * @brief 将软件描述的虚拟中断写入指定列表寄存器
+ *
+ * @param lr 列表寄存器编号
+ * @param lrv 虚拟中断描述（虚拟中断号、优先级、挂起/激活/硬件中断/EOI 标志）
+ * @param model 虚拟 GIC 模型类型（本实现未使用）
+ */
 static void vgic_v2_set_lr(uint32_t lr, struct vgic_lr *lrv, enum vgic_model_type model)
 {
     uint32_t lrval = lrv->virtid & GICH_LR_VIRTUALID;
@@ -164,6 +225,13 @@ static void vgic_v2_set_lr(uint32_t lr, struct vgic_lr *lrv, enum vgic_model_typ
     vmm_writel_relaxed(lrval, (void *)vgicp.hctrl_va + GICH_LR0 + 4 * lr);
 }
 
+/**
+ * @brief 从指定列表寄存器读出虚拟中断描述
+ *
+ * @param lr 列表寄存器编号
+ * @param lrv 输出参数，写入解析出的虚拟中断号、物理中断号、优先级与状态标志
+ * @param model 虚拟 GIC 模型类型（本实现未使用）
+ */
 static void vgic_v2_get_lr(uint32_t lr, struct vgic_lr *lrv, enum vgic_model_type model)
 {
     uint32_t lrval;
@@ -195,6 +263,11 @@ static void vgic_v2_get_lr(uint32_t lr, struct vgic_lr *lrv, enum vgic_model_typ
     }
 }
 
+/**
+ * @brief 清零指定列表寄存器
+ *
+ * @param lr 列表寄存器编号
+ */
 static void vgic_v2_clear_lr(uint32_t lr)
 {
     DPRINTF("%s: LR%d\n", __func__, lr);
@@ -212,6 +285,18 @@ static const struct vmm_device_tree_nodeid vgic_host_match[] = {
     {},
 };
 
+/**
+ * @brief 探测 GICv2 硬件并填充虚拟 GIC 的 ops 与参数
+ *
+ * @param ops 输出参数，填入 GICv2 的状态保存/恢复、列表寄存器读写等回调函数
+ * @param params 输出参数，填入 VGIC_V2 类型、vCPU 接口物理地址、维护中断号、LR 数量等参数
+ * @return 成功返回 VMM_OK；设备树中未找到匹配的 GIC 节点或无维护中断返回 VMM_ERR_NODEV，
+ *         寄存器映射失败返回相应 VMM_ERR_xxx 错误码
+ *
+ * @details 从设备树定位 "arm,cortex-a15-gic" 或 "arm,gic-400" 节点，映射 GICH 控制接口
+ *          （第 3 段寄存器）与 GICV vCPU 接口（第 4 段寄存器），解析维护中断，并由
+ *          GICH_VTR 得出列表寄存器数量。
+ */
 int vgic_v2_probe(struct vgic_ops *ops, struct vgic_params *params)
 {
     int                     rc;
@@ -300,6 +385,12 @@ fail:
     return rc;
 }
 
+/**
+ * @brief 移除 GICv2，释放寄存器映射并放开设备树节点
+ *
+ * @param ops 虚拟 GIC 操作表（本实现未使用）
+ * @param params 虚拟 GIC 参数（本实现未使用）
+ */
 void vgic_v2_remove(struct vgic_ops *ops, struct vgic_params *params)
 {
     vmm_device_tree_node_t *node;

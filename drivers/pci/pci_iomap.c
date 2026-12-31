@@ -1,7 +1,6 @@
-/*
- * Implement the default iomap interfaces
- *
- * (C) Copyright 2004 Linus Torvalds
+/**
+ * @file pci_iomap.c
+ * @brief 默认PCI I/O映射接口实现
  */
 #include <linux/io.h>
 #include <linux/pci.h>
@@ -10,19 +9,19 @@
 
 #ifdef CONFIG_PCI
 /**
- * pci_iomap - create a virtual mapping cookie for a PCI BAR
- * @dev: PCI device that owns the BAR
- * @bar: BAR number
- * @maxlen: length of the memory to map
+ * @brief 为PCI BAR创建虚拟映射cookie
+ * @param dev 拥有BAR的PCI设备
+ * @param bar BAR编号
+ * @param maxlen 映射的最大长度
+ * @return 映射的虚拟地址，失败返回NULL
  *
- * Using this function you will get a __iomem address to your device BAR.
- * You can access it using ioread*() and iowrite*(). These functions hide
- * the details if this is a MMIO or PIO address space and will just do what
- * you expect from them in the correct way.
+ * 使用此函数可获得设备的__iomem地址，
+ * 然后通过ioread*()和iowrite*()访问。
+ * 这些函数会自动处理MMIO或PIO地址空间的区别。
  *
- * @maxlen specifies the maximum length to map. If you want to get access to
- * the complete BAR without checking for its length first, pass %0 here.
- * */
+ * @maxlen 指定映射的最大长度，
+ * 如果传入0则映射完整的BAR。
+ */
 void __iomem *pci_iomap(struct pci_dev *dev, int bar, uint64_t maxlen)
 {
     resource_size_t start = pci_resource_start(dev, bar);

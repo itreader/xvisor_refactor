@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file ip.c
+ * @brief IPv4 层实现：处理收发方向的 IP 报文。
+ *
  * This is the IPv4 layer implementation for incoming and outgoing IP traffic.
  *
  * @see ip_frag.c
@@ -111,13 +113,17 @@ ip_addr_t            current_iphdr_dest;
 static u16_t ip_id;
 
 /**
- * Finds the appropriate network interface for a given IP address. It
- * searches the list of network interfaces linearly. A match is found
- * if the masked IP address of the network interface equals the masked
- * IP address given to the function.
+ * @brief 为给定目的地址查找合适的输出网络接口。
  *
- * @param dest the destination IP address for which to find the route
- * @return the netif on which to send to reach dest
+ * @details 若定义了 LWIP_HOOK_IP4_ROUTE，先交给钩子决定；否则线性遍历
+ *          netif_list，对每个已启动的接口比较目的地址与接口地址在接口掩码下
+ *          是否相同，相同即返回该接口（用于直接投递或转发）。遍历完仍无匹配时，
+ *          若默认接口存在且已启动则返回默认接口，否则累加 rterr 与
+ *          ipoutnoroutes 统计并返回 NULL。
+ *
+ * @param[in] dest 要查找路由的目的 IP 地址
+ *
+ * @return 到达 dest 应使用的 netif；无路由时返回 NULL
  */
 struct netif *ip_route(ip_addr_t *dest)
 {
@@ -158,12 +164,14 @@ struct netif *ip_route(ip_addr_t *dest)
 
 #if IP_FORWARD
 /**
- * Determine whether an IP address is in a reserved set of addresses
- * that may not be forwarded, or whether datagrams to that destination
- * may be forwarded.
- * @param p the packet to forward
- * @param dest the destination IP address
- * @return 1: can forward 0: discard
+ * @brief 判断当前收到的报文是否允许转发。
+ *
+ * @details 依次排除：链路层广播、目的地址不是 IP 组播的链路层组播、
+ *          IP_EXPERIMENTAL 实验地址，以及掩码后为 0 或 127/8 的 A 类回环地址。
+ *
+ * @param[in] p 待转发的报文（使用全局 current_iphdr_dest 作为目的地址）
+ *
+ * @return 允许转发返回 1，应丢弃返回 0
  */
 static int ip_canforward(struct pbuf *p)
 {
@@ -197,13 +205,18 @@ static int ip_canforward(struct pbuf *p)
 }
 
 /**
- * Forwards an IP packet. It finds an appropriate route for the
- * packet, decrements the TTL value of the packet, adjusts the
- * checksum and outputs the packet on the appropriate interface.
+ * @brief 转发一个目的地址不是本机的 IP 报文。
  *
- * @param p the packet to forward (p->payload points to IP header)
- * @param iphdr the IP header of the input packet
- * @param inp the netif on which this packet was received
+ * @details 先调用 ip_canforward() 与链路本地地址检查决定是否可转发；再通过
+ *          ip_route() 找到出接口，默认不允许从收到报文的同一接口再发回。随后
+ *          把 TTL 减 1 并增量修正首部校验和；TTL 减到 0 时（对非 ICMP 报文）
+ *          回复 ICMP 超时报文并返回。报文超过出接口 MTU 时，未置 DF 位则调用
+ *          ip_frag() 分片，置了 DF 位则回复“需要分片”的 ICMP 不可达；否则直接
+ *          调用出接口的 output 发送。无法转发时累加 ipoutnoroutes 统计。
+ *
+ * @param[in] p     待转发的报文（payload 指向 IP 首部）
+ * @param[in] iphdr 输入报文的 IP 首部
+ * @param[in] inp   收到该报文的网络接口
  */
 static void ip_forward(struct pbuf *p, struct ip_hdr *iphdr, struct netif *inp)
 {
@@ -304,18 +317,22 @@ return_noroute:
 #endif /* IP_FORWARD */
 
 /**
- * This function is called by the network interface device driver when
- * an IP packet is received. The function does the basic checks of the
- * IP header such as packet size being at least larger than the header
- * size etc. If the packet was not destined for us, the packet is
- * forwarded (using ip_forward). The IP checksum is always checked.
+ * @brief 处理从网络接口收到的 IPv4 报文。
  *
- * Finally, the packet is sent to the upper layer protocol input function.
+ * @details 依次完成：校验版本号；取首部长度与总长度并检查是否越出 pbuf；校验
+ *          首部校验和；按总长度裁剪 pbuf；把源/目的地址复制到对齐的全局变量。
+ *          然后判断报文是否发往本机（组播需通过 IGMP 组成员检查；单播则遍历
+ *          接口比较本机地址、广播地址与 AutoIP 链路本地地址）；DHCP 等链路层
+ *          寻址的 UDP 报文即使在接口未配置地址时也放行。源地址为广播/组播的
+ *          报文被丢弃。目的不是本机的报文尝试 ip_forward() 转发，否则丢弃。
+ *          分片报文交给 ip_reass() 重组；最后按协议号分发给 raw/UDP/TCP/ICMP/
+ *          IGMP，未知协议回复“协议不可达”并丢弃。处理结束清空 current_netif、
+ *          current_header 及缓存的源/目的地址。
  *
- * @param p the received IP packet (p->payload points to IP header)
- * @param inp the netif on which this packet was received
- * @return ERR_OK if the packet was processed (could return ERR_* if it wasn't
- *         processed, but currently always returns ERR_OK)
+ * @param[in] p   收到的 IP 报文（payload 指向 IP 首部）
+ * @param[in] inp 收到该报文的网络接口
+ *
+ * @return 处理完成返回 ERR_OK；出错丢弃的报文同样返回 ERR_OK
  */
 err_t ip_input(struct pbuf *p, struct netif *inp)
 {
@@ -661,29 +678,26 @@ err_t ip_input(struct pbuf *p, struct netif *inp)
 }
 
 /**
- * Sends an IP packet on a network interface. This function constructs
- * the IP header and calculates the IP header checksum. If the source
- * IP address is NULL, the IP address of the outgoing network
- * interface is filled in as source address.
- * If the destination IP address is IP_HDRINCL, p is assumed to already
- * include an IP header and p->payload points to it instead of the data.
+ * @brief 在指定网络接口上构造 IP 首部并发送报文。
  *
- * @param p the packet to send (p->payload points to the data, e.g. next
-            protocol header; if dest == IP_HDRINCL, p already includes an IP
-            header and p->payload points to that IP header)
- * @param src the source IP address to send from (if src == IP_ADDR_ANY, the
- *         IP  address of the netif used to send is used as source address)
- * @param dest the destination IP address to send the packet to
- * @param ttl the TTL value to be set in the IP header
- * @param tos the TOS value to be set in the IP header
- * @param proto the PROTOCOL to be set in the IP header
- * @param netif the netif on which to send this packet
- * @return ERR_OK if the packet was sent OK
- *         ERR_BUF if p doesn't have enough space for IP/LINK headers
- *         returns errors returned by netif->output
+ * @details 未定义 IP_OPTIONS_SEND 时本函数包含完整实现：给 pbuf 预留 IP 首部
+ *          空间，填写版本、首部长度、TOS、总长度、标识（全局 ip_id 递增）、
+ *          偏移 0、TTL、协议与目的地址；源地址为任意地址时使用出接口地址。
+ *          校验和可选地在线累加计算或调用 inet_chksum()。若目的地址是本机则
+ *          走回环；开启 IP_FRAG 且报文超过接口 MTU 时先分片，否则调用
+ *          netif->output() 发送。定义了 IP_OPTIONS_SEND 时本函数仅把请求转交给
+ *          ip_output_if_opt()（不带 IP 选项）。
  *
- * @note ip_id: RFC791 "some host may be able to simply use
- *  unique identifiers independent of destination"
+ * @param[in] p     待发送报文（dest 为 IP_HDRINCL 时已含 IP 首部）
+ * @param[in] src   源地址，IP_ADDR_ANY 表示使用出接口地址
+ * @param[in] dest  目的地址，IP_HDRINCL 表示报文已自带 IP 首部
+ * @param[in] ttl   写入首部的 TTL
+ * @param[in] tos   写入首部的 TOS
+ * @param[in] proto 写入首部的协议号
+ * @param[in] netif 发送所用的网络接口
+ *
+ * @return 成功返回 ERR_OK；pbuf 头部空间不足返回 ERR_BUF；其余错误码来自
+ *         netif->output() 或 ip_frag()
  */
 err_t ip_output_if(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t ttl, u8_t tos, u8_t proto, struct netif *netif)
 {
@@ -692,10 +706,25 @@ err_t ip_output_if(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t ttl, u8
 }
 
 /**
- * Same as ip_output_if() but with the possibility to include IP options:
+ * @brief 同 ip_output_if()，但允许在 IP 首部中携带选项。
  *
- * @ param ip_options pointer to the IP options, copied into the IP header
- * @ param optlen length of ip_options
+ * @details 先把选项长度按 4 字节向上取整并为选项及 IP 首部预留 pbuf 空间，
+ *          复制选项内容、用 0 填充对齐字节（在线校验和模式下同时累加选项
+ *          校验和），再填写各首部字段。若目的地址是本机则走回环；若报文超过
+ *          接口 MTU 则调用 ip_frag() 分片；否则调用 netif->output() 发送。
+ *
+ * @param[in] p          待发送报文
+ * @param[in] src        源地址，IP_ADDR_ANY 表示使用出接口地址
+ * @param[in] dest       目的地址，IP_HDRINCL 表示报文已自带 IP 首部
+ * @param[in] ttl        写入首部的 TTL
+ * @param[in] tos        写入首部的 TOS
+ * @param[in] proto      写入首部的协议号
+ * @param[in] netif      发送所用的网络接口
+ * @param[in] ip_options 要复制的 IP 选项内容，可为 NULL
+ * @param[in] optlen     IP 选项的字节数，0 表示无选项
+ *
+ * @return 成功返回 ERR_OK；pbuf 空间不足返回 ERR_BUF；其余错误码来自
+ *         netif->output() 或 ip_frag()
  */
 err_t ip_output_if_opt(
     struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t ttl, u8_t tos, u8_t proto, struct netif *netif, void *ip_options, u16_t optlen)
@@ -856,21 +885,19 @@ err_t ip_output_if_opt(
 }
 
 /**
- * Simple interface to ip_output_if. It finds the outgoing network
- * interface and calls upon ip_output_if to do the actual work.
+ * @brief 为报文查找路由并在对应接口上发送。
  *
- * @param p the packet to send (p->payload points to the data, e.g. next
-            protocol header; if dest == IP_HDRINCL, p already includes an IP
-            header and p->payload points to that IP header)
- * @param src the source IP address to send from (if src == IP_ADDR_ANY, the
- *         IP  address of the netif used to send is used as source address)
- * @param dest the destination IP address to send the packet to
- * @param ttl the TTL value to be set in the IP header
- * @param tos the TOS value to be set in the IP header
- * @param proto the PROTOCOL to be set in the IP header
+ * @details 先经 ip_route() 选出出接口；找不到路由时累加 rterr 统计并返回
+ *          ERR_RTE，否则调用 ip_output_if() 完成首部构造与发送。
  *
- * @return ERR_RTE if no route is found
- *         see ip_output_if() for more return values
+ * @param[in] p     待发送报文
+ * @param[in] src   源地址，IP_ADDR_ANY 表示使用出接口地址
+ * @param[in] dest  目的地址
+ * @param[in] ttl   写入首部的 TTL
+ * @param[in] tos   写入首部的 TOS
+ * @param[in] proto 写入首部的协议号
+ *
+ * @return 找不到路由返回 ERR_RTE；其余返回值见 ip_output_if()
  */
 err_t ip_output(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t ttl, u8_t tos, u8_t proto)
 {
@@ -892,23 +919,22 @@ err_t ip_output(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t ttl, u8_t 
 }
 
 #if LWIP_NETIF_HWADDRHINT
-/** Like ip_output, but takes and addr_hint pointer that is passed on to netif->addr_hint
- *  before calling ip_output_if.
+/**
+ * @brief 带地址提示的 ip_output()：发送前设置接口的 addr_hint。
  *
- * @param p the packet to send (p->payload points to the data, e.g. next
-            protocol header; if dest == IP_HDRINCL, p already includes an IP
-            header and p->payload points to that IP header)
- * @param src the source IP address to send from (if src == IP_ADDR_ANY, the
- *         IP  address of the netif used to send is used as source address)
- * @param dest the destination IP address to send the packet to
- * @param ttl the TTL value to be set in the IP header
- * @param tos the TOS value to be set in the IP header
- * @param proto the PROTOCOL to be set in the IP header
- * @param addr_hint address hint pointer set to netif->addr_hint before
- *        calling ip_output_if()
+ * @details 先用 ip_route() 选路，失败时累加 rterr 统计并返回 ERR_RTE；成功后
+ *          通过 NETIF_SET_HWADDRHINT() 把 addr_hint 暂存到接口，调用
+ *          ip_output_if() 发送，随后把提示清空。
  *
- * @return ERR_RTE if no route is found
- *         see ip_output_if() for more return values
+ * @param[in] p         待发送报文
+ * @param[in] src       源地址，IP_ADDR_ANY 表示使用出接口地址
+ * @param[in] dest      目的地址
+ * @param[in] ttl       写入首部的 TTL
+ * @param[in] tos       写入首部的 TOS
+ * @param[in] proto     写入首部的协议号
+ * @param[in] addr_hint 传给底层驱动的地址提示指针
+ *
+ * @return 找不到路由返回 ERR_RTE；其余返回值见 ip_output_if()
  */
 err_t ip_output_hinted(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t ttl, u8_t tos, u8_t proto, u8_t *addr_hint)
 {
@@ -936,8 +962,13 @@ err_t ip_output_hinted(struct pbuf *p, ip_addr_t *src, ip_addr_t *dest, u8_t ttl
 #endif /* LWIP_NETIF_HWADDRHINT*/
 
 #if IP_DEBUG
-/* Print an IP header by using LWIP_DEBUGF
- * @param p an IP packet, p->payload pointing to the IP header
+/**
+ * @brief 以十六进制表格形式打印一个 IP 首部。
+ *
+ * @details 仅用于 IP_DEBUG 调试输出，逐行打印版本/首部长度/TOS/总长度、标识/
+ *          标志/偏移、TTL/协议/校验和以及源、目的地址。
+ *
+ * @param[in] p 待打印的报文（payload 指向 IP 首部）
  */
 void ip_debug_print(struct pbuf *p)
 {

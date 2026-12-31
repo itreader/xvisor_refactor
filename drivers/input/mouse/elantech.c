@@ -26,8 +26,18 @@
             psmouse_printk(KERN_DEBUG, psmouse, fmt, ##__VA_ARGS__);                                                                                 \
     } while (0)
 
-/*
- * Send a Synaptics style sliced query command
+/**
+ * @brief 以 Synaptics 风格的分片命令查询设备，返回 3 字节响应
+ *
+ * @details 先用 psmouse_sliced_command 把命令字节 c 拆成 2 bit 片段经 SETRES
+ *          下发，再用 PSMOUSE_CMD_GETINFO 读取响应到 param。任一步失败都会打印
+ *          错误日志并返回 -1。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] c 命令字节（ETP_* 查询命令）
+ * @param[out] param 至少 3 字节的响应缓冲区
+ *
+ * @return 0 成功，-1 表示命令发送或读取失败
  */
 static int synaptics_send_cmd(struct psmouse *psmouse, unsigned char c, unsigned char *param)
 {
@@ -39,8 +49,18 @@ static int synaptics_send_cmd(struct psmouse *psmouse, unsigned char c, unsigned
     return 0;
 }
 
-/*
- * V3 and later support this fast command
+/**
+ * @brief 以 v3 及以后硬件支持的快速命令查询设备
+ *
+ * @details 依次发送 ETP_PS2_CUSTOM_COMMAND（0xf8）、命令字节 c，再用
+ *          PSMOUSE_CMD_GETINFO 读取响应到 param。任一步失败都会打印错误日志并
+ *          返回 -1。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] c 命令字节（ETP_* 查询命令）
+ * @param[out] param 至少 3 字节的响应缓冲区
+ *
+ * @return 0 成功，-1 表示命令发送或读取失败
  */
 static int elantech_send_cmd(struct psmouse *psmouse, unsigned char c, unsigned char *param)
 {
@@ -54,8 +74,19 @@ static int elantech_send_cmd(struct psmouse *psmouse, unsigned char c, unsigned 
     return 0;
 }
 
-/*
- * A retrying version of ps2_command
+/**
+ * @brief 带重试的 ps2_command 封装
+ *
+ * @details 最多尝试 ETP_PS2_COMMAND_TRIES（3）次；某次成功立即返回，失败则递减
+ *          计数、打印调试信息并 msleep(ETP_PS2_COMMAND_DELAY)（500 ms）后重试。
+ *          全部失败时打印错误日志并返回最后一次的错误码。调试输出受 etd->debug
+ *          控制。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] param 命令响应缓冲区，可为 NULL
+ * @param[in] command 交由 ps2_command 解析的编码命令
+ *
+ * @return 0 成功，非 0 为 ps2_command 的错误码（重试耗尽后仍失败）
  */
 static int elantech_ps2_command(struct psmouse *psmouse, unsigned char *param, int command)
 {
@@ -83,8 +114,24 @@ static int elantech_ps2_command(struct psmouse *psmouse, unsigned char *param, i
     return rc;
 }
 
-/*
- * Send an Elantech style special command to read a value from a register
+/**
+ * @brief 读取 Elantech 触摸板的一个内部寄存器
+ *
+ * @details 先做地址合法性检查：reg 必须在 0x07～0x26 之间，且不能落在
+ *          0x12～0x1F 这段保留区间，否则直接返回 -1 而不发起任何 I/O。随后按
+ *          etd->hw_version 选择访问序列：
+ *          - v1：两次分片命令（ETP_REGISTER_READ、reg）+ GETINFO；
+ *          - v2：CUSTOM、ETP_REGISTER_READ、CUSTOM、reg、GETINFO，均带重试；
+ *          - v3/v4：CUSTOM、ETP_REGISTER_READWRITE、CUSTOM、reg、GETINFO；
+ *          - 其他版本：不做任何操作。
+ *          成功时 v1～v3 取 param[0]、v4 取 param[1] 写入 val；失败时打印错误
+ *          并返回 -1。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] reg 寄存器地址
+ * @param[out] val 接收读到的寄存器值
+ *
+ * @return 0 成功，-1 表示地址非法或命令失败
  */
 static int elantech_read_reg(struct psmouse *psmouse, unsigned char reg, unsigned char *val)
 {
@@ -126,6 +173,8 @@ static int elantech_read_reg(struct psmouse *psmouse, unsigned char reg, unsigne
             }
 
             break;
+        default:
+            break;
     }
 
     if (rc) {
@@ -139,8 +188,24 @@ static int elantech_read_reg(struct psmouse *psmouse, unsigned char reg, unsigne
     return rc;
 }
 
-/*
- * Send an Elantech style special command to write a register with a value
+/**
+ * @brief 写入 Elantech 触摸板的一个内部寄存器
+ *
+ * @details 与 elantech_read_reg 相同的地址检查（0x07～0x26，排除 0x12～0x1F），
+ *          非法地址直接返回 -1。按 etd->hw_version 选择写入序列：
+ *          - v1：分片命令 ETP_REGISTER_WRITE、reg、val，最后 SETSCALE11 提交；
+ *          - v2：CUSTOM、ETP_REGISTER_WRITE、CUSTOM、reg、CUSTOM、val、
+ *            SETSCALE11；
+ *          - v3：同上但用 ETP_REGISTER_READWRITE；
+ *          - v4：在写 val 之前多插入一组 CUSTOM、ETP_REGISTER_READWRITE；
+ *          - 其他版本：不做任何操作。
+ *          失败时打印错误日志并返回 -1。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] reg 寄存器地址
+ * @param[in] val 待写入的值
+ *
+ * @return 0 成功，-1 表示地址非法或命令失败
  */
 static int elantech_write_reg(struct psmouse *psmouse, unsigned char reg, unsigned char val)
 {
@@ -194,6 +259,8 @@ static int elantech_write_reg(struct psmouse *psmouse, unsigned char reg, unsign
             }
 
             break;
+        default:
+            break;
     }
 
     if (rc) {
@@ -203,8 +270,15 @@ static int elantech_write_reg(struct psmouse *psmouse, unsigned char reg, unsign
     return rc;
 }
 
-/*
- * Dump a complete mouse movement packet to the syslog
+/**
+ * @brief 把当前数据包的每个字节以十六进制打印到日志
+ *
+ * @details 先输出不带换行的 "PS/2 packet ["，再按 psmouse->pktsize 逐个用
+ *          printk 输出 0x%02x（字节之间用逗号分隔），最后补上 "]
+"。仅用于
+ *          调试（etd->debug 大于 1 时被调用）。
+ *
+ * @param[in] psmouse psmouse 设备，packet 与 pktsize 为待打印内容
  */
 static void elantech_packet_dump(struct psmouse *psmouse)
 {
@@ -219,9 +293,18 @@ static void elantech_packet_dump(struct psmouse *psmouse)
     printk("]\n");
 }
 
-/*
- * Interpret complete data packets and report absolute mode input events for
- * hardware version 1. (4 byte packets)
+/**
+ * @brief 解析 v1 硬件的 4 字节绝对模式包并上报输入事件
+ *
+ * @details 手指数量按固件版本解码：固件低于 0x020000 时取 byte1 的 bit7 加上
+ *          bit5:4；否则取 byte0 的 bit7:6。若 etd->jumpy_cursor 置位且本包恰为
+ *          单指，则丢弃前两次单指报告（single_finger_reports 计数），避免光标
+ *          跳变；手指数不为 1 时清空该计数。随后上报 BTN_TOUCH，手指非零时用
+ *          byte1 的高 2 位与 byte2/byte3 组合出 ABS_X、ABS_Y（Y 轴用 y_max 取反），
+ *          再上报单指/双指/三指工具键、左右键，以及老固件带摇杆能力时的
+ *          BTN_FORWARD、BTN_BACK，最后 input_sync。
+ *
+ * @param[in] psmouse psmouse 设备，packet 已凑满 4 字节
  */
 static void elantech_report_absolute_v1(struct psmouse *psmouse)
 {
@@ -282,6 +365,20 @@ static void elantech_report_absolute_v1(struct psmouse *psmouse)
     input_sync(dev);
 }
 
+/**
+ * @brief 选择 MT 槽并上报其触点的按下/抬起状态与坐标
+ *
+ * @details 先通过 input_mt_slot 切到指定槽，再以 MT_TOOL_FINGER 上报槽状态；
+ *          active 为真时继续上报 ABS_MT_POSITION_X 与 ABS_MT_POSITION_Y，为假
+ *          时只上报抬起（跟踪 ID 置 -1）。
+ *
+ * @param[in,out] dev 输入设备
+ * @param[in] slot 槽序号
+ * @param[in] active 触点是否处于按下状态
+ * @param[in] x 触点横坐标（active 为假时忽略）
+ * @param[in] y 触点纵坐标（active 为假时忽略）
+ */
+
 static void elantech_set_slot(input_device_t *dev, int slot, bool active, uint32_t x, uint32_t y)
 {
     input_mt_slot(dev, slot);
@@ -293,16 +390,42 @@ static void elantech_set_slot(input_device_t *dev, int slot, bool active, uint32
     }
 }
 
-/* x1 < x2 and y1 < y2 when two fingers, x = y = 0 when not pressed */
+/**
+ * @brief 以半多点（semi-MT）方式把两个触点写入槽 0 与槽 1
+ *
+ * @details 槽 0 在 num_fingers 非零时激活，坐标为 (x1, y1)；槽 1 仅在恰好两指
+ *          时激活，坐标为 (x2, y2)。调用者约定两指时 x1 小于 x2、y1 小于 y2，
+ *          未按压时坐标均为 0。
+ *
+ * @param[in,out] dev 输入设备
+ * @param[in] num_fingers 当前手指数量
+ * @param[in] x1 第一触点横坐标
+ * @param[in] y1 第一触点纵坐标
+ * @param[in] x2 第二触点横坐标
+ * @param[in] y2 第二触点纵坐标
+ */
 static void elantech_report_semi_mt_data(input_device_t *dev, uint32_t num_fingers, uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2)
 {
     elantech_set_slot(dev, 0, num_fingers != 0, x1, y1);
     elantech_set_slot(dev, 1, num_fingers == 2, x2, y2);
 }
 
-/*
- * Interpret complete data packets and report absolute mode input events for
- * hardware version 2. (6 byte packets)
+/**
+ * @brief 解析 v2 硬件的 6 字节绝对模式包并上报输入事件
+ *
+ * @details 手指数量取 byte0 的 bit7:6。按数量分支：
+ *          - 3 指时若 byte3 的 bit7 置位则改判为 4 指，然后与 1 指共用解析；
+ *          - 1 指（含 3/4 指）用 byte1/byte2、byte4/byte5 组合出 12 位 x1、y1，
+ *            压力取 byte1 高 4 位与 byte4 高 4 位拼成 8 位，宽度取 byte0 与
+ *            byte3 的 bit5:4；
+ *          - 2 指时 byte0～byte2 与 byte3～byte5 分别给出两指坐标（低分辨率，
+ *            结果左移 2 位），压力/宽度填固定经验值 127 与 7；
+ *          - 0 指不解析坐标。
+ *          随后上报 BTN_TOUCH、ABS_X/ABS_Y、半多点槽数据、1～4 指工具键、左右键，
+ *          并在 reports_pressure 为真时上报 ABS_PRESSURE 与 ABS_TOOL_WIDTH，
+ *          最后 input_sync。
+ *
+ * @param[in] psmouse psmouse 设备，packet 已凑满 6 字节
  */
 static void elantech_report_absolute_v2(struct psmouse *psmouse)
 {
@@ -365,6 +488,8 @@ static void elantech_report_absolute_v2(struct psmouse *psmouse)
             pres  = 127;
             width = 7;
             break;
+        default:
+            break;
     }
 
     input_report_key(dev, BTN_TOUCH, fingers != 0);
@@ -390,9 +515,22 @@ static void elantech_report_absolute_v2(struct psmouse *psmouse)
     input_sync(dev);
 }
 
-/*
- * Interpret complete data packets and report absolute mode input events for
- * hardware version 3. (12 byte packets for two fingers)
+/**
+ * @brief 解析 v3 硬件的绝对模式包（双指需 HEAD 与 TAIL 两包）并上报事件
+ *
+ * @details 手指数量取 byte0 的 bit7:6：
+ *          - 1 指或 3 指：直接从 byte1/byte2、byte4/byte5 解出 x1、y1；
+ *          - 2 指且 packet_type 为 PACKET_V3_HEAD：只把第一只手指坐标存入
+ *            etd->mt[0] 后立即返回，等待后续包；
+ *          - 2 指且为 PACKET_V3_TAIL：先取回缓存的 mt[0] 作为第一指，再从
+ *            当前包解出第二指坐标；
+ *          - 0 指：不解析坐标。
+ *          之后由 byte1/byte4 拼出压力、byte0/byte3 拼出宽度，上报 BTN_TOUCH、
+ *          ABS_X/ABS_Y、半多点槽、1～3 指工具键、左右键、ABS_PRESSURE 与
+ *          ABS_TOOL_WIDTH，最后 input_sync。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] packet_type elantech_packet_check_v3 判定的包类型
  */
 static void elantech_report_absolute_v3(struct psmouse *psmouse, int packet_type)
 {
@@ -444,6 +582,8 @@ static void elantech_report_absolute_v3(struct psmouse *psmouse, int packet_type
             x2 = ((packet[1] & 0x0f) << 8) | packet[2];
             y2 = etd->y_max - (((packet[4] & 0x0f) << 8) | packet[5]);
             break;
+        default:
+            break;
     }
 
     pres  = (packet[1] & 0xf0) | ((packet[4] & 0xf0) >> 4);
@@ -468,6 +608,17 @@ static void elantech_report_absolute_v3(struct psmouse *psmouse, int packet_type
     input_sync(dev);
 }
 
+/**
+ * @brief v4 包处理的收尾：上报左键、做单点指针模拟并结束本帧
+ *
+ * @details 用 packet[0] 的 bit0 上报 BTN_LEFT（v4 为 clickpad，只有左键），然后
+ *          调用 input_mt_report_pointer_emulation（use_count 为真，按触点数模拟
+ *          手指数）把 MT 状态折算为 BTN_TOUCH、ABS_X/ABS_Y 等传统事件，最后
+ *          input_sync。
+ *
+ * @param[in] psmouse psmouse 设备
+ */
+
 static void elantech_input_sync_v4(struct psmouse *psmouse)
 {
     input_device_t *dev    = psmouse->dev;
@@ -477,6 +628,17 @@ static void elantech_input_sync_v4(struct psmouse *psmouse)
     input_mt_report_pointer_emulation(dev, true);
     input_sync(dev);
 }
+
+/**
+ * @brief 处理 v4 的状态包：把位图中缺席的手指槽标记为抬起
+ *
+ * @details 取 packet[1] 低 5 位作为当前按下手指的位图。对 0～4 每个槽，若位图
+ *          对应位为 0，则选中该槽并以 MT_TOOL_FINGER 上报非活动状态（抬指）。
+ *          位图为 1 的槽保持原状，其坐标由后续 HEAD/MOTION 包更新。最后调用
+ *          elantech_input_sync_v4 收尾。
+ *
+ * @param[in] psmouse psmouse 设备，packet 已凑满 6 字节
+ */
 
 static void process_packet_status_v4(struct psmouse *psmouse)
 {
@@ -497,6 +659,22 @@ static void process_packet_status_v4(struct psmouse *psmouse)
 
     elantech_input_sync_v4(psmouse);
 }
+
+/**
+ * @brief 处理 v4 的 HEAD 包：上报一只新触点的完整信息
+ *
+ * @details 由 packet[3] 的 bit7:5 减 1 得到手指编号 id，id 为负时直接返回。
+ *          把 byte1/byte2、byte4/byte5 解出的坐标缓存到 etd->mt[id]，并由
+ *          byte1/byte4 拼出压力、由 byte0 高 4 位取出迹线数（traces）。随后选中
+ *          该槽、以 MT_TOOL_FINGER 上报按下，依次上报 ABS_MT_POSITION_X/Y、
+ *          ABS_MT_PRESSURE、ABS_MT_TOUCH_MAJOR（traces 乘 etd->width），并用
+ *          ABS_TOOL_WIDTH 兼容性上报迹线数，最后调用 elantech_input_sync_v4。
+ *
+ * @param[in] psmouse psmouse 设备，packet 已凑满 6 字节
+ *
+ * @note 只检查 id 下界，未检查其上界是否小于 ETP_MAX_FINGERS，若固件给出 6 或
+ *       7 会越界写 etd->mt。属代码现状，本批仅登记不改。
+ */
 
 static void process_packet_head_v4(struct psmouse *psmouse)
 {
@@ -527,6 +705,22 @@ static void process_packet_head_v4(struct psmouse *psmouse)
 
     elantech_input_sync_v4(psmouse);
 }
+
+/**
+ * @brief 处理 v4 的 MOTION 包：按增量更新一或两只手指的坐标
+ *
+ * @details 由 packet[0] 的 bit7:5 减 1 得到主手指 id，为负则返回；由 packet[3]
+ *          同法得到次手指 sid（可为负，表示无第二指）。packet[0] 的 bit4 决定
+ *          权重：置位时用 ETP_WEIGHT_VALUE，否则为 1。byte1/byte2 与 byte4/byte5
+ *          分别作为两指的有符号增量，主指坐标做 x 加、y 减的累加后上报
+ *          ABS_MT_POSITION_X/Y；sid 非负时对第二指做同样处理。本包不改变按下
+ *          状态，最后调用 elantech_input_sync_v4 收尾。
+ *
+ * @param[in] psmouse psmouse 设备，packet 已凑满 6 字节
+ *
+ * @note 与 HEAD 包一样未校验 id、sid 的上界（etd->mt 只有 ETP_MAX_FINGERS 项）。
+ *       属代码现状，本批仅登记不改。
+ */
 
 static void process_packet_motion_v4(struct psmouse *psmouse)
 {
@@ -571,6 +765,18 @@ static void process_packet_motion_v4(struct psmouse *psmouse)
     elantech_input_sync_v4(psmouse);
 }
 
+/**
+ * @brief v4 绝对模式包的分发器
+ *
+ * @details 按 packet_type 调用对应处理函数：PACKET_V4_STATUS 走
+ *          process_packet_status_v4，PACKET_V4_HEAD 走 process_packet_head_v4，
+ *          PACKET_V4_MOTION 走 process_packet_motion_v4；PACKET_UNKNOWN 及其他
+ *          取值不做任何处理（按注释此处不应出现）。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] packet_type elantech_packet_check_v4 判定的包类型
+ */
+
 static void elantech_report_absolute_v4(struct psmouse *psmouse, int packet_type)
 {
     switch (packet_type) {
@@ -592,6 +798,19 @@ static void elantech_report_absolute_v4(struct psmouse *psmouse, int packet_type
             break;
     }
 }
+
+/**
+ * @brief 用奇偶校验位验证 v1 数据包是否完整
+ *
+ * @details 按固件版本确定校验位位置：固件低于 0x020000 时 p1、p2 分别取 byte0
+ *          的 bit5、bit4，否则取 bit4、bit5；p3 固定取 bit2。然后比较预计算的
+ *          etd->parity 表中 byte1～byte3 的奇偶值与 p1～p3，全部相等才认为包
+ *          有效。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return 奇偶校验全部匹配返回 1，否则返回 0
+ */
 
 static int elantech_packet_check_v1(struct psmouse *psmouse)
 {
@@ -615,6 +834,17 @@ static int elantech_packet_check_v1(struct psmouse *psmouse)
     return etd->parity[packet[1]] == p1 && etd->parity[packet[2]] == p2 && etd->parity[packet[3]] == p3;
 }
 
+/**
+ * @brief 判断 v2 数据包是否是硬件去抖状态产生的固定图案
+ *
+ * @details 把包的前 6 字节与固定序列 {0x84, 0xff, 0xff, 0x02, 0xff, 0xff}
+ *          逐字节比较，完全一致说明硬件正处于去抖状态，整包应予丢弃。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return 与去抖图案完全一致返回非 0，否则返回 0
+ */
+
 static int elantech_debounce_check_v2(struct psmouse *psmouse)
 {
     /*
@@ -626,6 +856,23 @@ static int elantech_debounce_check_v2(struct psmouse *psmouse)
 
     return !memcmp(packet, debounce_packet, sizeof(debounce_packet));
 }
+
+/**
+ * @brief 通过常量位校验 v2 数据包格式
+ *
+ * @details v2 硬件分两类：会报告压力的新硬件，以及不报告压力的老硬件。
+ *          - reports_pressure 为真：要求 (byte0 & 0x0c)==0x04 且
+ *            (byte3 & 0x0f)==0x02；
+ *          - 否则若 (byte0 & 0xc0)==0x80（双指包特征）：要求
+ *            (byte0 & 0x0c)==0x0c 且 (byte3 & 0x0e)==0x08；
+ *          - 其余按单指/三指包处理：要求 (byte0 & 0x3c)==0x3c、
+ *            (byte1 & 0xf0)==0x00、(byte3 & 0x3e)==0x38、(byte4 & 0xf0)==0x00。
+ *          常量位不符即视为无效包。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return 符合对应格式返回 1，否则返回 0
+ */
 
 static int elantech_packet_check_v2(struct psmouse *psmouse)
 {
@@ -652,9 +899,18 @@ static int elantech_packet_check_v2(struct psmouse *psmouse)
     return (packet[0] & 0x3c) == 0x3c && (packet[1] & 0xf0) == 0x00 && (packet[3] & 0x3e) == 0x38 && (packet[4] & 0xf0) == 0x00;
 }
 
-/*
- * We check the constant bits to determine what packet type we get,
- * so packet checking is mandatory for v3 and later hardware.
+/**
+ * @brief 依据常量位识别 v3 数据包类型
+ *
+ * @details 先与去抖图案 {0xc4, 0xff, 0xff, 0x02, 0xff, 0xff} 比较（其 byte0、
+ *          byte3 与 HEAD 包特征相同，必须优先排除），命中返回 PACKET_DEBOUNCE；
+ *          再判断 (byte0 & 0x0c)==0x04 且 (byte3 & 0xcf)==0x02 为 PACKET_V3_HEAD；
+ *          (byte0 & 0x0c)==0x0c 且 (byte3 & 0xce)==0x0c 为 PACKET_V3_TAIL；其余
+ *          返回 PACKET_UNKNOWN。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return PACKET_DEBOUNCE、PACKET_V3_HEAD、PACKET_V3_TAIL 或 PACKET_UNKNOWN
  */
 static int elantech_packet_check_v3(struct psmouse *psmouse)
 {
@@ -680,6 +936,18 @@ static int elantech_packet_check_v3(struct psmouse *psmouse)
     return PACKET_UNKNOWN;
 }
 
+/**
+ * @brief 依据常量位识别 v4 数据包类型
+ *
+ * @details 三类包都要求 (byte0 & 0x0c)==0x04，再按 byte3 的低 5 位区分：
+ *          0x11 为 PACKET_V4_HEAD，0x12 为 PACKET_V4_MOTION，0x10 为
+ *          PACKET_V4_STATUS；其他取值返回 PACKET_UNKNOWN。v4 没有去抖包。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return PACKET_V4_HEAD、PACKET_V4_MOTION、PACKET_V4_STATUS 或 PACKET_UNKNOWN
+ */
+
 static int elantech_packet_check_v4(struct psmouse *psmouse)
 {
     unsigned char *packet = psmouse->packet;
@@ -699,8 +967,25 @@ static int elantech_packet_check_v4(struct psmouse *psmouse)
     return PACKET_UNKNOWN;
 }
 
-/*
- * Process byte stream from mouse and handle complete packets
+/**
+ * @brief Elantech 协议入口：凑包、校验并上报
+ *
+ * @details pktcnt 小于 pktsize（v1 为 4，其余版本由初始化设为 6）时返回
+ *          @c PSMOUSE_GOOD_DATA 继续收字节。凑满后若 etd->debug 大于 1 先转储
+ *          数据包，再按硬件版本处理：
+ *          - v1：启用 paritycheck 时做奇偶校验，失败返回 @c PSMOUSE_BAD_DATA，
+ *            否则交给 elantech_report_absolute_v1；
+ *          - v2：命中去抖图案直接返回 @c PSMOUSE_FULL_PACKET 丢弃，奇偶校验失败
+ *            返回 @c PSMOUSE_BAD_DATA，否则上报；
+ *          - v3：识别包类型，去抖包丢弃，未知包返回 @c PSMOUSE_BAD_DATA，
+ *            其余交给 elantech_report_absolute_v3；
+ *          - v4：未知包返回 @c PSMOUSE_BAD_DATA，其余交给
+ *            elantech_report_absolute_v4。
+ *          正常处理完均返回 @c PSMOUSE_FULL_PACKET。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return @c PSMOUSE_GOOD_DATA、@c PSMOUSE_FULL_PACKET 或 @c PSMOUSE_BAD_DATA
  */
 static psmouse_ret_t elantech_process_byte(struct psmouse *psmouse)
 {
@@ -762,13 +1047,27 @@ static psmouse_ret_t elantech_process_byte(struct psmouse *psmouse)
 
             elantech_report_absolute_v4(psmouse, packet_type);
             break;
+        default:
+            break;
     }
 
     return PSMOUSE_FULL_PACKET;
 }
 
-/*
- * Put the touchpad into absolute mode
+/**
+ * @brief 把触摸板从相对模式切换到绝对模式
+ *
+ * @details 按硬件版本写入模式寄存器并记录到 etd：v1 写 0x10=0x16、0x11=0x8f；
+ *          v2 写 0x10=0x54、0x11=0x88、0x21=0x60；v3 只写 0x10=0x0b；v4 写
+ *          0x07=0x01 后跳过 0x10 回读。写寄存器成功时进入回读阶段：最多尝试
+ *          ETP_READ_BACK_TRIES（5）次、每次间隔 ETP_READ_BACK_DELAY（2000 ms）
+ *          读回 0x10，v1 还要求 ETP_R10_ABSOLUTE_MODE 位已置位，否则判为失败；
+ *          这一步同时用于等待 v2 硬件完成初始化。任何失败都会打印错误日志并返回
+ *          非 0。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return 0 成功，-1 表示写寄存器、回读或模式位检查失败
  */
 static int elantech_set_absolute_mode(struct psmouse *psmouse)
 {
@@ -818,6 +1117,8 @@ static int elantech_set_absolute_mode(struct psmouse *psmouse)
             }
 
             goto skip_readback_reg_10; /* v4 has no reg 0x10 to read */
+        default:
+            break;
     }
 
     if (rc == 0) {
@@ -855,6 +1156,34 @@ skip_readback_reg_10:
 
     return rc;
 }
+
+/**
+ * @brief 按硬件版本确定坐标量程（v4 还计算触点宽度基准）
+ *
+ * @details 分版本处理：
+ *          - v1：直接使用 ETP_XMIN_V1/ETP_YMIN_V1/ETP_XMAX_V1/ETP_YMAX_V1；
+ *          - v2：特定固件（0x020800、0x020b00、0x020030）用 ETP_*_V2 常量；
+ *            否则查询 ETP_FW_ID_QUERY，取 param[1] 的 bit4 判断是否固定 DPI：
+ *            当 IC 版本为 0x14 且固定 DPI 时再查 ETP_SAMPLE_QUERY，用
+ *            capabilities 与采样值推算 x_max/y_max；固件 0x040216 固定
+ *            819×405，0x040219、0x040215 固定 900×500；其余按
+ *            (capabilities - i) × 64 计算，i 在固件 0x0208xx 时取 1、否则取 2；
+ *          - v3：查询 FW_ID，用 param[0] 的高低半字节与 param[1]、param[2]
+ *            拼出 12 位 x_max 与 y_max；
+ *          - v4：同 v3 拼出量程，再取 capabilities[1] 作为迹线数 traces，要求
+ *            traces 在 2～x_max 之间，否则判为非法；宽度基准
+ *            width = x_max / (traces - 1)。
+ *          v2 的部分分支与 v3/v4 不写 x_min、y_min，由调用者初始化为 0。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] x_min 横向最小值
+ * @param[out] y_min 纵向最小值
+ * @param[out] x_max 横向最大值
+ * @param[out] y_max 纵向最大值
+ * @param[out] width v4 触点宽度基准，其他版本不变
+ *
+ * @return 0 成功；-1 表示查询命令失败或 v4 迹线数非法
+ */
 
 static int elantech_set_range(struct psmouse *psmouse, uint32_t *x_min, uint32_t *y_min, uint32_t *x_max, uint32_t *y_max, uint32_t *width)
 {
@@ -942,14 +1271,35 @@ static int elantech_set_range(struct psmouse *psmouse, uint32_t *x_min, uint32_t
     return 0;
 }
 
-/*
- * (value from firmware) * 10 + 790 = dpi
- * we also have to convert dpi to dots/mm (*10/254 to avoid floating point)
+/**
+ * @brief 把固件给出的分辨率编码换算为点每毫米
+ *
+ * @details 固件值满足 dpi = val × 10 + 790；函数再按 1 英寸 = 25.4 mm 把它换算成
+ *          dots/mm，用先乘 10 再除以 254 的方式避免浮点运算，返回
+ *          (val × 10 + 790) × 10 / 254。
+ *
+ * @param[in] val 固件分辨率编码
+ *
+ * @return 换算后的点每毫米值
  */
 static uint32_t elantech_convert_res(uint32_t val)
 {
     return (val * 10 + 790) * 10 / 254;
 }
+
+/**
+ * @brief 查询 v4 硬件并换算 X/Y 分辨率
+ *
+ * @details 用 elantech_send_cmd 发送 ETP_RESOLUTION_QUERY；失败返回 -1。成功时
+ *          取 param[1] 的低半字节换算为 x_res、高半字节换算为 y_res，换算由
+ *          elantech_convert_res 完成。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] x_res 横向分辨率（点每毫米）
+ * @param[out] y_res 纵向分辨率（点每毫米）
+ *
+ * @return 0 成功，-1 查询失败
+ */
 
 static int elantech_get_resolution_v4(struct psmouse *psmouse, uint32_t *x_res, uint32_t *y_res)
 {
@@ -965,8 +1315,26 @@ static int elantech_get_resolution_v4(struct psmouse *psmouse, uint32_t *x_res, 
     return 0;
 }
 
-/*
- * Set the appropriate event bits for the input subsystem
+/**
+ * @brief 按硬件版本登记输入设备的按键、绝对轴与 MT 能力
+ *
+ * @details 先调用 elantech_set_range 取得量程（失败返回 -1），统一置位
+ *          INPUT_PROPERTIES_POINTER、EV_KEY、EV_ABS，清除 EV_REL，并登记
+ *          BTN_LEFT、BTN_RIGHT、BTN_TOUCH、BTN_TOOL_FINGER、BTN_TOOL_DOUBLETAP、
+ *          BTN_TOOL_TRIPLETAP。随后分版本补充：
+ *          - v1：老固件且具备摇杆能力时加 BTN_FORWARD、BTN_BACK，登记 ABS_X/Y；
+ *          - v2：加 BTN_TOOL_QUADTAP 与 INPUT_PROPERTIES_SEMI_MT 后落穿到 v3；
+ *          - v3：登记 ABS_X/Y，reports_pressure 时加 ABS_PRESSURE 与
+ *            ABS_TOOL_WIDTH，初始化 2 个 MT 槽与 MT 位置轴；
+ *          - v4：查询分辨率（失败仅告警，分辨率保持 0），加 BUTTONPAD 属性、
+ *            去掉 BTN_RIGHT、加 BTN_TOOL_QUADTAP，登记 ABS_X/Y 及其分辨率、
+ *            压力与宽度，初始化 ETP_MAX_FINGERS 个 MT 槽、MT 位置轴及分辨率、
+ *            MT 压力，并以 ETP_WMAX_V2×width 作为 ABS_MT_TOUCH_MAJOR 上限。
+ *          最后把 y_max 与 width 记入 etd，供包解析时做 Y 轴翻转与宽度换算。
+ *
+ * @param[in,out] psmouse psmouse 设备
+ *
+ * @return 0 成功，-1 表示量程查询失败
  */
 static int elantech_set_input_params(struct psmouse *psmouse)
 {
@@ -1061,6 +1429,8 @@ static int elantech_set_input_params(struct psmouse *psmouse)
              */
             input_set_abs_params(dev, ABS_MT_TOUCH_MAJOR, 0, ETP_WMAX_V2 * width, 0, 0);
             break;
+        default:
+            break;
     }
 
     etd->y_max = y_max;
@@ -1075,8 +1445,18 @@ struct elantech_attr_data {
     unsigned char   reg;
 };
 
-/*
- * Display a register value by reading a sysfs entry
+/**
+ * @brief 读取寄存器属性的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 由 field_offset 定位 etd 中的字段；attr->reg 非 0 时先调用
+ *          elantech_read_reg 把寄存器值刷新到该字段。输出时若读寄存器失败则打印
+ *          -1，否则打印字段值（十六进制 0x%02x）。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性描述，提供字段偏移与寄存器地址
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
  */
 static ssize_t elantech_show_int_attr(struct psmouse *psmouse, void *data,
                                       char *buf)
@@ -1092,8 +1472,21 @@ static ssize_t elantech_show_int_attr(struct psmouse *psmouse, void *data,
     return sprintf(buf, "0x%02x\n", (attr->reg && rc) ? -1 : *reg);
 }
 
-/*
- * Write a register value by writing a sysfs entry
+/**
+ * @brief 写入寄存器属性的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 用 kstrtou8 以十六进制解析 buf（失败返回错误码）。v1 硬件对 0x10 号
+ *          寄存器强制置 ETP_R10_ABSOLUTE_MODE 位、对 0x11 号强制置
+ *          ETP_R11_4_BYTE_MODE 位，防止用户关闭绝对模式或四字节模式。随后在
+ *          attr->reg 为 0（纯软件字段）或写寄存器成功时更新对应字段，最后返回
+ *          count；写寄存器失败也返回 count，仅字段不更新。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性描述，提供字段偏移与寄存器地址
+ * @param[in] buf 用户输入文本（十六进制）
+ * @param[in] count buf 的有效长度
+ *
+ * @return 成功返回 count，解析失败返回 kstrtou8 的错误码
  */
 static ssize_t elantech_set_int_attr(struct psmouse *psmouse,
                                      void *data, const char *buf, size_t count)
@@ -1166,6 +1559,19 @@ static struct attribute_group elantech_attr_group = {
 };
 #endif
 
+/**
+ * @brief 判断固件版本查询结果是否像真正的 Elantech 触摸板
+ *
+ * @details param[0] 为 0 时直接判为无效；param[1] 为 0 时视为有效；否则若
+ *          param[2] 恰好等于通用 PS/2 鼠标的采样率之一（200、100、80、60、40、
+ *          20、10），说明更像普通鼠标，判为无效；其余情况判为有效。此检查用于
+ *          排除同样会响应 Elantech 魔数敲键的 Logitech 等设备。
+ *
+ * @param[in] param 固件版本查询返回的 3 字节
+ *
+ * @return true 表示签名有效，false 表示疑似非 Elantech 设备
+ */
+
 static bool elantech_is_signature_valid(const unsigned char *param)
 {
     static const unsigned char rates[] = {200, 100, 80, 60, 40, 20, 10};
@@ -1188,8 +1594,20 @@ static bool elantech_is_signature_valid(const unsigned char *param)
     return true;
 }
 
-/*
- * Use magic knock to detect Elantech touchpad
+/**
+ * @brief 用魔数敲键探测 Elantech 触摸板
+ *
+ * @details 先发 RESET_DIS，再发 DISABLE 与 3 次 SETSCALE11，最后 GETINFO 读取
+ *          3 字节应答；任一命令失败即返回 -1。应答必须为 0x3c、0x03 且第 3
+ *          字节为 0xc8 或 0x00，否则判为不是 Elantech。随后用 Synaptics 风格
+ *          命令查询固件版本，并由 elantech_is_signature_valid 过滤掉伪装设备。
+ *          探测成功且 set_properties 为真时登记厂商 "Elantech" 与名称
+ *          "Touchpad"。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] set_properties 是否把厂商与名称写入 psmouse
+ *
+ * @return 0 表示识别为 Elantech，-1 表示命令失败或签名不匹配
  */
 int elantech_detect(struct psmouse *psmouse, bool set_properties)
 {
@@ -1239,8 +1657,13 @@ int elantech_detect(struct psmouse *psmouse, bool set_properties)
     return 0;
 }
 
-/*
- * Clean up sysfs entries when disconnecting
+/**
+ * @brief Elantech 断开回调：释放私有状态
+ *
+ * @details 移除 sysfs 属性组的动作被 \#if 0 屏蔽，实际只释放 psmouse->private
+ *          指向的 elantech_data 并把该指针置空。
+ *
+ * @param[in,out] psmouse psmouse 设备
  */
 static void elantech_disconnect(struct psmouse *psmouse)
 {
@@ -1252,8 +1675,16 @@ static void elantech_disconnect(struct psmouse *psmouse)
     psmouse->private = NULL;
 }
 
-/*
- * Put the touchpad back into absolute mode when reconnecting
+/**
+ * @brief Elantech 重连回调：复位后重新探测并回到绝对模式
+ *
+ * @details 依次执行 psmouse_reset、elantech_detect（不登记属性）与
+ *          elantech_set_absolute_mode；探测或模式设置失败返回 -1，成功返回 0。
+ *          psmouse_reset 的返回值未被检查。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return 0 成功，-1 表示探测失败或无法切回绝对模式
  */
 static int elantech_reconnect(struct psmouse *psmouse)
 {
@@ -1271,8 +1702,20 @@ static int elantech_reconnect(struct psmouse *psmouse)
     return 0;
 }
 
-/*
- * determine hardware version and set some properties according to it.
+/**
+ * @brief 由固件版本推导硬件版本并设置相应工作参数
+ *
+ * @details 取固件版本 bit19:16 作为 IC 版本号 ver。固件低于 0x020030 或恰为
+ *          0x020600 的老设备一律按硬件版本 1 处理；否则 ver 为 2 或 4 映射为
+ *          硬件版本 2、5 映射为 3、6 映射为 4，其他取值返回 -1。随后选择查询
+ *          命令实现（硬件版本不低于 3 用 elantech_send_cmd，否则用
+ *          synaptics_send_cmd），默认打开奇偶校验；对固件 0x020022、0x020600
+ *          打开 jumpy_cursor 坐标跳变规避；硬件版本大于 1 时把 debug 设为 1，
+ *          且固件不低于 0x020800 时置 reports_pressure。
+ *
+ * @param[in,out] etd 待填充的设备状态，fw_version 须已就绪
+ *
+ * @return 0 成功，-1 表示未知的硬件版本
  */
 static int elantech_set_properties(struct elantech_data *etd)
 {
@@ -1327,8 +1770,23 @@ static int elantech_set_properties(struct elantech_data *etd)
     return 0;
 }
 
-/*
- * Initialize the touchpad and create sysfs entries
+/**
+ * @brief 初始化 Elantech 触摸板并登记协议回调
+ *
+ * @details 分配并清零 elantech_data 挂到 psmouse->private（失败返回 -ENOMEM），
+ *          复位设备后预计算 256 项奇偶校验表（parity[i] = parity[i & (i-1)] ^ 1）。
+ *          随后重新查询固件版本拼成 24 位 fw_version，调用
+ *          elantech_set_properties 判定硬件版本，打印版本信息，再查询能力字节
+ *          存入 etd->capabilities。接着设置绝对模式、登记输入设备参数，创建
+ *          sysfs 属性组（实际被 \#if 0 禁用，error 恒为 0），最后装上
+ *          elantech_process_byte 协议处理函数、disconnect/reconnect 回调，并按
+ *          硬件版本设置包长（版本 1 为 4 字节，其余为 6 字节）。任一步失败都跳转
+ *          init_fail 释放私有数据并返回 -1。
+ *
+ * @param[in,out] psmouse 已被 elantech_detect 识别的设备
+ *
+ * @return 0 成功；-ENOMEM 表示内存不足；-1 表示版本/能力查询、模式设置或参数
+ *         登记失败
  */
 int elantech_init(struct psmouse *psmouse)
 {

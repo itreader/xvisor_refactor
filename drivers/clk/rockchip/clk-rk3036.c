@@ -16,6 +16,15 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rk3036.c
+ * @brief Rockchip RK3036 时钟控制器（CRU）的时钟表与初始化。
+ *
+ * 文件给出 RK3036 的 PLL 速率表、CPU 频率与分频表、各路复用/分频/门控
+ * 时钟描述符，并在 rk3036_clock_init 中完成 PLL、分支时钟、ARMCLK、
+ * 软复位与重启通知的注册。
+ */
+
 #include <dt-bindings/clock/rk3036-cru.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
@@ -28,12 +37,26 @@
 #define RK3036_I2S_FRAC_MAX_PRATE   600000000
 #define RK3036_SPDIF_FRAC_MAX_PRATE 600000000
 
+/**
+ * @enum rk3036_plls
+ * @brief RK3036 三路 PLL 在 rk3036_pll_clocks 数组中的下标。
+ *
+ * - apll：应用处理器 PLL，供 ARMCLK 使用，带完整速率表。
+ * - dpll：DDR PLL，速率表为空，按硬件当前配置工作。
+ * - gpll：通用 PLL，供外设与总线使用，带完整速率表并启用速率同步标志。
+ */
 enum rk3036_plls {
     apll,
     dpll,
     gpll,
 };
 
+/*
+ * RK3036 的 PLL 速率表，按频率从高到低排列，最后一项是 rate 为 0 的哨兵。
+ * 每个条目由 RK3036_PLL_RATE 展开为 rate、refdiv、fbdiv、postdiv1、postdiv2、
+ * dsmpd 与 frac 七个字段：输出频率等于 24MHz 乘 fbdiv 再除以 refdiv 与两级
+ * 后分频之积；dsmpd 为 1 表示小数分频关闭，frac 为小数部分。
+ */
 static struct rockchip_pll_rate_table rk3036_pll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(1608000000, 1, 67, 1, 1, 1, 0),
@@ -81,6 +104,12 @@ static struct rockchip_pll_rate_table rk3036_pll_rates[] = {
     {/* sentinel */},
 };
 
+/*
+ * CLKSEL_CON(1) 中各分频字段的掩码与移位：PERI 位于第 3 到 0 位，ACLK 位于
+ * 第 6 到 4 位，HCLK 位于第 9 到 8 位，PCLK 位于第 14 到 12 位；CPU 分频位于
+ * CLKSEL_CON(0) 第 12 到 8 位。这些常量只描述位段，真正写入需配合高 16 位
+ * 写使能掩码。
+ */
 #define RK3036_DIV_CPU_MASK   0x1f
 #define RK3036_DIV_CPU_SHIFT  8
 
@@ -93,11 +122,20 @@ static struct rockchip_pll_rate_table rk3036_pll_rates[] = {
 #define RK3036_DIV_PCLK_MASK  0x7
 #define RK3036_DIV_PCLK_SHIFT 12
 
+/*
+ * 构造 CPU 频率表中的一条分频设置：reg 指向 CLKSEL_CON(1)，val 用
+ * HIWORD_UPDATE 生成，把分频值放到低 16 位、把同宽度的掩码放到高 16 位，
+ * 这样一次写寄存器只修改 PERI 分频位段，其余位保持不变。
+ */
 #define RK3036_CLKSEL1(_core_periph_div)                                                                                                             \
     {                                                                                                                                                \
         .reg = RK2928_CLKSEL_CON(1), .val = HIWORD_UPDATE(_core_periph_div, RK3036_DIV_PERI_MASK, RK3036_DIV_PERI_SHIFT)                             \
     }
 
+/*
+ * 构造 CPU 频率表条目：prate 为目标主频，divs 数组里存放该频率下需要同步
+ * 更新的分频寄存器与值。RK3036 只维护一项，即 CLKSEL_CON(1) 的 PERI 分频。
+ */
 #define RK3036_CPUCLK_RATE(_prate, _core_periph_div)                                                                                                 \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -106,11 +144,21 @@ static struct rockchip_pll_rate_table rk3036_pll_rates[] = {
         },                                                                                                                                          \
     }
 
+/*
+ * RK3036 的 CPU 频率与配套分频表，频率由高到低排列。切换主频时驱动会按
+ * prate 查找条目并写入对应的 CLKSEL_CON(1) 分频值，PERI 分频固定为 4，
+ * 使外设总线频率随主频变化保持在允许范围内。
+ */
 static struct rockchip_cpuclock_rate_table rk3036_cpuclock_rates[] __initdata = {
     RK3036_CPUCLK_RATE(1200000000, 4), RK3036_CPUCLK_RATE(1008000000, 4), RK3036_CPUCLK_RATE(816000000, 4),
     RK3036_CPUCLK_RATE(600000000, 4),  RK3036_CPUCLK_RATE(408000000, 4),  RK3036_CPUCLK_RATE(312000000, 4),
 };
 
+/*
+ * ARMCLK 的寄存器布局描述：core_reg 指向 CLKSEL_CON(0)；div_core_shift 为 0、
+ * div_core_mask 为 0x1f，对应核心分频位段；mux_core_shift 为 7、掩码为 1，
+ * 取 0 选择主时钟 apll，取 1 选择备用时钟 gpll_armclk。
+ */
 static const struct rockchip_cpuclock_reg_data rk3036_cpuclock_data = {
     .core_reg       = RK2928_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -121,6 +169,10 @@ static const struct rockchip_cpuclock_reg_data rk3036_cpuclock_data = {
     .mux_core_mask  = 0x1,
 };
 
+/*
+ * 各时钟的父时钟名数组，数组下标即复用器寄存器中的取值。PNAME 宏把每个
+ * 数组定义为静态常量字符指针数组并放入 init 段，供分支描述符引用。
+ */
 PNAME(mux_pll_p)                                                = {"xin24m", "xin24m"};
 
 PNAME(mux_armclock_p)                                           = {"apll", "gpll_armclk"};
@@ -143,16 +195,33 @@ PNAME(mux_uart2_p)                                              = {"uart2_src", 
 PNAME(mux_mac_p)                                                = {"mac_pll_src", "rmii_clockin"};
 PNAME(mux_dclock_p)                                             = {"dclock_lcdc", "dclock_cru"};
 
+/*
+ * 三路 PLL 的描述符数组，下标与 enum rk3036_plls 一致。每个 PLL 条目记录
+ * 类型 pll_rk3036、平台时钟编号、名字、父时钟名数组、标志、PLL_CON 偏移、
+ * MODE_CON 偏移与模式位、锁定状态位，以及可选的速率表；GPLL 带
+ * ROCKCHIP_PLL_SYNC_RATE，表示改频时要按速率表校正参数。
+ */
 static struct rockchip_pll_clock rk3036_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3036, PLL_APLL, "apll", mux_pll_p, 0, RK2928_PLL_CON(0), RK2928_MODE_CON, 0, 5, 0, rk3036_pll_rates),
     [dpll] = PLL(pll_rk3036, PLL_DPLL, "dpll", mux_pll_p, 0, RK2928_PLL_CON(4), RK2928_MODE_CON, 4, 4, 0, NULL),
     [gpll] = PLL(pll_rk3036, PLL_GPLL, "gpll", mux_pll_p, 0, RK2928_PLL_CON(12), RK2928_MODE_CON, 12, 6, ROCKCHIP_PLL_SYNC_RATE, rk3036_pll_rates),
 };
 
+/*
+ * 分支时钟的通用标志组合：
+ * - MFLAGS 为复用器高位掩码写，修改复用选择时只影响目标位段。
+ * - DFLAGS 为分频器高位掩码写，修改分频值时只影响目标位段。
+ * - GFLAGS 同时启用门控高位掩码写与“写 1 关闭门控”的极性。
+ */
 #define MFLAGS CLK_MUX_HIWORD_MASK
 #define DFLAGS CLK_DIVIDER_HIWORD_MASK
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 的第 8 位起取 2 位宽，
+ * 在源时钟、小数分频输出与 12MHz 或 24MHz 晶振之间选择，并带
+ * CLK_SET_RATE_PARENT，改频时允许向上游传播。
+ */
 static struct rockchip_clock_branch rk3036_uart0_fracmux __initdata =
     MUX(SCLK_UART0, "sclock_uart0", mux_uart0_p, CLK_SET_RATE_PARENT, RK2928_CLKSEL_CON(13), 8, 2, MFLAGS);
 
@@ -168,6 +237,15 @@ static struct rockchip_clock_branch rk3036_i2s_fracmux __initdata =
 static struct rockchip_clock_branch rk3036_spdif_fracmux __initdata =
     MUX(SCLK_SPDIF, "sclock_spdif", mux_spdif_p, 0, RK2928_CLKSEL_CON(5), 8, 2, MFLAGS);
 
+/*
+ * RK3036 的主分支时钟表，按芯片时钟架构图分组。条目类型包括：
+ * - GATE：在 CLKGATE_CON 的指定偏移与位号上创建门控，GFLAGS 提供高位掩码。
+ * - COMPOSITE：同一 CLKSEL_CON 内复用器加后级分频器，再挂一个门控。
+ * - COMPOSITE_NOMUX、COMPOSITE_NODIV：省略复用器或分频器的简化组合。
+ * - COMPOSITE_FRACMUX：小数分频器加输出复用器，末尾给出父时钟最大频率。
+ * - DIV、FACTOR、FACTOR_GATE：纯分频器、固定比例因子与带门控的比例因子。
+ * 寄存器偏移统一由 RK2928_CLKSEL_CON、RK2928_CLKGATE_CON 等宏换算。
+ */
 static struct rockchip_clock_branch rk3036_clock_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 1
@@ -378,10 +456,34 @@ static struct rockchip_clock_branch rk3036_clock_branches[] __initdata = {
     GATE(PCLK_GPIO2, "pclock_gpio2", "pclock_peri", 0, RK2928_CLKGATE_CON(8), 11, GFLAGS),
 };
 
+/*
+ * 关键时钟名单：包含 ARMCLK、CPU/外设总线时钟与 DDR 控制器时钟。注册完成
+ * 后逐个提升引用计数并禁止关闭，防止内核时钟框架在晚期初始化时误关门控。
+ */
 static const char *const rk3036_critical_clocks[] __initconst = {
     "armclk", "aclock_cpu", "aclock_peri", "hclock_peri", "pclock_peri", "pclock_ddrupctl",
 };
 
+/**
+ * @brief 初始化 RK3036 时钟控制器并注册全部时钟。
+ *
+ * 主要步骤与失败处理：
+ * - 映射 CRU 寄存器区；失败时打印错误并返回，此时无需解映射。
+ * - 先把 CLKSEL_CON(13) 第 11 到 10 位写成 2，把 uart_pll_clock 固定选择
+ *   GPLL，保证串口时钟源稳定可用。
+ * - 调用 rockchip_clock_init 建立提供者上下文；失败时打印错误、解除映射并
+ *   返回，不注册任何时钟。
+ * - 以 20 比 1 的固定比例从 xin24m 派生 usb480m；失败只告警并继续，因为
+ *   该时钟不是启动所必需。
+ * - 依次注册 PLL 表（GRF 状态寄存器偏移 0x14c 用于读取锁定状态）、分支
+ *   时钟表与 ARMCLK；ARMCLK 使用 mux_armclock_p 两个父时钟和独立的 CPU
+ *   频率表。
+ * - 保护关键时钟，注册 9 组软复位寄存器（基址 0x110，高位掩码写），再以
+ *   0x100 的 GLB_SRST_FST 注册重启通知。
+ * - 最后把上下文注册为设备树的时钟提供者。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3036_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

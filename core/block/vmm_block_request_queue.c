@@ -35,24 +35,24 @@
  * @brief 块设备请求队列工作任务，封装异步I/O处理的上下文
  */
 struct block_request_queue_work {
-    vmm_block_request_queue_t *brq; /**< 块请求队列 */
+    vmm_block_request_queue_t *brq;  /**< 块请求队列 */
     double_list_t              head; /**< 链表头 */
     vmm_work_t                 work; /**< 工作项 */
-    bool                       is_rw; /**< is_rw成员 */
+    bool                       is_rw;
 
     union {
         struct {
-            vmm_request_t *r; /**< r */
-            void *private; /**< 私有数据 */
-        } rw; /**< 读写 */
+            vmm_request_t *r;
+            void *private;                                     /**< 私有数据 */
+        } rw;                                                  /**< 读写 */
 
         struct {
             void (*func)(vmm_block_request_queue_t *, void *); /**< 函数指针 */
-            void *private; /**< 私有数据 */
-        } w; /**< w */
-    } d; /**< d */
+            void *private;                                     /**< 私有数据 */
+        } w;
+    } d;
 
-    bool is_free; /**< is_free成员 */
+    bool is_free;
 };
 
 /**
@@ -67,14 +67,14 @@ static int block_request_queue_cache_rw(vmm_block_request_queue_t *brq, vmm_requ
 
     switch (r->type) {
         case VMM_REQUEST_READ:
-            if (brq->ops->read_cache) {
+            if (brq->ops->read_cache != NULL) {
                 rc = brq->ops->read_cache(brq, r, brq->private);
             }
 
             break;
 
         case VMM_REQUEST_WRITE:
-            if (brq->ops->write_cache) {
+            if (brq->ops->write_cache != NULL) {
                 rc = brq->ops->write_cache(brq, r, brq->private);
             }
 
@@ -101,9 +101,9 @@ static int block_request_queue_queue_rw(vmm_block_request_queue_t *brq, vmm_requ
 
     vmm_spin_lock_irq_save(&brq->wait_queue_lock, flags);
 
-    if (list_empty(&brq->wq_rw_free_list)) {
-        rc = VMM_ERR_NOMEM; /**< VMM_ERR_NOMEM成员 */
-        goto done; /**< done成员 */
+    if (list_empty(&brq->wq_rw_free_list) != 0) {
+        rc = VMM_ERR_NOMEM;
+        goto done;
     }
 
     bwork = list_first_entry(&brq->wq_rw_free_list, struct block_request_queue_work, head);
@@ -111,7 +111,7 @@ static int block_request_queue_queue_rw(vmm_block_request_queue_t *brq, vmm_requ
     bwork->is_rw  = TRUE;
     bwork->d.rw.r = r;
 
-    if (r) {
+    if (r != NULL) {
         bwork->d.rw.private = r->private;
         r->private          = bwork;
     } else {
@@ -132,7 +132,8 @@ done:
 /**
  * @brief 块设备请求队列的工作项处理函数
  * @param brq 块设备请求队列指针
- * @param (*w_func 指针参数
+ * @param w_func 指针参数
+ * @param w_private 传递给w_func工作回调的私有数据指针
  * @return 成功返回VMM_OK，失败返回错误码
  */
 static int block_request_queue_queue_work(vmm_block_request_queue_t *brq, void (*w_func)(vmm_block_request_queue_t *, void *), void *w_private)
@@ -143,9 +144,9 @@ static int block_request_queue_queue_work(vmm_block_request_queue_t *brq, void (
 
     vmm_spin_lock_irq_save(&brq->wait_queue_lock, flags);
 
-    if (list_empty(&brq->wq_w_free_list)) {
-        rc = VMM_ERR_NOMEM; /**< VMM_ERR_NOMEM成员 */
-        goto done; /**< done成员 */
+    if (list_empty(&brq->wq_w_free_list) != 0) {
+        rc = VMM_ERR_NOMEM;
+        goto done;
     }
 
     bwork = list_first_entry(&brq->wq_w_free_list, struct block_request_queue_work, head);
@@ -179,7 +180,7 @@ static void block_request_queue_dequeue_work(struct block_request_queue_work *bw
     bwork->is_free = TRUE;
 
     if (bwork->is_rw) {
-        if (bwork->d.rw.r) {
+        if (bwork->d.rw.r != NULL) {
             bwork->d.rw.r->private = bwork->d.rw.private;
         }
 
@@ -207,14 +208,14 @@ static int block_request_queue_abort_rw(vmm_block_request_queue_t *brq, vmm_requ
     struct block_request_queue_work *bwork;
 
     if (!brq || !r || !r->private) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     bwork = r->private;
 
     rc    = vmm_workqueue_stop_work(&bwork->work);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -222,7 +223,7 @@ static int block_request_queue_abort_rw(vmm_block_request_queue_t *brq, vmm_requ
         block_request_queue_dequeue_work(bwork);
     }
 
-    if (brq->ops->abort) {
+    if (brq->ops->abort != NULL) {
         rc = brq->ops->abort(brq, r, brq->private);
     }
 
@@ -250,7 +251,7 @@ void block_request_queue_rw_done(struct block_request_queue_work *bwork, int err
 
     block_request_queue_dequeue_work(bwork);
 
-    if (error) {
+    if (error != 0) {
         vmm_block_device_fail_request(r);
     } else {
         vmm_block_device_complete_request(r);
@@ -270,12 +271,12 @@ static void block_request_queue_work_func(vmm_work_t *work)
     vmm_block_request_queue_t       *brq   = bwork->brq;
 
     if (!bwork->is_rw) {
-        w_func    = bwork->d.w.func; /**< bwork->d.w.func成员 */
-        w_private = bwork->d.w.private; /**< bwork->d.w.private成员 */
+        w_func    = bwork->d.w.func;
+        w_private = bwork->d.w.private;
         block_request_queue_dequeue_work(bwork);
 
-        if (w_func) {
-            w_func(brq, w_private); /**< w_private)成员 */
+        if (w_func != NULL) {
+            w_func(brq, w_private);
         }
 
         return;
@@ -283,7 +284,7 @@ static void block_request_queue_work_func(vmm_work_t *work)
 
     switch (bwork->d.rw.r->type) {
         case VMM_REQUEST_READ:
-            if (brq->ops->read) {
+            if (brq->ops->read != NULL) {
                 rc = brq->ops->read(brq, bwork->d.rw.r, brq->private);
             } else {
                 rc = VMM_ERR_IO;
@@ -292,7 +293,7 @@ static void block_request_queue_work_func(vmm_work_t *work)
             break;
 
         case VMM_REQUEST_WRITE:
-            if (brq->ops->write) {
+            if (brq->ops->write != NULL) {
                 rc = brq->ops->write(brq, bwork->d.rw.r, brq->private);
             } else {
                 rc = VMM_ERR_IO;
@@ -317,7 +318,7 @@ static void block_request_queue_work_func(vmm_work_t *work)
  */
 static void block_request_queue_flush_work(vmm_block_request_queue_t *brq, void *private)
 {
-    if (brq->ops->flush) {
+    if (brq->ops->flush != NULL) {
         brq->ops->flush(brq, brq->private);
     }
 }
@@ -389,7 +390,8 @@ VMM_ERR_XPORT_SYMBOL(vmm_block_request_queue_async_done);
 /**
  * @brief 块设备请求队列的工作项处理函数
  * @param brq 块设备请求队列指针
- * @param (*w_func 指针参数
+ * @param w_func 指针参数
+ * @param w_private 传递给w_func工作回调的私有数据指针
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_block_request_queue_queue_work(vmm_block_request_queue_t *brq, void (*w_func)(vmm_block_request_queue_t *, void *), void *w_private)
@@ -418,7 +420,7 @@ int vmm_block_request_queue_destroy(vmm_block_request_queue_t *brq)
 
     rc = vmm_workqueue_destroy(brq->wait_queue);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -433,6 +435,11 @@ VMM_ERR_XPORT_SYMBOL(vmm_block_request_queue_destroy);
 
 /**
  * @brief 创建请求队列
+ * @param name 块请求队列名称，用于命名其工作队列线程
+ * @param max_pending 可挂起的请求上限，决定读/写工作项池的容量
+ * @param async_rw 是否以异步方式处理读写请求
+ * @param ops 块请求队列操作集指针（读/写/同步等回调）
+ * @param private 传递给操作集回调的队列私有数据指针
  * @return 成功返回新创建的节点指针，失败返回NULL
  */
 vmm_block_request_queue_t *vmm_block_request_queue_create(
@@ -443,7 +450,7 @@ vmm_block_request_queue_t *vmm_block_request_queue_create(
     struct block_request_queue_work *bwork;
 
     if (!name || !max_pending || !ops) {
-        goto fail; /**< fail成员 */
+        goto fail;
     }
 
     brq = vmm_zalloc(sizeof(*brq));

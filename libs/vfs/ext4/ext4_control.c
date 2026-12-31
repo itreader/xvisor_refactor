@@ -18,7 +18,7 @@
  *
  * @file ext4_control.c
  * @author Anup Patel. (anup@brainfault.org)
- * @brief source file for Ext4 control functions
+ * @brief Ext4 控制层实现
  */
 
 #include <libs/mathlib.h>
@@ -30,6 +30,12 @@
 
 #include "ext4_control.h"
 
+/**
+ * @brief 获取当前本地时间戳
+ *
+ * @return 当前本地时间（秒），截断为 32 位
+ */
+
 uint32_t ext4fs_current_timestamp(void)
 {
     vmm_time_value_t tv;
@@ -38,6 +44,20 @@ uint32_t ext4fs_current_timestamp(void)
 
     return (uint32_t)tv.tv_sec;
 }
+
+/**
+ * @brief 从底层块设备读取文件系统块内的数据
+ *
+ * @details 由块号与块内偏移计算出字节偏移，读取长度为 buf_len。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] blkno 文件系统块号
+ * @param[in] blkoff 块内字节偏移
+ * @param[in] buf_len 读取长度
+ * @param[out] buf 接收缓冲区
+ *
+ * @return VMM_OK 表示完整读取；读取长度不符时返回 VMM_ERR_IO
+ */
 
 int ext4fs_devread(struct ext4fs_control *ctrl, uint32_t blkno, uint32_t blkoff, uint32_t buf_len, char *buf)
 {
@@ -51,6 +71,20 @@ int ext4fs_devread(struct ext4fs_control *ctrl, uint32_t blkno, uint32_t blkoff,
     return (len == buf_len) ? VMM_OK : VMM_ERR_IO;
 }
 
+/**
+ * @brief 向底层块设备写入文件系统块内的数据
+ *
+ * @details 由块号与块内偏移计算出字节偏移，写入长度为 buf_len。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] blkno 文件系统块号
+ * @param[in] blkoff 块内字节偏移
+ * @param[in] buf_len 写入长度
+ * @param[in] buf 待写入数据
+ *
+ * @return VMM_OK 表示完整写入；写入长度不符时返回 VMM_ERR_IO
+ */
+
 int ext4fs_devwrite(struct ext4fs_control *ctrl, uint32_t blkno, uint32_t blkoff, uint32_t buf_len, char *buf)
 {
     uint64_t off, len;
@@ -62,6 +96,20 @@ int ext4fs_devwrite(struct ext4fs_control *ctrl, uint32_t blkno, uint32_t blkoff
 
     return (len == buf_len) ? VMM_OK : VMM_ERR_IO;
 }
+
+/**
+ * @brief 从块设备读取指定 inode
+ *
+ * @details inode 编号从 1 开始；先按每块组 inode 数定位块组，再结合
+ *          inode 表块号与块内偏移读出 ext2_inode。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] inode_no inode 编号（从 1 开始）
+ * @param[out] inode 输出的 inode 缓冲区
+ *
+ * @return VMM_OK 表示成功；inode 所在块组越界返回 VMM_ERR_INVALID；
+ *         其余为设备读取错误
+ */
 
 int ext4fs_control_read_inode(struct ext4fs_control *ctrl, uint32_t inode_no, struct ext2_inode *inode)
 {
@@ -96,6 +144,20 @@ int ext4fs_control_read_inode(struct ext4fs_control *ctrl, uint32_t inode_no, st
     return VMM_OK;
 }
 
+/**
+ * @brief 把指定 inode 写回块设备
+ *
+ * @details inode 编号从 1 开始；先按每块组 inode 数定位块组，再结合
+ *          inode 表块号与块内偏移写入 ext2_inode。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] inode_no inode 编号（从 1 开始）
+ * @param[in] inode 待写入的 inode
+ *
+ * @return VMM_OK 表示成功；inode 所在块组越界返回 VMM_ERR_INVALID；
+ *         其余为设备写入错误
+ */
+
 int ext4fs_control_write_inode(struct ext4fs_control *ctrl, uint32_t inode_no, struct ext2_inode *inode)
 {
     int                  rc;
@@ -128,6 +190,20 @@ int ext4fs_control_write_inode(struct ext4fs_control *ctrl, uint32_t inode_no, s
 
     return VMM_OK;
 }
+
+/**
+ * @brief 为 inode 分配一个空闲磁盘块
+ *
+ * @details 从 inode 所在块组开始轮转扫描所有块组，在块位图中找到第一个
+ *          空闲位，置位并更新块组与超级块的空闲块计数。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] inode_no 目标 inode 编号（从 1 开始），决定起始块组
+ * @param[out] blkno 分配到的块号
+ *
+ * @return VMM_OK 表示成功；块组越界返回 VMM_ERR_INVALID；没有空闲块
+ *         返回 VMM_ERR_NOTAVAIL
+ */
 
 int ext4fs_control_alloc_block(struct ext4fs_control *ctrl, uint32_t inode_no, uint32_t *blkno)
 {
@@ -205,6 +281,18 @@ int ext4fs_control_alloc_block(struct ext4fs_control *ctrl, uint32_t inode_no, u
     return VMM_OK;
 }
 
+/**
+ * @brief 释放一个磁盘块
+ *
+ * @details 由块号减去首个数据块号后定位块组，清除块位图中对应位并更新
+ *          块组与超级块的空闲块计数。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] blkno 待释放的块号
+ *
+ * @return VMM_OK 表示成功；块组越界返回 VMM_ERR_INVALID
+ */
+
 int ext4fs_control_free_block(struct ext4fs_control *ctrl, uint32_t blkno)
 {
     uint32_t             g, b;
@@ -240,6 +328,20 @@ int ext4fs_control_free_block(struct ext4fs_control *ctrl, uint32_t blkno)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 从块组中分配一个空闲 inode
+ *
+ * @details 从父 inode 所在块组开始轮转扫描所有块组，在 inode 位图中找到
+ *          第一个空闲位，置位并更新块组与超级块的空闲 inode 计数。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] parent_inode_no 父 inode 编号（从 1 开始），决定起始块组
+ * @param[out] inode_no 分配到的 inode 编号
+ *
+ * @return VMM_OK 表示成功；块组越界返回 VMM_ERR_INVALID；没有空闲 inode
+ *         返回 VMM_ERR_NOTAVAIL
+ */
 
 int ext4fs_control_alloc_inode(struct ext4fs_control *ctrl, uint32_t parent_inode_no, uint32_t *inode_no)
 {
@@ -317,6 +419,18 @@ int ext4fs_control_alloc_inode(struct ext4fs_control *ctrl, uint32_t parent_inod
     return VMM_OK;
 }
 
+/**
+ * @brief 释放一个 inode
+ *
+ * @details 由 inode 编号定位块组，清除 inode 位图中对应位并更新块组与
+ *          超级块的空闲 inode 计数。
+ *
+ * @param[in] ctrl ext4 控制结构
+ * @param[in] inode_no 待释放的 inode 编号（从 1 开始）
+ *
+ * @return VMM_OK 表示成功；块组越界返回 VMM_ERR_INVALID
+ */
+
 int ext4fs_control_free_inode(struct ext4fs_control *ctrl, uint32_t inode_no)
 {
     uint32_t             g, i;
@@ -350,6 +464,19 @@ int ext4fs_control_free_inode(struct ext4fs_control *ctrl, uint32_t inode_no)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 把脏的元数据写回块设备
+ *
+ * @details 超级块脏时写入字节偏移 1024 处；随后遍历各块组，把脏的组
+ *          描述符、块位图与 inode 位图写回并清除脏标志；最后刷新块设备
+ *          缓存。
+ *
+ * @param[in] ctrl ext4 控制结构
+ *
+ * @return VMM_OK 表示成功；元数据写入不完整返回 VMM_ERR_IO；其余为设备
+ *         写入或缓存刷新错误码
+ */
 
 int ext4fs_control_sync(struct ext4fs_control *ctrl)
 {
@@ -434,6 +561,20 @@ int ext4fs_control_sync(struct ext4fs_control *ctrl)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化 ext4 控制结构并加载文件系统元数据
+ *
+ * @details 保存块设备指针并初始化超级块锁，读取并校验超级块魔数；预计算
+ *          块大小、每块 inode 数、间接块边界与块组数量，然后分配块组数组
+ *          并逐个加载组描述符、块位图和 inode 位图。失败时释放已分配资源。
+ *
+ * @param[in] ctrl 待初始化的控制结构
+ * @param[in] block_device 底层块设备
+ *
+ * @return VMM_OK 表示成功；超级块读取失败返回 VMM_ERR_IO；魔数不匹配返回
+ *         VMM_ERR_NOSYS；内存不足返回 VMM_ERR_NOMEM；其余为设备读取错误
+ */
 
 int ext4fs_control_init(struct ext4fs_control *ctrl, vmm_block_device_t *block_device)
 {
@@ -570,6 +711,16 @@ fail1:
 fail:
     return rc;
 }
+
+/**
+ * @brief 释放 ext4 控制结构占用的资源
+ *
+ * @details 释放所有块组的块位图与 inode 位图，再释放块组数组。
+ *
+ * @param[in] ctrl ext4 控制结构
+ *
+ * @return 始终返回 VMM_OK
+ */
 
 int ext4fs_control_exit(struct ext4fs_control *ctrl)
 {

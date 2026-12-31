@@ -180,6 +180,20 @@ struct sunxi_mmc_host {
     uint32_t               pdes_cnt;
 };
 
+/**
+ * @brief 打开 MMC 控制器所需的时钟与引脚复用
+ *
+ * @details 按 mmc_no（0..3）把对应 GPIO 组的引脚配置为 MMC 功能并设置
+ *          上拉与驱动强度；随后打开 AHB 时钟门控位（8+mmc_no）。再由
+ *          PLL5 配置寄存器算出模块时钟：n 来自 bit12:8，k 来自 bit5:4
+ *          加 1，p 为 1<<bit17:16，频率按 24MHz*n*k/p 计算；超过 400MHz
+ *          时分频 4，否则分频 3，并把该分频写入门控寄存器，同时记录实际
+ *          模块时钟。
+ *
+ * @param[in] host Sunxi MMC 主机私有数据
+ *
+ * @return VMM_OK 表示成功；mmc_no 超出 0..3 时返回 -1
+ */
 static int sunxi_mmc_clock_io_on(struct sunxi_mmc_host *host)
 {
     uint32_t           rval, pll5_clock, divider, n, k, p;
@@ -257,6 +271,17 @@ static int sunxi_mmc_clock_io_on(struct sunxi_mmc_host *host)
     return VMM_OK;
 }
 
+/**
+ * @brief 触发控制器更新时钟并等待完成
+ *
+ * @details 向命令寄存器写入“加载命令 + 等待前序完成 + 更新时钟”组合位，
+ *          然后轮询最高位直到硬件清零，最多 0xfffff 次；超时返回错误，
+ *          否则回写原始中断状态寄存器以清除状态。
+ *
+ * @param[in] host Sunxi MMC 主机私有数据
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_TIMEDOUT 表示等待超时
+ */
 static int sunxi_mmc_update_clock(struct sunxi_mmc_host *host)
 {
     uint32_t cmd, timeout = 0xfffff;
@@ -264,8 +289,8 @@ static int sunxi_mmc_update_clock(struct sunxi_mmc_host *host)
     cmd = (1U << 31) | (1 << 21) | (1 << 13);
     vmm_writel(cmd, &host->reg->cmd);
 
-    while ((vmm_readl(&host->reg->cmd) & 0x80000000) && timeout--)
-        ;
+    while ((vmm_readl(&host->reg->cmd) & 0x80000000) && timeout--) {
+    }
 
     if (!timeout) {
         return VMM_ERR_TIMEDOUT;
@@ -276,6 +301,18 @@ static int sunxi_mmc_update_clock(struct sunxi_mmc_host *host)
     return VMM_OK;
 }
 
+/**
+ * @brief 按给定分频值重新配置卡时钟
+ *
+ * @details 配置分三步且每步都调用 update_clock 等待生效：先清除
+ *          CLKCR 的 bit16 关闭时钟，再改写低 8 位分频值，最后重新置位
+ *          bit16 打开时钟。任一步超时即返回错误。
+ *
+ * @param[in] host Sunxi MMC 主机私有数据
+ * @param[in] div 分频值（写入 CLKCR[7:0]）
+ *
+ * @return VMM_OK 表示成功，否则为 update_clock 的错误码
+ */
 static int sunxi_mmc_config_clock(struct sunxi_mmc_host *host, uint32_t div)
 {
     int      rc;
@@ -318,6 +355,18 @@ static int sunxi_mmc_config_clock(struct sunxi_mmc_host *host, uint32_t div)
     return VMM_OK;
 }
 
+/**
+ * @brief 设置总线时钟与位宽
+ *
+ * @details 时钟非 0 时按 (mod_clock + clock/2) / (clock/2) 取整计算分频
+ *          并重新配置，失败则置 fatal_err 并返回 IO 错误，之后该主机
+ *          不再接受命令。位宽按 8/4/其他映射为 2/1/0 写入 width 寄存器。
+ *
+ * @param[in] mmc MMC 主机控制器
+ * @param[in] ios 总线参数
+ *
+ * @return 0 表示成功；时钟配置失败返回 VMM_ERR_IO
+ */
 static int sunxi_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 {
     uint32_t               clkdiv = 0;
@@ -347,6 +396,16 @@ static int sunxi_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
     return 0;
 }
 
+/**
+ * @brief 卡初始化时复位控制器
+ *
+ * @details 向全局控制寄存器写入 0x7，触发控制器软复位。
+ *
+ * @param[in] mmc MMC 主机控制器
+ * @param[in] card 正在初始化的卡（未使用）
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int sunxi_mmc_init_card(struct mmc_host *mmc, struct mmc_card *card)
 {
     struct sunxi_mmc_host *host = mmc_private(mmc);
@@ -357,6 +416,18 @@ static int sunxi_mmc_init_card(struct mmc_host *mmc, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 以 PIO 方式完成数据收发
+ *
+ * @details 按 4 字节字数循环：读方向等待状态寄存器 FIFO 非空位后从 FIFO
+ *          取字写入 dest；写方向等待 FIFO 未满位后把 src 中的字写入
+ *          FIFO。每次等待最多 0xfffff 次，超时跳到 out 返回超时错误。
+ *
+ * @param[in] host Sunxi MMC 主机私有数据
+ * @param[in] data 数据传输描述
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_TIMEDOUT 表示 FIFO 等待超时
+ */
 static int sunxi_mmc_trans_data_pio(struct sunxi_mmc_host *host, struct mmc_data *data)
 {
     uint32_t  i, timeout = 0xfffff;
@@ -367,8 +438,8 @@ static int sunxi_mmc_trans_data_pio(struct sunxi_mmc_host *host, struct mmc_data
         buff = (uint32_t *)data->dest;
 
         for (i = 0; i < word_cnt; i++) {
-            while (--timeout && (vmm_readl(&host->reg->status) & (1 << 2)))
-                ;
+            while (--timeout && (vmm_readl(&host->reg->status) & (1 << 2))) {
+            }
 
             if (timeout <= 0) {
                 goto out;
@@ -381,8 +452,8 @@ static int sunxi_mmc_trans_data_pio(struct sunxi_mmc_host *host, struct mmc_data
         buff = (uint32_t *)data->src;
 
         for (i = 0; i < word_cnt; i++) {
-            while (--timeout && (vmm_readl(&host->reg->status) & (1 << 3)))
-                ;
+            while (--timeout && (vmm_readl(&host->reg->status) & (1 << 3))) {
+            }
 
             if (timeout <= 0) {
                 goto out;
@@ -402,6 +473,24 @@ out:
     return VMM_OK;
 }
 
+/**
+ * @brief 以 IDMAC 描述符方式启动数据传输
+ *
+ * @details 依据描述符最大长度把缓冲区切成若干段，逐段填写描述符：置
+ *          des_chain/own/dic、设置段长（sun4i 与 sun5i 字段布局不同）、
+ *          缓冲区地址与下一描述符地址，最后一段置 last_des/end_of_ring
+ *          并清 dic。刷新缓冲区与描述符的 cache 后，打开 DMA 使能、软
+ *          复位 IDMA、设置突发与 FIFO 水位、按读写方向打开对应 IDMA
+ *          中断，并把描述符链首地址写入 DLBA。
+ *
+ * @param[in] host Sunxi MMC 主机私有数据
+ * @param[in] data 数据传输描述
+ *
+ * @return 恒返回 VMM_OK（启动阶段不检查硬件响应）
+ *
+ * @note 写入 DLBA 的是描述符的虚拟地址 pdes，而非已算出的物理地址
+ *       pdes_pa；属代码现状，本批仅登记不改。
+ */
 static int sunxi_mmc_trans_data_dma(struct sunxi_mmc_host *host, struct mmc_data *data)
 {
     uint8_t              *buff;
@@ -492,6 +581,28 @@ static int sunxi_mmc_trans_data_dma(struct sunxi_mmc_host *host, struct mmc_data
     return VMM_OK;
 }
 
+/**
+ * @brief 发送命令并可附带数据传输
+ *
+ * @details 若主机此前已标记 fatal_err 则直接返回 IO 错误；CMD12 直接返回
+ *          成功（由自动停止处理）。按响应类型组装命令寄存器位（响应、
+ *          长响应、CRC 校验、初始化命令），带数据时检查缓冲区 4 字节
+ *          对齐、置数据使能与等待前序完成位、按块数设置自动停止，并写
+ *          入块长与字节数。随后选择 DMA（仅在启用 SUNXI_USE_DMA 且字节
+ *          数大于 64）或 PIO 方式传输并下发命令。
+ *
+ *          传输后先轮询原始中断状态，出现错误位或超时立即失败；有数据
+ *          时再等待数据传输完成（多块看 bit14，单块看 bit3）；命令要求
+ *          busy 时还要等待状态寄存器 busy 位清零。最后按响应长度读取
+ *          响应，出错时复位控制器并更新时钟，收尾时清中断状态并置前序
+ *          完成位。
+ *
+ * @param[in] mmc MMC 主机控制器
+ * @param[in,out] cmd 命令，成功时填回响应
+ * @param[in] data 数据传输描述，可为 NULL
+ *
+ * @return 0 表示成功；参数错误返回 VMM_ERR_INVALID，其余为 IO 错误
+ */
 static int sunxi_mmc_send_cmd(struct mmc_host *mmc, struct mmc_cmd *cmd, struct mmc_data *data)
 {
     struct sunxi_mmc_host *host    = mmc_private(mmc);
@@ -694,6 +805,17 @@ out:
     return error;
 }
 
+/**
+ * @brief 控制器中断处理函数
+ *
+ * @details 当前驱动采用轮询方式，不使用中断，因此只返回已处理；注册它
+ *          是为了占用中断线并在卸载时释放。
+ *
+ * @param[in] irq_no 中断号（未使用）
+ * @param[in] dev 注册时传入的数据（未使用）
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
+ */
 static vmm_irq_return_t sunxi_mmc_irq_handler(int irq_no, void *dev)
 {
     /* FIXME: For now, we don't use interrupt */
@@ -701,6 +823,20 @@ static vmm_irq_return_t sunxi_mmc_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief 探测并注册 Sunxi MMC 主机控制器
+ *
+ * @details 分配 host 后读取 "mmc_no"（缺省 0），按兼容串区分 sun4i 与
+ *          sun5i 以确定描述符长度与位移。依次映射控制器寄存器、模块时钟
+ *          门控、AHB 时钟门控、PLL5 配置与 GPIO 寄存器；分配一页内存作为
+ *          DMA 描述符并换算物理地址。解析并注册中断后填充能力（4 位、
+ *          高速、需轮询）、电压与时钟范围以及 send_cmd/set_ios/init_card
+ *          回调，调用 sunxi_mmc_clock_io_on 打开时钟，最后注册主机。
+ *
+ * @param[in] dev 匹配 sun4i/sun5i MMC 兼容串的设备
+ *
+ * @return VMM_OK 表示成功；分配、映射、中断或注册失败时返回相应错误码
+ */
 static int sunxi_mmc_driver_probe(vmm_device_t *dev)
 {
     int                    rc;
@@ -865,6 +1001,18 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief 卸载 Sunxi MMC 主机控制器
+ *
+ * @details mmc 与私有数据均有效时，先移除主机并复位控制器，然后注销
+ *          中断、释放描述符页，并按映射时使用的索引逆序解除 GPIO、PLL5、
+ *          AHB 时钟、模块时钟与控制器寄存器的映射，最后释放 host 内存
+ *          并清空 dev->private。
+ *
+ * @param[in] dev 已绑定的设备
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int sunxi_mmc_driver_remove(vmm_device_t *dev)
 {
     virtual_addr_t         base;
@@ -918,11 +1066,23 @@ static vmm_driver_t sunxi_mmc_driver = {
     .remove      = sunxi_mmc_driver_remove,
 };
 
+/**
+ * @brief 驱动模块初始化入口
+ *
+ * @details 向设备模型注册 sunxi_mmc_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
 static int __init sunxi_mmc_driver_init(void)
 {
     return vmm_device_driver_register_driver(&sunxi_mmc_driver);
 }
 
+/**
+ * @brief 驱动模块卸载入口
+ *
+ * @details 从设备模型注销 sunxi_mmc_driver。
+ */
 static void __exit sunxi_mmc_driver_exit(void)
 {
     vmm_device_driver_unregister_driver(&sunxi_mmc_driver);

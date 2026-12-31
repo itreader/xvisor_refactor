@@ -18,133 +18,135 @@
  *
  * @file cpu_tlb.S
  * @author Anup Patel (anup.patel@wdc.com)
- * @brief Low-level implementation of TLB functions
+ * @brief RISC-V TLB 刷新函数的底层实现
+ *
+ * @details 根据 HFENCE.GVMA / HFENCE.VVMA 指令的寄存器组合语义，
+ *          封装按 VMID、GPA、ASID、VA 以及全量刷新等不同粒度的
+ *          TLB 失效操作。
  */
 
 #include <riscv_asm.h>
 
 	/*
+	 * HFENCE.GVMA rs1, rs2 的四种形式：
+	 *
 	 * HFENCE.GVMA rs1, rs2
 	 * HFENCE.GVMA zero, rs2
 	 * HFENCE.GVMA rs1
 	 * HFENCE.GVMA
 	 *
-	 * rs1!=zero and rs2!=zero ==> HFENCE.GVMA rs1, rs2
-	 * rs1==zero and rs2!=zero ==> HFENCE.GVMA zero, rs2
-	 * rs1!=zero and rs2==zero ==> HFENCE.GVMA rs1
-	 * rs1==zero and rs2==zero ==> HFENCE.GVMA
+	 * rs1!=zero 且 rs2!=zero ==> HFENCE.GVMA rs1, rs2
+	 * rs1==zero 且 rs2!=zero ==> HFENCE.GVMA zero, rs2
+	 * rs1!=zero 且 rs2==zero ==> HFENCE.GVMA rs1
+	 * rs1==zero 且 rs2==zero ==> HFENCE.GVMA
 	 *
-	 * Instruction encoding of HFENCE.GVMA is:
-	 * 0110001 rs2(5) rs1(5) 000 00000 1110011
 	 */
 
+	/**
+	 * @brief 按 VMID 和 GPA 失效客户机阶段的 TLB 项
+	 *
+	 * @param a0 客户机物理地址（GPA）
+	 * @param a1 VMID
+	 */
 	.align 3
 	.global __hfence_gvma_vmid_gpa
 __hfence_gvma_vmid_gpa:
-	/*
-	 * rs1 = a0 (GPA)
-	 * rs2 = a1 (VMID)
-	 * HFENCE.GVMA a0, a1
-	 * 0110001 01011 01010 000 00000 1110011
-	 */
-	.word 0x62b50073
+	/* rs1 = a0（GPA），rs2 = a1（VMID） */
+	hfence.gvma a0, a1
 	ret
 
+	/**
+	 * @brief 按 VMID 失效客户机阶段的全部 TLB 项
+	 *
+	 * @param a0 VMID
+	 */
 	.align 3
 	.global __hfence_gvma_vmid
 __hfence_gvma_vmid:
-	/*
-	 * rs1 = zero
-	 * rs2 = a0 (VMID)
-	 * HFENCE.GVMA zero, a0
-	 * 0110001 01010 00000 000 00000 1110011
-	 */
-	.word 0x62a00073
+	/* rs1 = zero，rs2 = a0（VMID） */
+	hfence.gvma zero, a0
 	ret
 
+	/**
+	 * @brief 按 GPA 失效所有 VMID 的客户机阶段 TLB 项
+	 *
+	 * @param a0 客户机物理地址（GPA）
+	 */
 	.align 3
 	.global __hfence_gvma_gpa
 __hfence_gvma_gpa:
-	/*
-	 * rs1 = a0 (GPA)
-	 * rs2 = zero
-	 * HFENCE.GVMA a0
-	 * 0110001 00000 01010 000 00000 1110011
-	 */
-	.word 0x62050073
+	/* rs1 = a0（GPA），rs2 = zero */
+	hfence.gvma a0, zero
 	ret
 
+	/**
+	 * @brief 失效客户机阶段的全部 TLB 项
+	 */
 	.align 3
 	.global __hfence_gvma_all
 __hfence_gvma_all:
-	/*
-	 * rs1 = zero
-	 * rs2 = zero
-	 * HFENCE.GVMA
-	 * 0110001 00000 00000 000 00000 1110011
-	 */
-	.word 0x62000073
+	/* rs1 = zero，rs2 = zero */
+	hfence.gvma zero, zero
 	ret
 
 	/*
+	 * HFENCE.VVMA rs1, rs2 的四种形式：
+	 *
 	 * HFENCE.VVMA rs1, rs2
 	 * HFENCE.VVMA zero, rs2
 	 * HFENCE.VVMA rs1
 	 * HFENCE.VVMA
 	 *
-	 * rs1!=zero and rs2!=zero ==> HFENCE.VVMA rs1, rs2
-	 * rs1==zero and rs2!=zero ==> HFENCE.VVMA zero, rs2
-	 * rs1!=zero and rs2==zero ==> HFENCE.VVMA rs1
-	 * rs1==zero and rs2==zero ==> HFENCE.VVMA
+	 * rs1!=zero 且 rs2!=zero ==> HFENCE.VVMA rs1, rs2
+	 * rs1==zero 且 rs2!=zero ==> HFENCE.VVMA zero, rs2
+	 * rs1!=zero 且 rs2==zero ==> HFENCE.VVMA rs1
+	 * rs1==zero 且 rs2==zero ==> HFENCE.VVMA
 	 *
-	 * Instruction encoding of HFENCE.VVMA is:
-	 * 0010001 rs2(5) rs1(5) 000 00000 1110011
 	 */
 
+	/**
+	 * @brief 按 ASID 和虚拟地址失效 VS 阶段的 TLB 项
+	 *
+	 * @param a0 虚拟地址（VA）
+	 * @param a1 ASID
+	 */
 	.align 3
 	.global __hfence_vvma_asid_va
 __hfence_vvma_asid_va:
-	/*
-	 * rs1 = a0 (VA)
-	 * rs2 = a1 (ASID)
-	 * HFENCE.VVMA a0, a1
-	 * 0010001 01011 01010 000 00000 1110011
-	 */
-	.word 0x22b50073
+	/* rs1 = a0（VA），rs2 = a1（ASID） */
+	hfence.vvma a0, a1
 	ret
 
+	/**
+	 * @brief 按 ASID 失效 VS 阶段的全部 TLB 项
+	 *
+	 * @param a0 ASID
+	 */
 	.align 3
 	.global __hfence_vvma_asid
 __hfence_vvma_asid:
-	/*
-	 * rs1 = zero
-	 * rs2 = a0 (ASID)
-	 * HFENCE.VVMA zero, a0
-	 * 0010001 01010 00000 000 00000 1110011
-	 */
-	.word 0x22a00073
+	/* rs1 = zero，rs2 = a0（ASID） */
+	hfence.vvma zero, a0
 	ret
 
+	/**
+	 * @brief 按虚拟地址失效所有 ASID 的 VS 阶段 TLB 项
+	 *
+	 * @param a0 虚拟地址（VA）
+	 */
 	.align 3
 	.global __hfence_vvma_va
 __hfence_vvma_va:
-	/*
-	 * rs1 = a0 (VA)
-	 * rs2 = zero
-	 * HFENCE.VVMA zero, a0
-	 * 0010001 00000 01010 000 00000 1110011
-	 */
-	.word 0x22050073
+	/* rs1 = a0（VA），rs2 = zero */
+	hfence.vvma a0, zero
 	ret
 
+	/**
+	 * @brief 失效 VS 阶段的全部 TLB 项
+	 */
 	.align 3
 	.global __hfence_vvma_all
 __hfence_vvma_all:
-	/*
-	 * rs1 = zero
-	 * rs2 = zero
-	 * HFENCE.VVMA
-	 * 0010001 00000 00000 000 00000 1110011
-	 */
-	.word 0x22000073
+	/* rs1 = zero，rs2 = zero */
+	hfence.vvma zero, zero
 	ret

@@ -13,17 +13,53 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rockchip.c
+ * @brief Rockchip RK2928 系列门控时钟的公共注册入口。
+ *
+ * 依据设备树节点的 clock-output-names 属性批量创建门控时钟：每 16 个门控
+ * 共享一个 CLKGATE 寄存器，寄存器内按位编号依次对应各输出时钟，最终把
+ * 整个时钟数组包装成 onecell 时钟提供者交给通用时钟框架。
+ */
+
 #include <linux/clk-provider.h>
 #include <linux/clkdev.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 
+/*
+ * 保护本文件所有门控寄存器读-改-写的全局自旋锁，作为 clock_register_gate
+ * 的锁参数传入，保证多核下高位掩码写入不被穿插。
+ */
 static DEFINE_SPINLOCK(clock_lock);
 
 /*
  * Gate clocks
  */
 
+/**
+ * @brief 为一个 RK2928 兼容的门控时钟节点创建全部门控时钟。
+ *
+ * 流程如下：
+ * - 先用 of_property_count_strings 统计 clock-output-names 的条目数；返回负值
+ *   表示属性缺失或格式错误，打印错误后直接返回；条目数为 0 时只打印提示。
+ * - 映射节点第 0 个寄存器资源作为门控寄存器基址，再分配 onecell 数据与
+ *   指针数组；任一分配失败都静默返回，数组分配失败时会先释放外层结构。
+ * - 门控标志固定为 CLK_GATE_HIWORD_MASK 与 CLK_GATE_SET_TO_DISABLE，
+ *   即写 1 到高 16 位作为写使能掩码、写 1 到低位表示关闭门控。
+ * - 逐项读取输出名，名为 reserved 的槽位跳过但仍占一个时钟编号；父时钟名
+ *   由 of_clock_get_parent_name 按同一索引取得。
+ * - 第 i 个门控落在基址加 4 乘以 i 除以 16 的寄存器上，位号为 i 对 16 取余，
+ *   因此寄存器偏移按 16 个门控一组递增。
+ * - 所有门控都以全局 clock_lock 作为读改写锁，并统一带 CLK_IGNORE_UNUSED，
+ *   避免初始化阶段被时钟框架自动关闭。
+ *
+ * @param[in] node 设备树中门控时钟控制器的节点。
+ *
+ * @note 映射返回值未判空，映射失败时仍继续按偏移量计算寄存器地址；另外单
+ *       个门控注册失败只触发 WARN_ON，错误指针依旧写入时钟数组并交给
+ *       onecell 查找回调。属代码现状，本批仅登记不改。
+ */
 static void __init rk2928_gate_clock_init(struct device_node *node)
 {
     struct clock_onecell_data *clock_data;

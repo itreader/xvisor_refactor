@@ -51,6 +51,24 @@
  *     EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+/**
+ * @file libfdt.h
+ * @author David Gibson (IBM Corporation)
+ * @brief 扁平设备树（FDT）读写接口的对外头文件
+ *
+ * @details 声明 libfdt 的表头访问宏、只读查询接口、顺序写接口与读写
+ *          （setprop/splice）接口，并定义 `FDT_ERR_*` 错误码。约定：
+ *          结构块内的 `offset` 是相对 `fdt_off_device_tree_struct` 的字节
+ *          偏移，字符串块内的偏移相对 `fdt_off_device_tree_strings`；
+ *          `len` 一律以字节计（不含填充），而 blob 中的 `tag`、`len`、
+ *          `nameoff` 以及数值属性都是 be32，需成对使用
+ *          `fdt32_to_cpu`/`cpu_to_fdt32`（64 位对应
+ *          `fdt64_to_cpu`/`cpu_to_fdt64`）转换。属性值按 4 字节对齐并
+ *          用 0 填充到 `FDT_TAGSIZE` 边界，节点名与其后的填充也遵循
+ *          `FDT_TAGALIGN`。返回 int 的接口用负数表示错误，其绝对值取自
+ *          `FDT_ERR_*`。本副本被编译进 bare-metal 的 "basic" 客户测试
+ *          镜像，只保留只读查询与必要的写接口。
+ */
 #include <libfdt/fdt.h>
 #include <libfdt/libfdt_env.h>
 
@@ -126,6 +144,23 @@ typedef uint64_t uintptr_t;
 
 const void *fdt_offset_ptr(const void *fdt, int offset, uint32_t checklen);
 
+/**
+ * @brief  `fdt_offset_ptr` 的可写版本，返回非 const 指针
+ *
+ * @details 转调 `fdt_offset_ptr`（声明的 `checklen` 形参类型是
+ *          `uint32_t`，本内联函数是 `int`），再用 `(void *)(uintptr_t)`
+ *          脱掉 const；`uintptr_t` 在本副本中被 typedef 成 `uint64_t`。
+ *          返回的是结构块内的原始字节地址，不做字节序转换。
+ *
+ * @param[in] fdt      可写的设备树 blob
+ * @param[in] offset   结构块内的字节偏移
+ * @param[in] checklen 需要校验长度的字节数
+ *
+ * @return 指向该偏移的读写指针；偏移或长度越界时为 NULL
+ *
+ * @note 边界检查仅在 blob 版本 >= 0x11 时按
+ *       `fdt_size_device_tree_struct` 生效，与 `fdt_offset_ptr` 一致。
+ */
 static inline void *fdt_offset_ptr_w(void *fdt, int offset, int checklen)
 {
     return (void *)(uintptr_t)fdt_offset_ptr(fdt, offset, checklen);
@@ -174,14 +209,15 @@ __fdt_set_hdr(size_device_tree_struct);
 #undef __fdt_set_hdr
 
 /**
- * fdt_check_header - sanity check a device tree or possible device tree
- * @fdt: pointer to data which might be a flattened device tree
+ * @brief sanity check a device tree or possible device tree
+ *
+ * - fdt：pointer to data which might be a flattened device tree
  *
  * fdt_check_header() checks that the given buffer contains what
  * appears to be a flattened device tree with sane information in its
  * header.
  *
- * returns:
+ * @return
  *     0, if the buffer appears to contain a valid device tree
  *     -FDT_ERR_BADMAGIC,
  *     -FDT_ERR_BADVERSION,
@@ -190,10 +226,11 @@ __fdt_set_hdr(size_device_tree_struct);
 int fdt_check_header(const void *fdt);
 
 /**
- * fdt_move - move a device tree around in memory
- * @fdt: pointer to the device tree to move
- * @buf: pointer to memory where the device is to be moved
- * @bufsize: size of the memory space at buf
+ * @brief move a device tree around in memory
+ *
+ * - fdt：pointer to the device tree to move
+ * - buf：pointer to memory where the device is to be moved
+ * - bufsize：size of the memory space at buf
  *
  * fdt_move() relocates, if possible, the device tree blob located at
  * fdt to the buffer at buf of size bufsize.  The buffer may overlap
@@ -201,7 +238,7 @@ int fdt_check_header(const void *fdt);
  *     fdt_move(fdt, fdt, fdt_totalsize(fdt))
  * should always succeed.
  *
- * returns:
+ * @return
  *     0, on success
  *     -FDT_ERR_NOSPACE, bufsize is insufficient to contain the device tree
  *     -FDT_ERR_BADMAGIC,
@@ -215,42 +252,48 @@ int fdt_move(const void *fdt, void *buf, int bufsize);
 /**********************************************************************/
 
 /**
- * fdt_string - retrieve a string from the strings block of a device tree
- * @fdt: pointer to the device tree blob
- * @stroffset: offset of the string within the strings block (native endian)
+ * @brief retrieve a string from the strings block of a device tree
+ *
+ * - fdt：pointer to the device tree blob
+ * - stroffset：offset of the string within the strings block (native endian)
  *
  * fdt_string() retrieves a pointer to a single string from the
  * strings block of the device tree blob at fdt.
  *
- * returns:
+ * @return
  *     a pointer to the string, on success
- *     NULL, if stroffset is out of bounds
+ *
+ * 注意：本副本的 fdt_string()（见 fdt_ro.c）只把
+ * `fdt_off_device_tree_strings` 与 `stroffset` 相加，不做任何越界判断，
+ * 因此不会返回 NULL；原 libfdt "stroffset 越界返回 NULL" 的约定在此不成立。
  */
 const char *fdt_string(const void *fdt, int stroffset);
 
 /**
- * fdt_num_mem_rsv - retrieve the number of memory reserve map entries
- * @fdt: pointer to the device tree blob
+ * @brief retrieve the number of memory reserve map entries
+ *
+ * - fdt：pointer to the device tree blob
  *
  * Returns the number of entries in the device tree blob's memory
  * reservation map.  This does not include the terminating 0,0 entry
  * or any other (0,0) entries reserved for expansion.
  *
- * returns:
+ * @return
  *     the number of entries
  */
 int fdt_num_mem_rsv(const void *fdt);
 
 /**
- * fdt_get_mem_rsv - retrieve one memory reserve map entry
- * @fdt: pointer to the device tree blob
- * @address, @size: pointers to 64-bit variables
+ * @brief retrieve one memory reserve map entry
+ *
+ * - fdt：pointer to the device tree blob
+ * - address、size：pointers to 64-bit variables
  *
  * On success, *address and *size will contain the address and size of
  * the n-th reserve map entry from the device tree blob, in
  * native-endian format.
  *
- * returns:
+ * @return
  *     0, on success
  *     -FDT_ERR_BADMAGIC,
  *     -FDT_ERR_BADVERSION,
@@ -259,11 +302,12 @@ int fdt_num_mem_rsv(const void *fdt);
 int fdt_get_mem_rsv(const void *fdt, int n, uint64_t *address, uint64_t *size);
 
 /**
- * fdt_subnode_offset_namelen - find a subnode based on substring
- * @fdt: pointer to the device tree blob
- * @parentoffset: structure block offset of a node
- * @name: name of the subnode to locate
- * @namelen: number of characters of name to consider
+ * @brief find a subnode based on substring
+ *
+ * - fdt：pointer to the device tree blob
+ * - parentoffset：structure block offset of a node
+ * - name：name of the subnode to locate
+ * - namelen：number of characters of name to consider
  *
  * Identical to fdt_subnode_offset(), but only examine the first
  * namelen characters of name for matching the subnode name.  This is
@@ -272,10 +316,11 @@ int fdt_get_mem_rsv(const void *fdt, int n, uint64_t *address, uint64_t *size);
  */
 int fdt_subnode_offset_namelen(const void *fdt, int parentoffset, const char *name, int namelen);
 /**
- * fdt_subnode_offset - find a subnode of a given node
- * @fdt: pointer to the device tree blob
- * @parentoffset: structure block offset of a node
- * @name: name of the subnode to locate
+ * @brief find a subnode of a given node
+ *
+ * - fdt：pointer to the device tree blob
+ * - parentoffset：structure block offset of a node
+ * - name：name of the subnode to locate
  *
  * fdt_subnode_offset() finds a subnode of the node at structure block
  * offset parentoffset with the given name.  name may include a unit
@@ -284,7 +329,7 @@ int fdt_subnode_offset_namelen(const void *fdt, int parentoffset, const char *na
  * which case fdt_subnode_offset() will find an arbitrary subnode
  * whose name excluding unit address matches the given name.
  *
- * returns:
+ * @return
  *  structure block offset of the requested subnode (>=0), on success
  *  -FDT_ERR_NOTFOUND, if the requested subnode does not exist
  *  -FDT_ERR_BADOFFSET, if parentoffset did not point to an FDT_BEGIN_NODE tag
@@ -297,9 +342,10 @@ int fdt_subnode_offset_namelen(const void *fdt, int parentoffset, const char *na
 int fdt_subnode_offset(const void *fdt, int parentoffset, const char *name);
 
 /**
- * fdt_path_offset - find a tree node by its full path
- * @fdt: pointer to the device tree blob
- * @path: full path of the node to locate
+ * @brief find a tree node by its full path
+ *
+ * - fdt：pointer to the device tree blob
+ * - path：full path of the node to locate
  *
  * fdt_path_offset() finds a node of a given path in the device tree.
  * Each path component may omit the unit address portion, but the
@@ -308,7 +354,7 @@ int fdt_subnode_offset(const void *fdt, int parentoffset, const char *name);
  * level matching the given component, differentiated only by unit
  * address).
  *
- * returns:
+ * @return
  *  structure block offset of the node with the requested path (>=0), on success
  *  -FDT_ERR_BADPATH, given path does not begin with '/' or is invalid
  *  -FDT_ERR_NOTFOUND, if the requested node does not exist
@@ -321,17 +367,18 @@ int fdt_subnode_offset(const void *fdt, int parentoffset, const char *name);
 int fdt_path_offset(const void *fdt, const char *path);
 
 /**
- * fdt_get_name - retrieve the name of a given node
- * @fdt: pointer to the device tree blob
- * @nodeoffset: structure block offset of the starting node
- * @lenp: pointer to an integer variable (will be overwritten) or NULL
+ * @brief retrieve the name of a given node
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：structure block offset of the starting node
+ * - lenp：pointer to an integer variable (will be overwritten) or NULL
  *
  * fdt_get_name() retrieves the name (including unit address) of the
  * device tree node at structure block offset nodeoffset.  If lenp is
  * non-NULL, the length of this name is also returned, in the integer
  * pointed to by lenp.
  *
- * returns:
+ * @return
  *  pointer to the node's name, on success
  *      If lenp is non-NULL, *lenp contains the length of that name (>=0)
  *  NULL, on error
@@ -344,14 +391,15 @@ int fdt_path_offset(const void *fdt, const char *path);
 const char *fdt_get_name(const void *fdt, int nodeoffset, int *lenp);
 
 /**
- * fdt_first_property_offset - find the offset of a node's first property
- * @fdt: pointer to the device tree blob
- * @nodeoffset: structure block offset of a node
+ * @brief find the offset of a node's first property
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：structure block offset of a node
  *
  * fdt_first_property_offset() finds the first property of the node at
  * the given structure block offset.
  *
- * returns:
+ * @return
  *  structure block offset of the property (>=0), on success
  *  -FDT_ERR_NOTFOUND, if the requested node has no properties
  *  -FDT_ERR_BADOFFSET, if nodeoffset did not point to an FDT_BEGIN_NODE tag
@@ -364,15 +412,16 @@ const char *fdt_get_name(const void *fdt, int nodeoffset, int *lenp);
 int fdt_first_property_offset(const void *fdt, int nodeoffset);
 
 /**
- * fdt_next_property_offset - step through a node's properties
- * @fdt: pointer to the device tree blob
- * @offset: structure block offset of a property
+ * @brief step through a node's properties
+ *
+ * - fdt：pointer to the device tree blob
+ * - offset：structure block offset of a property
  *
  * fdt_next_property_offset() finds the property immediately after the
  * one at the given structure block offset.  This will be a property
  * of the same node as the given property.
  *
- * returns:
+ * @return
  *  structure block offset of the next property (>=0), on success
  *  -FDT_ERR_NOTFOUND, if the given property is the last in its node
  *  -FDT_ERR_BADOFFSET, if nodeoffset did not point to an FDT_PROP tag
@@ -385,17 +434,18 @@ int fdt_first_property_offset(const void *fdt, int nodeoffset);
 int fdt_next_property_offset(const void *fdt, int offset);
 
 /**
- * fdt_get_property_by_offset - retrieve the property at a given offset
- * @fdt: pointer to the device tree blob
- * @offset: offset of the property to retrieve
- * @lenp: pointer to an integer variable (will be overwritten) or NULL
+ * @brief retrieve the property at a given offset
+ *
+ * - fdt：pointer to the device tree blob
+ * - offset：offset of the property to retrieve
+ * - lenp：pointer to an integer variable (will be overwritten) or NULL
  *
  * fdt_get_property_by_offset() retrieves a pointer to the
  * fdt_property structure within the device tree blob at the given
  * offset.  If lenp is non-NULL, the length of the property value is
  * also returned, in the integer pointed to by lenp.
  *
- * returns:
+ * @return
  *  pointer to the structure representing the property
  *      if lenp is non-NULL, *lenp contains the length of the property
  *      value (>=0)
@@ -411,12 +461,13 @@ int fdt_next_property_offset(const void *fdt, int offset);
 const struct fdt_property *fdt_get_property_by_offset(const void *fdt, int offset, int *lenp);
 
 /**
- * fdt_get_property_namelen - find a property based on substring
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to find
- * @name: name of the property to find
- * @namelen: number of characters of name to consider
- * @lenp: pointer to an integer variable (will be overwritten) or NULL
+ * @brief find a property based on substring
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to find
+ * - name：name of the property to find
+ * - namelen：number of characters of name to consider
+ * - lenp：pointer to an integer variable (will be overwritten) or NULL
  *
  * Identical to fdt_get_property_namelen(), but only examine the first
  * namelen characters of name for matching the property name.
@@ -424,11 +475,12 @@ const struct fdt_property *fdt_get_property_by_offset(const void *fdt, int offse
 const struct fdt_property *fdt_get_property_namelen(const void *fdt, int nodeoffset, const char *name, int namelen, int *lenp);
 
 /**
- * fdt_get_property - find a given property in a given node
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to find
- * @name: name of the property to find
- * @lenp: pointer to an integer variable (will be overwritten) or NULL
+ * @brief find a given property in a given node
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to find
+ * - name：name of the property to find
+ * - lenp：pointer to an integer variable (will be overwritten) or NULL
  *
  * fdt_get_property() retrieves a pointer to the fdt_property
  * structure within the device tree blob corresponding to the property
@@ -436,7 +488,7 @@ const struct fdt_property *fdt_get_property_namelen(const void *fdt, int nodeoff
  * non-NULL, the length of the property value is also returned, in the
  * integer pointed to by lenp.
  *
- * returns:
+ * @return
  *  pointer to the structure representing the property
  *      if lenp is non-NULL, *lenp contains the length of the property
  *      value (>=0)
@@ -452,17 +504,33 @@ const struct fdt_property *fdt_get_property_namelen(const void *fdt, int nodeoff
  */
 const struct fdt_property *fdt_get_property(const void *fdt, int nodeoffset, const char *name, int *lenp);
 
+/**
+ * @brief  `fdt_get_property` 的可写版本，返回非 const 属性结构指针
+ *
+ * @details 仅做 `(struct fdt_property *)(uintptr_t)` 脱 const 转换，
+ *          查找与错误处理全部由 `fdt_get_property` 完成。取得指针后可
+ *          原地修改属性的 `len`、`nameoff` 与 `data`；`data` 中的数值
+ *          单元仍是 be32，写入时须用 `cpu_to_fdt32`。
+ *
+ * @param[in]  fdt       可写的设备树 blob
+ * @param[in]  nodeoffset 节点在结构块内的字节偏移
+ * @param[in]  name      以 '\0' 结尾的属性名
+ * @param[out] lenp      可为 NULL；输出属性值长度（字节）或负错误码
+ *
+ * @return 指向属性结构的读写指针；未找到或出错返回 NULL
+ */
 static inline struct fdt_property *fdt_get_property_w(void *fdt, int nodeoffset, const char *name, int *lenp)
 {
     return (struct fdt_property *)(uintptr_t)fdt_get_property(fdt, nodeoffset, name, lenp);
 }
 
 /**
- * fdt_getprop_by_offset - retrieve the value of a property at a given offset
- * @fdt: pointer to the device tree blob
- * @ffset: offset of the property to read
- * @namep: pointer to a string variable (will be overwritten) or NULL
- * @lenp: pointer to an integer variable (will be overwritten) or NULL
+ * @brief retrieve the value of a property at a given offset
+ *
+ * - fdt：pointer to the device tree blob
+ * - ffset：offset of the property to read
+ * - namep：pointer to a string variable (will be overwritten) or NULL
+ * - lenp：pointer to an integer variable (will be overwritten) or NULL
  *
  * fdt_getprop_by_offset() retrieves a pointer to the value of the
  * property at structure block offset 'offset' (this will be a pointer
@@ -473,7 +541,7 @@ static inline struct fdt_property *fdt_get_property_w(void *fdt, int nodeoffset,
  * by namep (this will be a pointer to within the device tree's string
  * block, not a new copy of the name).
  *
- * returns:
+ * @return
  *  pointer to the property's value
  *      if lenp is non-NULL, *lenp contains the length of the property
  *      value (>=0)
@@ -491,12 +559,13 @@ static inline struct fdt_property *fdt_get_property_w(void *fdt, int nodeoffset,
 const void *fdt_getprop_by_offset(const void *fdt, int offset, const char **namep, int *lenp);
 
 /**
- * fdt_getprop_namelen - get property value based on substring
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to find
- * @name: name of the property to find
- * @namelen: number of characters of name to consider
- * @lenp: pointer to an integer variable (will be overwritten) or NULL
+ * @brief get property value based on substring
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to find
+ * - name：name of the property to find
+ * - namelen：number of characters of name to consider
+ * - lenp：pointer to an integer variable (will be overwritten) or NULL
  *
  * Identical to fdt_getprop(), but only examine the first namelen
  * characters of name for matching the property name.
@@ -504,11 +573,12 @@ const void *fdt_getprop_by_offset(const void *fdt, int offset, const char **name
 const void *fdt_getprop_namelen(const void *fdt, int nodeoffset, const char *name, int namelen, int *lenp);
 
 /**
- * fdt_getprop - retrieve the value of a given property
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to find
- * @name: name of the property to find
- * @lenp: pointer to an integer variable (will be overwritten) or NULL
+ * @brief retrieve the value of a given property
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to find
+ * - name：name of the property to find
+ * - lenp：pointer to an integer variable (will be overwritten) or NULL
  *
  * fdt_getprop() retrieves a pointer to the value of the property
  * named 'name' of the node at offset nodeoffset (this will be a
@@ -516,7 +586,7 @@ const void *fdt_getprop_namelen(const void *fdt, int nodeoffset, const char *nam
  * If lenp is non-NULL, the length of the property value is also
  * returned, in the integer pointed to by lenp.
  *
- * returns:
+ * @return
  *  pointer to the property's value
  *      if lenp is non-NULL, *lenp contains the length of the property
  *      value (>=0)
@@ -532,30 +602,47 @@ const void *fdt_getprop_namelen(const void *fdt, int nodeoffset, const char *nam
  */
 const void *fdt_getprop(const void *fdt, int nodeoffset, const char *name, int *lenp);
 
+/**
+ * @brief  `fdt_getprop` 的可写版本，返回非 const 属性值指针
+ *
+ * @details 仅做 `(void *)(uintptr_t)` 脱 const 转换，其余语义与
+ *          `fdt_getprop` 相同：返回指向 blob 内部属性值的指针，供
+ *          `fdt_setprop_inplace` 一类原地修改使用。属性值中的数值单元
+ *          为 be32，读出用 `fdt32_to_cpu`、写入用 `cpu_to_fdt32`。
+ *
+ * @param[in]  fdt       可写的设备树 blob
+ * @param[in]  nodeoffset 节点在结构块内的字节偏移
+ * @param[in]  name      以 '\0' 结尾的属性名
+ * @param[out] lenp      可为 NULL；输出属性值长度（字节）或负错误码
+ *
+ * @return 指向属性值的读写指针；未找到或出错返回 NULL
+ */
 static inline void *fdt_getprop_w(void *fdt, int nodeoffset, const char *name, int *lenp)
 {
     return (void *)(uintptr_t)fdt_getprop(fdt, nodeoffset, name, lenp);
 }
 
 /**
- * fdt_get_phandle - retrieve the phandle of a given node
- * @fdt: pointer to the device tree blob
- * @nodeoffset: structure block offset of the node
+ * @brief retrieve the phandle of a given node
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：structure block offset of the node
  *
  * fdt_get_phandle() retrieves the phandle of the device tree node at
  * structure block offset nodeoffset.
  *
- * returns:
+ * @return
  *  the phandle of the node at nodeoffset, on success (!= 0, != -1)
  *  0, if the node has no phandle, or another error occurs
  */
 uint32_t fdt_get_phandle(const void *fdt, int nodeoffset);
 
 /**
- * fdt_get_alias_namelen - get alias based on substring
- * @fdt: pointer to the device tree blob
- * @name: name of the alias th look up
- * @namelen: number of characters of name to consider
+ * @brief get alias based on substring
+ *
+ * - fdt：pointer to the device tree blob
+ * - name：name of the alias th look up
+ * - namelen：number of characters of name to consider
  *
  * Identical to fdt_get_alias(), but only examine the first namelen
  * characters of name for matching the alias name.
@@ -563,25 +650,27 @@ uint32_t fdt_get_phandle(const void *fdt, int nodeoffset);
 const char *fdt_get_alias_namelen(const void *fdt, const char *name, int namelen);
 
 /**
- * fdt_get_alias - retreive the path referenced by a given alias
- * @fdt: pointer to the device tree blob
- * @name: name of the alias th look up
+ * @brief retreive the path referenced by a given alias
+ *
+ * - fdt：pointer to the device tree blob
+ * - name：name of the alias th look up
  *
  * fdt_get_alias() retrieves the value of a given alias.  That is, the
  * value of the property named 'name' in the node /aliases.
  *
- * returns:
+ * @return
  *  a pointer to the expansion of the alias named 'name', of it exists
  *  NULL, if the given alias or the /aliases node does not exist
  */
 const char *fdt_get_alias(const void *fdt, const char *name);
 
 /**
- * fdt_get_path - determine the full path of a node
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose path to find
- * @buf: character buffer to contain the returned path (will be overwritten)
- * @buflen: size of the character buffer at buf
+ * @brief determine the full path of a node
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose path to find
+ * - buf：character buffer to contain the returned path (will be overwritten)
+ * - buflen：size of the character buffer at buf
  *
  * fdt_get_path() computes the full path of the node at offset
  * nodeoffset, and records that path in the buffer at buf.
@@ -589,7 +678,7 @@ const char *fdt_get_alias(const void *fdt, const char *name);
  * NOTE: This function is expensive, as it must scan the device tree
  * structure from the start to nodeoffset.
  *
- * returns:
+ * @return
  *  0, on success
  *      buf contains the absolute path of the node at
  *      nodeoffset, as a NUL-terminated string.
@@ -604,11 +693,12 @@ const char *fdt_get_alias(const void *fdt, const char *name);
 int fdt_get_path(const void *fdt, int nodeoffset, char *buf, int buflen);
 
 /**
- * fdt_supernode_atdepth_offset - find a specific ancestor of a node
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose parent to find
- * @supernodedepth: depth of the ancestor to find
- * @nodedepth: pointer to an integer variable (will be overwritten) or NULL
+ * @brief find a specific ancestor of a node
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose parent to find
+ * - supernodedepth：depth of the ancestor to find
+ * - nodedepth：pointer to an integer variable (will be overwritten) or NULL
  *
  * fdt_supernode_atdepth_offset() finds an ancestor of the given node
  * at a specific depth from the root (where the root itself has depth
@@ -622,7 +712,7 @@ int fdt_get_path(const void *fdt, int nodeoffset, char *buf, int buflen);
  * NOTE: This function is expensive, as it must scan the device tree
  * structure from the start to nodeoffset.
  *
- * returns:
+ * @return
 
  *  structure block offset of the node at node offset's ancestor
  *      of depth supernodedepth (>=0), on success
@@ -636,9 +726,10 @@ int fdt_get_path(const void *fdt, int nodeoffset, char *buf, int buflen);
 int fdt_supernode_atdepth_offset(const void *fdt, int nodeoffset, int supernodedepth, int *nodedepth);
 
 /**
- * fdt_node_depth - find the depth of a given node
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose parent to find
+ * @brief find the depth of a given node
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose parent to find
  *
  * fdt_node_depth() finds the depth of a given node.  The root node
  * has depth 0, its immediate subnodes depth 1 and so forth.
@@ -646,7 +737,7 @@ int fdt_supernode_atdepth_offset(const void *fdt, int nodeoffset, int supernoded
  * NOTE: This function is expensive, as it must scan the device tree
  * structure from the start to nodeoffset.
  *
- * returns:
+ * @return
  *  depth of the node at nodeoffset (>=0), on success
  *  -FDT_ERR_BADOFFSET, nodeoffset does not refer to a BEGIN_NODE tag
  *  -FDT_ERR_BADMAGIC,
@@ -657,9 +748,10 @@ int fdt_supernode_atdepth_offset(const void *fdt, int nodeoffset, int supernoded
 int fdt_node_depth(const void *fdt, int nodeoffset);
 
 /**
- * fdt_parent_offset - find the parent of a given node
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose parent to find
+ * @brief find the parent of a given node
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose parent to find
  *
  * fdt_parent_offset() locates the parent node of a given node (that
  * is, it finds the offset of the node which contains the node at
@@ -668,7 +760,7 @@ int fdt_node_depth(const void *fdt, int nodeoffset);
  * NOTE: This function is expensive, as it must scan the device tree
  * structure from the start to nodeoffset, *twice*.
  *
- * returns:
+ * @return
  *  structure block offset of the parent of the node at nodeoffset
  *      (>=0), on success
  *  -FDT_ERR_BADOFFSET, nodeoffset does not refer to a BEGIN_NODE tag
@@ -680,12 +772,13 @@ int fdt_node_depth(const void *fdt, int nodeoffset);
 int fdt_parent_offset(const void *fdt, int nodeoffset);
 
 /**
- * fdt_node_offset_by_prop_value - find nodes with a given property value
- * @fdt: pointer to the device tree blob
- * @startoffset: only find nodes after this offset
- * @propname: property name to check
- * @propval: property value to search for
- * @proplen: length of the value in propval
+ * @brief find nodes with a given property value
+ *
+ * - fdt：pointer to the device tree blob
+ * - startoffset：only find nodes after this offset
+ * - propname：property name to check
+ * - propval：property value to search for
+ * - proplen：length of the value in propval
  *
  * fdt_node_offset_by_prop_value() returns the offset of the first
  * node after startoffset, which has a property named propname whose
@@ -706,7 +799,7 @@ int fdt_parent_offset(const void *fdt, int nodeoffset);
  * instead, the function will never locate the root node, even if it
  * matches the criterion.
  *
- * returns:
+ * @return
  *  structure block offset of the located node (>= 0, >startoffset),
  *       on success
  *  -FDT_ERR_NOTFOUND, no node matching the criterion exists in the
@@ -720,16 +813,17 @@ int fdt_parent_offset(const void *fdt, int nodeoffset);
 int fdt_node_offset_by_prop_value(const void *fdt, int startoffset, const char *propname, const void *propval, int proplen);
 
 /**
- * fdt_node_offset_by_phandle - find the node with a given phandle
- * @fdt: pointer to the device tree blob
- * @phandle: phandle value
+ * @brief find the node with a given phandle
+ *
+ * - fdt：pointer to the device tree blob
+ * - phandle：phandle value
  *
  * fdt_node_offset_by_phandle() returns the offset of the node
  * which has the given phandle value.  If there is more than one node
  * in the tree with the given phandle (an invalid tree), results are
  * undefined.
  *
- * returns:
+ * @return
  *  structure block offset of the located node (>= 0), on success
  *  -FDT_ERR_NOTFOUND, no node with that phandle exists
  *  -FDT_ERR_BADPHANDLE, given phandle value was invalid (0 or -1)
@@ -742,16 +836,16 @@ int fdt_node_offset_by_phandle(const void *fdt, uint32_t phandle);
 
 /**
  * fdt_node_check_compatible: check a node's compatible property
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of a tree node
- * @compatible: string to match against
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of a tree node
+ * - compatible：string to match against
  *
  *
  * fdt_node_check_compatible() returns 0 if the given node contains a
  * 'compatible' property with the given string as one of its elements,
  * it returns non-zero otherwise, or on error.
  *
- * returns:
+ * @return
  *  0, if the node has a 'compatible' property listing the given string
  *  1, if the node has a 'compatible' property, but it does not list
  *      the given string
@@ -765,10 +859,11 @@ int fdt_node_offset_by_phandle(const void *fdt, uint32_t phandle);
 int fdt_node_check_compatible(const void *fdt, int nodeoffset, const char *compatible);
 
 /**
- * fdt_node_offset_by_compatible - find nodes with a given 'compatible' value
- * @fdt: pointer to the device tree blob
- * @startoffset: only find nodes after this offset
- * @compatible: 'compatible' string to match against
+ * @brief find nodes with a given 'compatible' value
+ *
+ * - fdt：pointer to the device tree blob
+ * - startoffset：only find nodes after this offset
+ * - compatible：'compatible' string to match against
  *
  * fdt_node_offset_by_compatible() returns the offset of the first
  * node after startoffset, which has a 'compatible' property which
@@ -787,7 +882,7 @@ int fdt_node_check_compatible(const void *fdt, int nodeoffset, const char *compa
  * instead, the function will never locate the root node, even if it
  * matches the criterion.
  *
- * returns:
+ * @return
  *  structure block offset of the located node (>= 0, >startoffset),
  *       on success
  *  -FDT_ERR_NOTFOUND, no node matching the criterion exists in the
@@ -805,12 +900,13 @@ int fdt_node_offset_by_compatible(const void *fdt, int startoffset, const char *
 /**********************************************************************/
 
 /**
- * fdt_setprop_inplace - change a property's value, but not its size
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to change
- * @name: name of the property to change
- * @val: pointer to data to replace the property value with
- * @len: length of the property value
+ * @brief change a property's value, but not its size
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to change
+ * - name：name of the property to change
+ * - val：pointer to data to replace the property value with
+ * - len：length of the property value
  *
  * fdt_setprop_inplace() replaces the value of a given property with
  * the data in val, of length len.  This function cannot change the
@@ -821,7 +917,7 @@ int fdt_node_offset_by_compatible(const void *fdt, int startoffset, const char *
  * the given property value, and will not alter or move any other part
  * of the tree.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_NOSPACE, if len is not equal to the property's current length
  *  -FDT_ERR_NOTFOUND, node does not have the named property
@@ -835,32 +931,24 @@ int fdt_node_offset_by_compatible(const void *fdt, int startoffset, const char *
 int fdt_setprop_inplace(void *fdt, int nodeoffset, const char *name, const void *val, int len);
 
 /**
- * fdt_setprop_inplace_cell - change the value of a single-cell property
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to change
- * @name: name of the property to change
- * @val: cell (32-bit integer) value to replace the property with
+ * @brief  原地替换单 cell（4 字节）属性的值
  *
- * fdt_setprop_inplace_cell() replaces the value of a given property
- * with the 32-bit integer cell value in val, converting val to
- * big-endian if necessary.  This function cannot change the size of a
- * property, and so will only work if the property already exists and
- * has length 4.
+ * @details 先把 `val` 用 `cpu_to_fdt32` 转成大端，再以其地址和
+ *          `sizeof(val)`（固定 4 字节）转调 `fdt_setprop_inplace`。该路径
+ *          不改变属性长度，因此只有当属性已存在且长度恰为 4 字节时才会
+ *          成功；只改写 blob 中属性值所占的字节，不移动其它区块，故既有
+ *          节点偏移保持不变。
  *
- * This function will alter only the bytes in the blob which contain
- * the given property value, and will not alter or move any other part
- * of the tree.
+ * @param[in] fdt       可写的设备树 blob
+ * @param[in] nodeoffset 节点在结构块内的字节偏移
+ * @param[in] name      以 '\0' 结尾的属性名
+ * @param[in] val       要写入的 32 位单元值（本机字节序）
  *
- * returns:
- *  0, on success
- *  -FDT_ERR_NOSPACE, if the property's length is not equal to 4
- *  -FDT_ERR_NOTFOUND, node does not have the named property
- *  -FDT_ERR_BADOFFSET, nodeoffset did not point to FDT_BEGIN_NODE tag
- *  -FDT_ERR_BADMAGIC,
- *  -FDT_ERR_BADVERSION,
- *  -FDT_ERR_BADSTATE,
- *  -FDT_ERR_BADSTRUCTURE,
- *  -FDT_ERR_TRUNCATED, standard meanings
+ * @return 0 表示成功；属性长度不等于 4 返回 -FDT_ERR_NOSPACE；
+ *         属性不存在返回 -FDT_ERR_NOTFOUND；偏移非法返回
+ *         -FDT_ERR_BADOFFSET；其余为 -FDT_ERR_BADMAGIC、
+ *         -FDT_ERR_BADVERSION、-FDT_ERR_BADSTATE、-FDT_ERR_BADSTRUCTURE、
+ *         -FDT_ERR_TRUNCATED 等标准错误码
  */
 static inline int fdt_setprop_inplace_cell(void *fdt, int nodeoffset, const char *name, uint32_t val)
 {
@@ -869,10 +957,11 @@ static inline int fdt_setprop_inplace_cell(void *fdt, int nodeoffset, const char
 }
 
 /**
- * fdt_nop_property - replace a property with nop tags
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to nop
- * @name: name of the property to nop
+ * @brief replace a property with nop tags
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to nop
+ * - name：name of the property to nop
  *
  * fdt_nop_property() will replace a given property's representation
  * in the blob with FDT_NOP tags, effectively removing it from the
@@ -882,7 +971,7 @@ static inline int fdt_setprop_inplace_cell(void *fdt, int nodeoffset, const char
  * the property, and will not alter or move any other part of the
  * tree.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_NOTFOUND, node does not have the named property
  *  -FDT_ERR_BADOFFSET, nodeoffset did not point to FDT_BEGIN_NODE tag
@@ -895,9 +984,10 @@ static inline int fdt_setprop_inplace_cell(void *fdt, int nodeoffset, const char
 int fdt_nop_property(void *fdt, int nodeoffset, const char *name);
 
 /**
- * fdt_nop_node - replace a node (subtree) with nop tags
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node to nop
+ * @brief replace a node (subtree) with nop tags
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node to nop
  *
  * fdt_nop_node() will replace a given node's representation in the
  * blob, including all its subnodes, if any, with FDT_NOP tags,
@@ -907,7 +997,7 @@ int fdt_nop_property(void *fdt, int nodeoffset, const char *name);
  * the node and its properties and subnodes, and will not alter or
  * move any other part of the tree.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_BADOFFSET, nodeoffset did not point to FDT_BEGIN_NODE tag
  *  -FDT_ERR_BADMAGIC,
@@ -928,6 +1018,21 @@ int fdt_finish_reservemap(void *fdt);
 int fdt_begin_node(void *fdt, const char *name);
 int fdt_property(void *fdt, const char *name, const void *val, int len);
 
+/**
+ * @brief  顺序写入一个单 cell（4 字节）属性
+ *
+ * @details 用于 `fdt_create`/`fdt_begin_node` 构造 blob 的过程中：先把
+ *          `val` 用 `cpu_to_fdt32` 转成大端，再以 `sizeof(val)` 即 4 字节
+ *          长度转调 `fdt_property`。写入的属性值长度固定为 4 字节，
+ *          其后由 libfdt 按 `FDT_TAGSIZE` 边界补 0 填充。
+ *
+ * @param[in] fdt  正在构造中的设备树 blob（顺序写状态）
+ * @param[in] name 以 '\0' 结尾的属性名
+ * @param[in] val  要写入的 32 位单元值（本机字节序）
+ *
+ * @return 0 表示成功；负值为 `fdt_property` 返回的错误码，常见为
+ *         -FDT_ERR_NOSPACE、-FDT_ERR_BADSTATE、-FDT_ERR_BADSTRUCTURE
+ */
 static inline int fdt_property_cell(void *fdt, const char *name, uint32_t val)
 {
     val = cpu_to_fdt32(val);
@@ -946,9 +1051,10 @@ int fdt_open_into(const void *fdt, void *buf, int bufsize);
 int fdt_pack(void *fdt);
 
 /**
- * fdt_add_mem_rsv - add one memory reserve map entry
- * @fdt: pointer to the device tree blob
- * @address, @size: 64-bit values (native endian)
+ * @brief add one memory reserve map entry
+ *
+ * - fdt：pointer to the device tree blob
+ * - address、size：64-bit values (native endian)
  *
  * Adds a reserve map entry to the given blob reserving a region at
  * address address of length size.
@@ -956,7 +1062,7 @@ int fdt_pack(void *fdt);
  * This function will insert data into the reserve map and will
  * therefore change the indexes of some entries in the table.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_NOSPACE, there is insufficient free space in the blob to
  *      contain the new reservation entry
@@ -970,9 +1076,10 @@ int fdt_pack(void *fdt);
 int fdt_add_mem_rsv(void *fdt, uint64_t address, uint64_t size);
 
 /**
- * fdt_del_mem_rsv - remove a memory reserve map entry
- * @fdt: pointer to the device tree blob
- * @n: entry to remove
+ * @brief remove a memory reserve map entry
+ *
+ * - fdt：pointer to the device tree blob
+ * - n：entry to remove
  *
  * fdt_del_mem_rsv() removes the n-th memory reserve map entry from
  * the blob.
@@ -980,7 +1087,7 @@ int fdt_add_mem_rsv(void *fdt, uint64_t address, uint64_t size);
  * This function will delete data from the reservation table and will
  * therefore change the indexes of some entries in the table.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_NOTFOUND, there is no entry of the given index (i.e. there
  *      are less than n+1 reserve map entries)
@@ -994,10 +1101,11 @@ int fdt_add_mem_rsv(void *fdt, uint64_t address, uint64_t size);
 int fdt_del_mem_rsv(void *fdt, int n);
 
 /**
- * fdt_set_name - change the name of a given node
- * @fdt: pointer to the device tree blob
- * @nodeoffset: structure block offset of a node
- * @name: name to give the node
+ * @brief change the name of a given node
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：structure block offset of a node
+ * - name：name to give the node
  *
  * fdt_set_name() replaces the name (including unit address, if any)
  * of the given node with the given string.  NOTE: this function can't
@@ -1008,7 +1116,7 @@ int fdt_del_mem_rsv(void *fdt, int n);
  * This function may insert or delete data from the blob, and will
  * therefore change the offsets of some existing nodes.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_NOSPACE, there is insufficient free space in the blob
  *      to contain the new name
@@ -1020,12 +1128,13 @@ int fdt_del_mem_rsv(void *fdt, int n);
 int fdt_set_name(void *fdt, int nodeoffset, const char *name);
 
 /**
- * fdt_setprop - create or change a property
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to change
- * @name: name of the property to change
- * @val: pointer to data to set the property value to
- * @len: length of the property value
+ * @brief create or change a property
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to change
+ * - name：name of the property to change
+ * - val：pointer to data to set the property value to
+ * - len：length of the property value
  *
  * fdt_setprop() sets the value of the named property in the given
  * node to the given value and length, creating the property if it
@@ -1034,7 +1143,7 @@ int fdt_set_name(void *fdt, int nodeoffset, const char *name);
  * This function may insert or delete data from the blob, and will
  * therefore change the offsets of some existing nodes.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_NOSPACE, there is insufficient free space in the blob to
  *      contain the new property value
@@ -1050,32 +1159,23 @@ int fdt_set_name(void *fdt, int nodeoffset, const char *name);
 int fdt_setprop(void *fdt, int nodeoffset, const char *name, const void *val, int len);
 
 /**
- * fdt_setprop_cell - set a property to a single cell value
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to change
- * @name: name of the property to change
- * @val: 32-bit integer value for the property (native endian)
+ * @brief  把属性设置为单个 cell（4 字节）值，不存在则创建
  *
- * fdt_setprop_cell() sets the value of the named property in the
- * given node to the given cell value (converting to big-endian if
- * necessary), or creates a new property with that value if it does
- * not already exist.
+ * @details 先把 `val` 用 `cpu_to_fdt32` 转成大端，再以 `sizeof(val)`
+ *          即 4 字节长度转调 `fdt_setprop`。该路径可能插入或删除数据，
+ *          因而会改变 blob 中后续区块的布局，调用前已取得的节点/属性
+ *          偏移在调用后可能失效。
  *
- * This function may insert or delete data from the blob, and will
- * therefore change the offsets of some existing nodes.
+ * @param[in] fdt       可写的设备树 blob
+ * @param[in] nodeoffset 节点在结构块内的字节偏移（调用时的有效偏移）
+ * @param[in] name      以 '\0' 结尾的属性名
+ * @param[in] val       属性值（32 位，本机字节序，写入时转成大端）
  *
- * returns:
- *  0, on success
- *  -FDT_ERR_NOSPACE, there is insufficient free space in the blob to
- *      contain the new property value
- *  -FDT_ERR_BADOFFSET, nodeoffset did not point to FDT_BEGIN_NODE tag
- *  -FDT_ERR_BADLAYOUT,
- *  -FDT_ERR_BADMAGIC,
- *  -FDT_ERR_BADVERSION,
- *  -FDT_ERR_BADSTATE,
- *  -FDT_ERR_BADSTRUCTURE,
- *  -FDT_ERR_BADLAYOUT,
- *  -FDT_ERR_TRUNCATED, standard meanings
+ * @return 0 表示成功；余量不足以容纳新属性值返回 -FDT_ERR_NOSPACE；
+ *         偏移非法返回 -FDT_ERR_BADOFFSET；布局不合适返回
+ *         -FDT_ERR_BADLAYOUT；其余为 -FDT_ERR_BADMAGIC、
+ *         -FDT_ERR_BADVERSION、-FDT_ERR_BADSTATE、-FDT_ERR_BADSTRUCTURE、
+ *         -FDT_ERR_TRUNCATED 等标准错误码
  */
 static inline int fdt_setprop_cell(void *fdt, int nodeoffset, const char *name, uint32_t val)
 {
@@ -1084,11 +1184,12 @@ static inline int fdt_setprop_cell(void *fdt, int nodeoffset, const char *name, 
 }
 
 /**
- * fdt_setprop_string - set a property to a string value
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to change
- * @name: name of the property to change
- * @str: string value for the property
+ * @brief set a property to a string value
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to change
+ * - name：name of the property to change
+ * - str：string value for the property
  *
  * fdt_setprop_string() sets the value of the named property in the
  * given node to the given string value (using the length of the
@@ -1098,7 +1199,7 @@ static inline int fdt_setprop_cell(void *fdt, int nodeoffset, const char *name, 
  * This function may insert or delete data from the blob, and will
  * therefore change the offsets of some existing nodes.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_NOSPACE, there is insufficient free space in the blob to
  *      contain the new property value
@@ -1114,17 +1215,18 @@ static inline int fdt_setprop_cell(void *fdt, int nodeoffset, const char *name, 
 #define fdt_setprop_string(fdt, nodeoffset, name, str) fdt_setprop((fdt), (nodeoffset), (name), (str), strlen(str) + 1)
 
 /**
- * fdt_delprop - delete a property
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node whose property to nop
- * @name: name of the property to nop
+ * @brief delete a property
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node whose property to nop
+ * - name：name of the property to nop
  *
  * fdt_del_property() will delete the given property.
  *
  * This function will delete data from the blob, and will therefore
  * change the offsets of some existing nodes.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_NOTFOUND, node does not have the named property
  *  -FDT_ERR_BADOFFSET, nodeoffset did not point to FDT_BEGIN_NODE tag
@@ -1138,11 +1240,12 @@ static inline int fdt_setprop_cell(void *fdt, int nodeoffset, const char *name, 
 int fdt_delprop(void *fdt, int nodeoffset, const char *name);
 
 /**
- * fdt_add_subnode_namelen - creates a new node based on substring
- * @fdt: pointer to the device tree blob
- * @parentoffset: structure block offset of a node
- * @name: name of the subnode to locate
- * @namelen: number of characters of name to consider
+ * @brief creates a new node based on substring
+ *
+ * - fdt：pointer to the device tree blob
+ * - parentoffset：structure block offset of a node
+ * - name：name of the subnode to locate
+ * - namelen：number of characters of name to consider
  *
  * Identical to fdt_add_subnode(), but use only the first namelen
  * characters of name as the name of the new node.  This is useful for
@@ -1152,10 +1255,11 @@ int fdt_delprop(void *fdt, int nodeoffset, const char *name);
 int fdt_add_subnode_namelen(void *fdt, int parentoffset, const char *name, int namelen);
 
 /**
- * fdt_add_subnode - creates a new node
- * @fdt: pointer to the device tree blob
- * @parentoffset: structure block offset of a node
- * @name: name of the subnode to locate
+ * @brief creates a new node
+ *
+ * - fdt：pointer to the device tree blob
+ * - parentoffset：structure block offset of a node
+ * - name：name of the subnode to locate
  *
  * fdt_add_subnode() creates a new node as a subnode of the node at
  * structure block offset parentoffset, with the given name (which
@@ -1164,7 +1268,7 @@ int fdt_add_subnode_namelen(void *fdt, int parentoffset, const char *name, int n
  * This function will insert data into the blob, and will therefore
  * change the offsets of some existing nodes.
 
- * returns:
+ * @return
  *  structure block offset of the created nodeequested subnode (>=0), on success
  *  -FDT_ERR_NOTFOUND, if the requested subnode does not exist
  *  -FDT_ERR_BADOFFSET, if parentoffset did not point to an FDT_BEGIN_NODE tag
@@ -1183,9 +1287,10 @@ int fdt_add_subnode_namelen(void *fdt, int parentoffset, const char *name, int n
 int fdt_add_subnode(void *fdt, int parentoffset, const char *name);
 
 /**
- * fdt_del_node - delete a node (subtree)
- * @fdt: pointer to the device tree blob
- * @nodeoffset: offset of the node to nop
+ * @brief delete a node (subtree)
+ *
+ * - fdt：pointer to the device tree blob
+ * - nodeoffset：offset of the node to nop
  *
  * fdt_del_node() will remove the given node, including all its
  * subnodes if any, from the blob.
@@ -1193,7 +1298,7 @@ int fdt_add_subnode(void *fdt, int parentoffset, const char *name);
  * This function will delete data from the blob, and will therefore
  * change the offsets of some existing nodes.
  *
- * returns:
+ * @return
  *  0, on success
  *  -FDT_ERR_BADOFFSET, nodeoffset did not point to FDT_BEGIN_NODE tag
  *  -FDT_ERR_BADLAYOUT,

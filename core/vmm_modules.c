@@ -58,14 +58,17 @@
 struct load_info {
     Elf_Ehdr *hdr; /**< 头部 */
     uint64_t  len; /**< 长度 */
-    Elf_Shdr *sechdrs; /**< sechdrs成员 */
-    char     *secstrings, *strtab; /**< strtab成员 */
-    uint64_t *strmap; /**< strmap成员 */
-    uint64_t  symoffs, stroffs; /**< stroffs成员 */
+    Elf_Shdr *sechdrs;
+    char     *secstrings;
+    char     *strtab;
+    uint64_t *strmap;
+    uint64_t  symoffs;
+    uint64_t  stroffs;
 
     struct {
-        uint32_t sym, str; /**< 字符串 */
-    } index; /**< 索引 */
+        uint32_t sym; /**< 符号 */
+        uint32_t str; /**< 字符串 */
+    } index;          /**< 索引 */
 };
 
 /* FIXME: Implement reference counting for loadable modules */
@@ -78,19 +81,19 @@ struct module_wrap {
 
     /* vmm_module_t and additional info */
     vmm_module_t mod; /**< 模块 */
-    int          mod_ret; /**< mod_ret成员 */
-    bool         built_in; /**< built_in成员 */
+    int          mod_ret;
+    bool         built_in;
 
     /* Pages allocated for module */
-    virtual_addr_t pg_start; /**< pg_start成员 */
-    uint32_t       pg_count; /**< pg_count成员 */
-    uint32_t       core_size; /**< core_size成员 */
-    uint32_t       core_text_size; /**< core_text_size成员 */
-    uint32_t       core_ro_size; /**< core_ro_size成员 */
+    virtual_addr_t pg_start;
+    uint32_t       pg_count;
+    uint32_t       core_size;
+    uint32_t       core_text_size;
+    uint32_t       core_ro_size;
 
     /* Exported symbols */
     struct vmm_symbol *syms; /**< 符号数组 */
-    uint32_t           num_syms; /**< num_syms成员 */
+    uint32_t           num_syms;
 };
 
 /**
@@ -98,8 +101,8 @@ struct module_wrap {
  */
 struct vmm_modules_ctrl {
     vmm_spinlock_t lock; /**< 自旋锁 */
-    double_list_t  mod_list; /**< mod_list成员 */
-    uint32_t       mod_count; /**< mod_count成员 */
+    double_list_t  mod_list;
+    uint32_t       mod_count;
 };
 
 static struct vmm_modules_ctrl modctrl;
@@ -118,12 +121,12 @@ int vmm_modules_find_symbol(const char *symname, struct vmm_symbol *sym)
     struct module_wrap *mwrap = NULL;
 
     if (!symname || !sym) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     sym->addr = kallsyms_lookup_name(symname);
 
-    if (sym->addr) {
+    if (sym->addr != 0U) {
         if (strlcpy(sym->name, symname, sizeof(sym->name)) >= sizeof(sym->name)) {
             return VMM_ERR_OVERFLOW;
         }
@@ -169,7 +172,7 @@ bool vmm_modules_isbuiltin(vmm_module_t *mod)
     struct module_wrap *mwrap;
 
     if (!mod) {
-        return FALSE; /**< FALSE成员 */
+        return FALSE;
     }
 
     mwrap = container_of(mod, struct module_wrap, mod);
@@ -448,6 +451,9 @@ static void layout_sections(struct module_wrap *mwrap, struct load_info *info)
             case 3: /* whole core */
                 mwrap->core_size = debug_align(mwrap->core_size);
                 break;
+
+            default:
+                break;
         }
     }
 }
@@ -491,9 +497,9 @@ static void layout_symtab(struct module_wrap *mwrap, struct load_info *info)
     Elf_Shdr      *symsect = info->sechdrs + info->index.sym;
     Elf_Shdr      *strsect = info->sechdrs + info->index.str;
     const Elf_Sym *src;
-    uint32_t i;
-    uint32_t nsrc;
-    uint32_t ndst;
+    uint32_t       i;
+    uint32_t       nsrc;
+    uint32_t       ndst;
 
     /* Put symbol section at end of module. */
     symsect->sh_flags |= SHF_ALLOC;
@@ -593,7 +599,7 @@ static int alloc_and_load_sections(struct module_wrap *mwrap, struct load_info *
     /* Allocate and move to the final place */
     err = move_module(mwrap, info);
 
-    if (err) {
+    if (err != 0) {
         goto free_strmap;
     }
 
@@ -621,43 +627,43 @@ static int simplify_symbols(struct module_wrap *mwrap, struct load_info *info)
     struct vmm_symbol vsym;
 
     for (i = 1; i < symsec->sh_size / sizeof(Elf_Sym); i++) {
-        const char *name = info->strtab + sym[i].st_name; /**< sym成员 */
+        const char *name = info->strtab + sym[i].st_name;
 
         if (strcmp(name, "test_func") == 0) {
-            vmm_printf("%s: sym %s\n", __func__, name); /**< name)成员 */
+            vmm_printf("%s: sym %s\n", __func__, name);
         }
 
-        ret = VMM_OK; /**< VMM_OK成员 */
+        ret = VMM_OK;
 
         switch (sym[i].st_shndx) {
             case SHN_COMMON:
                 /* We compiled with -fno-common.  These are not
                    supposed to happen.  */
-                vmm_printf("%s: please compile with -fno-common\n", mwrap->mod.name); /**< mwrap->mod.name)成员 */
-                ret = VMM_ERR_NOEXEC; /**< VMM_ERR_NOEXEC成员 */
+                vmm_printf("%s: please compile with -fno-common\n", mwrap->mod.name);
+                ret = VMM_ERR_NOEXEC;
                 break;
 
             case SHN_ABS:
                 break;
 
             case SHN_UNDEF:
-                ret = vmm_modules_find_symbol(name, &vsym); /**< &vsym)成员 */
+                ret = vmm_modules_find_symbol(name, &vsym);
 
-                if (ret) {
+                if (ret != 0) {
                     break;
                 }
 
                 /* Ok if resolved.  */
-                sym[i].st_value = vsym.addr; /**< sym成员 */
+                sym[i].st_value = vsym.addr;
                 break;
 
             default:
-                secbase = info->sechdrs[sym[i].st_shndx].sh_addr; /**< sechdrs成员 */
-                sym[i].st_value += secbase; /**< sym成员 */
+                secbase = info->sechdrs[sym[i].st_shndx].sh_addr;
+                sym[i].st_value += secbase;
                 break;
         }
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
     }
@@ -694,6 +700,7 @@ static int apply_relocations(struct module_wrap *mwrap, struct load_info *info)
             err = arch_elf_apply_relocate(info->sechdrs, info->strtab, info->index.sym, i, &mwrap->mod);
         } else if (info->sechdrs[i].sh_type == SHT_RELA) {
             err = arch_elf_apply_relocate_add(info->sechdrs, info->strtab, info->index.sym, i, &mwrap->mod);
+        } else {
         }
 
         if (err < 0) {
@@ -712,8 +719,8 @@ static int apply_relocations(struct module_wrap *mwrap, struct load_info *info)
  */
 int vmm_modules_load(virtual_addr_t load_addr, virtual_size_t load_size)
 {
-    int i;
-    int rc;
+    int              i;
+    int              rc;
     irq_flags_t      flags;
     struct load_info info = {
         NULL,
@@ -721,7 +728,7 @@ int vmm_modules_load(virtual_addr_t load_addr, virtual_size_t load_size)
     struct module_wrap *mwrap;
 
     if ((rc = sethdr_and_check(&info, (void *)load_addr, load_size))) {
-        return rc; /**< rc */
+        return rc;
     }
 
     if ((rc = setup_load_info(&info))) {
@@ -765,6 +772,7 @@ int vmm_modules_load(virtual_addr_t load_addr, virtual_size_t load_size)
             info.sechdrs[i].sh_flags |= SHF_ALLOC;
         } else if (strcmp(name, ".symtbl") == 0) {
             info.sechdrs[i].sh_flags |= SHF_ALLOC;
+        } else {
         }
     }
 
@@ -781,7 +789,7 @@ int vmm_modules_load(virtual_addr_t load_addr, virtual_size_t load_size)
     /* Get rid of temporary strmap. */
     vmm_free(info.strmap);
 
-    if (mwrap->mod.init) {
+    if (mwrap->mod.init != NULL) {
         if ((rc = mwrap->mod.init())) {
             goto free_pages;
         }
@@ -800,7 +808,7 @@ free_pages:
     vmm_page_pool_free(VMM_PAGE_POOL_NORMAL, mwrap->pg_start, mwrap->pg_count);
 free_syms:
 
-    if (mwrap->syms) {
+    if (mwrap->syms != NULL) {
         vmm_free(mwrap->syms);
     }
 
@@ -820,7 +828,7 @@ int vmm_modules_unload(vmm_module_t *mod)
     struct module_wrap *mwrap;
 
     if (!mod) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     mwrap = container_of(mod, struct module_wrap, mod);
@@ -835,7 +843,7 @@ int vmm_modules_unload(vmm_module_t *mod)
 
     vmm_spin_lock_irq_save(&modctrl.lock, flags);
 
-    if (mwrap->mod.exit) {
+    if (mwrap->mod.exit != NULL) {
         mwrap->mod.exit();
     }
 
@@ -888,8 +896,8 @@ vmm_module_t *vmm_modules_getmodule(uint32_t index)
     vmm_spin_lock_irq_save(&modctrl.lock, flags);
 
     if (modctrl.mod_count <= index) {
-        vmm_spin_unlock_irq_restore(&modctrl.lock, flags); /**< flags)成员 */
-        return NULL; /**< NULL成员 */
+        vmm_spin_unlock_irq_restore(&modctrl.lock, flags);
+        return NULL;
     }
 
     list_for_each_entry(mwrap, &modctrl.mod_list, head)
@@ -927,8 +935,8 @@ uint32_t vmm_modules_count(void)
  * @brief 模块列表遍历上下文，用于枚举已注册模块
  */
 struct modules_list {
-    int           nr_modules; /**< nr_modules成员 */
-    double_list_t mod_list; /**< mod_list成员 */
+    int           nr_modules;
+    double_list_t mod_list;
 };
 
 /**
@@ -940,8 +948,8 @@ struct modules_list {
 static struct modules_list *__init aggregate_modules(uint32_t mod_start, uint32_t size)
 {
     virtual_addr_t       ca;
-    uint32_t *cp = NULL;
-    uint32_t mod_end = mod_start + size;
+    uint32_t            *cp            = NULL;
+    uint32_t             mod_end       = mod_start + size;
     vmm_module_t        *modinfo       = NULL;
     struct modules_list *cong_mod_list = (struct modules_list *)vmm_malloc(sizeof(struct modules_list));
 
@@ -982,8 +990,8 @@ static int __init cmp_list_element(void *p, double_list_t *a, double_list_t *b)
     vmm_module_t *moda = NULL;
     vmm_module_t *modb = NULL;
 
-    moda = list_entry(a, vmm_module_t, head);
-    modb = list_entry(b, vmm_module_t, head);
+    moda               = list_entry(a, vmm_module_t, head);
+    modb               = list_entry(b, vmm_module_t, head);
 
     return moda->ipriority - modb->ipriority;
 }
@@ -1028,7 +1036,7 @@ int __init vmm_modules_init(void)
         mwrap->built_in = TRUE;
 
         /* Initialize module if required */
-        if (mwrap->mod.init) {
+        if (mwrap->mod.init != NULL) {
 #if defined(CONFIG_VERBOSE_MODE)
             vmm_printf("Module Init %s\n", mwrap->mod.name);
 #endif

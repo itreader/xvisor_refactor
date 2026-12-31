@@ -37,14 +37,14 @@
  * @brief 堆内存控制结构，管理内存池的分配状态
  */
 struct vmm_heap_control {
-    struct buddy_allocator ba; /**< ba */
-    void                  *hk_start; /**< hk_start成员 */
-    uint64_t               hk_size; /**< hk_size成员 */
-    void                  *mem_start; /**< mem_start成员 */
-    uint64_t               mem_size; /**< mem_size成员 */
-    void                  *heap_start; /**< heap_start成员 */
-    physical_addr_t        heap_start_pa; /**< heap_start_pa成员 */
-    uint64_t               heap_size; /**< heap_size成员 */
+    struct buddy_allocator ba;
+    void                  *hk_start;
+    uint64_t               hk_size;
+    void                  *mem_start;
+    uint64_t               mem_size;
+    void                  *heap_start;
+    physical_addr_t        heap_start_pa;
+    uint64_t               heap_size;
 };
 
 static struct vmm_heap_control normal_heap;
@@ -70,7 +70,7 @@ static void *heap_malloc(struct vmm_heap_control *heap, virtual_size_t size)
 
     rc = buddy_mem_alloc(&heap->ba, size, &addr);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: Failed to alloc size=%" PRISIZE " (error %d)\n", __func__, size, rc);
         return NULL;
     }
@@ -96,7 +96,7 @@ static virtual_size_t heap_alloc_size(struct vmm_heap_control *heap, const void 
 
     rc = buddy_mem_find(&heap->ba, (uint64_t)ptr, &aaddr, NULL, &asize);
 
-    if (rc) {
+    if (rc != 0) {
         return 0;
     }
 
@@ -118,7 +118,7 @@ static void heap_free(struct vmm_heap_control *heap, void *ptr)
 
     rc = buddy_mem_free(&heap->ba, (uint64_t)ptr);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: Failed to free ptr=%p (error %d)\n", __func__, ptr, rc);
     }
 }
@@ -234,7 +234,7 @@ static int heap_init(struct vmm_heap_control *heap, bool use_huge_page, bool is_
 
     rc = vmm_host_virtualAddr_to_physicalAddr((virtual_addr_t)heap->heap_start, &heap->heap_start_pa);
 
-    if (rc) {
+    if (rc != 0) {
         goto fail_free_pages;
     }
 
@@ -262,7 +262,7 @@ static int heap_init(struct vmm_heap_control *heap, bool use_huge_page, bool is_
 
     rc = buddy_allocator_init(&heap->ba, heap->hk_start, heap->hk_size, (uint64_t)heap->mem_start, heap->mem_size, HEAP_MIN_BIN, HEAP_MAX_BIN);
 
-    if (rc) {
+    if (rc != 0) {
         goto fail_free_pages;
     }
 
@@ -292,7 +292,7 @@ void *vmm_zalloc(virtual_size_t size)
 {
     void *ret = vmm_malloc(size);
 
-    if (ret) {
+    if (ret != NULL) {
         memset(ret, 0, size);
     }
 
@@ -422,7 +422,7 @@ int __init vmm_heap_init(void)
     /* Create Normal heap */
     rc = heap_init(&normal_heap, TRUE, TRUE, vmm_host_virtual_address_pool_size() / CONFIG_HEAP_SIZE_FACTOR, VMM_MEMORY_FLAGS_NORMAL);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -448,7 +448,7 @@ void *vmm_dma_zalloc(virtual_size_t size)
 {
     void *ret = vmm_dma_malloc(size);
 
-    if (ret) {
+    if (ret != NULL) {
         memset(ret, 0, size);
     }
 
@@ -670,7 +670,7 @@ int __init vmm_dma_heap_init(void)
     /* Create DMA heap */
     rc = heap_init(&dma_heap, FALSE, FALSE, vmm_host_virtual_address_pool_size() / CONFIG_DMA_HEAP_SIZE_FACTOR, VMM_MEMORY_FLAGS_DMA_NONCOHERENT);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 

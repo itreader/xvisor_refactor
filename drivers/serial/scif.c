@@ -360,11 +360,18 @@ static const struct plat_sci_reg sci_regmap[SCIx_NR_REGTYPES][SCIx_NR_REGS] =
 
 #define sci_getreg(regtype, offset) (sci_regmap[regtype] + offset)
 
-/*
- * The "offset" here is rather misleading, in that it refers to an enum
- * value relative to the port mapping rather than the fixed offset
- * itself, which needs to be manually retrieved from the platform's
- * register map for the given port.
+/**
+ * @brief 按寄存器类型表读取 SCIF 寄存器
+ *
+ * @details 以 regtype 选出寄存器映射表，再按 offset（寄存器枚举值）取出
+ *          该寄存器的偏移与宽度：宽度 8 用 vmm_readb，16 用 vmm_readw；
+ *          表中标记为无效（size 为 0）的寄存器直接返回 0。
+ *
+ * @param[in] base 控制器基址（虚拟地址）
+ * @param[in] regtype 寄存器映射类型（SCIx_*_REGTYPE）
+ * @param[in] offset 寄存器枚举值（如 SCSMR、SCxSR）
+ *
+ * @return 寄存器值；寄存器在该映射中无效时返回 0
  */
 static uint32_t sci_serial_in(virtual_addr_t base, uint64_t regtype, int offset)
 {
@@ -379,6 +386,18 @@ static uint32_t sci_serial_in(virtual_addr_t base, uint64_t regtype, int offset)
     return 0;
 }
 
+/**
+ * @brief 按寄存器类型表写入 SCIF 寄存器
+ *
+ * @details 以 regtype 选出寄存器映射表，再按 offset 取出偏移与宽度：
+ *          宽度 8 用 vmm_writeb，16 用 vmm_writew；无效寄存器不做任何操作。
+ *
+ * @param[in] base 控制器基址（虚拟地址）
+ * @param[in] regtype 寄存器映射类型（SCIx_*_REGTYPE）
+ * @param[in] offset 寄存器枚举值
+ * @param[in] value 待写入的值
+ */
+
 static void sci_serial_out(virtual_addr_t base, uint64_t regtype, int offset, int value)
 {
     const struct plat_sci_reg *reg = sci_getreg(regtype, offset);
@@ -389,6 +408,18 @@ static void sci_serial_out(virtual_addr_t base, uint64_t regtype, int offset, in
         vmm_writew(value, (void *)(base + reg->offset));
     }
 }
+
+/**
+ * @brief 查询 SCIF 接收 FIFO 是否有数据
+ *
+ * @details 读 SCxSR，只要 RDF（接收 FIFO 数据满）或 DR（数据就绪）任一
+ *          位置位就认为有数据。
+ *
+ * @param[in] base 控制器基址（虚拟地址）
+ * @param[in] regtype 寄存器映射类型
+ *
+ * @return 有数据返回 TRUE，否则 FALSE
+ */
 
 bool scif_lowlevel_can_getc(virtual_addr_t base, uint64_t regtype)
 {
@@ -401,14 +432,26 @@ bool scif_lowlevel_can_getc(virtual_addr_t base, uint64_t regtype)
     return FALSE;
 }
 
+/**
+ * @brief 阻塞地从 SCIF 读取一个字节
+ *
+ * @details 自旋等待接收数据就绪，读 SCxRDR 取数据，然后清除 SCxSR 中的
+ *          RDF 与 DR 标志位。
+ *
+ * @param[in] base 控制器基址（虚拟地址）
+ * @param[in] regtype 寄存器映射类型
+ *
+ * @return 读到的字节
+ */
+
 uint8_t scif_lowlevel_getc(virtual_addr_t base, uint64_t regtype)
 {
     uint8_t  data;
     uint16_t scfsr;
 
     /* Wait until there is data in the FIFO */
-    while (!scif_lowlevel_can_getc(base, regtype))
-        ;
+    while (!scif_lowlevel_can_getc(base, regtype)) {
+    }
 
     /* Read RX data */
     data  = sci_serial_in(base, regtype, SCxRDR);
@@ -421,6 +464,17 @@ uint8_t scif_lowlevel_getc(virtual_addr_t base, uint64_t regtype)
     return data;
 }
 
+/**
+ * @brief 查询 SCIF 发送通路是否可写
+ *
+ * @details 读 SCxSR，检查 TEND（发送结束）位。
+ *
+ * @param[in] base 控制器基址（虚拟地址）
+ * @param[in] regtype 寄存器映射类型
+ *
+ * @return TEND 置位返回 TRUE，否则 FALSE
+ */
+
 bool scif_lowlevel_can_putc(virtual_addr_t base, uint64_t regtype)
 {
     if (sci_serial_in(base, regtype, SCxSR) & SCFSR_TEND) {
@@ -430,13 +484,24 @@ bool scif_lowlevel_can_putc(virtual_addr_t base, uint64_t regtype)
     return FALSE;
 }
 
+/**
+ * @brief 阻塞地向 SCIF 写入一个字节
+ *
+ * @details 自旋等待发送结束（TEND 置位），把 ch 写入 SCxTDR，随后清除
+ *          SCxSR 中的 TEND 与 TDFE 标志。
+ *
+ * @param[in] base 控制器基址（虚拟地址）
+ * @param[in] regtype 寄存器映射类型
+ * @param[in] ch 待发送字节
+ */
+
 void scif_lowlevel_putc(virtual_addr_t base, uint64_t regtype, uint8_t ch)
 {
     uint16_t scfsr;
 
     /* Wait until there is space in the FIFO */
-    while (!scif_lowlevel_can_putc(base, regtype))
-        ;
+    while (!scif_lowlevel_can_putc(base, regtype)) {
+    }
 
     /* Send the character */
     sci_serial_out(base, regtype, SCxTDR, ch);
@@ -447,6 +512,28 @@ void scif_lowlevel_putc(virtual_addr_t base, uint64_t regtype, uint8_t ch)
     sci_serial_out(base, regtype, SCxSR, scfsr);
 }
 
+/**
+ * @brief 初始化 SuperH SCIF 控制器
+ *
+ * @details 实现要点：
+ *          1. 先等待上一次发送完全结束（TEND），以便从早期打印平滑接管；
+ *          2. 清 SCSCR 关闭收发与全部中断，写 SCFCR 复位收发 FIFO；
+ *          3. 读 SCxSR / SCLSR 后清零，清除全部错误与标志；
+ *          4. SCFCR 设置收发 FIFO 触发级别为 11；
+ *          5. 置 SCSCR 的 TE/RE 打开收发；
+ *          6. 最后按需清除 SCxSR 中的错误位与 SCLSR 的溢出位。
+ *
+ * @param[in] base 控制器基址（虚拟地址）
+ * @param[in] regtype 寄存器映射类型
+ * @param[in] skip_baudrate_config 是否跳过波特率配置
+ * @param[in] baudrate 目标波特率
+ * @param[in] input_clock 输入时钟频率
+ * @param[in] use_internal_clock 是否使用内部时钟
+ *
+ * @note skip_baudrate_config、baudrate、input_clock、use_internal_clock
+ *       四个参数均未被使用，SCBRR 波特率寄存器从未被写入。
+ */
+
 void scif_lowlevel_init(
     virtual_addr_t base, uint64_t regtype, bool skip_baudrate_config, uint32_t baudrate, uint32_t input_clock, bool use_internal_clock)
 {
@@ -456,8 +543,8 @@ void scif_lowlevel_init(
      * Wait until last bit has been transmitted. This is needed for
      * a smooth transition when we come from early prints
      */
-    while (!(sci_serial_in(base, regtype, SCxSR) & SCFSR_TEND))
-        ;
+    while (!(sci_serial_in(base, regtype, SCxSR) & SCFSR_TEND)) {
+    }
 
     /* Disable TX/RX parts and all interrupts */
     sci_serial_out(base, regtype, SCSCR, 0);
@@ -503,6 +590,21 @@ struct scif_port {
     uint16_t       mask;
 };
 
+/**
+ * @brief SCIF 中断处理程序
+ *
+ * @details 读 SCSCR 与 SCxSR（去掉 TEND 位）得到待处理状态；若发送中断
+ *          未使能（SCSCR_TIE 为 0）则忽略 TDFE 位。随后循环处理：
+ *          1. 排空 RX FIFO，逐字节通过 serial_rx 投递给串口框架；
+ *          2. 清除 SCxSR 中的错误位与 SCLSR 的溢出位；
+ *          3. 重新读取状态，直到没有待处理标志为止。
+ *
+ * @param[in] irq_no 中断号（本实现未使用）
+ * @param[in] dev 指向 struct scif_port
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
+ */
+
 static vmm_irq_return_t scif_irq_handler(int irq_no, void *dev)
 {
     uint8_t           ch;
@@ -547,6 +649,19 @@ static vmm_irq_return_t scif_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief SCIF 发送回调，供串口框架写出数据
+ *
+ * @details 逐字节检查发送通路是否可写，可写则写入；不可写时提前退出，
+ *          返回值可能小于 len。
+ *
+ * @param[in] p 串口实例，用于取出 tx private（struct scif_port）
+ * @param[in] src 待发送数据
+ * @param[in] len 待发送字节数
+ *
+ * @return 实际写出的字节数
+ */
+
 static uint32_t scif_tx(struct serial *p, uint8_t *src, size_t len)
 {
     uint32_t          i;
@@ -562,6 +677,20 @@ static uint32_t scif_tx(struct serial *p, uint8_t *src, size_t len)
 
     return i;
 }
+
+/**
+ * @brief 获取并使能 SCIF 所需的全部时钟
+ *
+ * @details 依次按 "fck"/"sck"/"brg_int"/"scif_clock" 取时钟（HSCIF 类型的
+ *          "sck" 改名为 "hsck"）；遇到 PROBE_DEFER 立即返回该错误。
+ *          对 fck 额外兼容旧名 "sci_ick" 与全局的 "peripheral_clock"。
+ *          取到的时钟保存到 clks 数组，最后统一 clock_prepare_enable。
+ *
+ * @param[out] sci_port 端口结构，clks 数组被填充
+ * @param[in] dev 设备模型中的 SCIF 设备
+ *
+ * @return 0 表示成功；需要延迟 probe 时返回 VMM_ERR_PROBE_DEFER
+ */
 
 static int sci_init_clocks(struct scif_port *sci_port, vmm_device_t *dev)
 {
@@ -630,6 +759,28 @@ static int sci_init_clocks(struct scif_port *sci_port, vmm_device_t *dev)
 
     return 0;
 }
+
+/**
+ * @brief SCIF 驱动 probe
+ *
+ * @details 实现要点：
+ *          1. 通过 vmm_platform_match_nodeid 取匹配项，其 data 字段即
+ *             寄存器映射类型 regtype；
+ *          2. 分配端口结构并申请寄存器映射，读取 "baudrate"（默认
+ *             115200）与输入时钟，时钟缺失时置 skip_baudrate_config；
+ *             设备树存在 "clock-internal" 属性时置 use_internal_clock；
+ *          3. 解析并注册中断，初始化时钟，调用底层初始化；
+ *          4. 以 256 字节接收 FIFO 创建串口实例并保存 dev->private；
+ *          5. 置 SCSCR 的 RIE/REIE 打开接收与错误中断。
+ *          失败路径按 free_irq / free_reg / free_port 逆序回收资源。
+ *
+ * @param[in] dev 设备模型中的 SCIF 设备
+ *
+ * @return VMM_OK 表示成功，否则为负错误码
+ *
+ * @note 调用 sci_init_clocks 时未检查其返回值，即使时钟尚未就绪
+ *       （VMM_ERR_PROBE_DEFER）也会继续初始化。
+ */
 
 static int scif_driver_probe(vmm_device_t *dev)
 {
@@ -722,6 +873,18 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief SCIF 驱动 remove
+ *
+ * @details 清除 SCSCR 中的 RIE/REIE 屏蔽接收与错误中断，再依次销毁串口
+ *          实例、注销中断、释放寄存器映射与端口结构，并把 dev->private
+ *          置空。
+ *
+ * @param[in] dev 设备模型中的 SCIF 设备
+ *
+ * @return 恒为 VMM_OK；dev->private 为空时直接返回
+ */
+
 static int scif_driver_remove(vmm_device_t *dev)
 {
     struct scif_port *port = dev->private;
@@ -764,10 +927,23 @@ static vmm_driver_t scif_driver = {
     .remove      = scif_driver_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 SCIF 设备驱动
+ *
+ * @details 匹配表包含 "renesas,scif"（对应 SH4 SCIF+BRG 寄存器布局）与
+ *          "renesas,scifa"（对应 SCIFA 寄存器布局）。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init scif_driver_init(void)
 {
     return vmm_device_driver_register_driver(&scif_driver);
 }
+
+/**
+ * @brief 模块退出：注销 SCIF 设备驱动
+ */
 
 static void __exit scif_driver_exit(void)
 {

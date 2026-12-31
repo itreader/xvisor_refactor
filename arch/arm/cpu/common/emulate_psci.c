@@ -38,6 +38,13 @@
 
 #define AFFINITY_MASK(level) ~((0x1UL << ((level) * MPIDR_LEVEL_BITS)) - 1)
 
+/**
+ * @brief 计算指定亲和层级的 MPIDR 亲和掩码
+ *
+ * @param affinity_level 亲和层级（0~3）
+ * @return 层级合法时返回按 MPIDR_HWID_BITMASK 截断的亲和掩码；
+ *         层级大于 3 时返回 0
+ */
 static uint64_t psci_affinity_mask(uint64_t affinity_level)
 {
     if (affinity_level <= 3) {
@@ -47,6 +54,13 @@ static uint64_t psci_affinity_mask(uint64_t affinity_level)
     return 0;
 }
 
+/**
+ * @brief 模拟 PSCI CPU_SUSPEND 调用，挂起当前虚拟 CPU
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文（当前未使用）
+ * @return 恒返回 PSCI_RET_SUCCESS
+ */
 static uint64_t psci_vcpu_suspend(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     /*
@@ -67,6 +81,13 @@ static uint64_t psci_vcpu_suspend(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     return PSCI_RET_SUCCESS;
 }
 
+/**
+ * @brief 模拟 PSCI CPU_OFF 调用，关闭当前虚拟 CPU
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文（当前未使用）
+ * @return 虚拟 CPU 复位成功返回 PSCI_RET_SUCCESS，复位失败返回 PSCI_RET_INTERNAL_FAILURE
+ */
 static uint64_t psci_vcpu_off(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     if (vmm_manager_vcpu_reset(vcpu)) {
@@ -76,6 +97,17 @@ static uint64_t psci_vcpu_off(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     return PSCI_RET_SUCCESS;
 }
 
+/**
+ * @brief 模拟 PSCI CPU_ON 调用，启动目标虚拟 CPU
+ *
+ * @param source_vcpu 发起调用的源虚拟 CPU
+ * @param regs 源虚拟 CPU 的寄存器上下文，依次提供目标 CPU ID（参数 1）、
+ *             启动入口地址（参数 2）与上下文 ID（参数 3）
+ * @return 成功启动返回 PSCI_RET_SUCCESS；目标 CPU 非法或为源 CPU 自身返回
+ *         PSCI_RET_INVALID_PARAMS；目标 CPU 已开启时按版本返回
+ *         PSCI_RET_ALREADY_ON（v0.2）或 PSCI_RET_INVALID_PARAMS（v0.1）；
+ *         启动（kick）失败返回 PSCI_RET_INTERNAL_FAILURE
+ */
 static uint64_t psci_vcpu_on(vmm_vcpu_t *source_vcpu, arch_regs_t *regs)
 {
     uint64_t    cpu_id;
@@ -145,6 +177,16 @@ static uint64_t psci_vcpu_on(vmm_vcpu_t *source_vcpu, arch_regs_t *regs)
     return PSCI_RET_SUCCESS;
 }
 
+/**
+ * @brief 模拟 PSCI AFFINITY_INFO 调用，查询目标亲和层级的状态
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文，提供目标亲和度（参数 1）与
+ *             最低亲和层级（参数 2）
+ * @return 亲和参数非法返回 PSCI_RET_INVALID_PARAMS；存在匹配目标亲和度
+ *         且处于可运行状态的虚拟 CPU 时返回 PSCI_0_2_AFFINITY_LEVEL_ON，
+ *         否则返回 PSCI_0_2_AFFINITY_LEVEL_OFF
+ */
 static uint64_t psci_vcpu_affinity_info(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     uint64_t    mpidr;
@@ -181,6 +223,14 @@ static uint64_t psci_vcpu_affinity_info(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     return PSCI_0_2_AFFINITY_LEVEL_OFF;
 }
 
+/**
+ * @brief 模拟 PSCI SYSTEM_OFF 调用，请求关闭虚拟 CPU 所属客户机
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文（当前未使用）
+ *
+ * @details 关闭请求失败时打印错误信息。
+ */
 static void psci_system_off(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     int rc;
@@ -192,6 +242,14 @@ static void psci_system_off(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     }
 }
 
+/**
+ * @brief 模拟 PSCI SYSTEM_RESET 调用，请求重启虚拟 CPU 所属客户机
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文（当前未使用）
+ *
+ * @details 重启请求失败时打印错误信息。
+ */
 static void psci_system_reset(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     int rc;
@@ -203,6 +261,13 @@ static void psci_system_reset(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     }
 }
 
+/**
+ * @brief 分发并处理 PSCI v0.2 功能调用
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文，功能号取自参数 0，结果写回 r0/x0
+ * @return 已识别的功能返回 VMM_OK；功能号未知返回 VMM_ERR_INVALID
+ */
 static int emulate_psci_0_2_call(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     uint64_t psci_fn = emulate_psci_get_reg(vcpu, regs, 0) & ~((uint32_t)0);
@@ -297,6 +362,14 @@ static int emulate_psci_0_2_call(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 #define PSCI_FN_CPU_ON      PSCI_FN(2)
 #define PSCI_FN_MIGRATE     PSCI_FN(3)
 
+/**
+ * @brief 分发并处理 PSCI v0.1 功能调用
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文，功能号取自参数 0，结果写回 r0/x0
+ * @return 已识别的功能（CPU_OFF/CPU_ON）返回 VMM_OK；CPU_SUSPEND、MIGRATE
+ *         以 NOT_SUPPORTED 应答后仍返回 VMM_OK；功能号未知返回 VMM_ERR_INVALID
+ */
 static int emulate_psci_0_1_call(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     uint64_t psci_fn = emulate_psci_get_reg(vcpu, regs, 0) & ~((uint32_t)0);
@@ -325,6 +398,15 @@ static int emulate_psci_0_1_call(vmm_vcpu_t *vcpu, arch_regs_t *regs)
     return VMM_OK;
 }
 
+/**
+ * @brief PSCI 调用模拟入口，按虚拟 CPU 配置的 PSCI 版本分发请求
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param is_smc 调用是否来自 SMC 指令（当前未使用）
+ * @return 分发成功返回被调处理函数的结果；vcpu 或 regs 为空、
+ *         PSCI 版本不受支持时返回 VMM_ERR_INVALID
+ */
 int emulate_psci_call(vmm_vcpu_t *vcpu, arch_regs_t *regs, bool is_smc)
 {
     if (!vcpu || !regs) {

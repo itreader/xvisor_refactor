@@ -18,7 +18,7 @@
  *
  * @file log2.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief Integer base 2 logarithm calculation
+ * @brief 整数以 2 为底的对数计算
  *
  * The header has been largely adapted from:
  * linux-xxx/include/linux/log2.h
@@ -47,6 +47,16 @@ extern __attribute__((const)) int ____ilog2_NaN(void);
  * - the arch is not required to handle n==0 if implementing the fallback
  */
 #ifndef CONFIG_ARCH_HAS_ILOG2_U32
+/**
+ * @brief 计算 32 位无符号整数的以 2 为底对数
+ *
+ * @details 参数 n 为待计算的值，返回 floor(log2(n))，即 fls 结果减一。
+ *          n 为 0 时行为未定义；仅在体系结构未提供
+ *          CONFIG_ARCH_HAS_ILOG2_U32 时编译。
+ *
+ * @return 以 2 为底的对数（向下取整）
+ */
+
 static inline __attribute__((const)) int __ilog2_u32(uint32_t n)
 {
     return fls(n) - 1;
@@ -54,15 +64,29 @@ static inline __attribute__((const)) int __ilog2_u32(uint32_t n)
 #endif
 
 #ifndef CONFIG_ARCH_HAS_ILOG2_U64
+/**
+ * @brief 计算 64 位无符号整数的以 2 为底对数
+ *
+ * @details 参数 n 为待计算的值，返回 floor(log2(n))，即 fls64 结果减一。
+ *          n 为 0 时行为未定义；仅在体系结构未提供
+ *          CONFIG_ARCH_HAS_ILOG2_U64 时编译。
+ *
+ * @return 以 2 为底的对数（向下取整）
+ */
+
 static inline __attribute__((const)) int __ilog2_u64(uint64_t n)
 {
     return fls64(n) - 1;
 }
 #endif
 
-/*
- *  Determine whether some value is a power of two, where zero is
- * *not* considered a power of two.
+/**
+ * @brief 判断一个数是否为 2 的整数次幂
+ *
+ * @details 参数 n 为待判断的值；利用 n & (n - 1) == 0 判定，0 不视为
+ *          2 的幂。
+ *
+ * @return true 表示为 2 的幂，false 表示不是
  */
 
 static inline __attribute__((const)) bool is_power_of_2(uint64_t n)
@@ -70,16 +94,31 @@ static inline __attribute__((const)) bool is_power_of_2(uint64_t n)
     return (n != 0 && ((n & (n - 1)) == 0));
 }
 
-/*
- * round up to nearest power of two
+/**
+ * @brief 向上取整到最近的 2 的整数次幂
+ *
+ * @details 参数 n 为待取整的值，内部按 1UL << fls_long(n - 1) 计算。
+ *          n 为 0 时 n - 1 下溢，结果无意义，常量参数请改用宏
+ *          roundup_pow_of_two。
+ *
+ * @return 不小于 n 的最小 2 的幂
+ *
+ * @note n 取 0 的结果无意义。属代码现状，本批仅登记不改。
  */
 static inline __attribute__((const)) uint64_t __roundup_pow_of_two(uint64_t n)
 {
     return 1UL << fls_long(n - 1);
 }
 
-/*
- * round down to nearest power of two
+/**
+ * @brief 向下取整到最近的 2 的整数次幂
+ *
+ * @details 参数 n 为待取整的值，内部按 1UL << (fls_long(n) - 1) 计算。
+ *          常量参数请改用宏 rounddown_pow_of_two。
+ *
+ * @return 不大于 n 的最大 2 的幂
+ *
+ * @note n 为 0 时 fls_long 结果无意义。属代码现状，本批仅登记不改。
  */
 static inline __attribute__((const)) uint64_t __rounddown_pow_of_two(uint64_t n)
 {

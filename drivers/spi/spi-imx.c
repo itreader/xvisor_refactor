@@ -109,15 +109,41 @@ struct spi_imx_data {
     int                                chipselect[0];
 };
 
+/**
+ * @brief 判断控制器是否为 i.MX27 CSPI 变体
+ *
+ * @param[in] d SPI 控制器私有数据
+ *
+ * @return 是 IMX27_CSPI 返回 1，否则返回 0
+ */
+
 static inline int is_imx27_cspi(struct spi_imx_data *d)
 {
     return d->devtype_data->devtype == IMX27_CSPI;
 }
 
+/**
+ * @brief 判断控制器是否为 i.MX35 CSPI 变体
+ *
+ * @param[in] d SPI 控制器私有数据
+ *
+ * @return 是 IMX35_CSPI 返回 1，否则返回 0
+ */
+
 static inline int is_imx35_cspi(struct spi_imx_data *d)
 {
     return d->devtype_data->devtype == IMX35_CSPI;
 }
+
+/**
+ * @brief 获取控制器 FIFO 深度
+ *
+ * @details i.MX51 eCSPI 的 FIFO 为 64 项，其余 CSPI 变体为 8 项。
+ *
+ * @param[in] d SPI 控制器私有数据
+ *
+ * @return FIFO 可容纳的字数
+ */
 
 static inline unsigned spi_imx_get_fifosize(struct spi_imx_data *d)
 {
@@ -162,7 +188,18 @@ MXC_SPI_BUF_TX(uint32_t)
  */
 static int mxc_clockdivs[] = {0, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024};
 
-/* MX21, MX27 */
+/**
+ * @brief 为 i.MX21/27 CSPI 查表选择时钟分频档位
+ *
+ * @details 从 mxc_clockdivs 的第 2 项开始（第 0/1 项保留）线性搜索，
+ *          返回第一个满足 fspi * div >= fin 的下标；找不到时返回 max。
+ *
+ * @param[in] fin 输入时钟频率
+ * @param[in] fspi 目标 SPI 时钟频率
+ * @param[in] max 搜索上界（i.MX27 为 16，其余为 18）
+ *
+ * @return 分频档位下标，或 max 表示使用最慢档
+ */
 static uint32_t spi_imx_clockdiv_1(uint32_t fin, uint32_t fspi, uint32_t max)
 {
     int i;
@@ -176,7 +213,17 @@ static uint32_t spi_imx_clockdiv_1(uint32_t fin, uint32_t fspi, uint32_t max)
     return max;
 }
 
-/* MX1, MX31, MX35, MX51 CSPI */
+/**
+ * @brief 为 i.MX1/31/35 CSPI 按 2 的幂搜索时钟分频档位
+ *
+ * @details 分频值从 4 开始每轮翻倍，共尝试 7 档（i = 0..6），返回第一个
+ *          满足 fspi * div >= fin 的档位下标；都不满足时返回 7。
+ *
+ * @param[in] fin 输入时钟频率
+ * @param[in] fspi 目标 SPI 时钟频率
+ *
+ * @return 分频档位（0..7）
+ */
 static uint32_t spi_imx_clockdiv_2(uint32_t fin, uint32_t fspi)
 {
     int i, div = 4;
@@ -215,7 +262,21 @@ static uint32_t spi_imx_clockdiv_2(uint32_t fin, uint32_t fspi)
 #define MX51_ECSPI_STAT                0x18
 #define MX51_ECSPI_STAT_RR             (1 << 3)
 
-/* MX51 eCSPI */
+/**
+ * @brief 计算 i.MX51 eCSPI 的前分频与后分频字段
+ *
+ * @details 后分频按 2^post 计算：先由 fls 差值得出满足
+ *          fin <= fspi << post 的最小 post，并限制不小于 4；post - 4 超过
+ *          0xf 时打印错误并返回 0xff。前分频为
+ *          pre = ceil(fin / (fspi << post)) - 1。返回值按寄存器布局把 pre
+ *          放在 PREDIV_OFFSET、post 放在 POSTDIV_OFFSET。
+ *
+ * @param[in] fin 输入时钟频率
+ * @param[in] fspi 目标 SPI 时钟频率
+ *
+ * @return 可直接或入 CTRL 寄存器的分频字段；无法配置时返回 0xff，目标
+ *         频率高于输入时钟时返回 0
+ */
 static uint32_t mx51_ecspi_clockdiv(uint32_t fin, uint32_t fspi)
 {
     /*
@@ -249,6 +310,16 @@ static uint32_t mx51_ecspi_clockdiv(uint32_t fin, uint32_t fspi)
     return (pre << MX51_ECSPI_CTRL_PREDIV_OFFSET) | (post << MX51_ECSPI_CTRL_POSTDIV_OFFSET);
 }
 
+/**
+ * @brief 设置 i.MX51 eCSPI 的中断使能
+ *
+ * @details 按 enable 中的 MXC_INT_TE / MXC_INT_RR 位分别置 INT 寄存器的
+ *          TEEN / RREN，未置位的对应中断被关闭。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ * @param[in] enable 中断使能掩码
+ */
+
 static void __maybe_unused mx51_ecspi_intctrl(struct spi_imx_data *spi_imx, int enable)
 {
     unsigned val = 0;
@@ -264,6 +335,14 @@ static void __maybe_unused mx51_ecspi_intctrl(struct spi_imx_data *spi_imx, int 
     writel(val, spi_imx->base + MX51_ECSPI_INT);
 }
 
+/**
+ * @brief 触发 i.MX51 eCSPI 开始一次传输
+ *
+ * @details 读 CTRL 寄存器后置 XCH 位写回，硬件随即开始移位收发。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ */
+
 static void __maybe_unused mx51_ecspi_trigger(struct spi_imx_data *spi_imx)
 {
     uint32_t reg;
@@ -272,6 +351,20 @@ static void __maybe_unused mx51_ecspi_trigger(struct spi_imx_data *spi_imx)
     reg |= MX51_ECSPI_CTRL_XCH;
     writel(reg, spi_imx->base + MX51_ECSPI_CTRL);
 }
+
+/**
+ * @brief 按配置设置 i.MX51 eCSPI 的控制与配置寄存器
+ *
+ * @details CTRL 中置使能位、把所有通道都设为主机模式（规避切换通道时的
+ *          硬件竞争）、写入时钟分频、片选号以及 (bpw - 1) 位长的突发长度；
+ *          CONFIG 中为该通道置 SBBCTRL，并按 mode 设置 CPHA、CPOL（同时置
+ *          SCLKCTL）与 CS_HIGH 对应的 SSBPOL。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ * @param[in] config 传输配置（频率、位宽、模式、片选）
+ *
+ * @return 恒为 0
+ */
 
 static int __maybe_unused mx51_ecspi_config(struct spi_imx_data *spi_imx, struct spi_imx_config *config)
 {
@@ -315,10 +408,26 @@ static int __maybe_unused mx51_ecspi_config(struct spi_imx_data *spi_imx, struct
     return 0;
 }
 
+/**
+ * @brief 查询 i.MX51 eCSPI 是否有接收数据
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ *
+ * @return STAT 的 RR 位，非 0 表示可读
+ */
+
 static int __maybe_unused mx51_ecspi_rx_available(struct spi_imx_data *spi_imx)
 {
     return readl(spi_imx->base + MX51_ECSPI_STAT) & MX51_ECSPI_STAT_RR;
 }
+
+/**
+ * @brief 复位 i.MX51 eCSPI：排空接收 FIFO
+ *
+ * @details 只要 STAT 指示还有数据就持续读 RXDATA 丢弃，直至 FIFO 为空。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ */
 
 static void __maybe_unused mx51_ecspi_reset(struct spi_imx_data *spi_imx)
 {
@@ -347,9 +456,14 @@ static void __maybe_unused mx51_ecspi_reset(struct spi_imx_data *spi_imx)
 #define MX31_CSPISTATUS        0x14
 #define MX31_STATUS_RR         (1 << 3)
 
-/* These functions also work for the i.MX35, but be aware that
- * the i.MX35 has a slightly different register layout for bits
- * we do not use here.
+/**
+ * @brief 设置 i.MX31/35 CSPI 的中断使能
+ *
+ * @details 按 enable 中的 TE / RR 位组合出 INT 寄存器值并整体写入，
+ *          未使能的中断随之关闭。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ * @param[in] enable 中断使能掩码
  */
 static void __maybe_unused mx31_intctrl(struct spi_imx_data *spi_imx, int enable)
 {
@@ -366,6 +480,14 @@ static void __maybe_unused mx31_intctrl(struct spi_imx_data *spi_imx, int enable
     writel(val, spi_imx->base + MXC_CSPIINT);
 }
 
+/**
+ * @brief 触发 i.MX31/35 CSPI 开始一次传输
+ *
+ * @details 读 CSPICTRL 后置 XCH 位写回。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ */
+
 static void __maybe_unused mx31_trigger(struct spi_imx_data *spi_imx)
 {
     uint32_t reg;
@@ -374,6 +496,20 @@ static void __maybe_unused mx31_trigger(struct spi_imx_data *spi_imx)
     reg |= MX31_CSPICTRL_XCH;
     writel(reg, spi_imx->base + MXC_CSPICTRL);
 }
+
+/**
+ * @brief 按配置设置 i.MX31/35 CSPI 控制寄存器
+ *
+ * @details 置使能与主机位，写入由 spi_imx_clockdiv_2 得到的分频；i.MX35
+ *          使用 BL 位段（20 位处）并额外置 SSCTL，其他变体使用 BC 位段；
+ *          再按 mode 设置 PHA、POL、SSPOL；若该通道映射为负的 GPIO 编号，
+ *          则把 (cs + 32) 编码进片选位段。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ * @param[in] config 传输配置
+ *
+ * @return 恒为 0
+ */
 
 static int __maybe_unused mx31_config(struct spi_imx_data *spi_imx, struct spi_imx_config *config)
 {
@@ -410,10 +546,26 @@ static int __maybe_unused mx31_config(struct spi_imx_data *spi_imx, struct spi_i
     return 0;
 }
 
+/**
+ * @brief 查询 i.MX31/35 CSPI 是否有接收数据
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ *
+ * @return CSPISTATUS 的 RR 位，非 0 表示可读
+ */
+
 static int __maybe_unused mx31_rx_available(struct spi_imx_data *spi_imx)
 {
     return readl(spi_imx->base + MX31_CSPISTATUS) & MX31_STATUS_RR;
 }
+
+/**
+ * @brief 复位 i.MX31/35 CSPI：排空接收 FIFO
+ *
+ * @details 只要 CSPISTATUS 的 RR 位仍置位就持续读 RXDATA 丢弃。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ */
 
 static void __maybe_unused mx31_reset(struct spi_imx_data *spi_imx)
 {
@@ -436,6 +588,15 @@ static void __maybe_unused mx31_reset(struct spi_imx_data *spi_imx)
 #define MX21_CSPICTRL_DR_SHIFT 14
 #define MX21_CSPICTRL_CS_SHIFT 19
 
+/**
+ * @brief 设置 i.MX21/27 CSPI 的中断使能
+ *
+ * @details 按 enable 中的 TE / RR 位组合出 INT 寄存器值并整体写入。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ * @param[in] enable 中断使能掩码
+ */
+
 static void __maybe_unused mx21_intctrl(struct spi_imx_data *spi_imx, int enable)
 {
     uint32_t val = 0;
@@ -451,6 +612,14 @@ static void __maybe_unused mx21_intctrl(struct spi_imx_data *spi_imx, int enable
     writel(val, spi_imx->base + MXC_CSPIINT);
 }
 
+/**
+ * @brief 触发 i.MX21/27 CSPI 开始一次传输
+ *
+ * @details 读 CSPICTRL 后置 XCH 位写回。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ */
+
 static void __maybe_unused mx21_trigger(struct spi_imx_data *spi_imx)
 {
     uint32_t reg;
@@ -459,6 +628,20 @@ static void __maybe_unused mx21_trigger(struct spi_imx_data *spi_imx)
     reg |= MX21_CSPICTRL_XCH;
     writel(reg, spi_imx->base + MXC_CSPICTRL);
 }
+
+/**
+ * @brief 按配置设置 i.MX21/27 CSPI 控制寄存器
+ *
+ * @details 置使能与主机位；分频由 spi_imx_clockdiv_1 查表得到，i.MX27 的
+ *          搜索上界为 16、其余为 18，结果左移到 DR 位段；写入 bpw - 1，
+ *          再按 mode 设置 PHA、POL、SSPOL；若该通道映射为负的 GPIO 编号，
+ *          把 (cs + 32) 编码进片选位段。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ * @param[in] config 传输配置
+ *
+ * @return 恒为 0
+ */
 
 static int __maybe_unused mx21_config(struct spi_imx_data *spi_imx, struct spi_imx_config *config)
 {
@@ -490,10 +673,26 @@ static int __maybe_unused mx21_config(struct spi_imx_data *spi_imx, struct spi_i
     return 0;
 }
 
+/**
+ * @brief 查询 i.MX21/27 CSPI 是否有接收数据
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ *
+ * @return INT 寄存器的 RR 位，非 0 表示可读
+ */
+
 static int __maybe_unused mx21_rx_available(struct spi_imx_data *spi_imx)
 {
     return readl(spi_imx->base + MXC_CSPIINT) & MX21_INTREG_RR;
 }
+
+/**
+ * @brief 复位 i.MX21/27 CSPI
+ *
+ * @details 向 RESET 寄存器写 1，由硬件清空内部 FIFO 状态。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ */
 
 static void __maybe_unused mx21_reset(struct spi_imx_data *spi_imx)
 {
@@ -511,6 +710,15 @@ static void __maybe_unused mx21_reset(struct spi_imx_data *spi_imx)
 #define MX1_CSPICTRL_MASTER   (1 << 10)
 #define MX1_CSPICTRL_DR_SHIFT 13
 
+/**
+ * @brief 设置 i.MX1 CSPI 的中断使能
+ *
+ * @details 按 enable 中的 TE / RR 位组合出 INT 寄存器值并整体写入。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ * @param[in] enable 中断使能掩码
+ */
+
 static void __maybe_unused mx1_intctrl(struct spi_imx_data *spi_imx, int enable)
 {
     uint32_t val = 0;
@@ -526,6 +734,14 @@ static void __maybe_unused mx1_intctrl(struct spi_imx_data *spi_imx, int enable)
     writel(val, spi_imx->base + MXC_CSPIINT);
 }
 
+/**
+ * @brief 触发 i.MX1 CSPI 开始一次传输
+ *
+ * @details 读 CSPICTRL 后置 XCH 位写回。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ */
+
 static void __maybe_unused mx1_trigger(struct spi_imx_data *spi_imx)
 {
     uint32_t reg;
@@ -534,6 +750,18 @@ static void __maybe_unused mx1_trigger(struct spi_imx_data *spi_imx)
     reg |= MX1_CSPICTRL_XCH;
     writel(reg, spi_imx->base + MXC_CSPICTRL);
 }
+
+/**
+ * @brief 按配置设置 i.MX1 CSPI 控制寄存器
+ *
+ * @details 置使能与主机位，写入 spi_imx_clockdiv_2 得到的分频与 bpw - 1，
+ *          并按 mode 设置 PHA、POL。i.MX1 不支持 CS_HIGH，也不编码片选。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ * @param[in] config 传输配置
+ *
+ * @return 恒为 0
+ */
 
 static int __maybe_unused mx1_config(struct spi_imx_data *spi_imx, struct spi_imx_config *config)
 {
@@ -555,10 +783,26 @@ static int __maybe_unused mx1_config(struct spi_imx_data *spi_imx, struct spi_im
     return 0;
 }
 
+/**
+ * @brief 查询 i.MX1 CSPI 是否有接收数据
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ *
+ * @return INT 寄存器的 RR 位，非 0 表示可读
+ */
+
 static int __maybe_unused mx1_rx_available(struct spi_imx_data *spi_imx)
 {
     return readl(spi_imx->base + MXC_CSPIINT) & MX1_INTREG_RR;
 }
+
+/**
+ * @brief 复位 i.MX1 CSPI
+ *
+ * @details 向 RESET 寄存器写 1，由硬件清空内部 FIFO 状态。
+ *
+ * @param[in] spi_imx SPI 控制器私有数据
+ */
 
 static void __maybe_unused mx1_reset(struct spi_imx_data *spi_imx)
 {
@@ -643,6 +887,17 @@ static struct vmm_device_tree_nodeid spi_imx_devtype[] = {
     }
 };
 
+/**
+ * @brief 通过 GPIO 控制 SPI 片选
+ *
+ * @details 仅当该通道配置了有效 GPIO 时才操作：根据 is_active 与
+ *          SPI_CS_HIGH 决定有效电平，用异或运算得到最终电平后 gpio_set_value。
+ *          未配置 GPIO 的通道依赖控制器硬件自动片选。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] is_active BITBANG_CS_ACTIVE 表示选中，BITBANG_CS_INACTIVE 表示释放
+ */
+
 static void spi_imx_chipselect(struct spi_device *spi, int is_active)
 {
     struct spi_imx_data *spi_imx          = spi_master_get_devdata(spi->master);
@@ -657,6 +912,15 @@ static void spi_imx_chipselect(struct spi_device *spi, int is_active)
     gpio_set_value(gpio, dev_is_lowactive ^ active);
 }
 
+/**
+ * @brief 填充发送 FIFO 并触发传输
+ *
+ * @details 只要 FIFO 未满且仍有待发送字节（count 非 0），就调用 tx 回调
+ *          写入一个字并递增 txfifo；填完后调用 trigger 启动硬件移位。
+ *
+ * @param[in,out] spi_imx SPI 控制器私有数据，count/txfifo 被更新
+ */
+
 static void spi_imx_push(struct spi_imx_data *spi_imx)
 {
     while (spi_imx->txfifo < spi_imx_get_fifosize(spi_imx)) {
@@ -670,6 +934,22 @@ static void spi_imx_push(struct spi_imx_data *spi_imx)
 
     spi_imx->devtype_data->trigger(spi_imx);
 }
+
+/**
+ * @brief i.MX SPI 中断处理程序
+ *
+ * @details 实现要点：
+ *          1. 只要接收数据可读就调用 rx 回调并在 txfifo 中递减计数；
+ *          2. 若仍有待发送字节，调用 spi_imx_push 继续填充并返回；
+ *          3. 若没有待发送字节但 txfifo 非 0，说明还在等接收数据，仅使能
+ *             接收中断后返回；
+ *          4. 否则关闭全部中断并 complete(xfer_done) 结束本次传输。
+ *
+ * @param[in] irq 中断号（本实现未使用）
+ * @param[in] dev_id 指向 struct spi_imx_data
+ *
+ * @return 恒为 IRQ_HANDLED
+ */
 
 static irqreturn_t spi_imx_isr(int irq, void *dev_id)
 {
@@ -698,6 +978,24 @@ static irqreturn_t spi_imx_isr(int irq, void *dev_id)
 
     return IRQ_HANDLED;
 }
+
+/**
+ * @brief 为一次传输选择收发例程并配置控制器
+ *
+ * @details 位宽取 t->bits_per_word（t 为空时取 spi->bits_per_word，仍为 0
+ *          时再回退到 spi->bits_per_word），频率取 t->speed_hz（为 0 时回退
+ *          到 spi->max_speed_hz）；按位宽不大于 8/16 或更大选择 u8/u16/u32
+ *          的收发回调，最后调用 devtype 的 config 写寄存器。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] t 传输描述，可为 NULL
+ *
+ * @return 恒为 0
+ *
+ * @note 此处的函数指针名（spi_imx_buf_rx_u8 等）与上方
+ *       MXC_SPI_BUF_RX/MXC_SPI_BUF_TX 宏生成的
+ *       spi_imx_buf_rx_uint8_t 等名称不一致，当前代码无法通过编译。
+ */
 
 static int spi_imx_setupxfer(struct spi_device *spi, struct spi_transfer *t)
 {
@@ -734,6 +1032,20 @@ static int spi_imx_setupxfer(struct spi_device *spi, struct spi_transfer *t)
     return 0;
 }
 
+/**
+ * @brief 执行一次 spi_transfer（bitbang 的 txrx_bufs 回调）
+ *
+ * @details 记录收发缓冲区与长度、清零 txfifo、重新初始化 xfer_done，
+ *          先 push 一轮，再使能发送 FIFO 空中断，然后带 100 个时间单位的
+ *          超时等待完成量；若等待超时，则重新使能发送中断并改为无限期
+ *          等待，直到中断处理程序 complete 为止。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] transfer 传输描述
+ *
+ * @return 恒为 transfer->len（即使超时也不报告错误）
+ */
+
 static int spi_imx_transfer(struct spi_device *spi, struct spi_transfer *transfer)
 {
     struct spi_imx_data *spi_imx = spi_master_get_devdata(spi->master);
@@ -760,6 +1072,17 @@ static int spi_imx_transfer(struct spi_device *spi, struct spi_transfer *transfe
     return transfer->len;
 }
 
+/**
+ * @brief 设备级 setup：初始化片选 GPIO 并取消选中
+ *
+ * @details 若该通道对应有效 GPIO，则按 SPI_CS_HIGH 决定初始电平并配置为
+ *          输出；随后调用 spi_imx_chipselect 取消片选。
+ *
+ * @param[in] spi 目标 SPI 设备
+ *
+ * @return 恒为 0
+ */
+
 static int spi_imx_setup(struct spi_device *spi)
 {
     struct spi_imx_data *spi_imx = spi_master_get_devdata(spi->master);
@@ -776,7 +1099,23 @@ static int spi_imx_setup(struct spi_device *spi)
     return 0;
 }
 
+/**
+ * @brief 释放 spi_device 时调用的清理钩子（空实现）
+ *
+ * @param[in] spi SPI 设备，未使用
+ */
 static void spi_imx_cleanup(struct spi_device *spi) {}
+
+/**
+ * @brief 消息开始处理前使能控制器时钟
+ *
+ * @details 先使能 per 时钟，再使能 ipg 时钟；ipg 失败时回退关闭 per。
+ *
+ * @param[in] master SPI 控制器
+ * @param[in] msg 待处理消息（本实现未使用）
+ *
+ * @return 0 表示成功，否则为时钟使能的错误码
+ */
 
 static int spi_imx_prepare_message(struct spi_master *master, struct spi_message *msg)
 {
@@ -799,6 +1138,17 @@ static int spi_imx_prepare_message(struct spi_master *master, struct spi_message
     return 0;
 }
 
+/**
+ * @brief 消息处理完毕后关闭控制器时钟
+ *
+ * @details 依次关闭 ipg 与 per 时钟。
+ *
+ * @param[in] master SPI 控制器
+ * @param[in] msg 已处理的消息（本实现未使用）
+ *
+ * @return 恒为 0
+ */
+
 static int spi_imx_unprepare_message(struct spi_master *master, struct spi_message *msg)
 {
     struct spi_imx_data *spi_imx = spi_master_get_devdata(master);
@@ -807,6 +1157,29 @@ static int spi_imx_unprepare_message(struct spi_master *master, struct spi_messa
     clock_disable(spi_imx->clock_per);
     return 0;
 }
+
+/**
+ * @brief i.MX SPI 控制器 probe
+ *
+ * @details 实现要点：
+ *          1. 匹配设备树 nodeid 并检查设备可用性，读取
+ *             "fsl,spi-num-chipselects"；
+ *          2. 分配 spi_master，并在其私有数据尾部预留 chipselect 数组；
+ *          3. 逐通道解析 "cs-gpios" 并申请 GPIO；
+ *          4. 安装 bitbang 与 master 的回调（chipselect/setup_transfer/
+ *             txrx_bufs、setup/cleanup/prepare_message/unprepare_message 等）；
+ *          5. 申请寄存器映射、由别名取得总线号、解析并注册中断；
+ *          6. 获取 ipg/per 时钟并使能，记录 per 频率，复位控制器并关闭中断，
+ *             最后 spi_bitbang_start 启动队列。
+ *          失败路径依次释放 GPIO 并 spi_master_put。
+ *
+ * @param[in] dev 设备模型中的 i.MX SPI 设备
+ *
+ * @return 成功返回 0，否则为负错误码
+ *
+ * @note 寄存器映射失败时错误码取自 PTR_ERR(spi_imx->base)，而此刻 base
+ *       仍为 NULL，因此该失败路径会返回 0 被误认为成功。
+ */
 
 static int spi_imx_probe(vmm_device_t *dev)
 {
@@ -984,6 +1357,17 @@ out_gpio_free:
     return ret;
 }
 
+/**
+ * @brief i.MX SPI 控制器 remove
+ *
+ * @details 停止 bitbang 队列、写 0 关闭 CSPICTRL、关闭 ipg 与 per 时钟，
+ *          并释放 master 引用。
+ *
+ * @param[in] dev 设备模型中的 i.MX SPI 设备
+ *
+ * @return 恒为 0
+ */
+
 static int spi_imx_remove(vmm_device_t *dev)
 {
     struct spi_master   *master  = vmm_device_driver_get_data(dev);
@@ -1006,10 +1390,22 @@ static vmm_driver_t spi_imx_driver = {
     .remove      = spi_imx_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 i.MX SPI 控制器驱动
+ *
+ * @details 匹配表覆盖 fsl,imx1-cspi 至 fsl,imx51-ecspi 共六种 compatible。
+ *
+ * @return 注册结果，0 表示成功
+ */
+
 static int __init spi_imx_driver_init(void)
 {
     return vmm_device_driver_register_driver(&spi_imx_driver);
 }
+
+/**
+ * @brief 模块退出：注销 i.MX SPI 控制器驱动
+ */
 
 static void __exit spi_imx_driver_exit(void)
 {

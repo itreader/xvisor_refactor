@@ -39,12 +39,22 @@ int psci_migrate(uint64_t cpuid);
 
 uint32_t psci_get_version(void);
 
+/**
+ * @brief 查询宿主 PSCI 服务是否可用
+ *
+ * @return 可用返回 TRUE，否则返回 FALSE
+ */
 bool psci_available(void);
 
 void psci_init(void);
 
 #else
 
+/**
+ * @brief 查询宿主 PSCI 服务是否可用（未启用 ARM PSCI 时的桩实现）
+ *
+ * @return 恒返回 FALSE，表示 PSCI 不可用
+ */
 static inline bool psci_available(void)
 {
     return FALSE;

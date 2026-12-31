@@ -136,9 +136,20 @@ struct psmouse_protocol {
     int (*init)(struct psmouse *);
 };
 
-/*
- * psmouse_process_byte() analyzes the PS/2 data stream and reports
- * relevant events to the input module once full packet has arrived.
+/**
+ * @brief 标准 PS/2 鼠标协议处理：收满一包后上报按键、位移与滚轮
+ *
+ * @details pktcnt 小于 pktsize 时返回 PSMOUSE_GOOD_DATA。收满后按协议类型
+ *          处理扩展数据：IMPS/GENPS 把 packet[3] 作为有符号滚轮量；IMEX 按
+ *          packet[3] 高两位区分垂直滚动、水平滚动与侧键/扩展键；GENPS 从
+ *          packet[0] 高两位取侧键与扩展键；THINKPS 从 packet[0] bit3 取
+ *          扩展键并修正 Y 的符号位；CORTRON 从 packet[0] bit3 取侧键并强制
+ *          该位。随后上报左/中/右三键，以及带符号的 REL_X/REL_Y（对应分量
+ *          为 0 时位移报 0），同步后返回 PSMOUSE_FULL_PACKET。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return PSMOUSE_GOOD_DATA 或 PSMOUSE_FULL_PACKET
  */
 
 psmouse_ret_t psmouse_process_byte(struct psmouse *psmouse)
@@ -181,6 +192,8 @@ psmouse_ret_t psmouse_process_byte(struct psmouse *psmouse)
                 input_report_rel(dev, REL_WHEEL, (int)(packet[3] & 8) - (int)(packet[3] & 7));
                 input_report_key(dev, BTN_SIDE, (packet[3] >> 4) & 1);
                 input_report_key(dev, BTN_EXTRA, (packet[3] >> 5) & 1);
+                break;
+            default:
                 break;
         }
     }
@@ -228,13 +241,30 @@ psmouse_ret_t psmouse_process_byte(struct psmouse *psmouse)
     return PSMOUSE_FULL_PACKET;
 }
 
+/**
+ * @brief 把延迟工作项投递到 psmouse 专用工作队列
+ *
+ * @details 调用 queue_delayed_work 将 work 排入 kpsmoused_wq，延迟 delay 个
+ *          jiffies 后执行；psmouse 参数当前仅用于表明归属，未参与计算。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] work 待投递的延迟工作项
+ * @param[in] delay 延迟时间（jiffies）
+ */
+
 void psmouse_queue_work(struct psmouse *psmouse, struct delayed_work *work, uint64_t delay)
 {
     queue_delayed_work(kpsmoused_wq, work, delay);
 }
 
-/*
- * __psmouse_set_state() sets new psmouse state and resets all flags.
+/**
+ * @brief 无条件设置 psmouse 状态并清零收发计数与标志
+ *
+ * @details 写入 state，清零 pktcnt 与 out_of_sync_cnt，清零 ps2dev.flags，
+ *          并把 last 更新为当前 jiffies。调用者需自行保证与中断处理的互斥。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] new_state 新状态
  */
 
 static inline void __psmouse_set_state(struct psmouse *psmouse, enum psmouse_state new_state)
@@ -245,10 +275,14 @@ static inline void __psmouse_set_state(struct psmouse *psmouse, enum psmouse_sta
     psmouse->last                              = jiffies;
 }
 
-/*
- * psmouse_set_state() sets new psmouse state and resets all flags and
- * counters while holding serio lock so fighting with interrupt handler
- * is not a concern.
+/**
+ * @brief 在 serio 接收暂停保护下切换 psmouse 状态
+ *
+ * @details 调用 serio_pause_rx 后执行 __psmouse_set_state，再恢复接收，
+ *          避免与中断处理竞争。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] new_state 新状态
  */
 
 void psmouse_set_state(struct psmouse *psmouse, enum psmouse_state new_state)
@@ -258,9 +292,18 @@ void psmouse_set_state(struct psmouse *psmouse, enum psmouse_state new_state)
     serio_continue_rx(psmouse->ps2dev.serio);
 }
 
-/*
- * psmouse_handle_byte() processes one byte of the input data stream
- * by calling corresponding protocol handler.
+/**
+ * @brief 调用协议处理函数并按返回值维护同步状态
+ *
+ * @details 调用 psmouse->protocol_handler。返回 BAD_DATA 时，若设备已激活
+ *          则打印丢失同步告警并递增 out_of_sync_cnt；计数达到 resetafter 时
+ *          切到 PSMOUSE_IGNORE、请求 serio 重连并返回 -1，否则清零 pktcnt
+ *          后继续。返回 FULL_PACKET 时清零 pktcnt，若此前存在失步计数则清零
+ *          并打印已重新同步。GOOD_DATA 不做处理。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ *
+ * @return 0 表示正常，-1 表示已触发重连
  */
 
 static int psmouse_handle_byte(struct psmouse *psmouse)
@@ -295,14 +338,32 @@ static int psmouse_handle_byte(struct psmouse *psmouse)
 
         case PSMOUSE_GOOD_DATA:
             break;
+        default:
+            break;
     }
 
     return 0;
 }
 
-/*
- * psmouse_interrupt() handles incoming characters, either passing them
- * for normal processing or gathering them as command response.
+/**
+ * @brief PS/2 鼠标中断处理：组包、命令应答与失步检测
+ *
+ * @details IGNORE 状态直接返回。出现超时或（未设置 ignore_parity 时的）奇偶
+ *          错误时，激活状态下告警并调用 ps2_cmd_aborted 终止当前命令后返回。
+ *          随后先处理 ACK 与命令响应。RESYNCING 及以下状态不参与组包。
+ *          激活状态下若已有半包且距上次数据超过 0.5 s，记录 badbyte、切到
+ *          RESYNCING 并调度 resync 工作项。否则把字节存入 packet 并递增
+ *          pktcnt；当首字节为 0xAA 且只收到 1 字节时仅更新时间，收到第二
+ *          字节为 0x00（HGPK 为 0xAA）时判定设备重新宣告，切到 IGNORE 并
+ *          重连；否则回退为按普通首字节处理。再检查激活状态下空闲超过
+ *          resync_time 的情况，记录 badbyte 后调度 resync。最后更新 last
+ *          并调用 psmouse_handle_byte。
+ *
+ * @param[in] serio 产生数据的 serio 端口
+ * @param[in] data 收到的字节
+ * @param[in] flags serio 事件标志
+ *
+ * @return IRQ_HANDLED
  */
 
 static irqreturn_t psmouse_interrupt(struct serio *serio, unsigned char data, uint32_t flags)
@@ -394,12 +455,17 @@ out:
     return IRQ_HANDLED;
 }
 
-/*
- * psmouse_sliced_command() sends an extended PS/2 command to the mouse
- * using sliced syntax, understood by advanced devices, such as Logitech
- * or Synaptics touchpads. The command is encoded as:
- * 0xE6 0xE8 rr 0xE8 ss 0xE8 tt 0xE8 uu where (rr*64)+(ss*16)+(tt*4)+uu
- * is the command.
+/**
+ * @brief 用切片语法发送扩展 PS/2 命令
+ *
+ * @details 先发送 SETSCALE11 作为前缀，然后把 command 从 bit7 到 bit0 每两位
+ *          一组（i 为 6、4、2、0）作为 SETRES 参数依次发送，供 Logitech、
+ *          Synaptics 等高级设备识别。任一步失败返回 -1。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] command 待发送的命令字节
+ *
+ * @return 0 表示成功，-1 表示命令失败
  */
 int psmouse_sliced_command(struct psmouse *psmouse, unsigned char command)
 {
@@ -420,8 +486,18 @@ int psmouse_sliced_command(struct psmouse *psmouse, unsigned char command)
     return 0;
 }
 
-/*
- * psmouse_reset() resets the mouse into power-on state.
+/**
+ * @brief 复位鼠标到上电默认状态
+ *
+ * @details 发送 RESET_BAT，期望设备返回 0xAA（BAT 完成）与 0x00（鼠标 ID）；
+ *          命令失败或响应不符时返回 -1。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示失败
+ *
+ * @note 响应校验用 && 连接两个不等式，导致只要任一字节匹配就会被接受
+ *       （正确语义应为 ||）。属代码现状，本批仅登记不改。
  */
 int psmouse_reset(struct psmouse *psmouse)
 {
@@ -438,8 +514,16 @@ int psmouse_reset(struct psmouse *psmouse)
     return 0;
 }
 
-/*
- * Here we set the mouse resolution.
+/**
+ * @brief 设置鼠标分辨率
+ *
+ * @details resolution 为 0 或超过 200 时按 200 处理；以
+ *          params[resolution / 50]（取值 0..3）作为 SETRES 参数下发，并把
+ *          psmouse->resolution 记录为 25<<p，即 25/50/100/200 dpi。
+ *          ps2_command 的返回值未检查。
+ *
+ * @param[in,out] psmouse PS/2 设备，resolution 字段被更新
+ * @param[in] resolution 期望分辨率（dpi）
  */
 
 void psmouse_set_resolution(struct psmouse *psmouse, uint32_t resolution)
@@ -456,8 +540,15 @@ void psmouse_set_resolution(struct psmouse *psmouse, uint32_t resolution)
     psmouse->resolution = 25 << p;
 }
 
-/*
- * Here we set the mouse report rate.
+/**
+ * @brief 把上报速率调整为设备支持的档位
+ *
+ * @details 在 rates[]（200、100、80、60、40、20、10、0）中找第一个不大于
+ *          rate 的档位（rate 大于 200 时取 200），下发 SETRATE 并回写
+ *          psmouse->rate。ps2_command 的返回值未检查。
+ *
+ * @param[in,out] psmouse PS/2 设备，rate 字段被更新
+ * @param[in] rate 期望速率（次/秒）
  */
 
 static void psmouse_set_rate(struct psmouse *psmouse, uint32_t rate)
@@ -475,8 +566,15 @@ static void psmouse_set_rate(struct psmouse *psmouse, uint32_t rate)
     psmouse->rate = r;
 }
 
-/*
- * psmouse_poll() - default poll handler. Everyone except for ALPS uses it.
+/**
+ * @brief 默认轮询处理：按 pktsize 读取一包数据
+ *
+ * @details 发送 POLL 命令（命令字高 4 位携带 pktsize），响应直接写入
+ *          psmouse->packet。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ *
+ * @return ps2_command 的结果，0 表示成功
  */
 
 static int psmouse_poll(struct psmouse *psmouse)
@@ -484,8 +582,17 @@ static int psmouse_poll(struct psmouse *psmouse)
     return ps2_command(&psmouse->ps2dev, psmouse->packet, PSMOUSE_CMD_POLL | (psmouse->pktsize << 8));
 }
 
-/*
- * Genius NetMouse magic init.
+/**
+ * @brief 探测 Genius NetMouse
+ *
+ * @details 以 SETRES 参数 3、三次 SETSCALE11、GETINFO 触发魔术序列，要求
+ *          响应为 00 33 55。set_properties 为真时启用中键、侧键、扩展键与
+ *          REL_WHEEL，设置 vendor 为 "Genius"、name 为 "Mouse"、pktsize 为 4。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] set_properties 是否写入设备能力与名称
+ *
+ * @return 0 表示匹配，-1 表示不匹配
  */
 static int genius_detect(struct psmouse *psmouse, bool set_properties)
 {
@@ -517,8 +624,17 @@ static int genius_detect(struct psmouse *psmouse, bool set_properties)
     return 0;
 }
 
-/*
- * IntelliMouse magic init.
+/**
+ * @brief 探测 IntelliMouse（滚轮鼠标）
+ *
+ * @details 依次以 200、100、80 调用 SETRATE，再发 GETID，要求返回 3。
+ *          set_properties 为真时启用中键与 REL_WHEEL，vendor/name 仅在为空
+ *          时填 "Generic"/"Wheel Mouse"，pktsize 置 4。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] set_properties 是否写入设备能力与名称
+ *
+ * @return 0 表示匹配，-1 表示不匹配
  */
 static int intellimouse_detect(struct psmouse *psmouse, bool set_properties)
 {
@@ -555,8 +671,19 @@ static int intellimouse_detect(struct psmouse *psmouse, bool set_properties)
     return 0;
 }
 
-/*
- * Try IntelliMouse/Explorer magic init.
+/**
+ * @brief 探测 IntelliMouse Explorer（5 键 + 双轴滚轮）
+ *
+ * @details 先调用 intellimouse_detect(psmouse, 0) 完成前置魔术序列并忽略其
+ *          结果，再以 200、200、80 调用 SETRATE 后 GETID，要求返回 4；随后
+ *          再以 200、80、40 调用 SETRATE 启用水平滚动。set_properties 为真
+ *          时启用中键、REL_WHEEL/REL_HWHEEL、侧键与扩展键，vendor/name 为空
+ *          时填 "Generic"/"Explorer Mouse"，pktsize 置 4。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] set_properties 是否写入设备能力与名称
+ *
+ * @return 0 表示匹配，-1 表示不匹配
  */
 static int im_explorer_detect(struct psmouse *psmouse, bool set_properties)
 {
@@ -606,8 +733,18 @@ static int im_explorer_detect(struct psmouse *psmouse, bool set_properties)
     return 0;
 }
 
-/*
- * Kensington ThinkingMouse / ExpertMouse magic init.
+/**
+ * @brief 探测 Kensington ThinkingMouse/ExpertMouse
+ *
+ * @details 先 SETRATE 10、SETRES 0，再按 seq[]（20、60、40、20、20、60、
+ *          40、20、20）依次 SETRATE，最后 GETID，要求返回 2。
+ *          set_properties 为真时启用中键与扩展键，并设置 vendor 为
+ *          "Kensington"、name 为 "ThinkingMouse"。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] set_properties 是否写入设备能力与名称
+ *
+ * @return 0 表示匹配，-1 表示不匹配
  */
 static int thinking_detect(struct psmouse *psmouse, bool set_properties)
 {
@@ -643,8 +780,16 @@ static int thinking_detect(struct psmouse *psmouse, bool set_properties)
     return 0;
 }
 
-/*
- * Bare PS/2 protocol "detection". Always succeeds.
+/**
+ * @brief 裸 PS/2 鼠标的兜底探测（总是成功）
+ *
+ * @details set_properties 为真时在 vendor/name 为空时填 "Generic"/"Mouse"，
+ *          并假定设备有三个按键而启用 BTN_MIDDLE。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] set_properties 是否写入设备能力与名称
+ *
+ * @return 固定返回 0
  */
 static int ps2bare_detect(struct psmouse *psmouse, bool set_properties)
 {
@@ -667,9 +812,17 @@ static int ps2bare_detect(struct psmouse *psmouse, bool set_properties)
     return 0;
 }
 
-/*
- * Cortron PS/2 protocol detection. There's no special way to detect it, so it
- * must be forced by sysfs protocol writing.
+/**
+ * @brief Cortron PS/2 轨迹球探测（需手动指定协议）
+ *
+ * @details 该设备没有可靠的自动识别手段，只能由用户通过协议属性强制选择。
+ *          set_properties 为真时设置 vendor 为 "Cortron"、name 为
+ *          "PS/2 Trackball"，并启用中键与侧键。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] set_properties 是否写入设备能力与名称
+ *
+ * @return 固定返回 0
  */
 static int cortron_detect(struct psmouse *psmouse, bool set_properties)
 {
@@ -684,9 +837,15 @@ static int cortron_detect(struct psmouse *psmouse, bool set_properties)
     return 0;
 }
 
-/*
- * Apply default settings to the psmouse structure. Most of them will
- * be overridden by individual protocol initialization routines.
+/**
+ * @brief 把输入设备能力与操作函数重置为裸 PS/2 默认值
+ *
+ * @details 清空 evbit/keybit/relbit/absbit/mscbit；启用 EV_KEY、EV_REL、
+ *          BTN_LEFT/BTN_RIGHT 与 REL_X/REL_Y；把 set_rate/set_resolution/
+ *          poll/protocol_handler 设为默认实现，pktsize 置 3，并清空
+ *          reconnect/disconnect/cleanup/pt_activate/pt_deactivate。
+ *
+ * @param[in,out] psmouse PS/2 设备
  */
 
 static void psmouse_apply_defaults(struct psmouse *psmouse)
@@ -720,9 +879,17 @@ static void psmouse_apply_defaults(struct psmouse *psmouse)
     psmouse->pt_deactivate    = NULL;
 }
 
-/*
- * Apply default settings to the psmouse structure and call specified
- * protocol detection or initialization routine.
+/**
+ * @brief 按需先应用默认设置再调用协议探测函数
+ *
+ * @details set_properties 为真时先调用 psmouse_apply_defaults，再调用
+ *          detect 并返回其结果。
+ *
+ * @param[in] detect 协议探测函数
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] set_properties 是否应用默认能力
+ *
+ * @return detect 的返回值，0 表示匹配
  */
 static int psmouse_do_detect(int (*detect)(struct psmouse *psmouse, bool set_properties), struct psmouse *psmouse, bool set_properties)
 {
@@ -733,9 +900,24 @@ static int psmouse_do_detect(int (*detect)(struct psmouse *psmouse, bool set_pro
     return detect(psmouse, set_properties);
 }
 
-/*
- * psmouse_extensions() probes for any extensions to the basic PS/2 protocol
- * the mouse may have.
+/**
+ * @brief 依次探测基本 PS/2 协议之上的各种扩展
+ *
+ * @details 按顺序尝试，max_proto 控制尝试范围。lifebook 始终检测；
+ *          ThinkingMouse 先于 Synaptics 探测（后者会干扰前者）；Synaptics
+ *          命中后若支持则尝试初始化，否则把 max_proto 降到 IMEX 并调用
+ *          synaptics_reset 使其回到相对模式。随后在 RESET_DIS 之后依次尝试
+ *          ALPS、HGPK、Elantech，初始化失败均降级到 IMEX；再尝试 Genius、
+ *          PS2++、TrackPoint、TouchKit，最后尝试 FSP。全部失败后执行
+ *          RESET_DIS 与完整复位，再依次尝试 IMEX、IMPS，仍失败则用
+ *          ps2bare_detect 兜底。若曾识别出 Synaptics 硬件但最终未采用其
+ *          协议，会再次复位触摸板，避免直通口上的指点杆被探测过程禁用。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] max_proto 允许探测的最高协议
+ * @param[in] set_properties 是否写入设备能力与名称
+ *
+ * @return 选定的协议类型
  */
 
 static int psmouse_extensions(struct psmouse *psmouse, uint32_t max_proto, bool set_properties)
@@ -1044,6 +1226,17 @@ static const struct psmouse_protocol psmouse_protocols[] = {
      },
 };
 
+/**
+ * @brief 按协议类型查找协议描述表项
+ *
+ * @details 线性扫描 psmouse_protocols；未找到时触发 WARN_ON 并返回表首项
+ *          （裸 PS/2）。
+ *
+ * @param[in] type 协议类型
+ *
+ * @return 对应的协议描述指针
+ */
+
 static const struct psmouse_protocol *psmouse_protocol_by_type(enum psmouse_type type)
 {
     int i;
@@ -1059,6 +1252,18 @@ static const struct psmouse_protocol *psmouse_protocol_by_type(enum psmouse_type
 }
 
 #if 0
+/**
+ * @brief 按名称或别名查找协议描述（未编译）
+ *
+ * @details 位于 \#if 0 分支。遍历协议表，比较 name 或 alias 的长度与内容，
+ *          命中即返回对应表项，否则返回 NULL。
+ *
+ * @param[in] name 协议名称或别名
+ * @param[in] len 名称长度
+ *
+ * @return 协议描述指针，未找到返回 NULL
+ */
+
 static const struct psmouse_protocol *psmouse_protocol_by_name(const char *name, size_t len)
 {
     const struct psmouse_protocol *p;
@@ -1076,8 +1281,16 @@ static const struct psmouse_protocol *psmouse_protocol_by_name(const char *name,
 }
 #endif
 
-/*
- * psmouse_probe() probes for a PS/2 mouse.
+/**
+ * @brief 探测端口上是否为 PS/2 鼠标
+ *
+ * @details 先发 GETID，要求响应首字节为 0x00、0x03 或 0x04；Sunrex K8561
+ *          IR 键盘/鼠标因固件缺陷会返回 0xff，也一并接受。随后发送
+ *          RESET_DIS 让鼠标停止上报，命令失败仅告警而不中止探测。
+ *
+ * @param[in] psmouse PS/2 设备
+ *
+ * @return 0 表示是鼠标，-1 表示不是鼠标或 GETID 失败
  */
 
 static int psmouse_probe(struct psmouse *psmouse)
@@ -1113,8 +1326,14 @@ static int psmouse_probe(struct psmouse *psmouse)
     return 0;
 }
 
-/*
- * psmouse_initialize() initializes the mouse to a sane state.
+/**
+ * @brief 初始化鼠标速率、分辨率与缩放
+ *
+ * @details 仅当 psmouse_max_proto 不是裸 PS/2 时，才用设备当前的 rate 与
+ *          resolution 重新下发 SETRATE/SETRES，并发送 SETSCALE11 选择 1:1
+ *          缩放；默认协议下不做任何硬件设置。
+ *
+ * @param[in] psmouse PS/2 设备
  */
 
 static void psmouse_initialize(struct psmouse *psmouse)
@@ -1130,8 +1349,15 @@ static void psmouse_initialize(struct psmouse *psmouse)
     }
 }
 
-/*
- * psmouse_activate() enables the mouse so that we get motion reports from it.
+/**
+ * @brief 启用鼠标数据上报并切换到激活状态
+ *
+ * @details 发送 ENABLE，失败时告警并返回 -1；成功后把状态置为
+ *          PSMOUSE_ACTIVATED，中断处理开始正常组包。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示命令失败
  */
 
 int psmouse_activate(struct psmouse *psmouse)
@@ -1145,9 +1371,15 @@ int psmouse_activate(struct psmouse *psmouse)
     return 0;
 }
 
-/*
- * psmouse_deactivate() puts the mouse into poll mode so that we don't get motion
- * reports from it unless we explicitly request it.
+/**
+ * @brief 禁用鼠标上报并切换到命令模式
+ *
+ * @details 发送 DISABLE，失败时告警并返回 -1；成功后状态置为
+ *          PSMOUSE_CMD_MODE，此后只能通过轮询主动获取数据。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ *
+ * @return 0 表示成功，-1 表示命令失败
  */
 
 int psmouse_deactivate(struct psmouse *psmouse)
@@ -1161,8 +1393,20 @@ int psmouse_deactivate(struct psmouse *psmouse)
     return 0;
 }
 
-/*
- * psmouse_resync() attempts to re-validate current protocol.
+/**
+ * @brief 重新同步并校验当前协议
+ *
+ * @details 持有 psmouse_mutex；状态不是 RESYNCING 时直接返回。若本设备是
+ *          直通子端口，先停用父设备。递增 num_resyncs，用 ps2_sendbyte 以
+ *          20 ms 超时发送 DISABLE（避免在设备正发送数据时长时间等待 ACK）；
+ *          前两次失败可容忍，但若此前成功 ACK 过而本次失败则判定失败。随后
+ *          调用协议的 poll 读取一包，逐字节喂给 protocol_handler，只有以
+ *          FULL_PACKET 结束才算成功；期间状态临时切到 CMD_MODE，结束后回到
+ *          RESYNCING。无论轮询结果如何都最多重试 5 次 ENABLE（间隔 200 ms）。
+ *          失败则切到 IGNORE 并请求 serio 重连，成功则切回 ACTIVATED；最后
+ *          若有父设备则重新激活父设备。
+ *
+ * @param[in] work 内嵌在 psmouse->resync_work 中的工作项
  */
 
 static void psmouse_resync(struct work_struct *work)
@@ -1269,8 +1513,16 @@ out:
     mutex_unlock(&psmouse_mutex);
 }
 
-/*
- * psmouse_cleanup() resets the mouse into power-on state.
+/**
+ * @brief 注销前把鼠标恢复到上电默认状态
+ *
+ * @details 持有 psmouse_mutex；直通子端口先停用父设备。状态置
+ *          INITIALIZING，发送 DISABLE 停止上报；调用协议自带的 cleanup；
+ *          再发 RESET_DIS 恢复默认，并发送 ENABLE 以满足部分机型（如
+ *          HP nx7400）挂起/关机前的要求。若有父设备，先调用其
+ *          pt_deactivate，再重新激活父设备。
+ *
+ * @param[in] serio 鼠标所在端口
  */
 
 static void psmouse_cleanup(struct serio *serio)
@@ -1320,8 +1572,16 @@ static void psmouse_cleanup(struct serio *serio)
     mutex_unlock(&psmouse_mutex);
 }
 
-/*
- * psmouse_disconnect() closes and frees.
+/**
+ * @brief 断开 serio 端口并释放 psmouse
+ *
+ * @details 先把状态置为 CMD_MODE，释放 psmouse_mutex 并 flush
+ *          kpsmoused_wq，确保没有 resync 正在运行，再重新加锁。直通子端口
+ *          先停用父设备；调用协议 disconnect；调用父设备 pt_deactivate；
+ *          状态置 IGNORE；关闭 serio、清空 drvdata、注销输入设备并释放
+ *          psmouse；最后重新激活父设备。
+ *
+ * @param[in] serio 鼠标所在端口
  */
 
 static void psmouse_disconnect(struct serio *serio)
@@ -1369,6 +1629,23 @@ static void psmouse_disconnect(struct serio *serio)
 
     mutex_unlock(&psmouse_mutex);
 }
+
+/**
+ * @brief 选择并初始化协议，填充输入设备属性
+ *
+ * @details 先设置输入设备的父设备。若指定了 proto 且其带 detect/init，则
+ *          应用默认设置后依次执行 detect 与 init，任一步失败返回 -1，成功
+ *          后记录协议类型；否则调用 psmouse_extensions 自动识别并查表。随后
+ *          保存 ignore_parity；pktsize 为 3 时禁用 resync；若配置了
+ *          resync_time 且首次 poll 失败也禁用 resync（兼容只回 3 字节的
+ *          KVM）。最后生成 "协议 vendor name" 形式的设备名，填充 name/phys
+ *          以及 bustype/vendor/product/version。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] proto 指定协议，NULL 表示自动探测
+ *
+ * @return 0 表示成功，-1 表示指定协议的探测或初始化失败
+ */
 
 static int psmouse_switch_protocol(struct psmouse *psmouse, const struct psmouse_protocol *proto)
 {
@@ -1428,9 +1705,22 @@ static int psmouse_switch_protocol(struct psmouse *psmouse, const struct psmouse
     return 0;
 }
 
-/*
- * psmouse_connect() is a callback from the serio module when
- * an unhandled serio port is found.
+/**
+ * @brief serio 匹配后创建 psmouse、探测协议并注册输入设备
+ *
+ * @details 持有 psmouse_mutex；直通子端口先停用父设备。分配 psmouse 与输入
+ *          设备，初始化 ps2dev 与 resync 工作项，生成 phys 并把状态置为
+ *          INITIALIZING，登记 drvdata 后打开 serio。probe 失败返回 -ENODEV。
+ *          随后从模块参数复制 rate/resolution/resetafter/smartscroll，直通
+ *          端口禁用 resync_time；调用 psmouse_switch_protocol 自动选择协议，
+ *          状态置 CMD_MODE 并初始化速率/分辨率后注册输入设备。成功后调用
+ *          父设备 pt_activate 并激活自身。失败路径按阶段断开协议、关闭
+ *          serio、清空 drvdata、释放输入设备与 psmouse。
+ *
+ * @param[in] serio 鼠标所在端口
+ * @param[in] drv 本驱动
+ *
+ * @return 0 表示成功，负值表示失败
  */
 static int psmouse_connect(struct serio *serio, struct serio_driver *drv)
 {
@@ -1546,6 +1836,24 @@ err_free:
     goto out;
 }
 
+/**
+ * @brief 设备重连时校验协议并恢复工作状态
+ *
+ * @details drv 或 psmouse 为空时记录调试信息并返回 -1。持有 psmouse_mutex；
+ *          直通子端口先停用父设备。状态置 INITIALIZING：若协议提供
+ *          reconnect 回调则调用它，否则复位、重新 probe，并重新探测扩展
+ *          协议，类型与原来不一致时放弃。校验通过后状态置 CMD_MODE、重新
+ *          初始化，调用父设备 pt_activate 并激活自身。无论成功失败，退出前
+ *          都会重新激活父设备。
+ *
+ * @param[in] serio 鼠标所在端口
+ *
+ * @return 0 表示成功，-1 表示失败
+ *
+ * @note 判空分支中对可能为 NULL 的 psmouse 调用 psmouse_dbg，而该宏会解引用
+ *       psmouse 取得 serio 设备，存在空指针风险。属代码现状，本批仅登记不改。
+ */
+
 static int psmouse_reconnect(struct serio *serio)
 {
     struct psmouse      *psmouse = serio_get_drvdata(serio);
@@ -1648,6 +1956,19 @@ static struct serio_driver psmouse_drv = {
 };
 
 #if 0
+/**
+ * @brief sysfs 属性读取封装（未编译）
+ *
+ * @details 位于 \#if 0 分支。由 device 找到 serio 与 psmouse，调用属性自定义
+ *          的 show 回调并返回其结果。
+ *
+ * @param[in] dev 属性所属设备
+ * @param[in] devattr 设备属性描述
+ * @param[out] buf 输出缓冲区
+ *
+ * @return show 回调的返回值
+ */
+
 ssize_t psmouse_attr_show_helper(struct device *dev, struct device_attribute *devattr,
                                  char *buf)
 {
@@ -1659,6 +1980,21 @@ ssize_t psmouse_attr_show_helper(struct device *dev, struct device_attribute *de
 
     return attr->show(psmouse, attr->data, buf);
 }
+
+/**
+ * @brief sysfs 属性写入封装（未编译）
+ *
+ * @details 位于 \#if 0 分支。以可中断方式获取 psmouse_mutex；若属性需要
+ *          保护，则先检查设备未处于 IGNORE，再停用父设备与自身后执行 set，
+ *          结束后重新激活；最后释放锁。
+ *
+ * @param[in] dev 属性所属设备
+ * @param[in] devattr 设备属性描述
+ * @param[in] buf 用户输入缓冲区
+ * @param[in] count 输入长度
+ *
+ * @return set 回调的返回值，或获取锁/设备状态检查的错误码
+ */
 
 ssize_t psmouse_attr_set_helper(struct device *dev, struct device_attribute *devattr,
                                 const char *buf, size_t count)
@@ -1705,12 +2041,38 @@ out:
     return retval;
 }
 
+/**
+ * @brief 按偏移读取 psmouse 中的 uint32_t 属性（未编译）
+ *
+ * @details 位于 \#if 0 分支。把 offset 换算为 psmouse 内字段地址，按十进制
+ *          输出该值。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] offset 字段相对 psmouse 的字节偏移
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t psmouse_show_int_attr(struct psmouse *psmouse, void *offset, char *buf)
 {
     uint32_t *field = (uint32_t *)((char *)psmouse + (size_t)offset);
 
     return sprintf(buf, "%u\n", *field);
 }
+
+/**
+ * @brief 按偏移写入 psmouse 中的 uint32_t 属性（未编译）
+ *
+ * @details 位于 \#if 0 分支。解析十进制无符号数并写入 offset 对应的字段。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] offset 字段相对 psmouse 的字节偏移
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，解析失败返回错误码
+ */
 
 static ssize_t psmouse_set_int_attr(struct psmouse *psmouse, void *offset, const char *buf, size_t count)
 {
@@ -1728,10 +2090,42 @@ static ssize_t psmouse_set_int_attr(struct psmouse *psmouse, void *offset, const
     return count;
 }
 
+/**
+ * @brief 输出当前协议名称（未编译）
+ *
+ * @details 位于 \#if 0 分支；按 psmouse->type 查表并输出协议 name。
+ *
+ * @param[in] psmouse PS/2 设备
+ * @param[in] data 属性私有数据，未使用
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t psmouse_attr_show_protocol(struct psmouse *psmouse, void *data, char *buf)
 {
     return sprintf(buf, "%s\n", psmouse_protocol_by_type(psmouse->type)->name);
 }
+
+/**
+ * @brief 运行时切换协议并重建输入设备（未编译）
+ *
+ * @details 位于 \#if 0 分支。按名称查找协议，类型相同直接返回。分配新输入
+ *          设备后循环注销 serio 子端口（最多 4 次，超限返回 -EIO；注销后若
+ *          驱动已被替换返回 -ENODEV；若其他线程已完成切换则返回 count）。
+ *          直通子端口先调用父设备 pt_deactivate。保存旧设备与旧协议，调用
+ *          旧协议 disconnect，状态置 IGNORE，替换设备并置 INITIALIZING，
+ *          执行 psmouse_switch_protocol；失败时复位并回退到裸 PS/2。随后
+ *          初始化并注册；注册失败则断开新协议、恢复旧设备与旧协议并返回
+ *          错误。成功后注销旧设备并重新激活父设备。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] data 属性私有数据，未使用
+ * @param[in] buf 用户输入（协议名称）
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，失败返回负错误码
+ */
 
 static ssize_t psmouse_attr_set_protocol(struct psmouse *psmouse, void *data, const char *buf, size_t count)
 {
@@ -1830,6 +2224,19 @@ static ssize_t psmouse_attr_set_protocol(struct psmouse *psmouse, void *data, co
     return count;
 }
 
+/**
+ * @brief 通过属性设置上报速率（未编译）
+ *
+ * @details 位于 \#if 0 分支。解析十进制数值后调用 psmouse->set_rate。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] data 属性私有数据，未使用
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，解析失败返回错误码
+ */
+
 static ssize_t psmouse_attr_set_rate(struct psmouse *psmouse, void *data, const char *buf, size_t count)
 {
     uint32_t value;
@@ -1844,6 +2251,19 @@ static ssize_t psmouse_attr_set_rate(struct psmouse *psmouse, void *data, const 
     return count;
 }
 
+/**
+ * @brief 通过属性设置分辨率（未编译）
+ *
+ * @details 位于 \#if 0 分支。解析十进制数值后调用 psmouse->set_resolution。
+ *
+ * @param[in,out] psmouse PS/2 设备
+ * @param[in] data 属性私有数据，未使用
+ * @param[in] buf 用户输入
+ * @param[in] count 输入长度
+ *
+ * @return 成功返回 count，解析失败返回错误码
+ */
+
 static ssize_t psmouse_attr_set_resolution(struct psmouse *psmouse, void *data, const char *buf, size_t count)
 {
     uint32_t value;
@@ -1857,6 +2277,18 @@ static ssize_t psmouse_attr_set_resolution(struct psmouse *psmouse, void *data, 
     psmouse->set_resolution(psmouse, value);
     return count;
 }
+
+/**
+ * @brief 设置允许探测的最高协议（未编译）
+ *
+ * @details 位于 \#if 0 分支。按名称查协议，要求该协议标记了 maxproto 才
+ *          接受，然后把协议类型写入 kp->arg 指向的 uint32_t。
+ *
+ * @param[in] val 协议名称或别名
+ * @param[in] kp 模块参数描述，arg 指向 psmouse_max_proto
+ *
+ * @return 0 表示成功，-EINVAL 表示名称为空、未找到或不允许作为上限
+ */
 
 static int psmouse_set_maxproto(const char *val, const struct kernel_param *kp)
 {
@@ -1875,6 +2307,17 @@ static int psmouse_set_maxproto(const char *val, const struct kernel_param *kp)
     return 0;
 }
 
+/**
+ * @brief 输出当前最高协议名称（未编译）
+ *
+ * @details 位于 \#if 0 分支。读取 kp->arg 指向的类型并查表输出协议 name。
+ *
+ * @param[out] buffer 输出缓冲区
+ * @param[in] kp 模块参数描述
+ *
+ * @return 写入的字符数
+ */
+
 static int psmouse_get_maxproto(char *buffer, const struct kernel_param *kp)
 {
     int type = *((uint32_t *)kp->arg);
@@ -1882,6 +2325,16 @@ static int psmouse_get_maxproto(char *buffer, const struct kernel_param *kp)
     return sprintf(buffer, "%s", psmouse_protocol_by_type(type)->name);
 }
 #endif
+
+/**
+ * @brief 模块初始化：初始化子驱动、创建工作队列并注册 serio 驱动
+ *
+ * @details 依次调用 lifebook_module_init、synaptics_module_init 与
+ *          hgpk_module_init，然后创建单线程工作队列 "kpsmoused"。创建失败
+ *          返回 -ENOMEM；注册 psmouse_drv 失败时销毁工作队列。
+ *
+ * @return 0 表示成功，负值表示失败
+ */
 
 static int __init psmouse_init(void)
 {
@@ -1906,6 +2359,13 @@ static int __init psmouse_init(void)
 
     return err;
 }
+
+/**
+ * @brief 模块卸载：注销 serio 驱动并销毁工作队列
+ *
+ * @details 先调用 serio_unregister_driver 注销 psmouse_drv，再销毁
+ *          kpsmoused_wq。
+ */
 
 static void __exit psmouse_exit(void)
 {

@@ -27,11 +27,11 @@
 #include <vmm_stdio.h>
 
 /**
- * @brief 查找初始化函数节点ID表
- * @param node 设备树节点指针
- * @param match 匹配回调函数
- * @param data 用户自定义数据指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          设备树节点匹配回调：执行匹配节点的初始化函数
+ *
+ * @param[in]      node  匹配到的设备树节点
+ * @param[in]      match 匹配条目（其 data 成员为初始化函数指针）
+ * @param[in]      data  回调私有数据（未使用）
  */
 static void __init initfn_nidtable_found(vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid *match, void *data)
 {
@@ -55,9 +55,13 @@ static void __init initfn_nidtable_found(vmm_device_tree_node_t *node, const str
 }
 
 /**
- * @brief 执行初始化函数
- * @param subsys 子系统名称字符串
- * @return 编号值
+ * @brief          创建设备树节点 ID 匹配表并执行匹配到的初始化函数
+ *
+ * @param[in]      subsys 初始化阶段名称（即节点 ID 表中的 subsystem 字段）
+ *
+ * @return         始终返回 VMM_OK
+ *
+ * @note           未找到对应子系统的节点 ID 表时直接返回 VMM_OK
  */
 static int initfn_do(const char *subsys)
 {
@@ -71,7 +75,7 @@ static int initfn_do(const char *subsys)
 
     vmm_device_tree_iterate_matching(NULL, matches, initfn_nidtable_found, NULL);
 
-    if (matches) {
+    if (matches != NULL) {
         vmm_device_tree_nidtable_destroy_matches(matches);
     }
 
@@ -79,8 +83,9 @@ static int initfn_do(const char *subsys)
 }
 
 /**
- * @brief 执行nascent阶段初始化函数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          执行初始（nascent）阶段的初始化函数
+ *
+ * @return         始终返回 VMM_OK
  */
 int __init vmm_initfn_nascent(void)
 {
@@ -88,8 +93,9 @@ int __init vmm_initfn_nascent(void)
 }
 
 /**
- * @brief 执行early阶段初始化函数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          执行早期（early）阶段的初始化函数
+ *
+ * @return         始终返回 VMM_OK
  */
 int __init vmm_initfn_early(void)
 {
@@ -97,8 +103,9 @@ int __init vmm_initfn_early(void)
 }
 
 /**
- * @brief 执行final阶段初始化函数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          执行最终（final）阶段的初始化函数
+ *
+ * @return         始终返回 VMM_OK
  */
 int __init vmm_initfn_final(void)
 {

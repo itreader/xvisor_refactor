@@ -47,6 +47,12 @@ struct serial {
 };
 
 /** Get private context for Serial Port Tx */
+/**
+ * @brief 取得串口发送通道的驱动私有上下文
+ *
+ * @param[in] p 串口实例
+ * @return 发送私有指针；`p` 为空时返回 NULL
+ */
 static inline void *serial_tx_private(struct serial *p)
 {
     return (p) ? p->tx_private : NULL;

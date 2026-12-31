@@ -39,8 +39,8 @@
  */
 static int device_tree_get_regcells(vmm_device_tree_node_t *node, uint32_t *addr_cells_p, uint32_t *size_cells_p)
 {
-    uint32_t addr_cells;
-    uint32_t size_cells;
+    uint32_t                addr_cells;
+    uint32_t                size_cells;
     vmm_device_tree_node_t *np;
 
     addr_cells = sizeof(physical_addr_t) / sizeof(uint32_t);
@@ -62,11 +62,11 @@ static int device_tree_get_regcells(vmm_device_tree_node_t *node, uint32_t *addr
         return VMM_ERR_INVALID;
     }
 
-    if (addr_cells_p) {
+    if (addr_cells_p != NULL) {
         *addr_cells_p = addr_cells;
     }
 
-    if (size_cells_p) {
+    if (size_cells_p != NULL) {
         *size_cells_p = size_cells;
     }
 
@@ -82,15 +82,15 @@ static int device_tree_get_regcells(vmm_device_tree_node_t *node, uint32_t *addr
 static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_t addr, physical_addr_t *map_addr)
 {
     int                     rc;
-    uint32_t start;
-    uint32_t end;
-    uint32_t c[2] = {0,0};
-    uint32_t addr_cells;
-    uint32_t size_cells;
-    uint32_t n_addr_cells;
-    uint32_t n_size_cells;
-    physical_addr_t in_addr;
-    physical_addr_t out_addr;
+    uint32_t                start;
+    uint32_t                end;
+    uint32_t                c[2] = {0, 0};
+    uint32_t                addr_cells;
+    uint32_t                size_cells;
+    uint32_t                n_addr_cells;
+    uint32_t                n_size_cells;
+    physical_addr_t         in_addr;
+    physical_addr_t         out_addr;
     physical_size_t         in_size;
     vmm_device_tree_node_t *np;
 
@@ -100,20 +100,20 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
 
     np = node->parent;
 
-    while (np) {
+    while (np != NULL) {
         if (!vmm_device_tree_getattr(np, VMM_DEVICE_TREE_RANGES_ATTR_NAME)) {
             goto skip;
         }
 
         rc = vmm_device_tree_read_u32(np, VMM_DEVICE_TREE_ADDR_CELLS_ATTR_NAME, &addr_cells);
 
-        if (rc) {
+        if (rc != 0) {
             goto skip;
         }
 
         rc = vmm_device_tree_read_u32(np, VMM_DEVICE_TREE_SIZE_CELLS_ATTR_NAME, &size_cells);
 
-        if (rc) {
+        if (rc != 0) {
             goto skip;
         }
 
@@ -123,7 +123,7 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
 
         rc = device_tree_get_regcells(np, &n_addr_cells, &n_size_cells);
 
-        if (rc) {
+        if (rc != 0) {
             goto skip;
         }
 
@@ -139,7 +139,7 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
             rc = vmm_device_tree_read_u32_atindex(np, VMM_DEVICE_TREE_RANGES_ATTR_NAME, &c[0], start);
             start++;
 
-            if (rc) {
+            if (rc != 0) {
                 continue;
             }
 
@@ -147,7 +147,7 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
                 rc = vmm_device_tree_read_u32_atindex(np, VMM_DEVICE_TREE_RANGES_ATTR_NAME, &c[1], start);
                 start++;
 
-                if (rc) {
+                if (rc != 0) {
                     continue;
                 }
 
@@ -159,7 +159,7 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
             rc = vmm_device_tree_read_u32_atindex(np, VMM_DEVICE_TREE_RANGES_ATTR_NAME, &c[0], start);
             start++;
 
-            if (rc) {
+            if (rc != 0) {
                 continue;
             }
 
@@ -167,7 +167,7 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
                 rc = vmm_device_tree_read_u32_atindex(np, VMM_DEVICE_TREE_RANGES_ATTR_NAME, &c[1], start);
                 start++;
 
-                if (rc) {
+                if (rc != 0) {
                     continue;
                 }
 
@@ -179,7 +179,7 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
             rc = vmm_device_tree_read_u32_atindex(np, VMM_DEVICE_TREE_RANGES_ATTR_NAME, &c[0], start);
             start++;
 
-            if (rc) {
+            if (rc != 0) {
                 continue;
             }
 
@@ -187,7 +187,7 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
                 rc = vmm_device_tree_read_u32_atindex(np, VMM_DEVICE_TREE_RANGES_ATTR_NAME, &c[1], start);
                 start++;
 
-                if (rc) {
+                if (rc != 0) {
                     continue;
                 }
 
@@ -207,7 +207,7 @@ static void device_tree_map_regaddr(vmm_device_tree_node_t *node, physical_addr_
 
 done:
 
-    if (map_addr) {
+    if (map_addr != NULL) {
         *map_addr = addr;
     }
 }
@@ -225,19 +225,19 @@ int vmm_device_tree_regsize(vmm_device_tree_node_t *node, physical_size_t *size,
     uint32_t start;
     uint32_t addr_cells;
     uint32_t size_cells;
-    uint32_t cells[2] = {0,0};
+    uint32_t cells[2] = {0, 0};
 
     if (!node || !size || regset < 0) {
         return VMM_ERR_FAIL;
     }
 
-    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_VIRTUAL_REG_ATTR_NAME)) {
+    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_VIRTUAL_REG_ATTR_NAME) != NULL) {
         return VMM_ERR_NOTAVAIL;
     }
 
     rc = device_tree_get_regcells(node, &addr_cells, &size_cells);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -249,14 +249,14 @@ int vmm_device_tree_regsize(vmm_device_tree_node_t *node, physical_size_t *size,
 
     rc    = vmm_device_tree_read_u32_atindex(node, VMM_DEVICE_TREE_REG_ATTR_NAME, &cells[0], start);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
     if (size_cells == 2) {
         rc = vmm_device_tree_read_u32_atindex(node, VMM_DEVICE_TREE_REG_ATTR_NAME, &cells[1], start + 1);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     }
@@ -283,19 +283,19 @@ int vmm_device_tree_regaddr(vmm_device_tree_node_t *node, physical_addr_t *addr,
     uint32_t start;
     uint32_t addr_cells;
     uint32_t size_cells;
-    uint32_t cells[2] = {0,0};  
+    uint32_t cells[2] = {0, 0};
 
     if (!node || !addr || regset < 0) {
         return VMM_ERR_FAIL;
     }
 
-    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_VIRTUAL_REG_ATTR_NAME)) {
+    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_VIRTUAL_REG_ATTR_NAME) != NULL) {
         return VMM_ERR_NOTAVAIL;
     }
 
     rc = device_tree_get_regcells(node, &addr_cells, &size_cells);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -307,14 +307,14 @@ int vmm_device_tree_regaddr(vmm_device_tree_node_t *node, physical_addr_t *addr,
 
     rc    = vmm_device_tree_read_u32_atindex(node, VMM_DEVICE_TREE_REG_ATTR_NAME, &cells[0], start);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
     if (addr_cells == 2) {
         rc = vmm_device_tree_read_u32_atindex(node, VMM_DEVICE_TREE_REG_ATTR_NAME, &cells[1], start + 1);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     }
@@ -355,13 +355,13 @@ int vmm_device_tree_regmap(vmm_device_tree_node_t *node, virtual_addr_t *addr, i
 
     rc = vmm_device_tree_regsize(node, &size, regset);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
     rc = vmm_device_tree_regaddr(node, &pa, regset);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -392,19 +392,19 @@ int vmm_device_tree_regunmap(vmm_device_tree_node_t *node, virtual_addr_t addr, 
         return VMM_ERR_FAIL;
     }
 
-    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_VIRTUAL_REG_ATTR_NAME)) {
+    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_VIRTUAL_REG_ATTR_NAME) != NULL) {
         return VMM_OK;
     }
 
     rc = vmm_device_tree_regsize(node, &size, regset);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
     rc = vmm_host_virtual_address_pool_find(addr, &vva, &vsz);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -489,7 +489,7 @@ bool vmm_device_tree_is_reg_big_endian(vmm_device_tree_node_t *node)
         return FALSE;
     }
 
-    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_BIG_ENDIAN_ATTR_NAME)) {
+    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_BIG_ENDIAN_ATTR_NAME) != NULL) {
         return TRUE;
     }
 
@@ -540,13 +540,13 @@ int vmm_device_tree_request_regmap(vmm_device_tree_node_t *node, virtual_addr_t 
 
     rc = vmm_device_tree_regsize(node, &size, regset);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
     rc = vmm_device_tree_regaddr(node, &pa, regset);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -580,25 +580,25 @@ int vmm_device_tree_regunmap_release(vmm_device_tree_node_t *node, virtual_addr_
         return VMM_ERR_FAIL;
     }
 
-    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_VIRTUAL_REG_ATTR_NAME)) {
+    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_VIRTUAL_REG_ATTR_NAME) != NULL) {
         return VMM_ERR_INVALID;
     }
 
     rc = vmm_device_tree_regsize(node, &size, regset);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
     rc = vmm_device_tree_regaddr(node, &pa, regset);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
     rc = vmm_host_virtual_address_pool_find(addr, &vva, &vsz);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -608,7 +608,7 @@ int vmm_device_tree_regunmap_release(vmm_device_tree_node_t *node, virtual_addr_
 
     rc = vmm_host_iounmap(addr);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -623,14 +623,14 @@ int vmm_device_tree_regunmap_release(vmm_device_tree_node_t *node, virtual_addr_
  */
 int __init vmm_device_tree_reserved_memory_init(void)
 {
-    int pos;
-    int ret;
+    int                     pos;
+    int                     ret;
     physical_addr_t         pa;
     physical_size_t         size;
     vmm_device_tree_node_t *child = NULL;
-    vmm_device_tree_node_t *node = NULL;
+    vmm_device_tree_node_t *node  = NULL;
 
-    node = vmm_device_tree_getnode(VMM_DEVICE_TREE_PATH_SEPARATOR_STRING VMM_DEVICE_TREE_RESERVED_MEMORY_NODE_NAME);
+    node                          = vmm_device_tree_getnode(VMM_DEVICE_TREE_PATH_SEPARATOR_STRING VMM_DEVICE_TREE_RESERVED_MEMORY_NODE_NAME);
 
     if (!node) {
         return VMM_OK;
@@ -640,7 +640,7 @@ int __init vmm_device_tree_reserved_memory_init(void)
     {
         pos = 0;
 
-        while (1) {
+        for (;;) {
             if (vmm_device_tree_regaddr(child, &pa, pos) != VMM_OK) {
                 break;
             }

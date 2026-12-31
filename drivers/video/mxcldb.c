@@ -184,10 +184,32 @@ static struct fb_videomode ldb_modedb[] = {
 
 static int ldb_modedb_sz = ARRAY_SIZE(ldb_modedb);
 
+/**
+ * @brief 判断平台数据是否描述 i.MX6 的 LDB 变体
+ *
+ * @details 仅比较 @c devtype 与枚举值 @c LDB_IMX6（数值 1），不区分
+ *          i.MX6Q/DL 等具体型号。
+ *
+ * @param[in] plat_data LDB 平台数据
+ *
+ * @return 非 0 表示为 i.MX6 LDB，0 表示其它变体
+ */
+
 static inline int is_imx6_ldb(struct fsl_mxc_ldb_platform_data *plat_data)
 {
     return (plat_data->devtype == LDB_IMX6);
 }
+
+/**
+ * @brief 由 IPU 像素格式得到每种颜色的位宽
+ *
+ * @details RGB/BGR888 返回 24；RGB/BGR666 与 LVDS666 返回 18（每通道 6 位）；
+ *          其它格式返回 0。该值用于决定 LDB 通道按 24 位还是 18 位接收数据。
+ *
+ * @param[in] pixel_fmt IPU 像素格式（@c IPU_PIX_FMT_xxx）
+ *
+ * @return 24、18 或 0（不支持的格式）
+ */
 
 static int bits_per_pixel(int pixel_fmt)
 {
@@ -210,12 +232,36 @@ static int bits_per_pixel(int pixel_fmt)
     return 0;
 }
 
+/**
+ * @brief 判断像素格式是否为 LDB 可接受的输入格式
+ *
+ * @details 接受 RGB24、BGR24、LVDS666、RGB666、BGR666 共五种格式，
+ *          与 @c ldb_disp_init 的默认回退格式保持一致。
+ *
+ * @param[in] pixel_fmt IPU 像素格式
+ *
+ * @return 非 0 表示有效，0 表示无效
+ */
+
 static int valid_mode(int pixel_fmt)
 {
     return (
         (pixel_fmt == IPU_PIX_FMT_RGB24) || (pixel_fmt == IPU_PIX_FMT_BGR24) || (pixel_fmt == IPU_PIX_FMT_LVDS666) ||
         (pixel_fmt == IPU_PIX_FMT_RGB666) || (pixel_fmt == IPU_PIX_FMT_BGR666));
 }
+
+/**
+ * @brief 把设备树中的模式字符串解析为内部模式编号
+ *
+ * @details 映射关系：spl0/spl1（split 模式，经 DI0/DI1 输出到两个 LVDS
+ *          通道）、dul0/dul1（dual 模式，两通道内容相同）、sin0/sin1
+ *          （single 模式，仅单通道）、sep0/sep1（separate 模式，两路独立
+ *          显示）。字符串比较区分大小写，未知字符串返回 @c -EINVAL。
+ *
+ * @param[in] mode 模式字符串
+ *
+ * @return 对应的 @c LDB_xxx 模式编号，或 @c -EINVAL
+ */
 
 static int parse_ldb_mode(char *mode)
 {
@@ -246,22 +292,16 @@ static int parse_ldb_mode(char *mode)
 
 #if 0
 #ifndef MODULE
-/*
- *    "ldb=spl0/1"       --      split mode on DI0/1
- *    "ldb=dul0/1"       --      dual mode on DI0/1
- *    "ldb=sin0/1"       --      single mode on LVDS0/1
- *    "ldb=sep0/1"   --      separate mode begin from LVDS0/1
+/**
+ * @brief 解析内核命令行 “ldb=” 参数并写入全局模式
  *
- *    there are two LVDS channels(LVDS0 and LVDS1) which can transfer video
- *    datas, there two channels can be used as split/dual/single/separate mode.
+ * @details 该函数整体位于 @c “#if 0” 块内，当前构建不会编译，仅保留
+ *          历史的内核命令行配置方式；运行时模式统一来自设备树。若解析
+ *          成功则返回 1（表示参数已被消费），解析失败返回 0。
  *
- *    split mode means display data from DI0 or DI1 will send to both channels
- *    LVDS0+LVDS1.
- *    dual mode means display data from DI0 or DI1 will be duplicated on LVDS0
- *    and LVDS1, it said, LVDS0 and LVDS1 has the same content.
- *    single mode means only work for DI0/DI1->LVDS0 or DI0/DI1->LVDS1.
- *    separate mode means you can make DI0/DI1->LVDS0 and DI0/DI1->LVDS1 work
- *    at the same time.
+ * @param[in] options “ldb=” 之后的参数字符串
+ *
+ * @return 解析成功返回 1，失败返回 0
  */
 static int __init ldb_setup(char *options)
 {
@@ -271,6 +311,21 @@ static int __init ldb_setup(char *options)
 __setup("ldb=", ldb_setup);
 #endif
 #endif /* 0 */
+
+/**
+ * @brief 从设备树读取 LDB 的全部配置属性
+ *
+ * @details 依次读取必需属性 mode（字符串）、ext_ref、ipu_id、disp_id、
+ *          sec_ipu_id、sec_disp_id；任一缺失立即返回该次读取的错误码。
+ *          全部存在时把数值写入平台数据，并用 @c parse_ldb_mode 解析
+ *          mode 字符串。注意解析结果即使为 @c -EINVAL 也会被直接写入
+ *          @c plat_data->mode，本函数不校验其合法性。
+ *
+ * @param[in] dev LDB 设备，提供设备树节点
+ * @param[out] plat_data 待填充的平台数据
+ *
+ * @return 0 表示全部属性读取成功；否则为设备树读取的错误码
+ */
 
 static int ldb_get_of_property(vmm_device_t *dev, struct fsl_mxc_ldb_platform_data *plat_data)
 {
@@ -333,6 +388,19 @@ static int ldb_get_of_property(vmm_device_t *dev, struct fsl_mxc_ldb_platform_da
     return err;
 }
 
+/**
+ * @brief 按帧缓冲 fix.id 查找对应的 LDB 通道配置槽
+ *
+ * @details 遍历两个 setting 槽，跳过未激活者；对激活槽以 “DISP3 BG” 或
+ *          “DISP3 BG - DI1” 为模板，把第 5 个字符（数字位）加上该槽的
+ *          IPU 号，再与 @p fbi 的 @c fix.id 逐字节比较，命中即返回槽号。
+ *
+ * @param[in] ldb LDB 私有数据
+ * @param[in] fbi 帧缓冲设备，其 @c fix.id 由 IPU 驱动按 “DISPx BG” 规则生成
+ *
+ * @return 命中的槽号（0 或 1）；未命中返回 @c -EINVAL
+ */
+
 static int find_ldb_setting(struct ldb_data *ldb, struct frame_buffer_info *fbi)
 {
     char *id_di[] = {
@@ -356,6 +424,22 @@ static int find_ldb_setting(struct ldb_data *ldb, struct frame_buffer_info *fbi)
 
     return -EINVAL;
 }
+
+/**
+ * @brief 在模式设定后配置 LDB 通道、同步极性与像素时钟
+ *
+ * @details 先找到匹配的通道槽，把该槽保存的通道模式位写回控制寄存器；
+ *          再按 @c FB_SYNC_VERT_HIGH_ACT 设置对应 DI 的场同步极性。随后
+ *          若时钟此前已开启则先关闭，按 @c PICOS2KHZ(pixclock)*1000 换算
+ *          像素时钟，并把 DI 父时钟设为像素时钟的 7/2 倍（split 模式）
+ *          或 7 倍（其它模式）；接着对 @c ldb_di_clock 取整、设频并使能，
+ *          成功后置 @c clock_en。
+ *
+ * @param[in] disp 显示驱动句柄
+ * @param[in] fbi 已设定模式的帧缓冲设备
+ *
+ * @return 0 表示成功；@c -EINVAL 表示找不到匹配槽；其余负值为时钟操作失败
+ */
 
 static int ldb_disp_setup(struct mxc_dispdrv_handle *disp, struct frame_buffer_info *fbi)
 {
@@ -447,6 +531,24 @@ static int ldb_disp_setup(struct mxc_dispdrv_handle *disp, struct frame_buffer_i
     return 0;
 }
 
+/**
+ * @brief 帧缓冲事件通知回调：按事件开关 LDB 通道时钟
+ *
+ * @details 由 notifier 机制调用，@p nb 通过 @c container_of 反推 LDB 私有
+ *          数据。先按事件中的 fbi 找到通道槽，未命中直接返回 0。随后在
+ *          模式列表中匹配当前 var 并写回 @c fbi->mode；匹配不到时若时钟
+ *          开启则关闭时钟并清除该通道模式位。对 @c FB_EVENT_BLANK：
+ *          @c FB_BLANK_UNBLANK 时补开时钟，其它消隐值则关时钟并清除通道
+ *          位；对 @c FB_EVENT_SUSPEND 仅关时钟、保留通道位，以便恢复时
+ *          无需重新配置通道。
+ *
+ * @param[in] nb 通知块，内嵌于 @c struct ldb_data
+ * @param[in] val 事件类型（@c FB_EVENT_xxx）
+ * @param[in] v 指向 @c struct fb_event 的事件数据
+ *
+ * @return 恒为 0（不拦截事件）
+ */
+
 int ldb_fb_event(vmm_notifier_block_t *nb, uint64_t val, void *v)
 {
     struct ldb_data          *ldb   = container_of(nb, struct ldb_data, nb);
@@ -522,6 +624,22 @@ int ldb_fb_event(vmm_notifier_block_t *nb, uint64_t val, void *v)
 #define LVDS1_MUX_CTL_MASK    (LVDS_MUX_CTL_MASK << 8)
 #define ROUTE_IPU_DI(ipu, di) (((ipu << 1) | di) & LVDS_MUX_CTL_MASK)
 
+/**
+ * @brief 在 IOMUX GPR3 中配置 IPU/DI 到 LVDS 通道的布线
+ *
+ * @details 每路 LVDS 的布线字段宽 2 位，取值为 (ipu<<1)|di。dual/split
+ *          模式（模式号小于 @c LDB_SIN0）把 LVDS0 与 LVDS1 同时指向同一
+ *          IPU/DI；其余模式只改 @p channel 对应的字段，保留另一路。读-改-
+ *          写 GPR3 后回写。
+ *
+ * @param[in] ipu IPU 编号
+ * @param[in] di 显示接口编号
+ * @param[in] ldb LDB 私有数据，提供 GPR3 映射地址与当前模式
+ * @param[in] channel LVDS 通道号（0 或 1）
+ *
+ * @return 恒为 0
+ */
+
 static int ldb_ipu_ldb_route(int ipu, int di, struct ldb_data *ldb, int channel)
 {
     uint32_t reg;
@@ -554,6 +672,33 @@ const static unsigned char lvds_enables[] = {
     [LDB_SIN0 + 1] = LDB_CH0_MODE_EN_TO_DI1,
     [LDB_SIN0 + 2] = LDB_CH1_MODE_EN_TO_DI0,
     [LDB_SIN0 + 3] = LDB_CH1_MODE_EN_TO_DI1};
+
+/**
+ * @brief 初始化 LDB：映射寄存器、配置通道并使能时钟
+ *
+ * @details 首次调用（@c inited 为假）建立寄存器映射（GPR3 位于基址 +3），
+ *          配置参考电阻内外选择、24/18 位数据宽度以及 split/dual 通道
+ *          使能位；第二次调用（separate 模式）复用已有映射与通道设置，
+ *          并按 i.MX6 的 sec_ipu_id/sec_disp_id（或旧平台的取反 disp_id）
+ *          计算第二路 IPU/DI，同时拒绝与第一路完全相同的组合。single/
+ *          separate 模式额外只配置所选通道。之后按通道号拼接时钟名
+ *          （ldb_di0/1、di0_div_3_5、di0_div_sel、ipuX_diY_sel）逐一
+ *          @c clock_get，任一失败在首次初始化时解除寄存器映射并返回；
+ *          保存通道掩码与当前值，i.MX6 上调用布线函数。最后用内建
+ *          @c ldb_modedb 通过 @c fb_find_mode 选定模式（失败则退回第一项），
+ *          并重建仅含非当前模式的 modelist，记录本槽的 IPU/DI。
+ *
+ * @param[in] disp 显示驱动句柄
+ * @param[in,out] setting 显示设置，输入请求的格式/位深，输出 dev_id、
+ *                disp_id、if_fmt 与选定的 fbi 变量
+ *
+ * @return @c fb_find_mode 的结果（1 表示从模式库命中，0 表示使用缺省值）；
+ *         参数或时钟错误时返回负错误码，寄存器映射失败返回 @c VMM_ERR_NOMEM
+ *
+ * @note 属代码现状，本批仅登记不改：设备树 mode 字符串非法时
+ *       @c plat_data->mode 为负值，此处直接用作 @c lvds_enables 下标，
+ *       存在越界读。
+ */
 
 static int ldb_disp_init(struct mxc_dispdrv_handle *disp, struct mxc_dispdrv_setting *setting)
 {
@@ -765,6 +910,21 @@ static int ldb_disp_init(struct mxc_dispdrv_handle *disp, struct mxc_dispdrv_set
     return ret;
 }
 
+/**
+ * @brief 显示初始化后置处理：注册通知并建立时钟父子关系
+ *
+ * @details 仅在首次初始化时把 @c ldb_fb_event 注册为帧缓冲通知回调；
+ *          随后把 @c ldb_di_clock 设为 DI 时钟的父时钟，使能 LDB 时钟域
+ *          即可驱动 DI。成功后把该槽标记为 active 并把 @c inited 置真，
+ *          供后续 @c ldb_fb_event 匹配与第二次初始化使用。
+ *
+ * @param[in] disp 显示驱动句柄
+ * @param[in] ipu_id IPU 编号（本实现未使用，实际取自已保存的 setting）
+ * @param[in] disp_id DI 编号（本实现未使用）
+ *
+ * @return 0 表示成功；否则为设置父时钟失败的错误码
+ */
+
 static int ldb_post_disp_init(struct mxc_dispdrv_handle *disp, int ipu_id, int disp_id)
 {
     struct ldb_data *ldb         = mxc_dispdrv_getdata(disp);
@@ -792,6 +952,17 @@ static int ldb_post_disp_init(struct mxc_dispdrv_handle *disp, int ipu_id, int d
     return ret;
 }
 
+/**
+ * @brief 反初始化 LDB：关闭通道、释放时钟并注销通知
+ *
+ * @details 先清零控制寄存器关闭两路通道，再对两个 setting 槽分别关闭
+ *          @c ldb_di_clock 并释放 @c ldb_di_clock、@c div_3_5_clock、
+ *          @c div_sel_clock 三个时钟引用，最后注销帧缓冲通知。函数不检查
+ *          时钟指针是否为空，也不对该槽的 @c di_clock 调用 @c clock_put。
+ *
+ * @param[in] disp 显示驱动句柄
+ */
+
 static void ldb_disp_deinit(struct mxc_dispdrv_handle *disp)
 {
     struct ldb_data *ldb = mxc_dispdrv_getdata(disp);
@@ -818,6 +989,19 @@ static struct mxc_dispdrv_driver ldb_drv = {
 };
 
 #if 0
+/**
+ * @brief 挂起时保存控制寄存器并关闭 LDB 通道
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译，驱动的
+ *          @c suspend 钩子亦被注释。逻辑为：未初始化则直接返回；否则保存
+ *          控制寄存器值并清除两路通道模式位。恢复由 @c ldb_resume 完成。
+ *
+ * @param[in] pdev 平台设备
+ * @param[in] state 电源管理消息（未使用）
+ *
+ * @return 恒为 0
+ */
+
 static int ldb_suspend(struct platform_device *pdev, pm_message_t state)
 {
     struct ldb_data *ldb = dev_get_drvdata(&pdev->dev);
@@ -833,6 +1017,18 @@ static int ldb_suspend(struct platform_device *pdev, pm_message_t state)
 
     return 0;
 }
+
+/**
+ * @brief 恢复时回写挂起前保存的控制寄存器
+ *
+ * @details 该函数位于 @c “#if 0” 块内，当前构建不编译。未初始化时直接
+ *          返回，否则把 @c ldb_suspend 保存的 @c control_reg_data 写回
+ *          控制寄存器，重新使能挂起时关闭的通道。
+ *
+ * @param[in] pdev 平台设备
+ *
+ * @return 恒为 0
+ */
 
 static int ldb_resume(struct platform_device *pdev)
 {
@@ -865,14 +1061,19 @@ static const struct of_device_id imx_ldb_device_tree_ids[] = {
     {/* sentinel */                            }
 };
 
-/*!
- * This function is called by the driver framework to initialize the LDB
- * device.
+/**
+ * @brief LDB 驱动探测：分配私有数据并注册显示驱动
  *
- * @param   dev The device structure for the LDB passed in by the
- *          driver framework.
+ * @details 先由平台匹配表取得 nodeid 及其 driver_data，作为 @c devtype；
+ *          用 devm 接口分配 LDB 私有数据与平台数据，读取设备树属性，
+ *          然后注册 @c ldb_drv 显示驱动、把私有数据挂到句柄上，最后把
+ *          私有数据保存到设备驱动数据中供 @c ldb_remove 取回。
+ *          分配与属性失败时返回对应错误码，devm 分配由设备框架回收。
  *
- * @return      Returns 0 on success or negative error code on error
+ * @param[in] dev 匹配到的虚拟化设备
+ *
+ * @return 0 表示成功；@c VMM_ERR_NODEV 表示无匹配 nodeid；
+ *         @c VMM_ERR_NOMEM 表示内存不足；其余为设备树读取错误
  */
 static int ldb_probe(vmm_device_t *dev)
 {
@@ -923,6 +1124,21 @@ static int ldb_probe(vmm_device_t *dev)
     return ret;
 }
 
+/**
+ * @brief LDB 驱动移除：注销显示驱动句柄
+ *
+ * @details 取出设备私有数据；若显示尚未完成初始化（@c inited 为假）则
+ *          直接返回 0，不释放 probe 阶段注册的显示驱动句柄；已初始化时
+ *          先 @c mxc_dispdrv_puthandle 归还句柄再注销驱动。
+ *
+ * @param[in] dev 要移除的虚拟化设备
+ *
+ * @return 恒为 0
+ *
+ * @note 属代码现状，本批仅登记不改：未初始化分支提前返回，会漏掉
+ *       probe 中注册的显示驱动句柄的注销。
+ */
+
 static int ldb_remove(vmm_device_t *dev)
 {
     struct ldb_data *ldb = vmm_device_driver_get_data(dev);
@@ -947,10 +1163,20 @@ static vmm_driver_t mxcldb_driver = {
 #endif /* 0 */
 };
 
+/**
+ * @brief 模块初始化入口：向 VMM 注册 LDB 平台驱动
+ *
+ * @return 0 表示注册成功；否则为驱动注册失败的错误码
+ */
+
 static int __init ldb_init(void)
 {
     return vmm_device_driver_register_driver(&mxcldb_driver);
 }
+
+/**
+ * @brief 模块退出入口：从 VMM 注销 LDB 平台驱动
+ */
 
 static void __exit ldb_uninit(void)
 {

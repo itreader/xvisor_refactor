@@ -18,18 +18,14 @@
  *
  * @file kern1.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief kern1 test implementation
+ * @brief 内核线程 API 非法参数处理测试（kern1）
  *
- * This tests the handling of bad parameters within the kernel APIs.
+ * 本测试校验内核 API 对非法参数的处理。除初始化阶段外，应用代码可能
+ * 调用且需要参数检查的 API 只有线程创建接口。
  *
- * Other than during initialization, the only API that takes parameters
- * which require checking (and that application code might call) is the
- * thread create API.
+ * 本文件主要改编自 Atomthreads 源码中的 tests/kern1.c。
  *
- * This source has been largely adapted from Atomthreads Sources:
- * <atomthreads_source>/tests/kern1.c
- *
- * For more info visit: http://atomthreads.com
+ * 更多信息请访问：http://atomthreads.com
  */
 
 #include <libs/stringlib.h>
@@ -48,11 +44,36 @@
 #define MODULE_INIT      kern1_init
 #define MODULE_EXIT      kern1_exit
 
+/**
+ * @brief 空线程入口，仅作为合法回调地址使用
+ *
+ * @details 该线程不会被调度执行，因此函数体不做任何工作。
+ *
+ * @param[in] data 线程私有数据，本函数未使用
+ *
+ * @return 恒返回 0
+ */
+
 static int dummy_thread_main(void *data)
 {
     /* Nothing to do here. */
     return 0;
 }
+
+/**
+ * @brief 校验线程创建接口对非法参数的拒绝行为
+ *
+ * @details 依次以空名称、空入口函数、越界优先级调用 vmm_threads_create()，
+ *          期望三次调用均返回 NULL；最后以合法参数创建线程并销毁，
+ *          确认正常路径仍然可用。
+ *
+ * @param[in] test 当前白盒测试描述，本函数未使用
+ * @param[in] cdev 测试输出使用的字符设备，本函数未使用
+ * @param[in] test_hcpu 测试宿主 CPU 编号，本函数未使用
+ *
+ * @return VMM_OK 表示全部参数校验符合预期；VMM_ERR_FAIL 表示出现
+ *         预期之外的创建结果
+ */
 
 static int kern1_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
@@ -92,10 +113,20 @@ static struct white_box_test kern1 = {
     .run  = kern1_run,
 };
 
+/**
+ * @brief 注册 kern1 测试用例
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
+
 static int __init kern1_init(void)
 {
     return wboxtest_register("threads", &kern1);
 }
+
+/**
+ * @brief 注销 kern1 测试用例
+ */
 
 static void __exit kern1_exit(void)
 {

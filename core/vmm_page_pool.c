@@ -35,14 +35,14 @@
  * @brief 页面池条目结构，条目结构
  */
 struct vmm_page_pool_entry {
-    red_black_node_t rb; /**< 运行块指针 */
-    double_list_t         head; /**< 链表头 */
-    virtual_addr_t        base; /**< 基址 */
-    virtual_size_t        size; /**< 大小 */
-    uint32_t              huge_page_count; /**< huge_page_count成员 */
-    uint32_t              page_count; /**< page_count成员 */
-    uint32_t              page_avail_count; /**< page_avail_count成员 */
-    uint64_t             *page_bmap; /**< page_bmap成员 */
+    red_black_node_t rb;   /**< 运行块指针 */
+    double_list_t    head; /**< 链表头 */
+    virtual_addr_t   base; /**< 基址 */
+    virtual_size_t   size; /**< 大小 */
+    uint32_t         huge_page_count;
+    uint32_t         page_count;
+    uint32_t         page_avail_count;
+    uint64_t        *page_bmap;
 };
 
 /**
@@ -51,8 +51,8 @@ struct vmm_page_pool_entry {
 struct vmm_page_pool_ctrl {
     enum vmm_page_pool_type type; /**< 类型 */
     vmm_spinlock_t          lock; /**< 自旋锁 */
-    red_black_root_t   root; /**< 根节点 */
-    double_list_t           entry_list; /**< entry_list成员 */
+    red_black_root_t        root; /**< 根节点 */
+    double_list_t           entry_list;
 };
 
 static struct vmm_page_pool_ctrl pparr[VMM_PAGE_POOL_MAX];
@@ -108,7 +108,7 @@ static int __page_pool_find_bmap(struct vmm_page_pool_entry *e, uint32_t page_co
     }
 
     for (i = 0; i < e->page_count; i++) {
-        if (bitmap_isset(e->page_bmap, i)) {
+        if (bitmap_isset(e->page_bmap, i) != 0U) {
             pos  = i + 1;
             free = 0;
         } else {
@@ -132,23 +132,23 @@ static int __page_pool_find_bmap(struct vmm_page_pool_entry *e, uint32_t page_co
  */
 static struct vmm_page_pool_entry *__page_pool_find_by_va(struct vmm_page_pool_ctrl *pp, virtual_addr_t va)
 {
-    red_black_node_t      *n;
+    red_black_node_t           *n;
     struct vmm_page_pool_entry *ret = NULL;
 
     n                               = pp->root.red_black_node;
 
-    while (n) {
-        struct vmm_page_pool_entry *e = rb_entry(n, struct vmm_page_pool_entry, rb); /**< rb)成员 */
+    while (n != NULL) {
+        struct vmm_page_pool_entry *e = rb_entry(n, struct vmm_page_pool_entry, rb);
 
         if ((e->base <= va) && (va < (e->base + e->size))) {
-            ret = e; /**< e */
+            ret = e;
             break;
         } else if (va < e->base) {
-            n = n->rb_left; /**< n->rb_left成员 */
+            n = n->rb_left;
         } else if ((e->base + e->size) <= va) {
-            n = n->rb_right; /**< n->rb_right成员 */
+            n = n->rb_right;
         } else {
-            vmm_panic("%s: can't find virtual address\n", __func__); /**< __func__)成员 */
+            vmm_panic("%s: can't find virtual address\n", __func__);
         }
     }
 
@@ -197,7 +197,7 @@ static struct vmm_page_pool_entry *__page_pool_find_alloc_entry(struct vmm_page_
     list_for_each_entry(et, &pp->entry_list, head)
     {
         if ((page_count < et->page_avail_count) && (__page_pool_find_bmap(et, page_count) > 0)) {
-            return et; /**< et */
+            return et;
         }
     }
 
@@ -217,18 +217,18 @@ static struct vmm_page_pool_entry *__page_pool_add_new_entry(struct vmm_page_poo
     virtual_size_t              size;
     uint32_t                    huge_page_count;
     uint32_t                    huge_page_shift = vmm_host_huge_page_shift();
-    struct vmm_page_pool_entry *parent_e = NULL;
-    struct vmm_page_pool_entry *e = NULL;
-    red_black_node_t **new_node = NULL;
-    red_black_node_t *parent = NULL;
+    struct vmm_page_pool_entry *parent_e        = NULL;
+    struct vmm_page_pool_entry *e               = NULL;
+    red_black_node_t          **new_node        = NULL;
+    red_black_node_t           *parent          = NULL;
 
-    size           = page_count * VMM_PAGE_SIZE;
-    size           = roundup2_order_size(size, huge_page_shift);
-    page_count     = size >> VMM_PAGE_SHIFT;
-    huge_page_count = size >> huge_page_shift;
-    base           = vmm_host_alloc_huge_pages(huge_page_count, __page_pool_type2flags(pp->type));
+    size                                        = page_count * VMM_PAGE_SIZE;
+    size                                        = roundup2_order_size(size, huge_page_shift);
+    page_count                                  = size >> VMM_PAGE_SHIFT;
+    huge_page_count                             = size >> huge_page_shift;
+    base                                        = vmm_host_alloc_huge_pages(huge_page_count, __page_pool_type2flags(pp->type));
 
-    e              = vmm_zalloc(sizeof(*e));
+    e                                           = vmm_zalloc(sizeof(*e));
 
     if (!e) {
         vmm_host_free_huge_pages(base, huge_page_count);
@@ -239,7 +239,7 @@ static struct vmm_page_pool_entry *__page_pool_add_new_entry(struct vmm_page_poo
     INIT_LIST_HEAD(&e->head);
     e->base             = base;
     e->size             = size;
-    e->huge_page_count   = huge_page_count;
+    e->huge_page_count  = huge_page_count;
     e->page_count       = page_count;
     e->page_avail_count = page_count;
     e->page_bmap        = vmm_zalloc(BITS_TO_LONGS(page_count) * sizeof(*e->page_bmap));
@@ -252,7 +252,7 @@ static struct vmm_page_pool_entry *__page_pool_add_new_entry(struct vmm_page_poo
 
     new_node = &(pp->root.red_black_node);
 
-    while (*new_node) {
+    while ((*new_node) != NULL) {
         parent   = *new_node;
         parent_e = rb_entry(parent, struct vmm_page_pool_entry, rb);
 
@@ -419,7 +419,7 @@ virtual_size_t vmm_page_pool_space(enum vmm_page_pool_type page_type)
     struct vmm_page_pool_ctrl  *pp;
 
     if (VMM_PAGE_POOL_MAX <= page_type) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     pp = &pparr[page_type];
@@ -449,7 +449,7 @@ uint32_t vmm_page_pool_entry_count(enum vmm_page_pool_type page_type)
     struct vmm_page_pool_ctrl  *pp;
 
     if (VMM_PAGE_POOL_MAX <= page_type) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     pp = &pparr[page_type];
@@ -479,7 +479,7 @@ uint32_t vmm_page_pool_huge_page_count(enum vmm_page_pool_type page_type)
     struct vmm_page_pool_ctrl  *pp;
 
     if (VMM_PAGE_POOL_MAX <= page_type) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     pp = &pparr[page_type];
@@ -509,7 +509,7 @@ uint32_t vmm_page_pool_page_count(enum vmm_page_pool_type page_type)
     struct vmm_page_pool_ctrl  *pp;
 
     if (VMM_PAGE_POOL_MAX <= page_type) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     pp = &pparr[page_type];
@@ -539,7 +539,7 @@ uint32_t vmm_page_pool_page_avail_count(enum vmm_page_pool_type page_type)
     struct vmm_page_pool_ctrl  *pp;
 
     if (VMM_PAGE_POOL_MAX <= page_type) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     pp = &pparr[page_type];
@@ -597,10 +597,10 @@ int __init vmm_page_pool_init(void)
     struct vmm_page_pool_ctrl *pp;
 
     for (i = 0; i < VMM_PAGE_POOL_MAX; i++) {
-        pp       = &pparr[i]; /**< pparr成员 */
-        pp->type = i; /**< i */
+        pp       = &pparr[i];
+        pp->type = i;
         INIT_SPIN_LOCK(&pp->lock);
-        pp->root = RB_ROOT; /**< RB_ROOT成员 */
+        pp->root = RB_ROOT;
         INIT_LIST_HEAD(&pp->entry_list);
     }
 

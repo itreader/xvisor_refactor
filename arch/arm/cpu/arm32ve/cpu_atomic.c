@@ -29,6 +29,14 @@
 #include <vmm_error.h>
 #include <vmm_types.h>
 
+/**
+ * @brief 原子读取 32 位原子变量的值
+ *
+ * @param atom 指向原子变量的指针
+ * @return 读取到的值
+ *
+ * @details 先普通取值再执行 arch_rmb()，保证后续访问不会被重排到读取之前。
+ */
 long __lock arch_atomic_read(atomic_t *atom)
 {
     long ret = atom->counter;
@@ -36,12 +44,29 @@ long __lock arch_atomic_read(atomic_t *atom)
     return ret;
 }
 
+/**
+ * @brief 原子写入 32 位原子变量
+ *
+ * @param atom 指向原子变量的指针
+ * @param value 要写入的值
+ *
+ * @details 写入后执行 arch_wmb()，保证该写入先于其后的访问对其他 CPU 可见。
+ */
 void __lock arch_atomic_write(atomic_t *atom, long value)
 {
     atom->counter = value;
     arch_wmb();
 }
 
+/**
+ * @brief 原子地将指定值加到原子变量上
+ *
+ * @param atom 指向原子变量的指针
+ * @param value 要累加的值
+ *
+ * @details 使用 ldrex/strex 独占访问指令构成重试循环：strex 返回非零
+ *          （独占被打破）时从头重试，返回值不对外提供。
+ */
 void __lock arch_atomic_add(atomic_t *atom, long value)
 {
     uint32_t tmp;
@@ -61,6 +86,14 @@ void __lock arch_atomic_add(atomic_t *atom, long value)
                          : "cc");
 }
 
+/**
+ * @brief 原子地从原子变量中减去指定值
+ *
+ * @param atom 指向原子变量的指针
+ * @param value 要减去的值
+ *
+ * @details 与 arch_atomic_add() 相同，只是把加法换成减法，返回值不对外提供。
+ */
 void __lock arch_atomic_sub(atomic_t *atom, long value)
 {
     uint32_t tmp;
@@ -80,6 +113,15 @@ void __lock arch_atomic_sub(atomic_t *atom, long value)
                          : "cc");
 }
 
+/**
+ * @brief 原子累加并返回累加后的新值
+ *
+ * @param atom 指向原子变量的指针
+ * @param value 要累加的值
+ * @return 累加后的新值
+ *
+ * @details 由 ldrex/strex 重试循环算出新值，循环退出时 result 即为写入原子变量的值。
+ */
 long __lock arch_atomic_add_return(atomic_t *atom, long value)
 {
     uint32_t tmp;
@@ -101,6 +143,15 @@ long __lock arch_atomic_add_return(atomic_t *atom, long value)
     return result;
 }
 
+/**
+ * @brief 原子减法并返回减法后的新值
+ *
+ * @param atom 指向原子变量的指针
+ * @param value 要减去的值
+ * @return 减法后的新值
+ *
+ * @details 由 ldrex/strex 重试循环算出新值，循环退出时 result 即为写入原子变量的值。
+ */
 long __lock arch_atomic_sub_return(atomic_t *atom, long value)
 {
     uint32_t tmp;
@@ -122,6 +173,15 @@ long __lock arch_atomic_sub_return(atomic_t *atom, long value)
     return result;
 }
 
+/**
+ * @brief 原子交换原子变量的值
+ *
+ * @param atom 指向原子变量的指针
+ * @param newval 要写入的新值
+ * @return 交换前的旧值
+ *
+ * @details 外层 do-while 依据 strex 的状态位重试，直到独占存储成功为止。
+ */
 long __lock arch_atomic_xchg(atomic_t *atom, long newval)
 {
     long previous, res;
@@ -139,6 +199,17 @@ long __lock arch_atomic_xchg(atomic_t *atom, long newval)
     return previous;
 }
 
+/**
+ * @brief 原子比较并交换原子变量的值
+ *
+ * @param atom 指向原子变量的指针
+ * @param oldval 期望的旧值
+ * @param newval 比较成功时写入的新值
+ * @return 操作前原子变量的实际值：等于 oldval 表示交换已发生，否则未做修改
+ *
+ * @details 用 ldrex 取值后 teq 比较 oldval，仅相等时才由 strexeq 写入 newval；
+ *          不相等时 strex 不执行、状态位保持为 0，因此循环随即结束。
+ */
 long __lock arch_atomic_cmpxchg(atomic_t *atom, long oldval, long newval)
 {
     long previous, res;

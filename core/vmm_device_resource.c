@@ -37,7 +37,7 @@
  * @brief 设备资源节点，将资源绑定到设备并关联释放回调
  */
 struct vmm_device_resource_node {
-    double_list_t                 entry; /**< 链表入口 */
+    double_list_t                 entry;   /**< 链表入口 */
     vmm_device_resource_release_t release; /**< 释放回调 */
 };
 
@@ -64,7 +64,7 @@ static struct vmm_device_resource *alloc_dr(vmm_device_resource_release_t releas
     dr = vmm_malloc(tot_size);
 
     if (unlikely(!dr)) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     memset(dr, 0, offsetof(struct vmm_device_resource, data));
@@ -99,7 +99,7 @@ void *vmm_device_resource_alloc(vmm_device_resource_release_t release, size_t si
     dr = alloc_dr(release, size);
 
     if (unlikely(!dr)) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     return dr->data;
@@ -107,6 +107,12 @@ void *vmm_device_resource_alloc(vmm_device_resource_release_t release, size_t si
 
 /**
  * @brief 遍历设备的所有资源，对每个资源执行回调
+ * @param dev 设备结构体指针
+ * @param release 用于筛选资源的释放回调类型，须完全匹配
+ * @param match 匹配回调函数，为空表示不做二次筛选
+ * @param match_data 传递给匹配回调的用户数据
+ * @param fn 对每个命中资源执行的回调，参数依次为设备、资源数据、用户数据
+ * @param data 传递给 fn 的用户数据
  */
 void vmm_device_resource_for_each_resource(
     vmm_device_t *dev, vmm_device_resource_release_t release, vmm_device_resource_match_t match, void *match_data,
@@ -144,7 +150,7 @@ void vmm_device_resource_for_each_resource(
  */
 void vmm_device_resource_free(void *res)
 {
-    if (res) {
+    if (res != NULL) {
         struct vmm_device_resource *dr = container_of(res, struct vmm_device_resource, data);
 
         BUG_ON(!list_empty(&dr->node.entry));
@@ -169,7 +175,11 @@ void vmm_device_resource_add(vmm_device_t *dev, void *res)
 
 /**
  * @brief 查找设备资源
- * @return 成功返回目标指针，失败返回NULL
+ * @param dev 设备结构体指针，其资源链表被反向遍历
+ * @param release 待匹配的释放回调函数
+ * @param match 匹配回调函数，为空表示仅按释放回调筛选
+ * @param match_data 传递给匹配回调的用户数据
+ * @return 成功返回匹配的资源节点指针，未找到返回NULL
  */
 static struct vmm_device_resource *find_dr(
     vmm_device_t *dev, vmm_device_resource_release_t release, vmm_device_resource_match_t match, void *match_data)
@@ -178,7 +188,7 @@ static struct vmm_device_resource *find_dr(
 
     list_for_each_entry_reverse(node, &dev->device_resource_head, entry)
     {
-        struct vmm_device_resource *dr = container_of(node, struct vmm_device_resource, node); /**< node)成员 */
+        struct vmm_device_resource *dr = container_of(node, struct vmm_device_resource, node);
 
         if (node->release != release) {
             continue;
@@ -188,7 +198,7 @@ static struct vmm_device_resource *find_dr(
             continue;
         }
 
-        return dr; /**< dr */
+        return dr;
     }
 
     return NULL;
@@ -211,7 +221,7 @@ void *vmm_device_resource_find(vmm_device_t *dev, vmm_device_resource_release_t 
     dr = find_dr(dev, release, match, match_data);
     vmm_spin_unlock_irq_restore(&dev->device_resource_lock, flags);
 
-    if (dr) {
+    if (dr != NULL) {
         return dr->data;
     }
 
@@ -263,13 +273,13 @@ void *vmm_device_resource_remove(vmm_device_t *dev, vmm_device_resource_release_
     vmm_spin_lock_irq_save(&dev->device_resource_lock, flags);
     dr = find_dr(dev, release, match, match_data);
 
-    if (dr) {
+    if (dr != NULL) {
         list_del_init(&dr->node.entry);
     }
 
     vmm_spin_unlock_irq_restore(&dev->device_resource_lock, flags);
 
-    if (dr) {
+    if (dr != NULL) {
         return dr->data;
     }
 
@@ -334,7 +344,7 @@ static int release_nodes(vmm_device_t *dev, double_list_t *first, double_list_t 
 {
     LIST_HEAD(todo);
     irq_flags_t                 flags;
-    struct vmm_device_resource *dr = NULL;
+    struct vmm_device_resource *dr  = NULL;
     struct vmm_device_resource *tmp = NULL;
 
     vmm_spin_lock_irq_save(&dev->device_resource_lock, flags);
@@ -404,7 +414,7 @@ void *vmm_devm_malloc(vmm_device_t *dev, size_t size)
     dr = alloc_dr(devm_malloc_release, size);
 
     if (unlikely(!dr)) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     vmm_device_resource_add(dev, dr->data);
@@ -422,7 +432,7 @@ void *vmm_devm_zalloc(vmm_device_t *dev, size_t size)
 {
     void *ret = vmm_devm_malloc(dev, size);
 
-    if (ret) {
+    if (ret != NULL) {
         memset(ret, 0, size);
     }
 
@@ -456,7 +466,7 @@ void *vmm_devm_calloc(vmm_device_t *dev, size_t n, size_t size)
 {
     void *ret = vmm_devm_malloc_array(dev, n, size);
 
-    if (ret) {
+    if (ret != NULL) {
         memset(ret, 0, n * size);
     }
 
@@ -481,7 +491,7 @@ char *vmm_devm_strdup(vmm_device_t *dev, const char *s)
     size = strlen(s) + 1;
     buf  = vmm_devm_malloc(dev, size);
 
-    if (buf) {
+    if (buf != NULL) {
         memcpy(buf, s, size);
     }
 
@@ -510,7 +520,7 @@ void vmm_devm_free(vmm_device_t *dev, void *p)
  * @brief 设备资源操作上下文，封装资源添加/移除操作的参数
  */
 struct action_device_resource {
-    void *data; /**< 数据 */
+    void *data;             /**< 数据 */
     void (*action)(void *); /**< 动作 */
 };
 
@@ -544,8 +554,9 @@ static void devm_action_release(vmm_device_t *dev, void *res)
 /**
  * @brief 添加托管设备动作到设备资源管理列表
  * @param dev 设备结构体指针
- * @param (*action 指针参数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param action 设备释放资源时自动执行的动作回调
+ * @param data 调用 action 时传入的上下文数据
+ * @return 成功返回VMM_OK，内存分配失败返回VMM_ERR_NOMEM
  */
 int vmm_devm_add_action(vmm_device_t *dev, void (*action)(void *), void *data)
 {
@@ -554,7 +565,7 @@ int vmm_devm_add_action(vmm_device_t *dev, void (*action)(void *), void *data)
     devres = vmm_device_resource_alloc(devm_action_release, sizeof(struct action_device_resource));
 
     if (!devres) {
-        return VMM_ERR_NOMEM; /**< VMM_ERR_NOMEM成员 */
+        return VMM_ERR_NOMEM;
     }
 
     devres->data   = data;
@@ -567,13 +578,14 @@ int vmm_devm_add_action(vmm_device_t *dev, void (*action)(void *), void *data)
 /**
  * @brief 从设备资源管理列表中移除托管设备动作
  * @param dev 设备结构体指针
- * @param (*action 指针参数
+ * @param action 待移除的动作回调
+ * @param data 登记动作时传入的上下文数据，与 action 共同确定唯一记录
  */
 void vmm_devm_remove_action(vmm_device_t *dev, void (*action)(void *), void *data)
 {
     struct action_device_resource devres = {
         .data   = data, /**< 数据 */
-        .action = action, /**< action成员 */
+        .action = action,
     };
 
     WARN_ON(vmm_device_resource_destroy(dev, devm_action_release, devm_action_match, &devres));

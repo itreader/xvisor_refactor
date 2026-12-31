@@ -1,6 +1,6 @@
 /**
- * @file
- * Sequential API Main thread module
+ * @file tcpip.c
+ * @brief 顺序 API 主线程：消息邮箱投递与协议栈串行化执行
  *
  */
 
@@ -60,14 +60,17 @@ sys_mutex_t lock_tcpip_core;
 #endif /* LWIP_TCPIP_CORE_LOCKING */
 
 /**
- * The main lwIP thread. This thread has exclusive access to lwIP core functions
- * (unless access to them is not locked). Other threads communicate with this
- * thread using message boxes.
+ * @brief 协议栈主线程：串行处理投递到邮箱的消息
  *
- * It also starts all the timers to make sure they are running in the right
- * thread context.
+ * @details 启动时先调用注册的初始化完成回调（若有），随后进入主循环：
+ *          放开核心锁等待邮箱消息，期间由 sys_timeouts_mbox_fetch() 顺带处理
+ *          超时，取到消息后重新加锁并按类型分派（API、输入包、netifapi、
+ *          超时增删、回调等）。
  *
- * @param arg unused argument
+ * @param[in] arg 未使用的线程参数
+ *
+ * @note 所有 lwIP 核心操作都在本线程上下文中执行，从而避免并发访问；
+ *       收到非法消息类型时仅触发断言并退出本轮处理。
  */
 static void tcpip_thread(void *arg)
 {
@@ -80,7 +83,7 @@ static void tcpip_thread(void *arg)
 
     LOCK_TCPIP_CORE();
 
-    while (1) { /* MAIN Loop */
+    for (;;) { /* MAIN Loop */
         UNLOCK_TCPIP_CORE();
         LWIP_TCPIP_THREAD_ALIVE();
         /* wait for a message, timeouts are processed while waiting */
@@ -157,12 +160,20 @@ static void tcpip_thread(void *arg)
 }
 
 /**
- * Pass a received packet to tcpip_thread for input processing
+ * @brief 把网卡收到的数据包交给 tcpip 线程处理
  *
- * @param p the received packet, p->payload pointing to the Ethernet header or
- *          to an IP header (if inp doesn't have NETIF_FLAG_ETHARP or
- *          NETIF_FLAG_ETHERNET flags)
- * @param inp the network interface on which the packet was received
+ * @details 开启 LWIP_TCPIP_CORE_LOCKING_INPUT 时，当前上下文加核心锁后
+ *          直接调用 ethernet_input() 或 ip_input() 并返回其结果；否则分配
+ *          TCPIP_MSG_INPKT 消息并尝试投递到邮箱，投递失败则回收消息。
+ *
+ * @param[in] p 收到的数据包，payload 指向以太网头；若网卡没有
+ *              ETHARP/ETHERNET 标志则指向 IP 头
+ * @param[in] inp 接收该数据包的网卡
+ *
+ * @return ERR_OK 表示已处理或已成功投递；ERR_VAL 表示邮箱尚未初始化；
+ *         ERR_MEM 表示消息分配失败或邮箱已满
+ *
+ * @note 非锁定路径使用 trypost 不阻塞，投递失败时数据包 p 仍归调用者所有。
  */
 err_t tcpip_input(struct pbuf *p, struct netif *inp)
 {
@@ -209,15 +220,17 @@ err_t tcpip_input(struct pbuf *p, struct netif *inp)
 }
 
 /**
- * Call a specific function in the thread context of
- * tcpip_thread for easy access synchronization.
- * A function called in that way may access lwIP core code
- * without fearing concurrent access.
+ * @brief 在 tcpip 线程上下文中执行指定函数
  *
- * @param f the function to call
- * @param ctx parameter passed to f
- * @param block 1 to block until the request is posted, 0 to non-blocking mode
- * @return ERR_OK if the function was called, another err_t if not
+ * @details 分配 TCPIP_MSG_CALLBACK 消息后投递到邮箱：block 非零使用阻塞的
+ *          sys_mbox_post()，否则使用 sys_mbox_trypost()，后者失败时回收消息。
+ *
+ * @param[in] function 要在 tcpip 线程中调用的函数
+ * @param[in] ctx 传给 function 的参数
+ * @param[in] block 非零表示阻塞等待投递，0 表示非阻塞
+ *
+ * @return ERR_OK 表示投递成功；ERR_MEM 表示内存不足或邮箱已满；
+ *         ERR_VAL 表示邮箱尚未初始化
  */
 err_t tcpip_callback_with_block(tcpip_callback_fn function, void *ctx, u8_t block)
 {
@@ -251,12 +264,17 @@ err_t tcpip_callback_with_block(tcpip_callback_fn function, void *ctx, u8_t bloc
 
 #if LWIP_TCPIP_TIMEOUT
 /**
- * call sys_timeout in tcpip_thread
+ * @brief 在 tcpip 线程上下文中注册一个超时
  *
- * @param msec time in milliseconds for timeout
- * @param h function to be called on timeout
- * @param arg argument to pass to timeout function h
- * @return ERR_MEM on memory error, ERR_OK otherwise
+ * @details 把超时参数封装成 TCPIP_MSG_TIMEOUT 消息投递到邮箱，
+ *          由主线程调用 sys_timeout() 完成注册。
+ *
+ * @param[in] msecs 超时时间，单位毫秒
+ * @param[in] h 超时到期时调用的处理函数
+ * @param[in] arg 传给 h 的参数
+ *
+ * @return ERR_OK 表示投递成功；ERR_MEM 表示内存不足；
+ *         ERR_VAL 表示邮箱尚未初始化
  */
 err_t tcpip_timeout(u32_t msecs, sys_timeout_handler h, void *arg)
 {
@@ -281,12 +299,16 @@ err_t tcpip_timeout(u32_t msecs, sys_timeout_handler h, void *arg)
 }
 
 /**
- * call sys_untimeout in tcpip_thread
+ * @brief 在 tcpip 线程上下文中取消一个已注册的超时
  *
- * @param msec time in milliseconds for timeout
- * @param h function to be called on timeout
- * @param arg argument to pass to timeout function h
- * @return ERR_MEM on memory error, ERR_OK otherwise
+ * @details 把 h/arg 封装成 TCPIP_MSG_UNTIMEOUT 消息投递到邮箱，
+ *          由主线程调用 sys_untimeout() 完成注销。
+ *
+ * @param[in] h 超时处理函数
+ * @param[in] arg 传给 h 的参数，二者共同标识要取消的超时
+ *
+ * @return ERR_OK 表示投递成功；ERR_MEM 表示内存不足；
+ *         ERR_VAL 表示邮箱尚未初始化
  */
 err_t tcpip_untimeout(sys_timeout_handler h, void *arg)
 {
@@ -312,12 +334,18 @@ err_t tcpip_untimeout(sys_timeout_handler h, void *arg)
 
 #if LWIP_NETCONN
 /**
- * Call the lower part of a netconn_* function
- * This function is then running in the thread context
- * of tcpip_thread and has exclusive access to lwIP core code.
+ * @brief 投递 API 消息到 tcpip 线程并等待处理完成
  *
- * @param apimsg a struct containing the function to call and its parameters
- * @return ERR_OK if the function was called, another err_t if not
+ * @details 调试模式下先把 msg.err 置为 ERR_VAL，以便发现未设置错误的处理函数；
+ *          投递 TCPIP_MSG_API 消息后等待 conn->op_completed 信号量，再返回
+ *          处理函数写入的错误码。
+ *
+ * @param[in,out] apimsg 包含待执行函数及其参数的消息，返回时携带结果
+ *
+ * @return 处理函数写入的错误码；邮箱未初始化时返回 ERR_VAL
+ *
+ * @note 依赖 apimsg->msg.conn 非空，否则取不到用于等待的信号量；
+ *       该阻塞方式不适用于 do_connect/do_close 等需要特殊等待逻辑的接口。
  */
 err_t tcpip_apimsg(struct api_msg *apimsg)
 {
@@ -340,12 +368,15 @@ err_t tcpip_apimsg(struct api_msg *apimsg)
 
 #if LWIP_TCPIP_CORE_LOCKING
 /**
- * Call the lower part of a netconn_* function
- * This function has exclusive access to lwIP core code by locking it
- * before the function is called.
+ * @brief 加核心锁后直接执行 API 消息的处理函数
  *
- * @param apimsg a struct containing the function to call and its parameters
- * @return ERR_OK (only for compatibility fo tcpip_apimsg())
+ * @details 适用于开启 LWIP_TCPIP_CORE_LOCKING 的配置：无需邮箱与信号量，
+ *          加锁后调用 apimsg->function，完成后解锁。调试模式下先把
+ *          msg.err 置为 ERR_VAL 以捕获未设置错误的处理函数。
+ *
+ * @param[in,out] apimsg 包含待执行函数及其参数的消息，返回时携带结果
+ *
+ * @return 处理函数写入的错误码
  */
 err_t tcpip_apimsg_lock(struct api_msg *apimsg)
 {
@@ -365,11 +396,18 @@ err_t tcpip_apimsg_lock(struct api_msg *apimsg)
 #if LWIP_NETIF_API
 #if !LWIP_TCPIP_CORE_LOCKING
 /**
- * Much like tcpip_apimsg, but calls the lower part of a netifapi_*
- * function.
+ * @brief 投递 netifapi 消息到 tcpip 线程并等待处理完成
  *
- * @param netifapimsg a struct containing the function to call and its parameters
- * @return error code given back by the function that was called
+ * @details 先为消息创建一个初始计数为 0 的信号量，投递 TCPIP_MSG_NETIFAPI
+ *          消息后等待该信号量，最后释放信号量。
+ *
+ * @param[in,out] netifapimsg 包含待执行函数及其参数的消息，返回时携带结果
+ *
+ * @return 处理函数给出的错误码；邮箱未初始化时返回 ERR_VAL；
+ *         信号量创建失败时返回该错误码
+ *
+ * @note 仅在未开启 LWIP_TCPIP_CORE_LOCKING 时编译；消息位于调用者栈上，
+ *       必须等待 tcpip 线程 ACK 后才能返回。
  */
 err_t tcpip_netifapi(struct netifapi_msg *netifapimsg)
 {
@@ -395,12 +433,14 @@ err_t tcpip_netifapi(struct netifapi_msg *netifapimsg)
 }
 #else  /* !LWIP_TCPIP_CORE_LOCKING */
 /**
- * Call the lower part of a netifapi_* function
- * This function has exclusive access to lwIP core code by locking it
- * before the function is called.
+ * @brief 加核心锁后直接执行 netifapi 消息的处理函数
  *
- * @param netifapimsg a struct containing the function to call and its parameters
- * @return ERR_OK (only for compatibility fo tcpip_netifapi())
+ * @details 适用于开启 LWIP_TCPIP_CORE_LOCKING 的配置：加锁后调用
+ *          netifapimsg->function，完成后解锁，不经过邮箱。
+ *
+ * @param[in,out] netifapimsg 包含待执行函数及其参数的消息，返回时携带结果
+ *
+ * @return 处理函数写入的错误码
  */
 err_t tcpip_netifapi_lock(struct netifapi_msg *netifapimsg)
 {
@@ -413,12 +453,16 @@ err_t tcpip_netifapi_lock(struct netifapi_msg *netifapimsg)
 #endif /* LWIP_NETIF_API */
 
 /**
- * Allocate a structure for a static callback message and initialize it.
- * This is intended to be used to send "static" messages from interrupt context.
+ * @brief 分配并初始化一条静态回调消息
  *
- * @param function the function to call
- * @param ctx parameter passed to function
- * @return a struct pointer to pass to tcpip_trycallback().
+ * @details 从 MEMP_TCPIP_MSG_API 内存池取一条消息，类型设为
+ *          TCPIP_MSG_CALLBACK_STATIC 并记录回调函数与参数；该类型消息用于
+ *          中断上下文经 tcpip_trycallback() 投递，无需动态分配。
+ *
+ * @param[in] function 要在 tcpip 线程中调用的函数
+ * @param[in] ctx 传给 function 的参数
+ *
+ * @return 消息指针，内存池耗尽时返回 NULL
  */
 struct tcpip_callback_msg *tcpip_callbackmsg_new(tcpip_callback_fn function, void *ctx)
 {
@@ -435,9 +479,9 @@ struct tcpip_callback_msg *tcpip_callbackmsg_new(tcpip_callback_fn function, voi
 }
 
 /**
- * Free a callback message allocated by tcpip_callbackmsg_new().
+ * @brief 释放由 tcpip_callbackmsg_new() 分配的回调消息
  *
- * @param msg the message to free
+ * @param[in] msg 待释放的回调消息
  */
 void tcpip_callbackmsg_delete(struct tcpip_callback_msg *msg)
 {
@@ -445,11 +489,13 @@ void tcpip_callbackmsg_delete(struct tcpip_callback_msg *msg)
 }
 
 /**
- * Try to post a callback-message to the tcpip_thread mbox
- * This is intended to be used to send "static" messages from interrupt context.
+ * @brief 尝试把静态回调消息以非阻塞方式投递到 tcpip 线程邮箱
  *
- * @param msg pointer to the message to post
- * @return sys_mbox_trypost() return code
+ * @details 供中断上下文使用，不阻塞、不分配内存。
+ *
+ * @param[in] msg 由 tcpip_callbackmsg_new() 创建的消息
+ *
+ * @return sys_mbox_trypost() 的返回值；邮箱未初始化时返回 ERR_VAL
  */
 err_t tcpip_trycallback(struct tcpip_callback_msg *msg)
 {
@@ -461,12 +507,14 @@ err_t tcpip_trycallback(struct tcpip_callback_msg *msg)
 }
 
 /**
- * Initialize this module:
- * - initialize all sub modules
- * - start the tcpip_thread
+ * @brief 初始化 tcpip 模块并启动协议栈主线程
  *
- * @param initfunc a function to call when tcpip_thread is running and finished initializing
- * @param arg argument to pass to initfunc
+ * @details 依次调用 lwip_init() 初始化各子模块、保存初始化完成回调、
+ *          创建邮箱（失败仅触发断言），按配置创建全局核心锁，
+ *          最后创建并启动 tcpip_thread。
+ *
+ * @param[in] initfunc 主线程启动并完成初始化后调用的回调，可为 NULL
+ * @param[in] arg 传给 initfunc 的参数
  */
 void tcpip_init(tcpip_init_done_fn initfunc, void *arg)
 {
@@ -491,10 +539,12 @@ void tcpip_init(tcpip_init_done_fn initfunc, void *arg)
 }
 
 /**
- * Simple callback function used with tcpip_callback to free a pbuf
- * (pbuf_free has a wrong signature for tcpip_callback)
+ * @brief 适配 tcpip 回调签名的 pbuf 释放包装
  *
- * @param p The pbuf (chain) to be dereferenced.
+ * @details tcpip_callback 的回调只接受 void * 参数，而 pbuf_free() 的签名
+ *          不匹配，因此通过本函数做类型转换后调用 pbuf_free()。
+ *
+ * @param[in] p 待释放的 pbuf 链（以 void * 形式传入）
  */
 static void pbuf_free_int(void *p)
 {
@@ -503,10 +553,13 @@ static void pbuf_free_int(void *p)
 }
 
 /**
- * A simple wrapper function that allows you to free a pbuf from interrupt context.
+ * @brief 在 tcpip 线程上下文中释放 pbuf
  *
- * @param p The pbuf (chain) to be dereferenced.
- * @return ERR_OK if callback could be enqueued, an err_t if not
+ * @details 以非阻塞方式投递释放请求，供中断上下文安全释放 pbuf。
+ *
+ * @param[in] p 待释放的 pbuf 链
+ *
+ * @return ERR_OK 表示请求已入队，其他 err_t 表示入队失败
  */
 err_t pbuf_free_callback(struct pbuf *p)
 {
@@ -514,11 +567,13 @@ err_t pbuf_free_callback(struct pbuf *p)
 }
 
 /**
- * A simple wrapper function that allows you to free heap memory from
- * interrupt context.
+ * @brief 在 tcpip 线程上下文中释放堆内存
  *
- * @param m the heap memory to free
- * @return ERR_OK if callback could be enqueued, an err_t if not
+ * @details 以非阻塞方式投递 mem_free() 调用，供中断上下文安全释放内存。
+ *
+ * @param[in] m 待释放的堆内存指针
+ *
+ * @return ERR_OK 表示请求已入队，其他 err_t 表示入队失败
  */
 err_t mem_free_callback(void *m)
 {

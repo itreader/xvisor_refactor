@@ -18,7 +18,7 @@
  *
  * @file raspberrypi.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief RaspberryPi BCM2835 firmware API implementation.
+ * @brief RaspberryPi BCM2835 固件属性通道接口实现。
  *
  * The source has been largely adapted from Linux
  * drivers/firmware/raspberrypi.c
@@ -66,15 +66,36 @@ struct rpi_firmware {
 
 static DEFINE_MUTEX(transaction_lock);
 
+/**
+ * @brief 邮箱接收回调：完成固件事务的同步等待
+ *
+ * @details 固件应答到达时唤醒在 rpi_firmware_transaction() 中等待的
+ *          调用者。
+ *
+ * @param[in] cl 邮箱客户端
+ * @param[in] msg 收到的消息（未使用）
+ */
+
 static void response_callback(struct mbox_client *cl, void *msg)
 {
     struct rpi_firmware *fw = container_of(cl, struct rpi_firmware, cl);
     vmm_completion_complete(&fw->c);
 }
 
-/*
- * Sends a request to the firmware through the BCM2835 mailbox driver,
- * and synchronously waits for the reply.
+/**
+ * @brief 通过邮箱向固件发送请求并同步等待应答
+ *
+ * @details 把通道号与数据打包成邮箱消息，在全局事务锁保护下重初始化
+ *          完成量并发送；发送成功后阻塞等待回调完成。
+ *
+ * @param[in] fw 固件实例
+ * @param[in] chan 邮箱通道号
+ * @param[in] data 消息数据，低 4 位必须为 0
+ *
+ * @return 成功返回 0，邮箱发送失败返回该错误码
+ *
+ * @note 等待应答没有超时机制，固件不应答时调用者会一直阻塞。
+ *       属代码现状，本批仅登记不改。
  */
 static int rpi_firmware_transaction(struct rpi_firmware *fw, uint32_t chan, uint32_t data)
 {
@@ -100,18 +121,19 @@ static int rpi_firmware_transaction(struct rpi_firmware *fw, uint32_t chan, uint
 }
 
 /**
- * rpi_firmware_property_list - Submit firmware property list
- * @fw:     Pointer to firmware structure from rpi_firmware_get().
- * @data:   Buffer holding tags.
- * @tag_size:   Size of tags buffer.
+ * @brief 提交一组固件属性标签
  *
- * Submits a set of concatenated tags to the VPU firmware through the
- * mailbox property interface.
+ * @details 在不可缓存的主机内存中构造报文：头部写入总长度与请求状态，
+ *          随后拷贝调用者的标签数据，尾部追加结束标签，经邮箱属性通道
+ *          交给 VPU 固件处理，返回后把结果拷回调用者缓冲区。
  *
- * The buffer header and the ending tag are added by this function and
- * don't need to be supplied, just the actual tags for your operation.
- * See struct rpi_firmware_property_tag_header for the per-tag
- * structure.
+ * @param[in] fw 固件实例
+ * @param[in,out] data 标签缓冲区，返回时内容被固件结果覆盖
+ * @param[in] tag_size 标签缓冲区大小（字节）
+ *
+ * @return 成功返回 0，参数未按双字对齐或长度非法返回 @c VMM_ERR_INVALID，
+ *         内存分配或地址转换失败返回相应错误码，固件返回非成功状态
+ *         同样返回 @c VMM_ERR_INVALID
  */
 int rpi_firmware_property_list(struct rpi_firmware *fw, void *data, size_t tag_size)
 {
@@ -180,18 +202,20 @@ int rpi_firmware_property_list(struct rpi_firmware *fw, void *data, size_t tag_s
 VMM_ERR_XPORT_SYMBOL_GPL(rpi_firmware_property_list);
 
 /**
- * rpi_firmware_property - Submit single firmware property
- * @fw:     Pointer to firmware structure from rpi_firmware_get().
- * @tag:    One of enum_mbox_property_tag.
- * @tag_data:   Tag data buffer.
- * @buf_size:   Buffer size.
+ * @brief 提交单个固件属性
  *
- * Submits a single tag to the VPU firmware through the mailbox
- * property interface.
+ * @details 在栈上拼出“标签头 + 数据”后转交 rpi_firmware_property_list()，
+ *          返回时把结果数据拷回调用者缓冲区。
  *
- * This is a convenience wrapper around
- * rpi_firmware_property_list() to avoid some of the
- * boilerplate in property calls.
+ * @param[in] fw 固件实例
+ * @param[in] tag 属性标签编号
+ * @param[in,out] tag_data 属性数据缓冲区，返回时被固件结果覆盖
+ * @param[in] buf_size 数据缓冲区大小（字节）
+ *
+ * @return 成功返回 0，失败返回 rpi_firmware_property_list() 的错误码
+ *
+ * @note 缓冲区长度由调用者运行时决定，这里按变长数组分配到内核栈上，
+ *       尺寸较大时存在栈溢出风险。属代码现状，本批仅登记不改。
  */
 int rpi_firmware_property(struct rpi_firmware *fw, uint32_t tag, void *tag_data, size_t buf_size)
 {
@@ -215,6 +239,15 @@ int rpi_firmware_property(struct rpi_firmware *fw, uint32_t tag, void *tag_data,
 
 VMM_ERR_XPORT_SYMBOL_GPL(rpi_firmware_property);
 
+/**
+ * @brief 查询并打印固件版本时间戳
+ *
+ * @details 读取固件版本号（编码为时间戳），换算成本地时间信息后以
+ *          年月日时分格式输出；查询失败时静默跳过。
+ *
+ * @param[in] fw 固件实例
+ */
+
 static void rpi_firmware_print_firmware_revision(struct rpi_firmware *fw)
 {
     uint32_t packet;
@@ -230,6 +263,18 @@ static void rpi_firmware_print_firmware_revision(struct rpi_firmware *fw)
             tm.tm_hour, tm.tm_minute);
     }
 }
+
+/**
+ * @brief 探测并初始化 RaspberryPi 固件设备
+ *
+ * @details 分配固件实例，配置邮箱客户端并请求属性通道，初始化完成量
+ *          后保存为设备私有数据，最后打印固件版本。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 成功返回 0，内存不足返回 @c VMM_ERR_NOMEM，邮箱通道申请失败
+ *         返回其错误码（含 @c VMM_ERR_PROBE_DEFER）
+ */
 
 static int rpi_firmware_probe(vmm_device_t *dev)
 {
@@ -266,6 +311,16 @@ static int rpi_firmware_probe(vmm_device_t *dev)
     return 0;
 }
 
+/**
+ * @brief 卸载 RaspberryPi 固件设备
+ *
+ * @details 释放探测阶段申请的邮箱通道。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 恒返回 0
+ */
+
 static int rpi_firmware_remove(vmm_device_t *dev)
 {
     struct rpi_firmware *fw = vmm_device_driver_get_data(dev);
@@ -276,10 +331,11 @@ static int rpi_firmware_remove(vmm_device_t *dev)
 }
 
 /**
- * rpi_firmware_get - Get pointer to rpi_firmware structure.
- * @firmware_node:    Pointer to the firmware Device Tree node.
+ * @brief 按设备树节点获取固件实例
  *
- * Returns NULL is the firmware device is not ready.
+ * @param[in] firmware_node 固件设备树节点
+ *
+ * @return 固件实例指针，设备不存在或尚未探测完成时返回 NULL
  */
 struct rpi_firmware *rpi_firmware_get(vmm_device_tree_node_t *firmware_node)
 {
@@ -306,10 +362,20 @@ static vmm_driver_t rpi_firmware_driver = {
     .remove      = rpi_firmware_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 RaspberryPi 固件驱动
+ *
+ * @return 驱动注册结果
+ */
+
 static int __init rpi_firmware_init(void)
 {
     return vmm_device_driver_register_driver(&rpi_firmware_driver);
 }
+
+/**
+ * @brief 模块退出：注销 RaspberryPi 固件驱动
+ */
 
 static void __exit rpi_firmware_exit(void)
 {

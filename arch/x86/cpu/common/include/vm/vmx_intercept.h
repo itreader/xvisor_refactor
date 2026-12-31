@@ -81,13 +81,34 @@ typedef union vmx_io_exit_qualification {
 
 #define VMX_GUEST_NEXT_RIP(__context) (__context->g_rip + vmr(VM_EXIT_INSTRUCTION_LEN))
 
+/**
+ * @brief 处理 VMX vCPU 的一次退出
+ *
+ * @param context 触发退出的 vCPU 硬件上下文
+ */
 extern void vmx_vcpu_exit(struct vcpu_hw_context *context);
 
+/**
+ * @brief 判断 EPTP 违规的 guest 线性地址是否有效
+ *
+ * @details 依据 exit qualification 的 bit7 判定。
+ *
+ * @param qualification VM 退出原因对应的 exit qualification 值
+ * @return 有效返回该位（非 0），否则返回 0
+ */
 static inline uint8_t is_guest_linear_address_valid(uint64_t qualification)
 {
     return (qualification & VMX_EPTV_GUEST_LINEAR_ADDRESS_VALID);
 }
 
+/**
+ * @brief 判断 guest 线性地址是否已完成翻译
+ *
+ * @details 依据 exit qualification 的 bit8：该位为 0 表示已翻译。
+ *
+ * @param qualification VM 退出原因对应的 exit qualification 值
+ * @return 已翻译返回真（非 0），否则返回 0
+ */
 static inline uint8_t is_guest_address_translated(uint64_t qualification)
 {
     return (!(qualification & VMX_EPTV_GUEST_LINEAR_ADDRESS_TRANSLATED_MASK));

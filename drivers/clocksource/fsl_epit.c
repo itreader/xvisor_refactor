@@ -16,7 +16,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file epit.c
+ * @file fsl_epit.c
  * @author Jean-Christophe Dubois (jcd@tribudubois.net)
  * @brief source file for EPIT timer support.
  *
@@ -90,6 +90,20 @@ struct epit_clocksource {
     vmm_clocksource_t clock_src;
 };
 
+/**
+ * @brief 读取 EPIT 计数并扩展为 64 位时钟源计数
+ *
+ * @details 硬件计数器递减，先读取 EPITCNR 并取反得到递增计数。
+ *          由于硬件只有 32 位，若本次值小于上次值则认为发生了一次回绕，
+ *          把软件维护的高 32 位计数加一，再拼成 64 位结果。
+ *
+ * @param[in] cs 时钟源描述符，private 指向 struct epit_clocksource
+ *
+ * @return 64 位递增计数值
+ *
+ * @note 依赖两次读取之间计数器至多回绕一次，读取间隔需远小于 2^32 个计数周期。
+ */
+
 static uint64_t epit_clock_src_read(vmm_clocksource_t *cs)
 {
     uint32_t                 temp;
@@ -119,6 +133,26 @@ static uint64_t epit_clock_src_read(vmm_clocksource_t *cs)
      */
     return (((uint64_t)ecs->cnt_high) << 32) | ecs->cnt_low;
 }
+
+/**
+ * @brief 初始化 Freescale EPIT 时钟源
+ *
+ * @details 实现要点：
+ *          - 读取时钟频率，分配并清零私有结构，映射第 0 个寄存器区域；
+ *          - 读 EPITCR，若未选择时钟源则改用 32KHz 参考时钟（清分频器）
+ *            并把该频率回写到设备树 clock-frequency 属性；
+ *          - 组装 32 位、rating 200 的时钟源，按 10 秒跨度换算 mult/shift；
+ *          - 把装载寄存器置为 0xFFFFFFFF，再置使能与 WAIT 模式位启动递减计数；
+ *          - 注册时钟源，失败时依次解除映射并释放内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "freescale,epit-timer"）
+ *
+ * @return VMM_OK 表示成功，否则为频率读取、映射、内存或注册失败的错误码
+ *
+ * @note 属代码现状，本批仅登记不改：关闭定时器与中断时使用了
+ *       \c status &= ~(EPITCR_OCIEN & EPITCR_EN)，两个位相与结果为 0，
+ *       实际没有清除任何位，定时器仍保持原有使能状态。
+ */
 
 static int __init epit_clocksource_init(vmm_device_tree_node_t *node)
 {
@@ -229,6 +263,14 @@ struct epit_clock_chip {
     vmm_clock_chip_t      clock_chip;
 };
 
+/**
+ * @brief 关闭 EPIT 比较中断
+ *
+ * @details 读 EPITCR，清除 OCIEN 位后写回，其他配置位保持不变。
+ *
+ * @param[in] ecc EPIT 时钟芯片描述符，提供寄存器基址
+ */
+
 static inline void epit_irq_disable(struct epit_clock_chip *ecc)
 {
     uint32_t val;
@@ -237,6 +279,14 @@ static inline void epit_irq_disable(struct epit_clock_chip *ecc)
     val &= ~EPITCR_OCIEN;
     vmm_writel(val, (void *)(ecc->base + EPITCR));
 }
+
+/**
+ * @brief 打开 EPIT 比较中断
+ *
+ * @details 读 EPITCR，置 OCIEN 位后写回。
+ *
+ * @param[in] ecc EPIT 时钟芯片描述符，提供寄存器基址
+ */
 
 static inline void epit_irq_enable(struct epit_clock_chip *ecc)
 {
@@ -247,10 +297,30 @@ static inline void epit_irq_enable(struct epit_clock_chip *ecc)
     vmm_writel(val, (void *)(ecc->base + EPITCR));
 }
 
+/**
+ * @brief 清除 EPIT 比较中断挂起标志
+ *
+ * @details 向 EPITSR 写 OCIF 位（写 1 清零）以确认中断。
+ *
+ * @param[in] ecc EPIT 时钟芯片描述符，提供寄存器基址
+ */
+
 static void epit_irq_acknowledge(struct epit_clock_chip *ecc)
 {
     vmm_writel(EPITSR_OCIF, (void *)(ecc->base + EPITSR));
 }
+
+/**
+ * @brief 设置 EPIT 下一次单次事件
+ *
+ * @details 读取当前计数 EPITCNR，减去延迟 cycles 后写入比较寄存器 EPITCMPR；
+ *          递减计数器计到该比较值时触发中断。
+ *
+ * @param[in] cycles 距当前时刻的延迟（定时器计数单位）
+ * @param[in] evt 时钟芯片描述符，private 指向 struct epit_clock_chip
+ *
+ * @return 始终返回 VMM_OK
+ */
 
 static int epit_set_next_event(uint64_t cycles, vmm_clock_chip_t *evt)
 {
@@ -263,6 +333,20 @@ static int epit_set_next_event(uint64_t cycles, vmm_clock_chip_t *evt)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 设置 EPIT 工作模式
+ *
+ * @details 实现要点：
+ *          - 关中断保护下先关闭比较中断；
+ *          - 模式发生变化时把比较值写成“当前计数 + 1”：计数器递减，
+ *            相当于把事件推到计数器回绕之后的最远处，并清除挂起中断；
+ *          - 记录新模式后：周期模式仅打印不支持提示（EPIT 只做单次）；
+ *            单次模式重新打开比较中断；关闭/空闲/恢复模式保持中断关闭。
+ *
+ * @param[in] mode 目标时钟芯片模式
+ * @param[in] evt 时钟芯片描述符，private 指向 struct epit_clock_chip
+ */
 
 static void epit_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *evt)
 {
@@ -325,11 +409,21 @@ static void epit_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *evt)
         case VMM_CLOCKCHIP_MODE_RESUME:
             /* Left event sources disabled, no more interrupts appear */
             break;
+        default:
+            break;
     }
 }
 
-/*
- * IRQ handler for the timer
+/**
+ * @brief EPIT 比较中断处理
+ *
+ * @details 先写 EPITSR 清除 OCIF 标志，再调用 clockchip 的 event_handler
+ *          上报事件；不做中断来源判断。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev 注册时传入的 struct epit_clock_chip 指针
+ *
+ * @return 始终返回 VMM_IRQ_HANDLED
  */
 static vmm_irq_return_t epit_timer_interrupt(int irq, void *dev)
 {
@@ -341,6 +435,25 @@ static vmm_irq_return_t epit_timer_interrupt(int irq, void *dev)
 
     return VMM_IRQ_HANDLED;
 }
+
+/**
+ * @brief 初始化 Freescale EPIT 时钟事件芯片
+ *
+ * @details 实现要点：
+ *          - 读取时钟频率、timer_num 属性与第 0 个中断映射，分配并映射寄存器；
+ *          - 时钟源与分频器已在时钟源初始化中确认（时钟源先于时钟芯片初始化）；
+ *          - 组装 clockchip：rating 300、仅单次能力、SMP 下绑定当前 CPU，
+ *            最小/最大延迟按 0x800 与 0xFFFFFFFE 换算；
+ *          - 注册中断处理，SMP 下把中断亲和性设为当前 CPU；
+ *          - 最后注册 clockchip，失败时注销中断、解除映射并释放内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "freescale,epit-timer"）
+ *
+ * @return VMM_OK 表示成功，否则为 VMM_ERR_NODEV、VMM_ERR_NOMEM 或映射/注册错误码
+ *
+ * @note 属代码现状，本批仅登记不改：SMP 下设置中断亲和性失败时直接跳到
+ *       irq_fail，跳过了 vmm_host_irq_unregister，已注册的中断处理未注销。
+ */
 
 static int __init epit_clock_chip_init(vmm_device_tree_node_t *node)
 {

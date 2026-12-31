@@ -18,7 +18,11 @@
  *
  * @file cpu_vcpu_sbi_base.c
  * @author Anup Patel (anup.patel@wdc.com)
- * @brief source of SBI v0.2 base extension
+ * @brief SBI v0.2 基础扩展（base extension）的实现
+ *
+ * @details 实现 SBI 规范中 base 扩展的功能号，包括查询规范版本、
+ *          实现 ID、实现版本、厂商/架构/微架构 ID，以及探测指定
+ *          扩展是否可用。
  */
 
 #include <cpu_sbi.h>
@@ -29,6 +33,16 @@
 #include <vmm_manager.h>
 #include <vmm_version.h>
 
+/**
+ * @brief 处理 SBI base 扩展的 ECALL 请求
+ *
+ * @param vcpu 发起调用的虚拟 CPU
+ * @param ext_id SBI 扩展 ID（固定为 SBI_EXT_BASE）
+ * @param func_id base 扩展内的功能号
+ * @param args 指向 SBI 调用参数的数组
+ * @param out 指向 SBI 返回值结构的指针
+ * @return 成功返回 0，功能号不受支持时返回 SBI_ERR_NOT_SUPPORTED
+ */
 static int vcpu_sbi_base_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t func_id, uint64_t *args, struct cpu_vcpu_sbi_return *out)
 {
     int           ret = 0;
@@ -44,7 +58,7 @@ static int vcpu_sbi_base_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t func_
             break;
 
         case SBI_EXT_BASE_GET_IMP_VERSION:
-            out->value = VMM_VERSION_MAJOR << 24 | VMM_VERSION_MINOR << 12 | VMM_VERSION_RELEASE;
+            out->value = (VMM_VERSION_MAJOR << 24) | (VMM_VERSION_MINOR << 12) | VMM_VERSION_RELEASE;
             break;
 
         case SBI_EXT_BASE_GET_MVENDORID:
@@ -56,7 +70,7 @@ static int vcpu_sbi_base_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t func_
             break;
 
         case SBI_EXT_BASE_PROBE_EXT:
-            out->value = (cpu_vcpu_sbi_find_extension(args[0])) ? 1 : 0;
+            out->value = (cpu_vcpu_sbi_find_extension(vcpu, args[0])) ? 1 : 0;
             break;
 
         default:
@@ -66,7 +80,9 @@ static int vcpu_sbi_base_ecall(vmm_vcpu_t *vcpu, uint64_t ext_id, uint64_t func_
     return ret;
 }
 
+/** @brief SBI base 扩展的操作集定义 */
 const struct cpu_vcpu_sbi_extension vcpu_sbi_base = {
+    .name        = "base",
     .extid_start = SBI_EXT_BASE,
     .extid_end   = SBI_EXT_BASE,
     .handle      = vcpu_sbi_base_ecall,

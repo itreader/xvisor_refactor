@@ -105,6 +105,17 @@ static const struct broken_edid brokendb[] = {
 
 static const unsigned char edid_v1_header[] = {0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00};
 
+/**
+ * @brief 从 18 字节描述符中提取字符串内容并去除尾部空格
+ *
+ * @details 描述符前 5 字节为标签与标志，故从第 6 字节开始最多复制 13 个
+ *          字符，遇到换行符 0x0A 提前结束，随后补 NUL。最后从末尾向前把
+ *          连续的空格 0x20 改写为 NUL，实现右侧裁剪。
+ *
+ * @param[in] c 指向描述符首字节（标签）
+ * @param[out] s 输出缓冲区，调用者需保证至少可容纳 14 字节
+ */
+
 static void copy_string(unsigned char *c, unsigned char *s)
 {
     int i;
@@ -121,6 +132,16 @@ static void copy_string(unsigned char *c, unsigned char *s)
     }
 }
 
+/**
+ * @brief 判断描述符是否为显示器序列号文本块
+ *
+ * @details EDID 显示器描述符以 00 00 00 FF 00 开头表示序列号。
+ *
+ * @param[in] block 18 字节描述符
+ *
+ * @return 1 表示是序列号块，0 表示不是
+ */
+
 static int edid_is_serial_block(unsigned char *block)
 {
     if ((block[0] == 0x00) && (block[1] == 0x00) && (block[2] == 0x00) && (block[3] == 0xff) && (block[4] == 0x00)) {
@@ -129,6 +150,16 @@ static int edid_is_serial_block(unsigned char *block)
         return 0;
     }
 }
+
+/**
+ * @brief 判断描述符是否为未指定 ASCII 文本块
+ *
+ * @details 以 00 00 00 FE 00 开头表示 ASCII 字符串描述符。
+ *
+ * @param[in] block 18 字节描述符
+ *
+ * @return 1 表示是 ASCII 文本块，0 表示不是
+ */
 
 static int edid_is_ascii_block(unsigned char *block)
 {
@@ -139,6 +170,17 @@ static int edid_is_ascii_block(unsigned char *block)
     }
 }
 
+/**
+ * @brief 判断描述符是否为显示器工作范围（limits）块
+ *
+ * @details 以 00 00 00 FD 00 开头表示范围限制描述符，其中包含行频、场频、
+ *          最大像素时钟与 GTF 支持标志。
+ *
+ * @param[in] block 18 字节描述符
+ *
+ * @return 1 表示是范围限制块，0 表示不是
+ */
+
 static int edid_is_limits_block(unsigned char *block)
 {
     if ((block[0] == 0x00) && (block[1] == 0x00) && (block[2] == 0x00) && (block[3] == 0xfd) && (block[4] == 0x00)) {
@@ -147,6 +189,16 @@ static int edid_is_limits_block(unsigned char *block)
         return 0;
     }
 }
+
+/**
+ * @brief 判断描述符是否为显示器名称块
+ *
+ * @details 以 00 00 00 FC 00 开头表示显示器名称描述符。
+ *
+ * @param[in] block 18 字节描述符
+ *
+ * @return 1 表示是名称块，0 表示不是
+ */
 
 static int edid_is_monitor_block(unsigned char *block)
 {
@@ -157,6 +209,17 @@ static int edid_is_monitor_block(unsigned char *block)
     }
 }
 
+/**
+ * @brief 判断描述符是否为详细时序（DTD）块
+ *
+ * @details 只要前 3 字节或第 5 字节（像素时钟高字节）任一非 0，即视为
+ *          详细时序描述符；全 0 则属于显示器描述符（文本或范围限制）。
+ *
+ * @param[in] block 18 字节描述符
+ *
+ * @return 1 表示是详细时序块，0 表示不是
+ */
+
 static int edid_is_timing_block(unsigned char *block)
 {
     if ((block[0] != 0x00) || (block[1] != 0x00) || (block[2] != 0x00) || (block[4] != 0x00)) {
@@ -165,6 +228,20 @@ static int edid_is_timing_block(unsigned char *block)
         return 0;
     }
 }
+
+/**
+ * @brief 查询已知缺陷 EDID 数据库，判断该 EDID 需要哪种修补
+ *
+ * @details 由制造商 ID 区（偏移 8）解出 3 字母厂商代码与 16 位型号，
+ *          在 @c brokendb 中查找完全匹配项，命中则按记录的类型检查：
+ *          头损坏（校验 8 字节头）、输入类型错误（GTF 能力且声明为数字
+ *          输入）、时序损坏（4 个描述符中找不到范围限制块）。命中并确认
+ *          问题时打印告警并返回修补类型。
+ *
+ * @param[in] edid 128 字节 EDID 数据
+ *
+ * @return 需要修补时返回 @c FBMON_FIX_xxx；无需修补返回 0
+ */
 
 static int check_edid(unsigned char *edid)
 {
@@ -222,6 +299,8 @@ static int check_edid(unsigned char *edid)
             }
 
             break;
+        default:
+            break;
     }
 
     if (ret) {
@@ -234,6 +313,19 @@ static int check_edid(unsigned char *edid)
 
     return ret;
 }
+
+/**
+ * @brief 按修补类型就地修复 EDID 数据
+ *
+ * @details 头损坏：把前 8 字节改写为标准头。输入类型错误：清除显示
+ *          参数块首字节的数字输入位，并在校验和字节上加 0x80 以抵消。
+ *          时序损坏：找到第一个既非序列号/ASCII/名称也非时序的描述符，
+ *          将其改写为范围限制块（场频 60..60Hz、行频 30..75kHz、最大
+ *          像素时钟 170MHz、不支持 GTF），随后重算校验和。
+ *
+ * @param[in,out] edid 128 字节 EDID 数据，将被就地修改
+ * @param[in] fix 修补类型（@c FBMON_FIX_xxx）
+ */
 
 static void fix_edid(unsigned char *edid, int fix)
 {
@@ -282,8 +374,22 @@ static void fix_edid(unsigned char *edid, int fix)
 
             edid[127] = 256 - csum;
             break;
+        default:
+            break;
     }
 }
+
+/**
+ * @brief 校验 EDID 块校验和（必要时先修补）
+ *
+ * @details 先调用 @c check_edid 判定缺陷并用 @c fix_edid 修补，然后累加
+ *          全部 128 字节并同时按位或出“是否全 0”。仅当累加和为 0 且数据
+ *          并非全 0 时视为有效。
+ *
+ * @param[in] edid 128 字节 EDID 数据（可能被就地修补）
+ *
+ * @return 1 表示校验通过，0 表示无效
+ */
 
 static int edid_checksum(unsigned char *edid)
 {
@@ -307,6 +413,17 @@ static int edid_checksum(unsigned char *edid)
     return err;
 }
 
+/**
+ * @brief 校验 EDID 头部标识（必要时先修补）
+ *
+ * @details 同样先按缺陷库修补，再逐字节比较前 8 字节是否等于标准头
+ *          @c edid_v1_header。
+ *
+ * @param[in] edid 128 字节 EDID 数据（可能被就地修补）
+ *
+ * @return 1 表示头部正确，0 表示不是
+ */
+
 static int edid_check_header(unsigned char *edid)
 {
     int i, err = 1, fix = check_edid(edid);
@@ -324,6 +441,17 @@ static int edid_check_header(unsigned char *edid)
     return err;
 }
 
+/**
+ * @brief 解析厂商/产品标识块
+ *
+ * @details 由 2 字节压缩的 5 位字母编码还原 3 个厂商字母（以 '@' 为基数），
+ *          读取 16 位型号、32 位序列号，以及生产周（第 9 字节）与年份
+ *          （第 10 字节加 1990）。
+ *
+ * @param[in] block 指向 EDID 偏移 8 的厂商标识块
+ * @param[out] specs 显示器参数，写入厂商、型号、序列号、年份与周
+ */
+
 static void parse_vendor_block(unsigned char *block, struct fb_monspecs *specs)
 {
     specs->manufacturer[0] = ((block[0] & 0x7c) >> 2) + '@';
@@ -339,6 +467,16 @@ static void parse_vendor_block(unsigned char *block, struct fb_monspecs *specs)
     DPRINTK("   Serial#: %u\n", specs->serial);
     DPRINTK("   Year: %u Week %u\n", specs->year, specs->week);
 }
+
+/**
+ * @brief 解析 DPMS 电源管理能力位
+ *
+ * @details 先把 @c specs->dpms 清零，再按 EDID 显示参数块第 5 字节中的
+ *          主动关断、挂起、待机三个位映射为 @c FB_DPMS_xxx 标志。
+ *
+ * @param[in] flags 显示参数块第 5 字节（DPMS 与显示类型位）
+ * @param[out] specs 显示器参数，写入 @c dpms
+ */
 
 static void get_dpms_capabilities(unsigned char flags, struct fb_monspecs *specs)
 {
@@ -360,6 +498,18 @@ static void get_dpms_capabilities(unsigned char flags, struct fb_monspecs *specs
         "      DPMS: Active %s, Suspend %s, Standby %s\n", (flags & DPMS_ACTIVE_OFF) ? "yes" : "no", (flags & DPMS_SUSPEND) ? "yes" : "no",
         (flags & DPMS_STANDBY) ? "yes" : "no");
 }
+
+/**
+ * @brief 解析显示器色度坐标
+ *
+ * @details 8 个坐标（红/绿/蓝/白各 x、y）各为 10 位：高 2 位分散在显示
+ *          参数块第 6、7 字节，低 8 位分别位于第 8 至 15 字节。计算时先
+ *          拼成 10 位值，乘 1000 加 512 后除 1024，得到千分之一的定点
+ *          表示并写入 @c specs->chroma。
+ *
+ * @param[in] block 显示参数块起始地址（18 字节）
+ * @param[out] specs 显示器参数，写入 @c chroma
+ */
 
 static void get_chroma(unsigned char *block, struct fb_monspecs *specs)
 {
@@ -416,6 +566,20 @@ static void get_chroma(unsigned char *block, struct fb_monspecs *specs)
     DPRINTK("WhiteY:   0.%03d\n", specs->chroma.whitey);
 }
 
+/**
+ * @brief 用 GTF 由分辨率与刷新率反算完整时序
+ *
+ * @details 临时分配一个 var，填入分辨率后调用 @c fb_get_mode
+ *          （@c FB_VSYNCTIMINGS 与 @c FB_IGNOREMON，即忽略显示器范围限制），
+ *          再把得到的像素时钟与各消隐参数写入 @p mode，并清零 vmode/sync。
+ *          临时内存分配失败时不做任何写入，@p mode 保持原值。
+ *
+ * @param[in] xres 水平可见像素
+ * @param[in] yres 垂直可见行数
+ * @param[in] refresh 期望场频（Hz）
+ * @param[out] mode 输出时序
+ */
+
 static void calc_mode_timings(int xres, int yres, int refresh, struct fb_videomode *mode)
 {
     struct frame_buffer_var_screeninfo *var;
@@ -441,6 +605,20 @@ static void calc_mode_timings(int xres, int yres, int refresh, struct fb_videomo
         vmm_free(var);
     }
 }
+
+/**
+ * @brief 解析 EDID 的“已建立时序”三个字节
+ *
+ * @details 按位展开厂商预置的经典模式：标准模式直接查 @c vesa_modes
+ *          拷贝，非标准组合（720x400@70/88、640x480@67、832x624@75）用 GTF
+ *          现算并标记 @c FB_MODE_IS_CALCULATED。每个置位最多产生一项，
+ *          结果连续写入 @p mode。
+ *
+ * @param[in] block 指向已建立时序起始字节
+ * @param[out] mode 模式数组，容量至少 17 项
+ *
+ * @return 解析出的模式数量
+ */
 
 static int get_est_timing(unsigned char *block, struct fb_videomode *mode)
 {
@@ -546,6 +724,20 @@ static int get_est_timing(unsigned char *block, struct fb_videomode *mode)
     return num;
 }
 
+/**
+ * @brief 解析一个标准时序描述符（2 字节）
+ *
+ * @details 水平分辨率为 (首字节+31)*8，不超过 256 视为未使用并返回 0；
+ *          纵横比由次字节高 2 位决定（1:1、3:4、4:5、9:16）；刷新率为
+ *          低 6 位加 60。先在与 VESA 模式库精确匹配时直接拷贝并标记
+ *          @c FB_MODE_IS_STANDARD，否则用 GTF 现算。
+ *
+ * @param[in] block 2 字节标准时序
+ * @param[out] mode 输出时序
+ *
+ * @return 1 表示生成了模式，0 表示该条目未使用
+ */
+
 static int get_std_timing(unsigned char *block, struct fb_videomode *mode)
 {
     int xres, yres = 0, refresh, ratio, i;
@@ -574,6 +766,8 @@ static int get_std_timing(unsigned char *block, struct fb_videomode *mode)
         case 3:
             yres = (xres * 9) / 16;
             break;
+        default:
+            break;
     }
 
     refresh = (block[1] & 0x3f) + 60;
@@ -592,6 +786,18 @@ static int get_std_timing(unsigned char *block, struct fb_videomode *mode)
     return 1;
 }
 
+/**
+ * @brief 解析“额外标准时序”描述符中的 6 个标准时序
+ *
+ * @details 描述符前 5 字节为标签，因此从 @p block 加 5 开始，按 2 字节
+ *          步长依次调用 @c get_std_timing，遇到未使用条目不计入。
+ *
+ * @param[in] block 18 字节描述符起始地址
+ * @param[out] mode 输出模式数组，容量至少 6 项
+ *
+ * @return 生成的模式数量（0..6）
+ */
+
 static int get_dst_timing(unsigned char *block, struct fb_videomode *mode)
 {
     int j, num = 0;
@@ -602,6 +808,20 @@ static int get_dst_timing(unsigned char *block, struct fb_videomode *mode)
 
     return num;
 }
+
+/**
+ * @brief 解析一个 18 字节详细时序描述符（DTD）
+ *
+ * @details 通过 @c edid.h 中的字段宏取出可见区、消隐区、同步偏移与宽度、
+ *          像素时钟：像素时钟先转 kHz 再由 @c KHZ2PICOS 转回皮秒。边距
+ *          按“右/下边距取同步偏移、左/上边距取消隐减去同步偏移与宽度”
+ *          的方式换算；同步极性位映射为 @c FB_SYNC_xxx。刷新率由像素时钟
+ *          除以总像素数与总行数得到；隔行模式把垂直方向参数翻倍并置
+ *          @c FB_VMODE_INTERLACED。最后标记 @c FB_MODE_IS_DETAILED。
+ *
+ * @param[in] block 18 字节 DTD
+ * @param[out] mode 输出时序
+ */
 
 static void get_detailed_timing(unsigned char *block, struct fb_videomode *mode)
 {
@@ -644,15 +864,19 @@ static void get_detailed_timing(unsigned char *block, struct fb_videomode *mode)
 }
 
 /**
- * Create video mode database
- * @edid: EDID data
- * @dbsize: database size
+ * @brief 由 EDID 构建视频模式数据库
  *
- * RETURNS: struct fb_videomode, @dbsize contains length of database
+ * @details 先按 50 项上限临时分配；EDID 为空、校验和或头部无效则释放并
+ *          返回 NULL。随后依次解析：4 个详细时序（首个标记
+ *          @c FB_MODE_IS_FIRST）、已建立时序、8 个标准时序，以及内容为
+ *          0xFA 的描述符中的 6 个额外标准时序。若一项都没得到视为 EDID
+ *          无用，释放后返回 NULL；否则按实际数量重新分配精确大小的数组并
+ *          拷贝（重分配失败时返回临时数组）。
  *
- * DESCRIPTION:
- * This function builds a mode database using the contents of the EDID
- * data
+ * @param[in] edid 128 字节 EDID 数据
+ * @param[out] dbsize 返回模式数量
+ *
+ * @return 模式数组，失败返回 NULL
  */
 static struct fb_videomode *fb_create_modedb(unsigned char *edid, int *dbsize)
 {
@@ -727,11 +951,9 @@ static struct fb_videomode *fb_create_modedb(unsigned char *edid, int *dbsize)
 }
 
 /**
- * Destroys mode database
- * @modedb: mode database to destroy
+ * @brief 释放由 @c fb_create_modedb 或 EDID 解析创建的模式数据库
  *
- * DESCRIPTION:
- * Destroy mode database created by fb_create_modedb
+ * @param[in] modedb 模式数组，可为 NULL
  */
 void fb_destroy_modedb(struct fb_videomode *modedb)
 {
@@ -739,6 +961,21 @@ void fb_destroy_modedb(struct fb_videomode *modedb)
 }
 
 VMM_ERR_XPORT_SYMBOL(fb_destroy_modedb);
+
+/**
+ * @brief 获取或推算显示器支持的行频/场频/像素时钟范围
+ *
+ * @details 优先在 4 个描述符中查找范围限制块，命中则直接采用其中的
+ *          行频（kHz 转 Hz）、场频与最大像素时钟，并按 GTF 支持位置 1。
+ *          未找到时用 @c fb_create_modedb 取得模式表，逐项按行总数与帧
+ *          总数反算行频（取整到 kHz 并对齐到 1kHz）与场频，据此扩展各
+ *          最小/最大值。隔行模式帧行数减半、双扫描模式翻倍。
+ *
+ * @param[in] edid 128 字节 EDID 数据
+ * @param[in,out] specs 显示器参数，范围字段被更新
+ *
+ * @return 0 表示成功；1 表示既无范围限制块也无法建立模式表
+ */
 
 static int fb_get_monitor_limits(unsigned char *edid, struct fb_monspecs *specs)
 {
@@ -831,6 +1068,23 @@ static int fb_get_monitor_limits(unsigned char *edid, struct fb_monspecs *specs)
     return retval;
 }
 
+/**
+ * @brief 解析 EDID 显示参数块，填充显示器能力
+ *
+ * @details 先取得频率与时序范围（@c fb_get_monitor_limits），再解析：
+ *          数字/模拟输入及模拟电压等级、同步方式位、最大水平/垂直尺寸、
+ *          gamma（EDID 值加 100）、DPMS 能力、显示类型（单色/RGB/多色），
+ *          色度坐标，以及杂项位（主色默认格式、首个详细时序为首选、
+ *          GTF 能力）。
+ *
+ * @param[in] edid 128 字节 EDID 数据
+ * @param[out] specs 显示器参数，本函数只写入不预先清零
+ *
+ * @note 属代码现状，本批仅登记不改：同步方式取自 4 位掩码
+ *       （@c block[0] 与 0x0f），随后却判断第 4 位，导致
+ *       @c FB_SIGNAL_BLANK_BLANK 永远不会被置位。
+ */
+
 static void get_monspecs(unsigned char *edid, struct fb_monspecs *specs)
 {
     unsigned char c, *block;
@@ -867,6 +1121,8 @@ static void get_monspecs(unsigned char *edid, struct fb_monspecs *specs)
             case 3:
                 DPRINTK("0.700V/0.000V");
                 specs->input |= FB_DISP_ANA_700_000;
+                break;
+            default:
                 break;
         }
     }
@@ -975,6 +1231,21 @@ static void get_monspecs(unsigned char *edid, struct fb_monspecs *specs)
     }
 }
 
+/**
+ * @brief 由 EDID 解析首个详细时序并填充显示变量
+ *
+ * @details 参数为空、校验和或头部无效均返回失败。随后扫描 4 个描述符，
+ *          遇到第一个详细时序块时写入可见分辨率（同时作为虚拟分辨率）、
+ *          边距、同步宽度、像素时钟（kHz 转皮秒），并按极性置
+ *          @c FB_SYNC_xxx 位；高度/宽度清零。@c var->sync 只置位不清零，
+ *          因此要求调用者传入已清零的变量。
+ *
+ * @param[in] edid 128 字节 EDID 数据
+ * @param[out] var 输出显示变量
+ *
+ * @return 0 表示解析成功；1 表示参数无效、EDID 无效或无详细时序
+ */
+
 int fb_parse_edid(unsigned char *edid, struct frame_buffer_var_screeninfo *var)
 {
     int            i;
@@ -1025,6 +1296,20 @@ int fb_parse_edid(unsigned char *edid, struct frame_buffer_var_screeninfo *var)
 }
 
 VMM_ERR_XPORT_SYMBOL(fb_parse_edid);
+
+/**
+ * @brief 把完整 EDID 解析为显示器参数与模式数据库
+ *
+ * @details EDID 为空、校验和或头部无效时直接返回且不改动 @p specs。
+ *          否则先整体清零 @p specs，记录 EDID 版本与修订号，解析厂商块，
+ *          扫描 4 个描述符分别提取序列号、ASCII 文本与显示器名称，再解析
+ *          显示参数块，最后用 @c fb_create_modedb 生成模式表。若模式表中
+ *          实际没有详细时序，则清除“首个详细时序为首选”的杂项标志，
+ *          以兼容声明了首选时序却未给出 DTD 的坏 EDID。
+ *
+ * @param[in] edid 128 字节 EDID 数据
+ * @param[out] specs 输出显示器参数，包含模式表指针与长度
+ */
 
 void fb_edid_to_monspecs(unsigned char *edid, struct fb_monspecs *specs)
 {
@@ -1097,9 +1382,22 @@ void fb_edid_to_monspecs(unsigned char *edid, struct fb_monspecs *specs)
 VMM_ERR_XPORT_SYMBOL(fb_edid_to_monspecs);
 
 /**
- * Add monitor video modes from E-EDID data
- * @edid:   128 byte array with an E-EDID block
- * @spacs:  monitor specs to be extended
+ * @brief 由 E-EDID 扩展块追加时序到现有模式表
+ *
+ * @details 仅处理扩展块：校验和需通过，且首字节为 0x02（CEA 扩展）、
+ *          数据块结束偏移合法。先遍历数据块，把类型 2（视频数据块）中的
+ *          短视频描述符索引收集起来；再从数据块结束处开始收集像素时钟
+ *          非 0 的扩展详细时序。两者都没有则直接返回。随后分配
+ *          “原模式数 + 新增详细时序 + SVD”大小的新数组，复制原模式，
+ *          解析新增详细时序（首个标记为首选），按 SVD 索引从 @c cea_modes
+ *          拷贝模式（0 与大于 63 的保留码、超出表范围或未实现的条目只
+ *          告警不添加），最后释放旧数组并更新模式表指针与长度。
+ *
+ * @param[in] edid 128 字节 E-EDID 扩展块
+ * @param[in,out] specs 显示器参数，模式表被替换与扩展
+ *
+ * @note 属代码现状，本批仅登记不改：收集 SVD 时以 @c pos 加循环变量
+ *       作为下标读取，相当于在块内二次偏移，会读入块外数据。
  */
 void fb_edid_add_monspecs(unsigned char *edid, struct fb_monspecs *specs)
 {
@@ -1217,19 +1515,14 @@ struct __fb_timings {
 };
 
 /**
- * fb_get_vblank - get vertical blank time
- * @hfreq: horizontal freq
+ * @brief 按 GTF 由行频估算垂直消隐行数
  *
- * DESCRIPTION:
- * vblank = right_margin + vsync_len + left_margin
+ * @details 回扫时间 550us 折算为行数：先算 @c hfreq*550/1000，再四舍五入
+ *          （加 500 后除 1000），最后加上前肩 1 行。
  *
- *    given: right_margin = 1 (V_FRONTPORCH)
- *           vsync_len    = 3
- *           flyback      = 550
+ * @param[in] hfreq 行频（Hz）
  *
- *                          flyback * hfreq
- *           left_margin  = --------------- - vsync_len
- *                           1000000
+ * @return 垂直消隐总行数
  */
 static uint32_t fb_get_vblank(uint32_t hfreq)
 {
@@ -1241,24 +1534,16 @@ static uint32_t fb_get_vblank(uint32_t hfreq)
 }
 
 /**
- * fb_get_hblank_by_freq - get horizontal blank time given hfreq
- * @hfreq: horizontal freq
- * @xres: horizontal resolution in pixels
+ * @brief 按 GTF 由行频与水平分辨率计算水平消隐像素数
  *
- * DESCRIPTION:
+ * @details 占空比常量 C 与斜率 M 由宏换算成定点值：C = 30（即 30000/1000），
+ *          M = 300；再由 M 与行频算出占空比 duty = C - M*1e6/hfreq，
+ *          最终 hblank = xres*duty/(100000-duty)。@p hfreq 不能为 0。
  *
- *           xres * duty_cycle
- * hblank = ------------------
- *           100 - duty_cycle
+ * @param[in] hfreq 行频（Hz）
+ * @param[in] xres 水平可见像素
  *
- * duty cycle = percent of htotal assigned to inactive display
- * duty cycle = C - (M/Hfreq)
- *
- * where: C = ((offset - scale factor) * blank_scale)
- *            -------------------------------------- + scale factor
- *                        256
- *        M = blank_scale * gradient
- *
+ * @return 水平消隐像素数
  */
 static uint32_t fb_get_hblank_by_hfreq(uint32_t hfreq, uint32_t xres)
 {
@@ -1273,25 +1558,17 @@ static uint32_t fb_get_hblank_by_hfreq(uint32_t hfreq, uint32_t xres)
 }
 
 /**
- * fb_get_hblank_by_dclk - get horizontal blank time given pixelclock
- * @dclk: pixelclock in Hz
- * @xres: horizontal resolution in pixels
+ * @brief 按 GTF 由像素时钟与水平分辨率计算水平消隐像素数
  *
- * DESCRIPTION:
+ * @details 用整数运算求解 GTF 的二次方程：先算行周期中间量（含
+ *          M*xres*2*1000/(5*dclk)），开方后减去常数项并换算占空比，
+ *          得到 hblank 后加 8 再向下对齐到 16 像素的整数倍（GTF 要求
+ *          水平消隐为字符宽度的整数倍）。@p dclk 为 0 会导致除零。
  *
- *           xres * duty_cycle
- * hblank = ------------------
- *           100 - duty_cycle
+ * @param[in] dclk 像素时钟（Hz）
+ * @param[in] xres 水平可见像素
  *
- * duty cycle = percent of htotal assigned to inactive display
- * duty cycle = C - (M * h_period)
- *
- * where: h_period = SQRT(100 - C + (0.4 * xres * M)/dclk) + C - 100
- *                   -----------------------------------------------
- *                                    2 * M
- *        M = 300;
- *        C = 30;
-
+ * @return 按 16 像素对齐的水平消隐像素数
  */
 static uint32_t fb_get_hblank_by_dclk(uint32_t dclk, uint32_t xres)
 {
@@ -1315,16 +1592,16 @@ static uint32_t fb_get_hblank_by_dclk(uint32_t dclk, uint32_t xres)
 }
 
 /**
- * fb_get_hfreq - estimate hsync
- * @vfreq: vertical refresh rate
- * @yres: vertical resolution
+ * @brief 按 GTF 由场频与垂直分辨率估算行频
  *
- * DESCRIPTION:
+ * @details 分母为扣除回扫时间后的可用时间 (1e6 - vfreq*550)/1000，分子为
+ *          总行数（可见行加 1 行前肩）乘场频再放大 1000 倍，两者相除
+ *          得到行频。@p vfreq 过大使分母为 0 时行为未定义。
  *
- *          (yres + front_port) * vfreq * 1000000
- * hfreq = -------------------------------------
- *          (1000000 - (vfreq * FLYBACK)
+ * @param[in] vfreq 场频（Hz）
+ * @param[in] yres 垂直可见行数
  *
+ * @return 行频（Hz）
  */
 
 static uint32_t fb_get_hfreq(uint32_t vfreq, uint32_t yres)
@@ -1336,6 +1613,16 @@ static uint32_t fb_get_hfreq(uint32_t vfreq, uint32_t yres)
     return udiv32(hfreq, divisor);
 }
 
+/**
+ * @brief 以场频为已知量补全其余时序参数
+ *
+ * @details 由 @c vfreq 与 @c vactive 求行频，进而求垂直消隐与总行数、
+ *          水平消隐与总像素数，最后由总像素数乘行频得到像素时钟。
+ *
+ * @param[in,out] timings 时序中间结果，需已填 @c vfreq 与 @c vactive，
+ *                其余字段被计算填写
+ */
+
 static void fb_timings_vfreq(struct __fb_timings *timings)
 {
     timings->hfreq  = fb_get_hfreq(timings->vfreq, timings->vactive);
@@ -1345,6 +1632,16 @@ static void fb_timings_vfreq(struct __fb_timings *timings)
     timings->htotal = timings->hactive + timings->hblank;
     timings->dclk   = timings->htotal * timings->hfreq;
 }
+
+/**
+ * @brief 以行频为已知量补全其余时序参数
+ *
+ * @details 由 @c hfreq 求垂直消隐、总行数与场频，再求水平消隐与总像素数，
+ *          最后算像素时钟。与 @c fb_timings_vfreq 的区别是场频由除法得出。
+ *
+ * @param[in,out] timings 时序中间结果，需已填 @c hfreq 与 @c vactive，
+ *                其余字段被计算填写
+ */
 
 static void fb_timings_hfreq(struct __fb_timings *timings)
 {
@@ -1356,6 +1653,17 @@ static void fb_timings_hfreq(struct __fb_timings *timings)
     timings->dclk   = timings->htotal * timings->hfreq;
 }
 
+/**
+ * @brief 以像素时钟为已知量补全其余时序参数
+ *
+ * @details 先由像素时钟与 @c hactive 求水平消隐与总像素数，再得行频、
+ *          垂直消隐、总行数与场频。水平消隐使用
+ *          @c fb_get_hblank_by_dclk 的二次方程解法。
+ *
+ * @param[in,out] timings 时序中间结果，需已填 @c dclk 与 @c hactive，
+ *                其余字段被计算填写
+ */
+
 static void fb_timings_dclk(struct __fb_timings *timings)
 {
     timings->hblank = fb_get_hblank_by_dclk(timings->dclk, timings->hactive);
@@ -1366,39 +1674,29 @@ static void fb_timings_dclk(struct __fb_timings *timings)
     timings->vfreq  = udiv32(timings->hfreq, timings->vtotal);
 }
 
-/*
- * Calculates video mode using VESA GTF
- * @flags: if: 0 - maximize vertical refresh rate
- *             1 - vrefresh-driven calculation;
- *             2 - hscan-driven calculation;
- *             3 - pixelclock-driven calculation;
- * @val: depending on @flags, ignored, vrefresh, hsync or pixelclock
- * @var: pointer to frame_buffer_var_screeninfo
- * @info: pointer to frame_buffer_info
+/**
+ * @brief 用 VESA GTF 计算视频时序并写回显示变量
  *
- * DESCRIPTION:
- * Calculates video mode based on monitor specs using VESA GTF.
- * The GTF is best for VESA GTF compliant monitors but is
- * specifically formulated to work for older monitors as well.
+ * @details 分配时序中间结构后，若 @p info 为空或 @c monspecs 范围缺失/
+ *          自相矛盾，则采用恰好支持 640x480@60 的安全范围。以 @p var 的
+ *          xres/yres 作为可见区，隔行时行数减半、双扫描时翻倍，并记录
+ *          隔行/双扫描系数。随后按 @p flags（去掉 @c FB_IGNOREMON）选择
+ *          推算方式：@c FB_MAXTIMINGS 从最大行频出发并依次把场频、像素
+ *          时钟压回上限；@c FB_VSYNCTIMINGS 以 @p val 为场频；
+ *          @c FB_HSYNCTIMINGS 以 @p val 为行频；@c FB_DCLKTIMINGS 以
+ *          @p val（皮秒）为像素时钟；其它取值报错。未指定
+ *          @c FB_IGNOREMON 时还要校验三个频率均落在显示器范围内，
+ *          任一环节失败返回 @c VMM_ERR_INVALID 且不修改 @p var。
+ *          成功时写回像素时钟（kHz 转皮秒）、同步宽度取总像素的 8%、
+ *          左右边距由余量分摊，垂直方向参数按隔行/双扫描系数缩放。
  *
- * If @flag==0, the function will attempt to maximize the
- * refresh rate.  Otherwise, it will calculate timings based on
- * the flag and accompanying value.
+ * @param[in] flags 推算方式与 @c FB_IGNOREMON 标志
+ * @param[in] val 方式对应的输入值（场频、行频或皮秒像素时钟）
+ * @param[in,out] var 输入可见分辨率与 vmode，输出完整时序
+ * @param[in] info 帧缓冲设备，提供 monspecs，可为 NULL
  *
- * If FB_IGNOREMON bit is set in @flags, monitor specs will be
- * ignored and @var will be filled with the calculated timings.
- *
- * All calculations are based on the VESA GTF Spreadsheet
- * available at VESA's public ftp (http://www.vesa.org).
- *
- * NOTES:
- * The timings generated by the GTF will be different from VESA
- * DMT.  It might be a good idea to keep a table of standard
- * VESA modes as well.  The GTF may also not work for some displays,
- * such as, and especially, analog TV.
- *
- * REQUIRES:
- * A valid info->monspecs, otherwise 'safe numbers' will be used.
+ * @return 0 表示成功；@c VMM_ERR_INVALID 表示方式非法或超出显示器范围；
+ *         @c VMM_ERR_NOMEM 表示中间结构分配失败
  */
 int fb_get_mode(int flags, uint32_t val, struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info)
 {
@@ -1501,6 +1799,17 @@ int fb_get_mode(int flags, uint32_t val, struct frame_buffer_var_screeninfo *var
 
 VMM_ERR_XPORT_SYMBOL(fb_get_mode);
 #else
+/**
+ * @brief 未启用 @c CONFIG_FB_MODE_HELPERS 时的 EDID 解析占位实现
+ *
+ * @details 不解析任何数据，直接报告失败。
+ *
+ * @param[in] edid EDID 数据（未使用）
+ * @param[out] var 显示变量（未使用）
+ *
+ * @return 恒为 1（失败）
+ */
+
 int fb_parse_edid(unsigned char *edid, struct frame_buffer_var_screeninfo *var)
 {
     return 1;
@@ -1508,17 +1817,52 @@ int fb_parse_edid(unsigned char *edid, struct frame_buffer_var_screeninfo *var)
 
 VMM_ERR_XPORT_SYMBOL(fb_parse_edid);
 
+/**
+ * @brief 未启用 @c CONFIG_FB_MODE_HELPERS 时的空实现
+ *
+ * @param[in] edid EDID 数据（未使用）
+ * @param[out] specs 显示器参数（未使用）
+ */
+
 void fb_edid_to_monspecs(unsigned char *edid, struct fb_monspecs *specs) {}
 
 VMM_ERR_XPORT_SYMBOL(fb_edid_to_monspecs);
+
+/**
+ * @brief 未启用 @c CONFIG_FB_MODE_HELPERS 时的空实现
+ *
+ * @param[in] edid E-EDID 数据（未使用）
+ * @param[in,out] specs 显示器参数（未使用）
+ */
 
 void fb_edid_add_monspecs(unsigned char *edid, struct fb_monspecs *specs) {}
 
 VMM_ERR_XPORT_SYMBOL(fb_edid_add_monspecs);
 
+/**
+ * @brief 未启用 @c CONFIG_FB_MODE_HELPERS 时的空实现
+ *
+ * @details 该配置下不存在由 EDID 解析生成的模式表，因此无需释放。
+ *
+ * @param[in] modedb 模式数组（未使用）
+ */
+
 void fb_destroy_modedb(struct fb_videomode *modedb) {}
 
 VMM_ERR_XPORT_SYMBOL(fb_destroy_modedb);
+
+/**
+ * @brief 未启用 @c CONFIG_FB_MODE_HELPERS 时的 GTF 计算占位实现
+ *
+ * @details 不做任何计算，直接返回错误，调用者需自行提供时序。
+ *
+ * @param[in] flags 推算方式（未使用）
+ * @param[in] val 输入值（未使用）
+ * @param[in,out] var 显示变量（未使用）
+ * @param[in] info 帧缓冲设备（未使用）
+ *
+ * @return 恒为 @c VMM_ERR_INVALID
+ */
 
 int fb_get_mode(int flags, uint32_t val, struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info)
 {
@@ -1528,17 +1872,19 @@ int fb_get_mode(int flags, uint32_t val, struct frame_buffer_var_screeninfo *var
 VMM_ERR_XPORT_SYMBOL(fb_get_mode);
 #endif /* CONFIG_FB_MODE_HELPERS */
 
-/*
- * fb_validate_mode - validates var against monitor capabilities
- * @var: pointer to frame_buffer_var_screeninfo
- * @info: pointer to frame_buffer_info
+/**
+ * @brief 按显示器能力校验给定显示变量是否可显示
  *
- * DESCRIPTION:
- * Validates video mode against monitor capabilities specified in
- * info->monspecs.
+ * @details @c monspecs 无效时采用 640x480@60 的安全范围。像素时钟为 0
+ *          直接判失败；否则由像素时钟、水平总数与帧总数（隔行减半、
+ *          双扫描翻倍）反算行频（取整到 1kHz）与场频，再与行频、场频、
+ *          像素时钟的上下限比较。
  *
- * REQUIRES:
- * A valid info->monspecs.
+ * @param[in] var 待校验的显示变量
+ * @param[in] info 帧缓冲设备，提供 monspecs
+ *
+ * @return 0 表示模式在显示器能力范围内；@c VMM_ERR_INVALID 表示超范围
+ *         或像素时钟为 0
  */
 int fb_validate_mode(const struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info)
 {

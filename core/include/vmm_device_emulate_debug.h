@@ -20,7 +20,10 @@
  *
  * @file vmm_device_emulate_debug.h
  * @author Jean Guyomarc'h (jean.guyomarch@openwide.fr)
- * @brief 设备模拟调试框架头文件
+ * @brief 设备模拟调试框架接口
+ *
+ * @details 定义通过设备树 debug 属性配置的模拟设备调试标志，以及查询这些
+ *          标志的内联辅助函数。
  */
 #ifndef _VMM_DEVICE_EMULATE_DEBUG_H__
 #define _VMM_DEVICE_EMULATE_DEBUG_H__
@@ -28,19 +31,18 @@
 #include <vmm_device_emulate.h>
 
 /**
- * Debugging flags that can be set in the Device Tree describing the
- * 接口 hypervisor-guest.
- * All flags but @c VMM_DEVICE_EMULATE_DEBUG_IRQ are automatically handled
- * by Xvisor. @c VMM_DEVICE_EMULATE_DEBUG_IRQ is 实现 defined: it
- * can be used within the 实现 of an emulator to provide
- * a better debugging 接口, but there is no guarantee all emulators
- * do implement it.
+ * @brief 设备模拟调试标志
  *
- * Emulators can use bits in range [31;16] as 特定的 debug information.
- * Bits [15;0] are reserved for Xvisor (currently only 5 are used).
+ * 这些标志可通过描述 hypervisor 与客户机之间接口的设备树节点中的
+ * debug 属性设置。除 VMM_DEVICE_EMULATE_DEBUG_IRQ 外，其余标志均由
+ * Xvisor 核心自动处理；VMM_DEVICE_EMULATE_DEBUG_IRQ 由具体模拟器决定
+ * 是否支持，模拟器可用它输出更详细的中断调试信息，但并不保证所有
+ * 模拟器都实现该标志。
  *
+ * 模拟器可以使用 bit[31:16] 传递实现私有的调试信息；bit[15:0] 保留给
+ * Xvisor 核心（当前已使用 bit0~bit6）。
  *
- * Example:
+ * 示例：
  * @code
  * node {
  *  debug = <0x7>; // PROBE | RESET | REMOVE
@@ -48,41 +50,40 @@
  * @endcode
  */
 enum vmm_device_emulate_debug {
-    VMM_DEVICE_EMULATE_DEBUG_NONE   = 0,        /**< 无调试 */
-    VMM_DEVICE_EMULATE_DEBUG_PROBE  = (1 << 0), /**< 探测时调试 */
-    VMM_DEVICE_EMULATE_DEBUG_RESET  = (1 << 1), /**< 复位时调试 */
-    VMM_DEVICE_EMULATE_DEBUG_SYNC   = (1 << 2), /**< 同步时调试 */
-    VMM_DEVICE_EMULATE_DEBUG_REMOVE = (1 << 3), /**< 移除时调试 */
-    VMM_DEVICE_EMULATE_DEBUG_READ   = (1 << 4), /**< 读操作 */
-    VMM_DEVICE_EMULATE_DEBUG_WRITE  = (1 << 5), /**< 写操作时调试 */
-    VMM_DEVICE_EMULATE_DEBUG_IRQ    = (1 << 6), /**< IRQ模拟时调试 */
-    /* (1 << 7)  is available */
-    /* (1 << 8)  is available */
-    /* (1 << 9)  is available */
-    /* (1 << 10) is available */
-    /* (1 << 11) is available */
-    /* (1 << 12) is available */
-    /* (1 << 13) is available */
-    /* (1 << 14) is available */
-    /* (1 << 15) is available */
-    /* No more debug bits available for Xvisor core */
+    VMM_DEVICE_EMULATE_DEBUG_NONE   = 0,        /**< 不输出调试信息 */
+    VMM_DEVICE_EMULATE_DEBUG_PROBE  = (1 << 0), /**< 探测设备时输出调试信息 */
+    VMM_DEVICE_EMULATE_DEBUG_RESET  = (1 << 1), /**< 复位设备时输出调试信息 */
+    VMM_DEVICE_EMULATE_DEBUG_SYNC   = (1 << 2), /**< 同步设备状态时输出调试信息 */
+    VMM_DEVICE_EMULATE_DEBUG_REMOVE = (1 << 3), /**< 移除设备时输出调试信息 */
+    VMM_DEVICE_EMULATE_DEBUG_READ   = (1 << 4), /**< 模拟读操作时输出调试信息 */
+    VMM_DEVICE_EMULATE_DEBUG_WRITE  = (1 << 5), /**< 模拟写操作时输出调试信息 */
+    VMM_DEVICE_EMULATE_DEBUG_IRQ    = (1 << 6), /**< 模拟中断时输出调试信息（由具体模拟器决定是否实现） */
+    /* (1 << 7)  暂未使用 */
+    /* (1 << 8)  暂未使用 */
+    /* (1 << 9)  暂未使用 */
+    /* (1 << 10) 暂未使用 */
+    /* (1 << 11) 暂未使用 */
+    /* (1 << 12) 暂未使用 */
+    /* (1 << 13) 暂未使用 */
+    /* (1 << 14) 暂未使用 */
+    /* (1 << 15) 暂未使用 */
+    /* Xvisor 核心已无更多可用的调试位 */
 };
 
 /*
- * When CONFIG_DEVICE_EMULATE_DEBUG is enabled, a field in the vmm_emulate_device structure
- * is added to hold debug flags.
- * The functions below are the only proper way to manipulate this field
- * properly, since it is absent when CONFIG_DEVICE_EMULATE_DEBUG is unset.
+ * 当 CONFIG_DEVICE_EMULATE_DEBUG 使能时，vmm_emulate_device 结构体中会
+ * 增加 debug_info 字段保存调试标志。下面的函数是操作该字段的唯一正确
+ * 方式，因为在未使能该配置时字段并不存在。
  *
- * Since those functions are inlined, branches that use the function
- * below can be optimized out, leading to zero overhead when CONFIG_DEVICE_EMULATE_DEBUG
- * is disabled.
+ * 这些函数为内联函数，使用它们的分支可被编译器优化掉，因此在关闭
+ * CONFIG_DEVICE_EMULATE_DEBUG 时不会带来额外开销。
  */
 
 /**
- * @brief 获取设备模拟的调试信息
+ * @brief 获取模拟设备的调试标志
+ *
  * @param edev 模拟设备实例指针
- * @return 设备模拟调试标志位
+ * @return 调试标志位图；未启用 CONFIG_DEVICE_EMULATE_DEBUG 时始终返回 0
  */
 static inline uint32_t vmm_device_emulate_get_debug_info(const vmm_emulate_device_t *edev);
 
@@ -99,7 +100,10 @@ static inline uint32_t vmm_device_emulate_get_debug_info(const vmm_emulate_devic
 #endif /* CONFIG_DEVICE_EMULATE_DEBUG */
 
 /**
- * @brief 函数接口
+ * @brief 判断是否启用设备探测调试
+ *
+ * @param edev 模拟设备实例指针
+ * @return 调试标志包含 VMM_DEVICE_EMULATE_DEBUG_PROBE 时返回 true
  */
 static inline bool vmm_device_emulate_debug_probe(const vmm_emulate_device_t *edev)
 {
@@ -107,7 +111,10 @@ static inline bool vmm_device_emulate_debug_probe(const vmm_emulate_device_t *ed
 }
 
 /**
- * @brief 函数接口
+ * @brief 判断是否启用设备复位调试
+ *
+ * @param edev 模拟设备实例指针
+ * @return 调试标志包含 VMM_DEVICE_EMULATE_DEBUG_RESET 时返回 true
  */
 static inline bool vmm_device_emulate_debug_reset(const vmm_emulate_device_t *edev)
 {
@@ -115,7 +122,10 @@ static inline bool vmm_device_emulate_debug_reset(const vmm_emulate_device_t *ed
 }
 
 /**
- * @brief 函数接口
+ * @brief 判断是否启用设备同步调试
+ *
+ * @param edev 模拟设备实例指针
+ * @return 调试标志包含 VMM_DEVICE_EMULATE_DEBUG_SYNC 时返回 true
  */
 static inline bool vmm_device_emulate_debug_sync(const vmm_emulate_device_t *edev)
 {
@@ -123,7 +133,10 @@ static inline bool vmm_device_emulate_debug_sync(const vmm_emulate_device_t *ede
 }
 
 /**
- * @brief 函数接口
+ * @brief 判断是否启用设备移除调试
+ *
+ * @param edev 模拟设备实例指针
+ * @return 调试标志包含 VMM_DEVICE_EMULATE_DEBUG_REMOVE 时返回 true
  */
 static inline bool vmm_device_emulate_debug_remove(const vmm_emulate_device_t *edev)
 {
@@ -131,7 +144,10 @@ static inline bool vmm_device_emulate_debug_remove(const vmm_emulate_device_t *e
 }
 
 /**
- * @brief 函数接口
+ * @brief 判断是否启用设备读操作调试
+ *
+ * @param edev 模拟设备实例指针
+ * @return 调试标志包含 VMM_DEVICE_EMULATE_DEBUG_READ 时返回 true
  */
 static inline bool vmm_device_emulate_debug_read(const vmm_emulate_device_t *edev)
 {
@@ -139,7 +155,10 @@ static inline bool vmm_device_emulate_debug_read(const vmm_emulate_device_t *ede
 }
 
 /**
- * @brief 函数接口
+ * @brief 判断是否启用设备写操作调试
+ *
+ * @param edev 模拟设备实例指针
+ * @return 调试标志包含 VMM_DEVICE_EMULATE_DEBUG_WRITE 时返回 true
  */
 static inline bool vmm_device_emulate_debug_write(const vmm_emulate_device_t *edev)
 {
@@ -147,7 +166,12 @@ static inline bool vmm_device_emulate_debug_write(const vmm_emulate_device_t *ed
 }
 
 /**
- * @brief 提供设备模拟调试信息
+ * @brief 判断是否启用设备中断模拟调试
+ *
+ * @param edev 模拟设备实例指针
+ * @return 调试标志包含 VMM_DEVICE_EMULATE_DEBUG_IRQ 时返回 true
+ *
+ * @note Xvisor 核心不解释该标志，是否使用由具体模拟器决定。
  */
 static inline bool vmm_device_emulate_debug_irq(const vmm_emulate_device_t *edev)
 {

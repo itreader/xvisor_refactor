@@ -115,6 +115,19 @@ int _regmap_write(struct regmap *map, uint32_t reg, uint32_t val);
 
 enum regmap_endian regmap_get_val_endian(vmm_device_t *dev, const struct regmap_bus *bus, const struct regmap_config *config);
 
+/**
+ * @brief 根据寄存器索引计算相对寄存器基址的字节偏移
+ *
+ * @details 若 map->reg_stride_order 大于等于 0，说明寄存器步长是 2 的幂，
+ *          使用左移运算 index << reg_stride_order 以加快计算；否则退化为
+ *          乘法 index * reg_stride。两种情况在数学上等价。
+ *
+ * @param[in] map regmap 实例，提供 reg_stride 与 reg_stride_order
+ * @param[in] index 寄存器索引（以步长为单位的序号，从 0 开始）
+ *
+ * @return 该索引对应的字节偏移
+ */
+
 static inline uint32_t regmap_get_offset(const struct regmap *map, uint32_t index)
 {
     if (map->reg_stride_order >= 0) {

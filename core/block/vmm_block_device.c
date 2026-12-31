@@ -115,7 +115,7 @@ static int __block_device_make_request(vmm_block_device_t *block_device, vmm_req
         rc = VMM_ERR_NOSPC;
     }
 
-    if (rc) {
+    if (rc != 0) {
         r->block_device = NULL;
     }
 
@@ -131,11 +131,11 @@ static void __block_device_done_request(vmm_request_queue_t *rq)
     int            rc = VMM_OK;
     vmm_request_t *r;
 
-    if (rq->pending_count) {
+    if (rq->pending_count != 0U) {
         rq->pending_count--;
     }
 
-    if (list_empty(&rq->backlog_list)) {
+    if (list_empty(&rq->backlog_list) != 0) {
         return;
     }
 
@@ -145,7 +145,7 @@ static void __block_device_done_request(vmm_request_queue_t *rq)
 
     rc = __block_device_make_request(r->block_device, r, FALSE);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: block_device=%p failed with error %d\n", __func__, r->block_device, rc);
         WARN_ON(1);
     }
@@ -168,7 +168,7 @@ int vmm_block_device_complete_request(vmm_request_t *r)
     rq              = r->block_device->rq;
     r->block_device = NULL;
 
-    if (r->completed) {
+    if (r->completed != NULL) {
         r->completed(r);
     }
 
@@ -198,7 +198,7 @@ int vmm_block_device_fail_request(vmm_request_t *r)
     rq              = r->block_device->rq;
     r->block_device = NULL;
 
-    if (r->failed) {
+    if (r->failed != NULL) {
         r->failed(r);
     }
 
@@ -250,19 +250,19 @@ int vmm_block_device_submit_request(vmm_block_device_t *block_device, vmm_reques
         goto failed;
     }
 
-    if (rq->peek_cache) {
+    if (rq->peek_cache != NULL) {
         vmm_spin_lock_irq_save(&rq->lock, flags);
         rc = __block_device_peek_cache(block_device, r);
         vmm_spin_unlock_irq_restore(&rq->lock, flags);
 
         if (rc == VMM_OK) {
-            if (r->completed) {
+            if (r->completed != NULL) {
                 r->completed(r);
             }
 
             return VMM_OK;
         } else if (rc != VMM_ERR_NOTAVAIL) {
-            if (r->failed) {
+            if (r->failed != NULL) {
                 r->failed(r);
             }
 
@@ -272,12 +272,12 @@ int vmm_block_device_submit_request(vmm_block_device_t *block_device, vmm_reques
         }
     }
 
-    if (rq->make_request) {
+    if (rq->make_request != NULL) {
         vmm_spin_lock_irq_save(&rq->lock, flags);
         rc = __block_device_make_request(block_device, r, TRUE);
         vmm_spin_unlock_irq_restore(&rq->lock, flags);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     } else {
@@ -311,12 +311,12 @@ int vmm_block_device_abort_request(vmm_request_t *r)
 
     block_device = r->block_device;
 
-    if (block_device->rq->abort_request) {
+    if (block_device->rq->abort_request != NULL) {
         vmm_spin_lock_irq_save(&block_device->rq->lock, flags);
         rc = block_device->rq->abort_request(block_device->rq, r);
         vmm_spin_unlock_irq_restore(&block_device->rq->lock, flags);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     }
@@ -340,12 +340,12 @@ int vmm_block_device_flush_cache(vmm_block_device_t *block_device)
         return VMM_ERR_FAIL;
     }
 
-    if (block_device->rq->flush_cache) {
+    if (block_device->rq->flush_cache != NULL) {
         vmm_spin_lock_irq_save(&block_device->rq->lock, flags);
         rc = block_device->rq->flush_cache(block_device->rq);
         vmm_spin_unlock_irq_restore(&block_device->rq->lock, flags);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     }
@@ -360,8 +360,8 @@ VMM_ERR_XPORT_SYMBOL(vmm_block_device_flush_cache);
  */
 struct block_device_rw {
     bool             failed; /**< 失败标志 */
-    vmm_request_t    req; /**< 请求 */
-    vmm_completion_t done; /**< 完成标志 */
+    vmm_request_t    req;    /**< 请求 */
+    vmm_completion_t done;   /**< 完成标志 */
 };
 
 /**
@@ -477,7 +477,7 @@ uint64_t vmm_block_device_rw(vmm_block_device_t *block_device, enum vmm_request_
     first_lba = udiv64(off, block_device->block_size);
     first_off = off - first_lba * block_device->block_size;
 
-    if (first_off) {
+    if (first_off != 0U) {
         first_len = block_device->block_size - first_off;
         first_len = (first_len < len) ? first_len : len;
     } else {
@@ -510,15 +510,15 @@ uint64_t vmm_block_device_rw(vmm_block_device_t *block_device, enum vmm_request_
 
     tmp = 0;
 
-    if (first_len) {
-        if (block_device_rw_blocks(block_device, VMM_REQUEST_READ, tbuf, first_lba, 1)) {
+    if (first_len != 0U) {
+        if (block_device_rw_blocks(block_device, VMM_REQUEST_READ, tbuf, first_lba, 1) != 0) {
             goto done;
         }
 
         if (type == VMM_REQUEST_WRITE) {
             memcpy(&tbuf[first_off], buf, first_len);
 
-            if (block_device_rw_blocks(block_device, VMM_REQUEST_WRITE, tbuf, first_lba, 1)) {
+            if (block_device_rw_blocks(block_device, VMM_REQUEST_WRITE, tbuf, first_lba, 1) != 0) {
                 goto done;
             }
         } else {
@@ -529,8 +529,8 @@ uint64_t vmm_block_device_rw(vmm_block_device_t *block_device, enum vmm_request_
         tmp += first_len;
     }
 
-    if (middle_len) {
-        if (block_device_rw_blocks(block_device, type, buf, middle_lba, udiv64(middle_len, block_device->block_size))) {
+    if (middle_len != 0U) {
+        if (block_device_rw_blocks(block_device, type, buf, middle_lba, udiv64(middle_len, block_device->block_size)) != 0) {
             goto done;
         }
 
@@ -538,15 +538,15 @@ uint64_t vmm_block_device_rw(vmm_block_device_t *block_device, enum vmm_request_
         tmp += middle_len;
     }
 
-    if (last_len) {
-        if (block_device_rw_blocks(block_device, VMM_REQUEST_READ, tbuf, last_lba, 1)) {
+    if (last_len != 0U) {
+        if (block_device_rw_blocks(block_device, VMM_REQUEST_READ, tbuf, last_lba, 1) != 0) {
             goto done;
         }
 
         if (type == VMM_REQUEST_WRITE) {
             memcpy(&tbuf[0], buf, last_len);
 
-            if (block_device_rw_blocks(block_device, VMM_REQUEST_WRITE, tbuf, last_lba, 1)) {
+            if (block_device_rw_blocks(block_device, VMM_REQUEST_WRITE, tbuf, last_lba, 1) != 0) {
                 goto done;
             }
         } else {
@@ -618,7 +618,7 @@ int vmm_block_device_register(vmm_block_device_t *block_device)
     struct vmm_block_device_event event;
 
     if (!block_device || !block_device->rq) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     if (!(block_device->flags & VMM_BLOCK_DEVICE_RDONLY) && !(block_device->flags & VMM_BLOCK_DEVICE_RW)) {
@@ -636,7 +636,7 @@ int vmm_block_device_register(vmm_block_device_t *block_device)
 
     rc = vmm_device_driver_register_device(&block_device->dev);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -700,7 +700,7 @@ int vmm_block_device_add_child(vmm_block_device_t *block_device, uint64_t start_
 
     rc                     = vmm_block_device_register(child_bdev);
 
-    if (rc) {
+    if (rc != 0) {
         goto remove_from_list;
     }
 
@@ -729,7 +729,7 @@ int vmm_block_device_unregister(vmm_block_device_t *block_device)
     struct vmm_block_device_event event;
 
     if (!block_device) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     /* Unreg & free child block devices */
@@ -783,7 +783,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_block_device_find);
  * @brief 块设备遍历私有上下文，保存用户回调和数据指针
  */
 struct block_device_iterate_priv {
-    void *data; /**< 数据 */
+    void *data;                                     /**< 数据 */
     int (*fn)(vmm_block_device_t *dev, void *data); /**< 函数指针 */
 };
 
@@ -805,7 +805,7 @@ static int block_device_iterate(vmm_device_t *dev, void *data)
  * @brief 块设备 设备 遍历
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_block_device_iterate(vmm_block_device_t *start, void *data, int (*fn)(vmm_block_device_t *dev, void *data))
@@ -814,7 +814,7 @@ int vmm_block_device_iterate(vmm_block_device_t *start, void *data, int (*fn)(vm
     struct block_device_iterate_priv p;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     p.data = data;

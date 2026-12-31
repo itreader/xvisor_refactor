@@ -18,7 +18,11 @@
  *
  * @file cpu_exception.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief source code for handling cpu exceptions
+ * @brief CPU 异常与中断处理的实现
+ *
+ * @details 实现从异常入口转入 hypervisor 后的分发逻辑：区分中断与
+ *          同步异常，把客户机的陷入重定向到对应的处理路径，并完成
+ *          中断控制器和调度器的进出登记。
  */
 
 #include <arch_vcpu.h>
@@ -35,13 +39,28 @@
 
 #include <riscv_csr.h>
 
+/**
+ * @brief 抢占孤儿恢复函数的虚拟地址
+ *
+ * @details 用于识别抢占过程中在孤儿上下文中发生的缺页异常。
+ */
 static virtual_addr_t preempt_orphan_pc = (virtual_addr_t)&arch_vcpu_preempt_orphan;
 
+/**
+ * @brief 打印陷入现场并按需触发 panic
+ *
+ * @param vcpu 出错的虚拟 CPU，可为 NULL
+ * @param regs 陷入时的寄存器上下文
+ * @param scause 陷入原因
+ * @param msg 错误描述
+ * @param err 错误码
+ * @param panic 为 TRUE 时在打印现场后触发 panic
+ */
 void do_error(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint64_t scause, const char *msg, int err, bool panic)
 {
     uint32_t cpu = vmm_smp_processor_id();
 
-    vmm_printf("%s: CPU%d: VCPU=%s %s (error %d)\n", __func__, cpu, (vcpu) ? vcpu->name : "(NULL)", msg, err);
+    vmm_printf("%s: CPU%d: VCPU=%s %s (error %d)\n", __func__, cpu, (vcpu != NULL) ? vcpu->name : "(NULL)", msg, err);
     cpu_vcpu_dump_general_regs(NULL, regs);
     cpu_vcpu_dump_exception_regs(NULL, scause, csr_read(CSR_STVAL), csr_read(CSR_HTVAL), csr_read(CSR_HTINST));
 
@@ -50,6 +69,12 @@ void do_error(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint64_t scause, const char *
     }
 }
 
+/**
+ * @brief 处理 hypervisor 侧的中断
+ *
+ * @param regs 中断发生时的寄存器上下文
+ * @param cause 中断原因（已去掉中断标志位）
+ */
 void do_handle_irq(arch_regs_t *regs, uint64_t cause)
 {
     int rc = VMM_OK;
@@ -61,7 +86,7 @@ void do_handle_irq(arch_regs_t *regs, uint64_t cause)
         goto done;
     }
 
-    /* NOTE: Only exec <= 0xFFFFFFFFUL will be handled */
+    /* 注意：只处理 cause <= 0xFFFFFFFFUL 的中断，其余视为非法 */
     if (cause <= 0xFFFFFFFFUL) {
         rc = vmm_host_active_irq_exec(cause);
     } else {
@@ -70,13 +95,19 @@ void do_handle_irq(arch_regs_t *regs, uint64_t cause)
 
 done:
 
-    if (rc) {
+    if (rc != 0) {
         do_error(vmm_scheduler_current_vcpu(), regs, cause | SCAUSE_INTERRUPT_MASK, "interrupt handling failed", rc, TRUE);
     }
 
     vmm_scheduler_irq_exit(regs);
 }
 
+/**
+ * @brief 处理 hypervisor 侧的同步异常（陷入）
+ *
+ * @param regs 陷入发生时的寄存器上下文
+ * @param cause 陷入原因（已去掉中断标志位）
+ */
 void do_handle_trap(arch_regs_t *regs, uint64_t cause)
 {
     int                  rc    = VMM_OK;
@@ -85,7 +116,7 @@ void do_handle_trap(arch_regs_t *regs, uint64_t cause)
     struct cpu_vcpu_trap trap;
     vmm_vcpu_t          *vcpu;
 
-    if ((cause == CAUSE_STORE_PAGE_FAULT) && !(regs->hstatus & HSTATUS_SPV) && (regs->sepc == preempt_orphan_pc)) {
+    if ((cause == CAUSE_STORE_PAGE_FAULT) && ((regs->hstatus & HSTATUS_SPV) == 0) && (regs->sepc == preempt_orphan_pc)) {
         regs->sepc += 4;
         vmm_scheduler_preempt_orphan(regs);
         return;
@@ -95,7 +126,7 @@ void do_handle_trap(arch_regs_t *regs, uint64_t cause)
 
     vcpu = vmm_scheduler_current_vcpu();
 
-    if (!vcpu || !vcpu->is_normal) {
+    if ((vcpu == NULL) || !vcpu->is_normal) {
         rc  = VMM_ERR_FAIL;
         msg = "unexpected trap";
         goto done;
@@ -116,7 +147,7 @@ void do_handle_trap(arch_regs_t *regs, uint64_t cause)
         case CAUSE_STORE_PAGE_FAULT:
             msg = "general fault failed";
 
-            if (regs->hstatus & HSTATUS_SPV) {
+            if ((regs->hstatus & HSTATUS_SPV) != 0) {
                 trap.sepc   = regs->sepc;
                 trap.scause = cause;
                 trap.stval  = csr_read(CSR_STVAL);
@@ -135,7 +166,7 @@ void do_handle_trap(arch_regs_t *regs, uint64_t cause)
         case CAUSE_STORE_GUEST_PAGE_FAULT:
             msg = "page fault failed";
 
-            if (regs->hstatus & HSTATUS_SPV) {
+            if ((regs->hstatus & HSTATUS_SPV) != 0) {
                 trap.sepc   = regs->sepc;
                 trap.scause = cause;
                 trap.stval  = csr_read(CSR_STVAL);
@@ -152,7 +183,7 @@ void do_handle_trap(arch_regs_t *regs, uint64_t cause)
         case CAUSE_VIRTUAL_INST_FAULT:
             msg = "virtual instruction fault failed";
 
-            if (regs->hstatus & HSTATUS_SPV) {
+            if ((regs->hstatus & HSTATUS_SPV) != 0) {
                 rc    = cpu_vcpu_virtual_insn_fault(vcpu, regs, csr_read(CSR_STVAL));
                 panic = FALSE;
             } else {
@@ -164,7 +195,7 @@ void do_handle_trap(arch_regs_t *regs, uint64_t cause)
         case CAUSE_VIRTUAL_SUPERVISOR_ECALL:
             msg = "ecall failed";
 
-            if (regs->hstatus & HSTATUS_SPV) {
+            if ((regs->hstatus & HSTATUS_SPV) != 0) {
                 rc    = cpu_vcpu_sbi_ecall(vcpu, cause, regs);
                 panic = FALSE;
             } else {
@@ -178,7 +209,7 @@ void do_handle_trap(arch_regs_t *regs, uint64_t cause)
             break;
     };
 
-    if (rc) {
+    if (rc != 0) {
         vmm_manager_vcpu_halt(vcpu);
     } else {
         riscv_stats_private(vcpu)->trap[cause]++;
@@ -186,18 +217,23 @@ void do_handle_trap(arch_regs_t *regs, uint64_t cause)
 
 done:
 
-    if (rc) {
+    if (rc != 0) {
         do_error(vcpu, regs, cause, msg, rc, panic);
     }
 
     vmm_scheduler_irq_exit(regs);
 }
 
+/**
+ * @brief 异常入口的总分发函数
+ *
+ * @param regs 陷入发生时的寄存器上下文
+ */
 void do_handle_exception(arch_regs_t *regs)
 {
     uint64_t scause = csr_read(CSR_SCAUSE);
 
-    if (scause & SCAUSE_INTERRUPT_MASK) {
+    if ((scause & SCAUSE_INTERRUPT_MASK) != 0) {
         do_handle_irq(regs, scause & ~SCAUSE_INTERRUPT_MASK);
     } else {
         do_handle_trap(regs, scause & ~SCAUSE_INTERRUPT_MASK);
@@ -206,22 +242,27 @@ void do_handle_exception(arch_regs_t *regs)
     cpu_vcpu_nested_take_vsirq(vmm_scheduler_current_vcpu(), regs);
 }
 
+/**
+ * @brief 完成 CPU 异常/中断入口与委托寄存器的初始化
+ *
+ * @return 固定返回 VMM_OK
+ */
 int __cpuinit arch_cpu_irq_setup(void)
 {
     extern uint64_t _handle_exception[];
     extern uint64_t _handle_hyp_exception[];
 
     if (riscv_isa_extension_available(NULL, h)) {
-        /* Update HEDELEG */
+        /* 更新 HEDELEG（异常委托寄存器） */
         csr_write(CSR_HEDELEG, HEDELEG_DEFAULT);
 
-        /* Update HCOUNTEREN */
+        /* 更新 HCOUNTEREN（计数器使能寄存器） */
         csr_write(CSR_HCOUNTEREN, HCOUNTEREN_DEFAULT);
 
-        /* Setup final exception handler with hypervisor enabled */
+        /* 在开启 hypervisor 扩展的情况下安装最终的异常处理入口 */
         csr_write(CSR_STVEC, (virtual_addr_t)&_handle_hyp_exception);
     } else {
-        /* Setup final exception handler */
+        /* 安装最终的异常处理入口 */
         csr_write(CSR_STVEC, (virtual_addr_t)&_handle_exception);
     }
 

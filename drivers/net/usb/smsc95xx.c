@@ -234,8 +234,18 @@ struct usb_net_device {
 
 static vmm_spinlock_t unet_lock;
 
-/*
- * Smsc95xx infrastructure commands
+/**
+ * @brief 通过 USB 厂商控制请求写入 SMSC95xx 内部寄存器
+ *
+ * @details 把数据转换为小端放入对齐的临时缓冲，以
+ *          USB_VENDOR_REQUEST_WRITE_REGISTER 发起控制传输；传输失败直接返回
+ *          错误码，实际传输长度不等于 4 字节时打印错误并返回 VMM_ERR_IO。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] index 寄存器偏移
+ * @param[in] data 待写入的 32 位数据
+ *
+ * @return 成功返回 VMM_OK，传输失败返回底层错误码或 VMM_ERR_IO
  */
 static int smsc95xx_write_reg(struct usb_device *udev, uint32_t index, uint32_t data)
 {
@@ -260,6 +270,22 @@ static int smsc95xx_write_reg(struct usb_device *udev, uint32_t index, uint32_t 
     return VMM_OK;
 }
 
+/**
+ * @brief 通过 USB 厂商控制请求读取 SMSC95xx 内部寄存器
+ *
+ * @details 以 USB_VENDOR_REQUEST_READ_REGISTER 把 4 字节读入对齐缓冲，检查
+ *          传输长度，成功后按小端转换写入 @p data。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] index 寄存器偏移
+ * @param[out] data 输出读到的 32 位数据
+ *
+ * @return 成功返回 VMM_OK，长度不符返回 VMM_ERR_IO
+ *
+ * @note 属代码现状，本批仅登记不改：usb_control_msg 的返回值被忽略，而
+ *       @c len 未初始化，传输失败时会用未定义的长度参与判断。
+ */
+
 static int smsc95xx_read_reg(struct usb_device *udev, uint32_t index, uint32_t *data)
 {
     int                          len;
@@ -279,7 +305,19 @@ static int smsc95xx_read_reg(struct usb_device *udev, uint32_t index, uint32_t *
     return VMM_OK;
 }
 
-/* Loop until the read is completed with timeout */
+/**
+ * @brief 轮询等待 MII 接口空闲
+ *
+ * @details 以 vmm_timer_timestamp 为基准反复读取 MII_ADDR，MII_BUSY 位清零
+ *          即返回；超过 100000 个时间单位仍未空闲则返回超时。
+ *
+ * @param[in] udev USB 设备
+ *
+ * @return 空闲返回 VMM_OK，超时返回 VMM_ERR_TIMEDOUT
+ *
+ * @note 属代码现状，本批仅登记不改：寄存器读失败时 val 内容不确定，
+ *       可能把读取错误当作空闲或持续等待。
+ */
 static int smsc95xx_phy_wait_not_busy(struct usb_device *udev)
 {
     uint64_t timeout = 100000 + vmm_timer_timestamp();
@@ -295,6 +333,19 @@ static int smsc95xx_phy_wait_not_busy(struct usb_device *udev)
 
     return VMM_ERR_TIMEDOUT;
 }
+
+/**
+ * @brief 读取 PHY 寄存器
+ *
+ * @details 先等待 MII 空闲，再向 MII_ADDR 写入 (phy_id << 11) | (idx << 6) |
+ *          读方向，等待事务完成后从 MII_DATA 读出并截取低 16 位。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] phy_id PHY 地址
+ * @param[in] idx PHY 寄存器号
+ *
+ * @return 成功返回 16 位寄存器值，等待超时返回 VMM_ERR_TIMEDOUT
+ */
 
 static int smsc95xx_mdio_read(struct usb_device *udev, int phy_id, int idx)
 {
@@ -320,6 +371,19 @@ static int smsc95xx_mdio_read(struct usb_device *udev, int phy_id, int idx)
     return (uint16_t)(val & 0xFFFF);
 }
 
+/**
+ * @brief 写入 PHY 寄存器
+ *
+ * @details 先等待 MII 空闲，把数据写入 MII_DATA，再向 MII_ADDR 写入
+ *          (phy_id << 11) | (idx << 6) | 写方向以启动事务，最后等待完成；
+ *          超时仅打印提示。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] phy_id PHY 地址
+ * @param[in] idx PHY 寄存器号
+ * @param[in] regval 待写入的寄存器值
+ */
+
 static void smsc95xx_mdio_write(struct usb_device *udev, int phy_id, int idx, int regval)
 {
     uint32_t val, addr;
@@ -342,9 +406,16 @@ static void smsc95xx_mdio_write(struct usb_device *udev, int phy_id, int idx, in
     }
 }
 
-/*
- * mii_nway_restart - restart NWay (autonegotiation) for this interface
- * Returns 0 on success, negative on error.
+/**
+ * @brief 重启 PHY 自协商
+ *
+ * @details 读取 BMCR，仅当自协商已使能时置位 BMCR_ANRESTART 并写回；
+ *          自协商关闭时视为错误。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] ndev 私有设备结构，提供 PHY 地址
+ *
+ * @return 成功返回 0，自协商未开启返回 -1
  */
 static int _mii_nway_restart(struct usb_device *udev, struct usb_net_device *ndev)
 {
@@ -363,6 +434,21 @@ static int _mii_nway_restart(struct usb_device *udev, struct usb_net_device *nde
     return r;
 }
 
+/**
+ * @brief 初始化片内 PHY
+ *
+ * @details 依次复位 PHY、写入全部速率与流控广告、读 PHY_INT_SRC 清除中断、
+ *          设置默认中断掩码（自协商完成与链路断开），最后重启自协商。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] ndev 私有设备结构，提供 PHY 地址
+ *
+ * @return 恒返回 VMM_OK
+ *
+ * @note 属代码现状，本批仅登记不改：各次 MDIO 读写的结果均未检查，
+ *       初始化失败也会返回成功。
+ */
+
 static int smsc95xx_phy_initialize(struct usb_device *udev, struct usb_net_device *ndev)
 {
     smsc95xx_mdio_write(udev, ndev->phy_id, MII_BMCR, BMCR_RESET);
@@ -377,6 +463,19 @@ static int smsc95xx_phy_initialize(struct usb_device *udev, struct usb_net_devic
     DPRINTF("phy initialised succesfully\n");
     return VMM_OK;
 }
+
+/**
+ * @brief 把 MAC 地址写入芯片的 ADDRL/ADDRH 寄存器
+ *
+ * @details 以非对齐方式读取 MAC 地址的低 4 字节与高 2 字节，先写 ADDRL 再写
+ *          ADDRH；任一写入失败立即返回，成功后置位 have_hwaddr 标记。
+ *
+ * @param[in] udev USB 设备
+ * @param[in,out] dev 私有设备结构，成功后 have_hwaddr 置 1
+ * @param[in] enetaddr 6 字节 MAC 地址
+ *
+ * @return 成功返回 VMM_OK，写入失败返回其错误码
+ */
 
 static int smsc95xx_write_hwaddr_common(struct usb_device *udev, struct usb_net_device *dev, unsigned char *enetaddr)
 {
@@ -404,7 +503,18 @@ static int smsc95xx_write_hwaddr_common(struct usb_device *udev, struct usb_net_
     return VMM_OK;
 }
 
-/* Enable or disable Tx & Rx checksum offload engines */
+/**
+ * @brief 使能或关闭收发校验和卸载引擎
+ *
+ * @details 读取 COE_CR，按 @p use_tx_csum 与 @p use_rx_csum 分别置位或清除
+ *          Tx_COE_EN_、Rx_COE_EN_，最后写回寄存器。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] use_tx_csum 非零使能发送校验和卸载
+ * @param[in] use_rx_csum 非零使能接收校验和卸载
+ *
+ * @return 成功返回 VMM_OK，读写失败返回其错误码
+ */
 static int smsc95xx_set_csums(struct usb_device *udev, int use_tx_csum, int use_rx_csum)
 {
     uint32_t read_buf;
@@ -436,6 +546,16 @@ static int smsc95xx_set_csums(struct usb_device *udev, int use_tx_csum, int use_
     return VMM_OK;
 }
 
+/**
+ * @brief 在缓存的 MAC 控制字中置位混杂/组播相关位
+ *
+ * @details 把 MAC_CR_PRMS_、MAC_CR_MCPAS_、MAC_CR_HPFILT_ 置入
+ *          @c private->mac_cr；这里只修改缓存值，实际写寄存器由
+ *          smsc95xx_start_tx_path/smsc95xx_start_rx_path 完成。
+ *
+ * @param[in,out] private 私有设备结构，mac_cr 被更新
+ */
+
 static void smsc95xx_set_multicast(struct usb_net_device *private)
 {
     /* disable */
@@ -444,7 +564,15 @@ static void smsc95xx_set_multicast(struct usb_net_device *private)
     private->mac_cr |= (MAC_CR_PRMS_ | MAC_CR_MCPAS_ | MAC_CR_HPFILT_);
 }
 
-/* starts the TX path */
+/**
+ * @brief 启动发送通路
+ *
+ * @details 在缓存的控制字中置位 MAC_CR_TXEN_ 并写入 MAC_CR，随后向 TX_CFG
+ *          写入 TX_CFG_ON_ 使能 SCSR 侧的发送。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] private 私有设备结构，提供 mac_cr
+ */
 static void smsc95xx_start_tx_path(struct usb_device *udev, struct usb_net_device *private)
 {
     uint32_t reg_val;
@@ -459,12 +587,42 @@ static void smsc95xx_start_tx_path(struct usb_device *udev, struct usb_net_devic
     smsc95xx_write_reg(udev, TX_CFG, reg_val);
 }
 
-/* Starts the Receive path */
+/**
+ * @brief 启动接收通路
+ *
+ * @details 在缓存的控制字中置位 MAC_CR_RXEN_，写入 MAC_CR 使能接收。
+ *
+ * @param[in] udev USB 设备
+ * @param[in] private 私有设备结构，提供 mac_cr
+ */
 static void smsc95xx_start_rx_path(struct usb_device *udev, struct usb_net_device *private)
 {
     private->mac_cr |= MAC_CR_RXEN_;
     smsc95xx_write_reg(udev, MAC_CR, private->mac_cr);
 }
+
+/**
+ * @brief 芯片上电初始化与链路建立
+ *
+ * @details 固定使用片内 PHY（地址 1）。先触发 Lite Reset 与 PHY 复位，各以
+ *          10ms 为步长最多轮询 100 次；随后校验/记录 MAC 地址（无效则直接
+ *          报错），写入硬件地址，配置突发长度、bulk-in 延迟、HW_CFG 的
+ *          接收偏移与（TURBO_MODE 下）MEF/BCE 位，清中断状态，读取版本号，
+ *          配置 LED GPIO、FLOW、AFC_CFG，读取并缓存 MAC_CR，设置 VLAN1 为
+ *          802.1Q、关闭校验和卸载、置位混杂/组播位，初始化 PHY 并使能 PHY
+ *          中断，启动收发通路，最后以 50ms 为步长最多等待
+ *          PHY_CONNECT_TIMEOUT 毫秒直至 BMSR 报告链路建立。
+ *
+ * @param[in] udev USB 设备
+ * @param[in,out] dev 私有设备结构，写入 phy_id/mac_cr/rx_urb_size 等
+ * @param[in] enetaddr 期望使用的 MAC 地址
+ *
+ * @return 成功返回 VMM_OK，复位超时返回 VMM_ERR_TIMEDOUT，MAC 地址不可用
+ *         返回 VMM_ERR_INVALID，链路未建立返回 VMM_ERR_IO，其余返回底层错误码
+ *
+ * @note 属代码现状，本批仅登记不改：@c TURBO_MODE 分支引用了结构体中不
+ *       存在的 @c pusb_dev 成员，一旦定义该宏将无法编译。
+ */
 
 static int smsc95xx_init_common(struct usb_device *udev, struct usb_net_device *dev, unsigned char *enetaddr)
 {
@@ -735,6 +893,20 @@ static int smsc95xx_init_common(struct usb_device *udev, struct usb_net_device *
     return VMM_OK;
 }
 
+/**
+ * @brief 为报文添加发送命令字并通过 USB 批量端点发出
+ *
+ * @details 报文长度超过 PKTSIZE 时返回空间不足；否则构造首个/末个分段的
+ *          cmd_a（包含长度）、cmd_b（长度）并转为小端，与报文拼入对齐缓冲，
+ *          再通过 ep_out 批量发送。
+ *
+ * @param[in] ndev 私有设备结构，提供 USB 设备与发送端点
+ * @param[in] packet 待发送报文数据
+ * @param[in] length 报文长度
+ *
+ * @return 成功返回 VMM_OK，长度超限返回 VMM_ERR_NOSPC，否则返回 USB 传输错误码
+ */
+
 static int smsc95xx_send_common(struct usb_net_device *ndev, void *packet, int length)
 {
     int                         err;
@@ -764,6 +936,23 @@ static int smsc95xx_send_common(struct usb_net_device *ndev, void *packet, int l
 
     return err;
 }
+
+/**
+ * @brief 从 USB 批量端点接收一批数据并按帧拆分上送协议栈
+ *
+ * @details 清空接收缓冲后发起一次批量读；对缓冲区中可能串联的多帧逐帧解析：
+ *          首 4 字节为状态字，检查错误摘要位并取出帧长，帧长非法则报错；
+ *          有效帧分配 skb、跳过 2 字节对齐、去掉 4 字节尾部校验后交给
+ *          netif_rx，同时累加接收字节统计；最后按 4 字节对齐推进到下一帧。
+ *
+ * @param[in] ndev 私有设备结构，提供 USB 设备、接收端点与网络设备
+ * @param[out] rx_len 输出首帧状态字中的原始长度字段
+ *
+ * @return 全部处理完成返回 0，USB 传输失败返回 -err，数据异常返回 -EIO/-ENOSPC
+ *
+ * @note 属代码现状，本批仅登记不改：缓冲区中没有任何帧时不会写 @p rx_len；
+ *       未检查 dev_alloc_skb 的返回值；帧长小于 4 时 skb_put 的长度会下溢。
+ */
 
 static int smsc95xx_recv(struct usb_net_device *ndev, int *rx_len)
 {
@@ -847,7 +1036,20 @@ static int smsc95xx_recv(struct usb_net_device *ndev, int *rx_len)
     return err;
 }
 
-/* Polling thread for Rx data */
+/**
+ * @brief 接收轮询线程主体
+ *
+ * @details 只要 rx_thread_state 非零就循环调用 smsc95xx_recv；本次没有收到
+ *          数据（rx_len 为 0）时休眠 1ms 以避免空转。退出循环后打印提示并把
+ *          状态置为 task_terminate，供 disconnect 等待线程结束。
+ *
+ * @param[in] data 网络设备指针，其 net_private 指向私有设备结构
+ *
+ * @return 恒返回 VMM_OK
+ *
+ * @note 属代码现状，本批仅登记不改：@c rx_len 未初始化，若 recv 未写入该值
+ *       （如首轮即传输失败或收到零长度数据）会读取未初始化变量。
+ */
 static int smsc95xx_worker(void *data)
 {
     struct net_device     *ndev = (struct net_device *)data;
@@ -870,7 +1072,14 @@ static int smsc95xx_worker(void *data)
     return VMM_OK;
 }
 
-/* ethtool ops */
+/**
+ * @brief 填写 ethtool 驱动信息
+ *
+ * @details 把驱动名、版本号与设备总线名复制到 ethtool_drvinfo 相应字段。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] info 待填充的驱动信息结构
+ */
 static void smsc95xx_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo *info)
 {
     strlcpy(info->driver, DRV_NAME, sizeof(DRV_NAME));
@@ -878,19 +1087,47 @@ static void smsc95xx_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo 
     strlcpy(info->bus_info, dev_name(dev->dev), sizeof(info->bus_info));
 }
 
+/**
+ * @brief 获取 ethtool 链路设置（占位实现）
+ *
+ * @details 本驱动不通过该接口报告设置，直接返回成功且不修改 @p cmd。
+ *
+ * @param[in] dev 网络设备（未使用）
+ * @param[out] cmd ethtool 设置结构（未使用）
+ *
+ * @return 恒返回 0
+ */
+
 static int smsc95xx_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
 {
     return 0;
 }
+
+/**
+ * @brief 设置 ethtool 链路参数（占位实现）
+ *
+ * @details 本驱动不支持通过 ethtool 修改链路参数，直接返回成功。
+ *
+ * @param[in] dev 网络设备（未使用）
+ * @param[in] cmd ethtool 设置结构（未使用）
+ *
+ * @return 恒返回 0
+ */
 
 static int smsc95xx_set_settings(struct net_device *dev, struct ethtool_cmd *cmd)
 {
     return 0;
 }
 
-/*
- *  Open the interface.
- *  The interface is opened whenever "ifconfig" actives it.
+/**
+ * @brief 打开网络接口
+ *
+ * @details 以当前 MAC 地址调用 smsc95xx_init_common 完成芯片初始化；成功后
+ *          置位载波并启动发送队列。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 初始化结果，VMM_OK 表示成功
  */
 static int smsc95xx_open(struct net_device *dev)
 {
@@ -905,9 +1142,14 @@ static int smsc95xx_open(struct net_device *dev)
     return ret;
 }
 
-/*
- * Stop the interface.
- * The interface is stopped when it is brought.
+/**
+ * @brief 关闭网络接口
+ *
+ * @details 在允许告警时打印关闭信息，随后停止发送队列并关闭载波。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @return 恒返回 0
  */
 static int smsc95xx_stop(struct net_device *ndev)
 {
@@ -921,9 +1163,17 @@ static int smsc95xx_stop(struct net_device *ndev)
     return 0;
 }
 
-/*
- * Hardware start transmission.
- * Send a packet to media from the upper layer.
+/**
+ * @brief 发送一个报文
+ *
+ * @details 调用 smsc95xx_send_common 把报文交给 USB 批量端点；失败时返回
+ *          NETDEV_TX_BUSY 让上层重试（此时不释放 skb），成功则累加发送字节、
+ *          更新发送时间戳并释放 skb。
+ *
+ * @param[in] skb 待发送的报文
+ * @param[in] dev 网络设备
+ *
+ * @return 成功返回 NETDEV_TX_OK，发送失败返回 NETDEV_TX_BUSY
  */
 static int smsc95xx_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
@@ -945,6 +1195,18 @@ static int smsc95xx_start_xmit(struct sk_buff *skb, struct net_device *dev)
     return NETDEV_TX_OK;
 }
 
+/**
+ * @brief 网络设备 ioctl 处理（占位实现）
+ *
+ * @details 本驱动不处理任何私有 ioctl，直接返回成功。
+ *
+ * @param[in] dev 网络设备（未使用）
+ * @param[in] rq ioctl 请求（未使用）
+ * @param[in] cmd ioctl 命令（未使用）
+ *
+ * @return 恒返回 0
+ */
+
 static int smsc95xx_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
     return 0;
@@ -965,6 +1227,25 @@ static const struct net_device_ops smsc95xx_netdev_ops = {
     .ndo_change_mtu    = eth_change_mtu,
     .ndo_validate_addr = eth_validate_addr,
 };
+
+/**
+ * @brief USB 网络设备的探测与初始化
+ *
+ * @details 要求接口恰好包含 3 个端点（批量入/出与中断），设置接口后分配私有
+ *          结构并遍历端点描述符识别各端点号；再次做接口与端点完整性检查。
+ *          随后分配以太网设备、增加 USB 设备引用、生成随机 MAC、设置名称与
+ *          设备关联、注册网络设备，最后创建并使能接收线程。
+ *
+ * @param[in] intf USB 接口
+ * @param[in] id 匹配的设备 ID（未使用）
+ *
+ * @return 成功返回 VMM_OK，端点异常返回 VMM_ERR_NODEV，内存不足返回
+ *         VMM_ERR_NOMEM，线程创建失败返回 VMM_ERR_NOSPC
+ *
+ * @note 属代码现状，本批仅登记不改：接收线程创建失败时网络设备已注册却直接
+ *       free_netdev，未先 unregister_netdev，且 usb_ref_device 的引用也未释放；
+ *       被 @c \#if DEBUG 包住的代码引用了不存在的变量 @c ndev。
+ */
 
 static int smsc95xx_probe(struct usb_interface *intf, const struct usb_device_id *id)
 {
@@ -1086,6 +1367,18 @@ static int smsc95xx_probe(struct usb_interface *intf, const struct usb_device_id
     return VMM_OK;
 }
 
+/**
+ * @brief USB 网络设备断开处理
+ *
+ * @details 置接收线程状态为停止并忙等其变为 task_terminate，销毁线程；清除
+ *          接口私有数据后注销并释放网络设备，释放 USB 设备引用与私有结构。
+ *
+ * @param[in] intf USB 接口
+ *
+ * @note 属代码现状，本批仅登记不改：等待接收线程退出采用无超时的忙等，
+ *       若线程阻塞在 USB 批量读上将一直自旋。
+ */
+
 static void smsc95xx_disconnect(struct usb_interface *intf)
 {
     struct usb_net_device *nd = interface_get_data(intf);
@@ -1131,11 +1424,25 @@ static struct usb_driver usb_smsc95xx_driver = {
     .disconnect = smsc95xx_disconnect,
 };
 
+/**
+ * @brief 模块初始化入口
+ *
+ * @details 初始化全局自旋锁后向 USB 核心注册 smsc95xx 驱动。
+ *
+ * @return USB 驱动注册结果，0 表示成功
+ */
+
 static int __init smsc95xx_driver_init(void)
 {
     INIT_SPIN_LOCK(&unet_lock);
     return usb_register(&usb_smsc95xx_driver);
 }
+
+/**
+ * @brief 模块退出入口
+ *
+ * @details 从 USB 核心注销 smsc95xx 驱动。
+ */
 
 static void __exit smsc95xx_driver_exit(void)
 {

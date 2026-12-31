@@ -11,15 +11,38 @@
  * Copyright (C) 2012 ARM Limited
  */
 
+/**
+ * @file clk-vexpress.c
+ * @brief Versatile Express 主板固定时钟与 SP810 定时器时钟初始化
+ *
+ * 注册 dummy APB 时钟、24MHz/32kHz/1MHz 固定时钟及其设备别名，并为
+ * SP810 的四个定时器通道注册二选一多路复用器。
+ */
+
 #include <linux/amba/sp810.h>
 #include <linux/clk-provider.h>
 #include <linux/clkdev.h>
 #include <linux/err.h>
 #include <linux/vexpress.h>
 
+/**
+ * @brief SP810 四个定时器通道的时钟句柄
+ */
 static struct clk *vexpress_sp810_timerclken[4];
+/**
+ * @brief 保护 SP810 SCCTRL 中定时器选择位读改写的自旋锁
+ */
 static DEFINE_SPINLOCK(vexpress_sp810_lock);
 
+/**
+ * @brief 为 SP810 的四个定时器通道注册二选一多路复用器
+ *
+ * @details 每个通道使用 SCCTRL 中对应的一位，在两个固定父时钟名之间选择，
+ *          并设 CLK_SET_RATE_NO_REPARENT 防止调频时自动换父。基址为空时
+ *          触发 WARN 并返回；注册失败会中止循环，剩余槽位保持 NULL。
+ *
+ * @param[in] base SP810 系统控制器寄存器基址
+ */
 static void __init vexpress_sp810_init(void __iomem *base)
 {
     int i;
@@ -46,9 +69,24 @@ static void __init vexpress_sp810_init(void __iomem *base)
     }
 }
 
+/*
+ * 使用 24MHz 参考时钟的外设设备名列表。
+ */
 static const char *const vexpress_clock_24mhz_periphs[] __initconst = {"mb:uart0", "mb:uart1", "mb:uart2", "mb:uart3",
                                                                        "mb:mmci",  "mb:kmi0",  "mb:kmi1"};
 
+/**
+ * @brief 注册主板固定时钟并完成 SP810 定时器时钟接线
+ *
+ * @details 依次注册 dummy APB 时钟、24MHz 主时钟及其外设别名、32kHz 看门狗
+ *          时钟、1MHz 定时器父时钟；随后初始化四个 SP810 多路复用器，
+ *          统一把父时钟设为 1MHz，并把前两个通道登记为 SP804 定时器时钟。
+ *
+ * @param[in] sp810_base SP810 系统控制器寄存器基址
+ *
+ * @note 各注册与设置调用的返回值只用 WARN_ON 记录，失败后仍继续使用
+ *       可能无效的时钟句柄。属代码现状，本批仅登记不改。
+ */
 void __init vexpress_clock_init(void __iomem *sp810_base)
 {
     struct clk *clk;

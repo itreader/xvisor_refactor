@@ -19,7 +19,10 @@
  * @file vmm_openconf.h
  * @author Anup Patel (anup@brainfault.org)
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief OpenConf预处理宏与定义
+ * @brief OpenConf 配置选项的预处理辅助宏
+ *
+ * @details 提供在 C 代码和预处理条件中判断 CONFIG_* 选项是否启用的宏，
+ *          同时支持内置选项和带 _MODULE 后缀的模块选项。
  *
  * This file is adapted from Linux kernel version 3.18 header:
  * include/linux/kconfig.h
@@ -29,41 +32,50 @@
 #define __VMM_OPENCONF_H__
 
 /*
- * Helper macros to use CONFIG_ options in C/CPP expressions. Note that
- * these only work with boolean and tristate options.
+ * 用于在 C/CPP 表达式中判断 CONFIG_ 选项的辅助宏。这些宏只适用于
+ * 布尔型（启用/未启用）选项。
  */
 
 /*
- * Getting something that works in C and CPP for an arg that may or may
- * not be defined is tricky.  Here, if we have "#define CONFIG_BOOGER 1"
- * we match on the placeholder define, insert the "0," for arg1 and generate
- * the triplet (0, 1, 0).  Then the last step cherry picks the 2nd arg (a one).
- * When CONFIG_BOOGER is not defined, we generate a (... 1, 0) pair, and when
- * the last step cherry picks the 2nd arg, we get a zero.
+ * 要让一个“可能未定义”的参数同时适用于 C 和预处理条件并不简单。
+ * 以 "#define CONFIG_BOOGER 1" 为例：展开时会先匹配占位符宏，把
+ * "0," 作为 arg1 插入，形成三元组 (0, 1, 0)，最后一步取第 2 个
+ * 参数（值为 1）。当 CONFIG_BOOGER 未定义时，得到 (... 1, 0)，
+ * 最后一步取第 2 个参数，结果为 0。
  */
-#define __ARG_PLACEHOLDER_1                    0,
-#define config_enabled(cfg)                    _config_enabled(cfg)
-#define _config_enabled(value)                 __config_enabled(__ARG_PLACEHOLDER_##value)
-#define __config_enabled(arg1_or_junk)         ___config_enabled(arg1_or_junk 1, 0)
-#define ___config_enabled(__ignored, val, ...) val
+#define __ARG_PLACEHOLDER_1                    0,                                          /**< 配置宏值为 1 时使用的占位符 */
+#define config_enabled(cfg)                    _config_enabled(cfg)                        /**< 判断配置宏 cfg 是否定义为 1 */
+#define _config_enabled(value)                 __config_enabled(__ARG_PLACEHOLDER_##value) /**< 把 value 与占位符前缀拼接 */
+#define __config_enabled(arg1_or_junk)         ___config_enabled(arg1_or_junk 1, 0)        /**< 生成带默认值 "1, 0" 的参数列表 */
+#define ___config_enabled(__ignored, val, ...) val /**< 忽略第 1 个参数，取第 2 个参数作为结果 */
 
-/*
- * IS_ENABLED(CONFIG_FOO) evaluates to 1 if CONFIG_FOO is set to 'y' or 'm',
- * 0 otherwise.
+/**
+ * @brief 判断选项是否启用（内置或模块形式）
  *
+ * 当 option 或 option##_MODULE 定义为 1 时结果为 1，否则为 0。
+ * 对布尔选项等价于“内置或模块”任一启用。
+ *
+ * @param option 配置宏名称（如 CONFIG_FOO）
+ * @return 启用返回 1，未启用返回 0
+ * @note OpenConf 以 "#define CONFIG_FOO 1" 的形式表示启用，未启用时
+ *       不定义该宏。
  */
 #define IS_ENABLED(option)                     (config_enabled(option) || config_enabled(option##_MODULE))
 
-/*
- * IS_BUILTIN(CONFIG_FOO) evaluates to 1 if CONFIG_FOO is set to 'y', 0
- * otherwise. For boolean options, this is equivalent to
- * IS_ENABLED(CONFIG_FOO).
+/**
+ * @brief 判断选项是否以内置形式启用
+ *
+ * @param option 配置宏名称（如 CONFIG_FOO）
+ * @return option 定义为 1 时返回 1，否则返回 0
+ * @note 对布尔选项，本宏等价于 IS_ENABLED(option)。
  */
 #define IS_BUILTIN(option)                     config_enabled(option)
 
-/*
- * IS_MODULE(CONFIG_FOO) evaluates to 1 if CONFIG_FOO is set to 'm', 0
- * otherwise.
+/**
+ * @brief 判断选项是否以模块形式启用
+ *
+ * @param option 配置宏名称（如 CONFIG_FOO）
+ * @return option##_MODULE 定义为 1 时返回 1，否则返回 0
  */
 #define IS_MODULE(option)                      config_enabled(option##_MODULE)
 

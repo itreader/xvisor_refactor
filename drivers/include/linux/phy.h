@@ -128,6 +128,11 @@ struct mii_bus {
 
 struct mii_bus *mdiobus_alloc_size(size_t);
 
+/**
+ * @brief 分配一个不带额外私有区的 MDI 总线对象
+ *
+ * @return 分配成功返回零初始化的总线对象，内存不足返回 NULL
+ */
 static inline struct mii_bus *mdiobus_alloc(void)
 {
     return mdiobus_alloc_size(0);
@@ -239,9 +244,10 @@ enum phy_state {
 };
 
 /**
- * struct phy_c45_device_ids - 802.3-c45 Device Identifiers
- * @devices_in_package: Bit vector of devices present.
- * @device_ids: The device identifer for each present device.
+ * @brief 802.3-c45 Device Identifiers
+ *
+ * - devices_in_package：Bit vector of devices present.
+ * - device_ids：The device identifer for each present device.
  */
 struct phy_c45_device_ids {
     uint32_t devices_in_package;
@@ -497,9 +503,10 @@ struct phy_fixup {
 };
 
 /**
- * phy_read - Convenience function for reading a given PHY register
- * @phydev: the phy_device struct
- * @regnum: register number to read
+ * @brief Convenience function for reading a given PHY register
+ *
+ * - phydev：the phy_device struct
+ * - regnum：register number to read
  *
  * NOTE: MUST NOT be called from interrupt context,
  * because the bus read/write functions may wait for an interrupt
@@ -511,10 +518,11 @@ static inline int phy_read(struct phy_device *phydev, uint32_t regnum)
 }
 
 /**
- * phy_write - Convenience function for writing a given PHY register
- * @phydev: the phy_device struct
- * @regnum: register number to write
- * @val: value to write to @regnum
+ * @brief Convenience function for writing a given PHY register
+ *
+ * - phydev：the phy_device struct
+ * - regnum：register number to write
+ * - val：value to write to regnum
  *
  * NOTE: MUST NOT be called from interrupt context,
  * because the bus read/write functions may wait for an interrupt
@@ -526,8 +534,9 @@ static inline int phy_write(struct phy_device *phydev, uint32_t regnum, uint16_t
 }
 
 /**
- * phy_interrupt_is_valid - Convenience function for testing a given PHY irq
- * @phydev: the phy_device struct
+ * @brief Convenience function for testing a given PHY irq
+ *
+ * - phydev：the phy_device struct
  *
  * NOTE: must be kept in sync with addition/removal of PHY_POLL and
  * PHY_IGNORE_INTERRUPT
@@ -538,8 +547,9 @@ static inline bool phy_interrupt_is_valid(struct phy_device *phydev)
 }
 
 /**
- * phy_is_internal - Convenience function for testing if a PHY is internal
- * @phydev: the phy_device struct
+ * @brief Convenience function for testing if a PHY is internal
+ *
+ * - phydev：the phy_device struct
  */
 static inline bool phy_is_internal(struct phy_device *phydev)
 {
@@ -562,6 +572,17 @@ int                phy_start_aneg(struct phy_device *phydev);
 
 int phy_stop_interrupts(struct phy_device *phydev);
 
+/**
+ * @brief 调用 PHY 驱动读取当前链路状态
+ *
+ * 状态由具体的 `phy_driver->read_status` 回调负责填充 `phydev` 的
+ * link/speed/duplex 字段。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
+ * @return 驱动回调的返回值
+ *
+ * @note 未校验 `phydev->drv` 及其回调是否为空，直接解引用。属代码现状，本批仅登记不改。
+ */
 static inline int phy_read_status(struct phy_device *phydev)
 {
     return phydev->drv->read_status(phydev);
@@ -584,18 +605,46 @@ void phy_start_machine(struct phy_device *phydev, void (*handler)(struct net_dev
 void phy_stop_machine(struct phy_device *phydev);
 
 /* Placeholder for phy_ethtool_sset  */
+/**
+ * @brief 按 ethtool 请求设置 PHY 参数的占位实现
+ *
+ * @param[in] phydev 目标 PHY 设备，本实现未使用
+ * @param[in] cmd    ethtool 请求结构，本实现未使用
+ * @return 恒为 0
+ *
+ * @note 占位空实现，不写任何寄存器却报告成功，调用方会误以为设置已生效。属代码现状，本批仅登记不改。
+ */
 static inline int phy_ethtool_sset(struct phy_device *phydev, struct ethtool_cmd *cmd)
 {
     return 0;
 }
 
 /* Placeholder for phy_ethtool_gset  */
+/**
+ * @brief 按 ethtool 请求读取 PHY 参数的占位实现
+ *
+ * @param[in]  phydev 目标 PHY 设备，本实现未使用
+ * @param[out] cmd    ethtool 请求结构，本实现不填充任何字段
+ * @return 恒为 0
+ *
+ * @note 占位空实现，`cmd` 保持调用方传入的内容，而返回 0 表示读取成功。属代码现状，本批仅登记不改。
+ */
 static inline int phy_ethtool_gset(struct phy_device *phydev, struct ethtool_cmd *cmd)
 {
     return 0;
 }
 
 /* Placeholder for phy_mii_ioctl */
+/**
+ * @brief 处理 PHY 的 MII ioctl 请求的占位实现
+ *
+ * @param[in]  phydev 目标 PHY 设备，本实现未使用
+ * @param[in,out] ifr 网卡请求结构，本实现不读写任何字段
+ * @param[in]  cmd    SIOCGMIIPHY/SIOCGMIIREG/SIOCSMIIREG 之一，本实现未使用
+ * @return 恒为 0
+ *
+ * @note 占位空实现，用户态看到的寄存器读写结果与真实硬件无关。属代码现状，本批仅登记不改。
+ */
 static inline int phy_mii_ioctl(struct phy_device *phydev, struct ifreq *ifr, int cmd)
 {
     return 0;

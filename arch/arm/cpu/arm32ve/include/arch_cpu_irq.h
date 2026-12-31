@@ -26,7 +26,11 @@
 #include <cpu_defines.h>
 #include <vmm_types.h>
 
-/** Setup IRQ for CPU */
+/**
+ * @brief 为 CPU 初始化中断（设置异常向量表基址）
+ *
+ * @return 成功返回 VMM_OK
+ */
 int arch_cpu_irq_setup(void);
 
 /** Enable IRQ

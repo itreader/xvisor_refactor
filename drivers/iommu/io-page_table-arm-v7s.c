@@ -179,6 +179,18 @@ struct arm_v7s_io_page_table {
 
 #define ARM_V7S_TCR_PD1                BIT(5)
 
+/**
+ * @brief 把页表项中保存的物理地址转换为可访问的虚拟地址
+ *
+ * @details 表类型表项按 ARM_V7S_TABLE_MASK 取地址，块/页表项按当前级的
+ *          ARM_V7S_LVL_MASK 取地址，再通过宿主地址空间映射换算成虚拟地址。
+ *
+ * @param[in] pte 待解析的页表项
+ * @param[in] lvl 该页表项所在层级（1 或 2）
+ *
+ * @return 成功返回对应的虚拟地址指针；物理地址无法映射时返回 NULL
+ */
+
 static arm_v7s_iopte *iopte_deref(arm_v7s_iopte pte, int lvl)
 {
     int            rc;
@@ -198,6 +210,22 @@ static arm_v7s_iopte *iopte_deref(arm_v7s_iopte pte, int lvl)
 
     return (arm_v7s_iopte *)va;
 }
+
+/**
+ * @brief 分配并清零一级或二级页表
+ *
+ * @details 一级表用 vmm_host_alloc_aligned_pages 按表大小对齐分配，二级表用
+ *          vmm_host_alloc_pages 分配，其它层级直接返回 NULL；随后按 4 字节
+ *          为单位把整张表清零。
+ *
+ * @param[in] lvl 页表层级，仅支持 1 和 2
+ * @param[in] data 页表私有结构，当前实现未使用
+ *
+ * @return 成功返回页表虚拟地址；层级非法或分配失败返回 NULL
+ *
+ * @note 属代码现状，本批仅登记不改：分配结果未做空指针检查就执行清零循环，
+ *       内存不足时会向地址 0 起始的区域写入。
+ */
 
 static void *__arm_v7s_alloc_table(int lvl, struct arm_v7s_io_page_table *data)
 {
@@ -219,6 +247,16 @@ static void *__arm_v7s_alloc_table(int lvl, struct arm_v7s_io_page_table *data)
     return (void *)table;
 }
 
+/**
+ * @brief 释放一级或二级页表占用的宿主页
+ *
+ * @details 按层级算出表大小，换算成页数后调用 vmm_host_free_pages 归还。
+ *
+ * @param[in] table 页表虚拟地址
+ * @param[in] lvl 页表层级，决定表大小
+ * @param[in] data 页表私有结构，未使用
+ */
+
 static void __arm_v7s_free_table(void *table, int lvl, struct arm_v7s_io_page_table *data)
 {
     size_t size = ARM_V7S_TABLE_SIZE(lvl);
@@ -226,10 +264,29 @@ static void __arm_v7s_free_table(void *table, int lvl, struct arm_v7s_io_page_ta
     vmm_host_free_pages((virtual_addr_t)table, VMM_SIZE_TO_PAGE(size));
 }
 
+/**
+ * @brief 页表项写入后的同步屏障
+ *
+ * @details 仅执行一次 SMP 写屏障，保证此前的页表项写入对页表遍历器可见。
+ *
+ * @param[in] ptep 页表项起始地址，未使用
+ * @param[in] num_entries 表项个数，未使用
+ * @param[in] cfg 页表配置，未使用
+ */
+
 static void __arm_v7s_pte_sync(arm_v7s_iopte *ptep, int num_entries, struct io_page_table_cfg *cfg)
 {
     arch_smp_wmb();
 }
+
+/**
+ * @brief 把同一个页表项值写入连续多个表项并同步
+ *
+ * @param[in] ptep 起始表项指针
+ * @param[in] pte 要写入的表项值
+ * @param[in] num_entries 连续写入的表项个数
+ * @param[in] cfg 页表配置，传给同步函数
+ */
 
 static void __arm_v7s_set_pte(arm_v7s_iopte *ptep, arm_v7s_iopte pte, int num_entries, struct io_page_table_cfg *cfg)
 {
@@ -241,6 +298,21 @@ static void __arm_v7s_set_pte(arm_v7s_iopte *ptep, arm_v7s_iopte pte, int num_en
 
     __arm_v7s_pte_sync(ptep, num_entries, cfg);
 }
+
+/**
+ * @brief 把通用 IOMMU 保护标志转换为 ARMv7 短描述符属性位
+ *
+ * @details 基础属性置 NG 与 S；非 MMIO 映射使用 TEX=1 的普通内存属性。未设置
+ *          IO_PGTABLE_QUIRK_NO_PERMS 时设置 AF 与 AP_UNPRIVATE，缺写权限再加
+ *          AP_RDONLY；属性块按层级左移到表项中的位置后再按需设置 XN，MMIO 置
+ *          B 位，可缓存置 B|C 位。
+ *
+ * @param[in] prot VMM_IOMMU_* 保护标志组合
+ * @param[in] lvl 目标页表层级（1 或 2）
+ * @param[in] cfg 页表配置，用于判断 NO_PERMS quirk
+ *
+ * @return 尚未填入输出地址的页表项属性值
+ */
 
 static arm_v7s_iopte arm_v7s_prot_to_pte(int prot, int lvl, struct io_page_table_cfg *cfg)
 {
@@ -274,6 +346,18 @@ static arm_v7s_iopte arm_v7s_prot_to_pte(int prot, int lvl, struct io_page_table
     return pte;
 }
 
+/**
+ * @brief 从 ARMv7 页表项还原通用 IOMMU 保护标志
+ *
+ * @details 总是包含读权限；AP_RDONLY 未置位时加写权限；TEX 为 0 视为 MMIO，
+ *          否则在 C 位置位时视为可缓存；XN 置位时加不可执行标志。
+ *
+ * @param[in] pte 待解析的页表项
+ * @param[in] lvl 该表项所在层级
+ *
+ * @return VMM_IOMMU_* 保护标志组合
+ */
+
 static int arm_v7s_pte_to_prot(arm_v7s_iopte pte, int lvl)
 {
     int           prot = VMM_IOMMU_READ;
@@ -296,6 +380,18 @@ static int arm_v7s_pte_to_prot(arm_v7s_iopte pte, int lvl)
     return prot;
 }
 
+/**
+ * @brief 把普通页/节表项转换为连续（contiguous）表项
+ *
+ * @details 一级：置 CONT_SECTION 位并把类型改为连续节；二级：把 XN 与 TEX 位
+ *          搬到连续页规定的 bit15 与 bit6 起的位置，并把类型位改成连续页。
+ *
+ * @param[in] pte 普通表项
+ * @param[in] lvl 表项层级
+ *
+ * @return 连续表项；层级不支持时原样返回
+ */
+
 static arm_v7s_iopte arm_v7s_pte_to_cont(arm_v7s_iopte pte, int lvl)
 {
     if (lvl == 1) {
@@ -310,6 +406,18 @@ static arm_v7s_iopte arm_v7s_pte_to_cont(arm_v7s_iopte pte, int lvl)
 
     return pte;
 }
+
+/**
+ * @brief 把连续表项还原为普通页/节表项
+ *
+ * @details 与 arm_v7s_pte_to_cont 互为逆操作：一级清除 CONT_SECTION，二级把
+ *          bit15 的 XN 与 bit6 起的 TEX 搬回常规位置并恢复页类型。
+ *
+ * @param[in] pte 连续表项
+ * @param[in] lvl 表项层级
+ *
+ * @return 普通表项；层级不支持时原样返回
+ */
 
 static arm_v7s_iopte arm_v7s_cont_to_pte(arm_v7s_iopte pte, int lvl)
 {
@@ -326,6 +434,18 @@ static arm_v7s_iopte arm_v7s_cont_to_pte(arm_v7s_iopte pte, int lvl)
     return pte;
 }
 
+/**
+ * @brief 判断页表项是否为连续（大页/超级节）表项
+ *
+ * @details 一级仅在非表类型时检查 CONT_SECTION 位；二级则只要类型位不是普通页
+ *          即视为连续页。
+ *
+ * @param[in] pte 待判断的页表项
+ * @param[in] lvl 表项层级
+ *
+ * @return TRUE 表示连续表项，FALSE 表示普通表项
+ */
+
 static bool arm_v7s_pte_is_cont(arm_v7s_iopte pte, int lvl)
 {
     if (lvl == 1 && !ARM_V7S_PTE_IS_TABLE(pte, lvl)) {
@@ -338,6 +458,26 @@ static bool arm_v7s_pte_is_cont(arm_v7s_iopte pte, int lvl)
 }
 
 static int __arm_v7s_unmap(struct arm_v7s_io_page_table *, physical_addr_t, size_t, int, arm_v7s_iopte *);
+
+/**
+ * @brief 在指定层级为一段 IOVA 安装叶表项
+ *
+ * @details 先逐个检查待写入位置：若已有下级表表项，则以该段起始地址递归 unmap
+ *          并释放旧表，以便改写成块表项；若已有其它有效表项则认为是重复映射并
+ *          返回 VMM_ERR_EXIST。随后按 prot 生成属性，置页类型、按 quirk 加 NS
+ *          与 MTK 4GB 位，多表项时转成连续表项并填入输出地址，最后批量写入。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 映射起始 IOVA，仅用于递归 unmap 与索引计算
+ * @param[in] paddr 映射起始物理地址
+ * @param[in] prot VMM_IOMMU_* 保护标志
+ * @param[in] lvl 安装表项的层级
+ * @param[in] num_entries 连续安装的表项个数
+ * @param[in] ptep 首个表项位置
+ *
+ * @return 0 表示成功；VMM_ERR_INVALID 表示旧表释放失败；VMM_ERR_EXIST 表示
+ *         目标表项已被占用
+ */
 
 static int arm_v7s_init_pte(
     struct arm_v7s_io_page_table *data, physical_addr_t iova, physical_addr_t paddr, int prot, int lvl, int num_entries, arm_v7s_iopte *ptep)
@@ -386,6 +526,26 @@ static int arm_v7s_init_pte(
     __arm_v7s_set_pte(ptep, pte, num_entries, cfg);
     return 0;
 }
+
+/**
+ * @brief 递归建立 IOVA 到物理地址的映射
+ *
+ * @details 按 size 与当前层块大小的比值算出可安装的表项数：大于 0 时直接在本层
+ *          安装叶表项；否则（size 小于本层块大小）在 lvl 为 2 时视为错误，否则
+ *          取下一级表：表项为空则分配新表、把其物理地址连同表类型位写入父表项，
+ *          已存在则解析出表指针，然后递归到下一层。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 映射起始 IOVA
+ * @param[in] paddr 映射起始物理地址
+ * @param[in] size 映射长度
+ * @param[in] prot VMM_IOMMU_* 保护标志
+ * @param[in] lvl 当前层级
+ * @param[in] ptep 当前层的表项基址
+ *
+ * @return 0 表示成功；VMM_ERR_NOMEM 表示分配下级表失败；VMM_ERR_INVALID 表示
+ *         在末级仍无法安装表项或父表项初始化失败
+ */
 
 static int __arm_v7s_map(
     struct arm_v7s_io_page_table *data, physical_addr_t iova, physical_addr_t paddr, size_t size, int prot, int lvl, arm_v7s_iopte *ptep)
@@ -437,6 +597,22 @@ static int __arm_v7s_map(
     return __arm_v7s_map(data, iova, paddr, size, prot, lvl + 1, cptep);
 }
 
+/**
+ * @brief 页表操作集的 map 回调
+ *
+ * @details 若 prot 既无读也无写权限则不做任何映射直接返回 0；否则从一级表开始
+ *          递归建立映射。完成后若配置了 IO_PGTABLE_QUIRK_TLBI_ON_MAP，则以
+ *          4KiB 粒度登记并提交一次 TLB 失效，否则只执行 SMP 写屏障。
+ *
+ * @param[in] ops 页表操作集
+ * @param[in] iova 映射起始 IOVA
+ * @param[in] paddr 映射起始物理地址
+ * @param[in] size 映射长度，必须按页对齐
+ * @param[in] prot VMM_IOMMU_* 保护标志
+ *
+ * @return 0 表示成功或无权限可映射；否则为递归建表过程的错误码
+ */
+
 static int arm_v7s_map(struct io_page_table_ops *ops, physical_addr_t iova, physical_addr_t paddr, size_t size, int prot)
 {
     struct arm_v7s_io_page_table *data = io_page_table_ops_to_data(ops);
@@ -464,6 +640,15 @@ static int arm_v7s_map(struct io_page_table_ops *ops, physical_addr_t iova, phys
     return ret;
 }
 
+/**
+ * @brief 释放整套 ARMv7 短描述符页表
+ *
+ * @details 遍历一级表的每个表项，对表类型表项解析出二级表并释放；随后释放一级
+ *          表本身，最后释放页表私有结构。
+ *
+ * @param[in] iop 由 arm_v7s_alloc_page_table 返回的页表实例
+ */
+
 static void arm_v7s_free_page_table(struct io_page_table *iop)
 {
     struct arm_v7s_io_page_table *data = io_page_table_to_data(iop);
@@ -480,6 +665,20 @@ static void arm_v7s_free_page_table(struct io_page_table *iop)
     __arm_v7s_free_table(data->pgd, 1, data);
     vmm_free(data);
 }
+
+/**
+ * @brief 把连续表项拆成 16 个独立的普通表项
+ *
+ * @details 把 ptep 回退到 16 表项组的起始位置，取出连续表项并还原为普通表项，
+ *          然后按块大小递增写入 16 个表项，同步后对该组覆盖的整段范围登记并
+ *          提交 TLB 失效。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 触发拆分的 IOVA
+ * @param[in] idx 该 IOVA 在当前层的表项索引
+ * @param[in] lvl 表项层级
+ * @param[in] ptep 当前层表项基址（已含 idx）
+ */
 
 static void arm_v7s_split_cont(struct arm_v7s_io_page_table *data, physical_addr_t iova, int idx, int lvl, arm_v7s_iopte *ptep)
 {
@@ -502,6 +701,22 @@ static void arm_v7s_split_cont(struct arm_v7s_io_page_table *data, physical_addr
     io_page_table_tlb_add_flush(iop, iova, size, size, TRUE);
     io_page_table_tlb_sync(iop);
 }
+
+/**
+ * @brief 拆分超级节表项并只解除其中一段的映射
+ *
+ * @details 取出超级节的保护属性与输出地址，按 size 遍历整个 1MiB 节范围；跳过
+ *          本次要解除的段，其余各段借助栈上临时表项数组构造出指向二级表的
+ *          表项指针，递归调用 __arm_v7s_map 重新映射为小页。全部成功后把临时
+ *          表项写回父表项，并登记整节的 TLB 失效。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 要解除映射的 IOVA
+ * @param[in] size 要解除映射的长度
+ * @param[in] ptep 超级节表项位置
+ *
+ * @return 成功返回已解除的字节数 size；重新映射失败返回 0 表示未解除
+ */
 
 static int arm_v7s_split_block_unmap(struct arm_v7s_io_page_table *data, physical_addr_t iova, size_t size, arm_v7s_iopte *ptep)
 {
@@ -542,6 +757,24 @@ static int arm_v7s_split_block_unmap(struct arm_v7s_io_page_table *data, physica
     io_page_table_tlb_add_flush(&data->iop, iova, block_size, block_size, TRUE);
     return size;
 }
+
+/**
+ * @brief 递归解除 IOVA 映射
+ *
+ * @details 先取出本层覆盖该范围的表项副本并校验有效性；若是只覆盖单个表项的
+ *          连续表项则先拆分成 16 个普通表项。随后分三种情况：本层正好覆盖该
+ *          范围时批量清零表项，对表类型表项登记部分表遍历失效后递归释放下级表，
+ *          对叶表项登记整块失效并返回 size；若本层是超级节且 size 更小，则调用
+ *          arm_v7s_split_block_unmap 拆分后部分解除；否则继续向下一层递归。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 起始 IOVA
+ * @param[in] size 解除长度
+ * @param[in] lvl 当前层级
+ * @param[in] ptep 当前层表项基址
+ *
+ * @return 已解除的字节数；层级非法或表项无效时返回 0
+ */
 
 static int __arm_v7s_unmap(struct arm_v7s_io_page_table *data, physical_addr_t iova, size_t size, int lvl, arm_v7s_iopte *ptep)
 {
@@ -607,6 +840,19 @@ static int __arm_v7s_unmap(struct arm_v7s_io_page_table *data, physical_addr_t i
     return __arm_v7s_unmap(data, iova, size, lvl + 1, ptep);
 }
 
+/**
+ * @brief 页表操作集的 unmap 回调
+ *
+ * @details 从一级表开始递归解除映射；只要有实际解除的表项，就提交一次 TLB
+ *          同步。
+ *
+ * @param[in] ops 页表操作集
+ * @param[in] iova 起始 IOVA
+ * @param[in] size 解除长度
+ *
+ * @return 实际解除的字节数，0 表示没有解除任何映射
+ */
+
 static int arm_v7s_unmap(struct io_page_table_ops *ops, physical_addr_t iova, size_t size)
 {
     struct arm_v7s_io_page_table *data = io_page_table_ops_to_data(ops);
@@ -620,6 +866,19 @@ static int arm_v7s_unmap(struct io_page_table_ops *ops, physical_addr_t iova, si
 
     return unmapped;
 }
+
+/**
+ * @brief 页表操作集的 IOVA 到物理地址转换回调
+ *
+ * @details 从一级表开始逐层跟随表类型表项直到叶表项；表项无效返回 0，否则用
+ *          该层的地址掩码取出输出地址，再拼上 IOVA 中未被掩码覆盖的低位；
+ *          连续表项的掩码需再放大 16 倍。
+ *
+ * @param[in] ops 页表操作集
+ * @param[in] iova 待转换的 IOVA
+ *
+ * @return 对应的物理地址；未建立映射时返回 0
+ */
 
 static physical_addr_t arm_v7s_iova_to_phys(struct io_page_table_ops *ops, physical_addr_t iova)
 {
@@ -645,6 +904,22 @@ static physical_addr_t arm_v7s_iova_to_phys(struct io_page_table_ops *ops, physi
 
     return (pte & mask) | (iova & ~mask);
 }
+
+/**
+ * @brief 分配一套 ARMv7 短描述符页表
+ *
+ * @details 校验输入/输出地址位宽不超过 32 位、quirks 只包含受支持的四种组合，
+ *          并且启用 MTK 4GB quirk 时必须同时启用 NO_PERMS。通过后分配私有结构，
+ *          安装 map/unmap/iova_to_phys 回调并保存配置副本，随后把 pgsize_bitmap
+ *          限制在 4KiB/64KiB/1MiB/16MiB 之内，填写 TCR（禁用 TTBR1）、PRRR 与
+ *          NMRR 的 TEX 重映射属性，分配并清零一级表，最后把一级表的物理地址
+ *          连同共享性、cache 属性写入 TTBR0，TTBR1 置 0。
+ *
+ * @param[in,out] cfg 页表配置，返回时 pgsize_bitmap 与 arm_v7s_cfg 已被填充
+ * @param[in] cookie IOMMU 驱动私有数据，未使用
+ *
+ * @return 成功返回页表实例；参数或 quirk 不受支持、内存分配失败时返回 NULL
+ */
 
 static struct io_page_table *arm_v7s_alloc_page_table(struct io_page_table_cfg *cfg, void *cookie)
 {
@@ -742,16 +1017,40 @@ struct io_page_table_init_fns io_page_table_arm_v7s_init_fns = {
 
 static struct io_page_table_cfg *cfg_cookie;
 
+/**
+ * @brief 自检用的 TLB 全刷回调，仅校验 cookie
+ *
+ * @param[in] cookie 自检配置指针，必须等于 cfg_cookie
+ */
+
 static void dummy_tlb_flush_all(void *cookie)
 {
     WARN_ON(cookie != cfg_cookie);
 }
+
+/**
+ * @brief 自检用的 TLB 范围失效回调，校验 cookie 与长度合法性
+ *
+ * @details 断言 cookie 与自检配置一致，并断言失效长度与支持的页大小位图有交集。
+ *
+ * @param[in] iova 失效起始地址，未使用
+ * @param[in] size 失效长度
+ * @param[in] granule 失效粒度，未使用
+ * @param[in] leaf 是否仅失效末级表项，未使用
+ * @param[in] cookie 自检配置指针
+ */
 
 static void dummy_tlb_add_flush(physical_addr_t iova, size_t size, size_t granule, bool leaf, void *cookie)
 {
     WARN_ON(cookie != cfg_cookie);
     WARN_ON(!(size & cfg_cookie->pgsize_bitmap));
 }
+
+/**
+ * @brief 自检用的 TLB 同步回调，仅校验 cookie
+ *
+ * @param[in] cookie 自检配置指针，必须等于 cfg_cookie
+ */
 
 static void dummy_tlb_sync(void *cookie)
 {
@@ -768,8 +1067,22 @@ static struct iommu_gather_ops dummy_tlb_ops = {
     ({                                                                                                                                               \
         vmm_lwarning("selftest", "arm-v7s failed\n");                                                                                                \
         selftest_running = FALSE;                                                                                                                    \
-        VMM_ERR_FAIL;                                                                                                                                   \
+        VMM_ERR_FAIL;                                                                                                                                \
     })
+
+/**
+ * @brief ARMv7s 页表分配器的自检流程
+ *
+ * @details 以 32 位地址宽度、NS quirk 与 4KiB/64KiB/1MiB/16MiB 页大小位图构造
+ *          配置，分配页表后依次验证：空表的 IOVA 转换必须失败；对每种页大小
+ *          建立映射、检查重复映射被拒绝以及转换结果正确；部分解除映射后重映射
+ *          仍能正确转换；最后整块解除并重映射验证。
+ *
+ * @return 0 表示全部自检通过；VMM_ERR_INVALID 表示页表分配失败；
+ *         VMM_ERR_FAIL 表示某项检查未通过（内部宏 __FAIL 返回）
+ *
+ * @note 仅在 CONFIG_IOMMU_IO_PGTABLE_ARMV7S_SELFTEST 打开时编译。
+ */
 
 static int __init arm_v7s_do_selftests(void)
 {
@@ -899,11 +1212,23 @@ static int __init arm_v7s_do_selftests(void)
     return 0;
 }
 
+/**
+ * @brief 自检模块初始化入口
+ *
+ * @details 调用 arm_v7s_do_selftests 执行全部检查，并忽略其返回值。
+ *
+ * @return 恒为 VMM_OK
+ */
+
 static int __init arm_v7s_selftest_init(void)
 {
     arm_v7s_do_selftests();
     return VMM_OK;
 }
+
+/**
+ * @brief 自检模块退出入口，无任何清理动作
+ */
 
 static void __exit arm_v7s_selftest_exit(void)
 {

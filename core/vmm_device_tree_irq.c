@@ -19,7 +19,7 @@
  * @file vmm_device_tree_irq.c
  * @author Jimmy Durand Wesolowski <jimmy.durand-wesolowski@openwide.fr>
  * @author Anup Patel (anup@brainfault.org)
- * @brief 设备树中断处理函数
+ * @brief 设备树中断（IRQ）解析与映射实现
  *
  * The source has been largely adapted from the Linux kernel v3.16:
  * drivers/of/irq.c and kernel/irq/irq_domain.c
@@ -43,15 +43,20 @@
 #endif
 
 /**
- * @brief 获取设备树中断的数量
- * @param node 设备树节点指针
- * @return 数量值
+ * @brief          获取设备树节点描述的中断数量
+ *
+ * @param[in]      node 设备树节点指针
+ *
+ * @return         中断数量；无法解析时返回 0
+ *
+ * @note           优先解析 "interrupts-extended" 属性；否则按中断父节点的
+ *                 "#interrupt-cells" 与 "interrupts" 属性长度换算
  */
 uint32_t vmm_device_tree_irq_count(vmm_device_tree_node_t *node)
 {
     int                     rc;
-    uint32_t alen;
-    uint32_t tmp;
+    uint32_t                alen;
+    uint32_t                tmp;
     vmm_device_tree_node_t *parent;
 
     rc = vmm_device_tree_count_phandle_with_args(node, "interrupts-extended", "#interrupt-cells");
@@ -69,7 +74,7 @@ uint32_t vmm_device_tree_irq_count(vmm_device_tree_node_t *node)
     rc = vmm_device_tree_read_u32(parent, "#interrupt-cells", &tmp);
     vmm_device_tree_dref_node(parent);
 
-    if (rc) {
+    if (rc != 0) {
         return 0;
     }
 
@@ -79,9 +84,15 @@ uint32_t vmm_device_tree_irq_count(vmm_device_tree_node_t *node)
 }
 
 /**
- * @brief 查找设备树节点的中断控制器父节点
- * @param child 子设备树节点
- * @return 成功返回匹配的对象指针，未找到返回NULL
+ * @brief          查找设备树节点的中断控制器父节点
+ *
+ * @param[in]      child 子设备树节点指针
+ *
+ * @return         中断控制器父节点指针；未找到返回 NULL
+ *
+ * @note           沿 "interrupt-parent" 属性逐级向上查找，直到节点具备
+ *                 "#interrupt-cells" 属性；调用者负责对返回的节点调用
+ *                 vmm_device_tree_dref_node 释放引用
  */
 vmm_device_tree_node_t *vmm_device_tree_irq_find_parent(vmm_device_tree_node_t *child)
 {
@@ -112,11 +123,16 @@ vmm_device_tree_node_t *vmm_device_tree_irq_find_parent(vmm_device_tree_node_t *
 }
 
 /**
- * @brief 解析设备树节点的第index个中断描述
- * @param device 设备结构体指针
- * @param index 数组中的索引位置
- * @param out_irq 用于返回解析后的中断描述
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          解析设备树节点的第 index 个中断描述
+ *
+ * @param[in]      device  设备树节点指针
+ * @param[in]      index   中断属性数组中的索引位置
+ * @param[out]     out_irq 用于返回解析后的中断描述（phandle 与单元参数）
+ *
+ * @return         VMM_OK 表示成功；其它为错误码
+ *
+ * @note           优先解析 "interrupts-extended" 属性；否则解析 "interrupts"
+ *                 属性，未找到中断父节点时直接按属性取值
  */
 int vmm_device_tree_irq_parse_one(vmm_device_tree_node_t *device, int index, struct vmm_device_tree_phandle_args *out_irq)
 {
@@ -134,7 +150,7 @@ int vmm_device_tree_irq_parse_one(vmm_device_tree_node_t *device, int index, str
 
     pr_debug("%s: dev=%s, index=%d\n", __func__, device->name, index);
 
-    /* Try the new-style interrupts-extended first */
+    /* 优先尝试新式的 interrupts-extended 属性 */
     res = vmm_device_tree_parse_phandle_with_args(device, "interrupts-extended", "#interrupt-cells", index, out_irq);
 
     if (res == VMM_OK) {
@@ -151,13 +167,11 @@ int vmm_device_tree_irq_parse_one(vmm_device_tree_node_t *device, int index, str
     intspec = attr->value;
     pr_debug(" intspec=%d intlen=%d\n", vmm_be32_to_cpu(*intspec), intlen);
 
-    /* Look for the interrupt parent. */
+    /* 查找中断父节点 */
     p = vmm_device_tree_irq_find_parent(device);
 
     if (NULL == p) {
-        /* If no interrupt-parent fount then
-         * read interrupts attribute directly
-         */
+        /* 未找到中断父节点时，直接读取 interrupts 属性取值 */
         res = vmm_device_tree_read_u32_atindex(device, VMM_DEVICE_TREE_INTERRUPTS_ATTR_NAME, &intsize, index);
 
         if (res != VMM_OK) {
@@ -170,7 +184,7 @@ int vmm_device_tree_irq_parse_one(vmm_device_tree_node_t *device, int index, str
         return VMM_OK;
     }
 
-    /* Get size of interrupt specifier */
+    /* 获取中断描述符的单元数 */
     res = vmm_device_tree_read_u32(p, "#interrupt-cells", &intsize);
 
     if (VMM_OK != res) {
@@ -180,13 +194,13 @@ int vmm_device_tree_irq_parse_one(vmm_device_tree_node_t *device, int index, str
 
     pr_debug(" intsize=%d intlen=%d\n", intsize, intlen);
 
-    /* Check index */
+    /* 检查索引是否越界 */
     if ((index + 1) * intsize > intlen) {
         vmm_device_tree_dref_node(p);
         return VMM_ERR_INVALID;
     }
 
-    /* Copy intspec into irq structure */
+    /* 将中断描述复制到输出结构 */
     intspec += index * intsize;
     out_irq->np         = p;
     out_irq->args_count = intsize;
@@ -199,10 +213,12 @@ int vmm_device_tree_irq_parse_one(vmm_device_tree_node_t *device, int index, str
 }
 
 /**
- * @brief 查找匹配设备树节点的中断域
- * @param domain 指向主机中断结构体的指针
- * @param node 设备树节点指针
- * @return 中断处理结果
+ * @brief          中断域匹配回调：判断中断域是否绑定指定设备树节点
+ *
+ * @param[in]      domain 主机中断域指针
+ * @param[in]      node   设备树节点指针
+ *
+ * @return         匹配返回 1，否则返回 0
  */
 static int device_tree_irq_domain_match_node(struct vmm_host_irq_domain *domain, void *node)
 {
@@ -213,30 +229,39 @@ static int device_tree_irq_domain_match_node(struct vmm_host_irq_domain *domain,
     return 0;
 }
 
+/**
+ * @brief          查找绑定指定设备树节点的中断域
+ *
+ * @param[in]      node 设备树节点指针
+ *
+ * @return         匹配的中断域指针；未找到返回 NULL
+ */
 struct vmm_host_irq_domain *vmm_device_tree_irq_domain_find(vmm_device_tree_node_t *node)
 {
-    return vmm_host_irq_domain_match(node, &device_tree_irq_domain_match_node); /**< &device_tree_irq_domain_match_node)成员 */
+    return vmm_host_irq_domain_match(node, &device_tree_irq_domain_match_node);
 }
 
 /**
- * @brief 为设备树节点创建中断映射关系
- * @param irq_data 中断数据指针
- * @return 中断号
+ * @brief          将解析出的设备树中断描述映射为主机中断号
+ *
+ * @param[in]      irq_data 中断描述（phandle 与单元参数）
+ *
+ * @return         主机中断号；失败返回 0 或负错误码
  */
 static uint32_t vmm_device_tree_irq_create_mapping(struct vmm_device_tree_phandle_args *irq_data)
 {
     int                         rc;
     struct vmm_host_irq_domain *domain = NULL;
-    vmm_host_irq_t        *irq    = NULL;
+    vmm_host_irq_t             *irq    = NULL;
     uint64_t                    hw_irq_num;
-    uint32_t hirq;
-    uint32_t type = VMM_IRQ_TYPE_NONE;
+    uint32_t                    hirq;
+    uint32_t                    type = VMM_IRQ_TYPE_NONE;
 
-    if (irq_data->np) {
+    if (irq_data->np != NULL) {
         domain = vmm_device_tree_irq_domain_find(irq_data->np);
 
         if (!domain) {
-            /* If no domain found then fail. */
+            /* 未找到中断域，直接失败 */
             return 0;
         }
     } else {
@@ -245,14 +270,14 @@ static uint32_t vmm_device_tree_irq_create_mapping(struct vmm_device_tree_phandl
 
     pr_debug("Domain %s found\n", domain->of_node->name);
 
-    /* Determine translation */
+    /* 将中断描述翻译为硬件中断号与触发类型 */
     rc = vmm_host_irq_domain_xlate(domain, irq_data->args, irq_data->args_count, &hw_irq_num, &type);
 
     if (rc < 0) {
         return rc;
     }
 
-    /* Create mapping */
+    /* 创建中断映射 */
     rc = vmm_host_irq_domain_create_mapping(domain, hw_irq_num);
 
     if (rc < 0) {
@@ -269,7 +294,7 @@ static uint32_t vmm_device_tree_irq_create_mapping(struct vmm_device_tree_phandl
         return VMM_ERR_FAIL;
     }
 
-    /* Set type if specified and different than the current one */
+    /* 若指定了触发类型且与当前不同，则更新之 */
     if (type != VMM_IRQ_TYPE_NONE && type != irq->state) {
         vmm_host_irq_set_type(hirq, type);
     }
@@ -278,26 +303,27 @@ static uint32_t vmm_device_tree_irq_create_mapping(struct vmm_device_tree_phandl
 }
 
 /**
- * @brief 解析设备树节点的中断并映射到主机中断号
- * @param dev 设备结构体指针
- * @param index 数组中的索引位置
- * @return 中断号
+ * @brief          解析设备树节点的中断并映射为主机中断号
+ *
+ * @param[in]      dev   设备树节点指针
+ * @param[in]      index 中断属性数组中的索引位置
+ *
+ * @return         主机中断号；解析或映射失败返回 0
  */
 uint32_t vmm_device_tree_irq_parse_map(vmm_device_tree_node_t *dev, int index)
 {
     int                                 hirq = 0;
-    struct vmm_device_tree_phandle_args oirq = {.np = NULL,
-                                                .args_count = 0};
+    struct vmm_device_tree_phandle_args oirq = {.np = NULL, .args_count = 0};
 
-    if (vmm_device_tree_irq_parse_one(dev, index, &oirq)) {
+    if (vmm_device_tree_irq_parse_one(dev, index, &oirq) != 0) {
         return 0;
     }
 
-    if (oirq.args_count) {
+    if (oirq.args_count != 0) {
         hirq = vmm_device_tree_irq_create_mapping(&oirq);
     }
 
-    if (oirq.np) {
+    if (oirq.np != NULL) {
         vmm_device_tree_dref_node(oirq.np);
     }
 

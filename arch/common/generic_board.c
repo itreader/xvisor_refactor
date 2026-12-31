@@ -56,6 +56,13 @@ static const struct vmm_device_tree_nodeid *generic_board_matches;
  * Print board information
  */
 
+/**
+ * @brief 设备树匹配迭代回调：打印匹配板级的信息
+ *
+ * @param node 当前匹配到的设备树节点（未使用）
+ * @param match 命中的设备树 nodeid 表项，其 data 指向 struct generic_board
+ * @param data 迭代时传入的用户数据，此处为输出字符设备指针
+ */
 static void generic_board_print_info(vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid *match, void *data)
 {
     const struct generic_board *brd  = match->data;
@@ -68,6 +75,14 @@ static void generic_board_print_info(vmm_device_tree_node_t *node, const struct 
     brd->print_info(cdev);
 }
 
+/**
+ * @brief 打印板级信息
+ *
+ * @param cdev 输出板级信息的字符设备（终端）
+ *
+ * @details 在设备树中查找与 generic_board 匹配表命中的节点，并调用对应
+ *          板级的 print_info 例程；匹配表尚未建立时不做任何输出。
+ */
 void arch_board_print_info(vmm_char_device_t *cdev)
 {
     if (generic_board_matches) {
@@ -79,6 +94,13 @@ void arch_board_print_info(vmm_char_device_t *cdev)
  * Initialization functions
  */
 
+/**
+ * @brief 板级 nascent 阶段初始化
+ *
+ * @return 始终返回 0（成功）
+ *
+ * @details 此时宿主地址空间、堆和设备树已可用，generic 板级无需额外操作。
+ */
 int __init arch_board_nascent_init(void)
 {
     /* Host addr_space, Heap, and Device tree available. */
@@ -88,6 +110,15 @@ int __init arch_board_nascent_init(void)
     return 0;
 }
 
+/**
+ * @brief 设备树匹配迭代回调：执行板级 early 阶段初始化
+ *
+ * @param node 当前匹配到的设备树节点，传给板级的 early_init 例程
+ * @param match 命中的设备树 nodeid 表项，其 data 指向 struct generic_board
+ * @param data 迭代时传入的用户数据（未使用）
+ *
+ * @details 板级未提供 early_init 时直接返回；初始化失败时打印错误信息。
+ */
 static void __init generic_board_early(vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid *match, void *data)
 {
     int                         err;
@@ -104,6 +135,15 @@ static void __init generic_board_early(vmm_device_tree_node_t *node, const struc
     }
 }
 
+/**
+ * @brief 板级 early 阶段初始化
+ *
+ * @return 始终返回 VMM_OK
+ *
+ * @details 此时宿主地址空间、堆、设备树和宿主中断已可用。先由
+ *          "generic_board" nodeid 表建立匹配表，对命中的设备树节点执行
+ *          各板级的 early 初始化，最后初始化时钟框架。
+ */
 int __init arch_board_early_init(void)
 {
     /* Host addr_space, Heap, Device tree, and Host IRQ available.
@@ -131,6 +171,15 @@ int __init arch_board_early_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 设备树匹配迭代回调：执行板级 final 阶段初始化
+ *
+ * @param node 当前匹配到的设备树节点，传给板级的 final_init 例程
+ * @param match 命中的设备树 nodeid 表项，其 data 指向 struct generic_board
+ * @param data 迭代时传入的用户数据（未使用）
+ *
+ * @details 板级未提供 final_init 时直接返回；初始化失败时打印错误信息。
+ */
 static void __init generic_board_final(vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid *match, void *data)
 {
     int                         err;
@@ -147,6 +196,16 @@ static void __init generic_board_final(vmm_device_tree_node_t *node, const struc
     }
 }
 
+/**
+ * @brief 板级 final 阶段初始化
+ *
+ * @return 成功返回 VMM_OK；设备树节点探测（platform 驱动 probe）失败时
+ *         返回对应的错误码
+ *
+ * @details 此时全部 VMM API 均可用。遍历根节点的直接子节点，对带有
+ *          compatible 属性的节点执行 platform 设备探测；随后可选地创建
+ *          视频终端模拟实例，最后执行各板级的 final 初始化。
+ */
 int __init arch_board_final_init(void)
 {
     int                     rc;

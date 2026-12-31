@@ -93,7 +93,20 @@ static const unsigned char fb_cvt_vbi_tab[] = {
     10 /* custom   */
 };
 
-/* returns hperiod * 1000 */
+/**
+ * @brief 估算行周期（单位为 1/1000 行周期）
+ *
+ * @details 以一帧的总时间 1e9/f_refresh 纳秒为基数，减去垂直消隐所占的
+ *          时间（普通模式取 550us 最小垂直同步/后沿，缩减消隐模式取
+ *          460us 最小垂直消隐），再除以每帧的总行数（含上下边距并按
+ *          隔行系数折算）得到单行周期。返回值乘以 1000 便于后续整数
+ *          运算保持精度。
+ *
+ * @param[in] cvt CVT 计算上下文，需已填好 @c f_refresh、@c yres、
+ *                @c v_margin、@c interlace 和 @c flags 等字段
+ *
+ * @return 行周期 × 1000（单位：1/1000 行周期）
+ */
 static uint32_t fb_cvt_hperiod(struct fb_cvt_data *cvt)
 {
     uint32_t num = udiv32(1000000000, cvt->f_refresh);
@@ -110,7 +123,17 @@ static uint32_t fb_cvt_hperiod(struct fb_cvt_data *cvt)
     return 2 * udiv32(num, den);
 }
 
-/* returns ideal duty cycle * 1000 */
+/**
+ * @brief 计算理想的水平占空比 ×1000
+ *
+ * @details 由 GTF 常数 C'、M' 与估算行周期按公式
+ *          @c (1000*C' - M'*hperiod/1000)/256 求出理想占空比，结果以
+ *          千分之一为单位表示水平有效区占整行的比例。
+ *
+ * @param[in] cvt CVT 计算上下文，需已算出 @c hperiod
+ *
+ * @return 理想占空比 ×1000
+ */
 static uint32_t fb_cvt_ideal_duty_cycle(struct fb_cvt_data *cvt)
 {
     uint32_t c_prime      = (FB_CVT_GTF_C - FB_CVT_GTF_J) * (FB_CVT_GTF_K) + 256 * FB_CVT_GTF_J;
@@ -119,6 +142,19 @@ static uint32_t fb_cvt_ideal_duty_cycle(struct fb_cvt_data *cvt)
 
     return (1000 * c_prime - ((m_prime * h_period_est) / 1000)) / 256;
 }
+
+/**
+ * @brief 计算水平消隐像素数
+ *
+ * @details 缩减消隐模式固定取 160 像素；普通模式按理想占空比反推：
+ *          占空比低于 20% 时按最低 20% 计算，否则按
+ *          @c active*D/(100000-D) 计算（D 为千分比）。最后把结果向下
+ *          对齐到 2 个单元（16 像素）的整数倍。
+ *
+ * @param[in] cvt CVT 计算上下文，需已算出 @c active_pixels 与 @c hperiod
+ *
+ * @return 水平消隐像素数（已按单元大小对齐）
+ */
 
 static uint32_t fb_cvt_hblank(struct fb_cvt_data *cvt)
 {
@@ -142,6 +178,17 @@ static uint32_t fb_cvt_hblank(struct fb_cvt_data *cvt)
     return hblank;
 }
 
+/**
+ * @brief 计算水平同步脉冲宽度
+ *
+ * @details 缩减消隐模式固定为 32 像素；普通模式取行总像素的 8%
+ *          （@c 8*htotal/100）。结果都向下对齐到单元大小 8 像素。
+ *
+ * @param[in] cvt CVT 计算上下文，普通模式需已算出 @c htotal
+ *
+ * @return 水平同步脉冲宽度（像素）
+ */
+
 static uint32_t fb_cvt_hsync(struct fb_cvt_data *cvt)
 {
     uint32_t hsync;
@@ -155,6 +202,19 @@ static uint32_t fb_cvt_hsync(struct fb_cvt_data *cvt)
     hsync &= ~(FB_CVT_CELLSIZE - 1);
     return hsync;
 }
+
+/**
+ * @brief 计算垂直消隐行数
+ *
+ * @details 缩减消隐模式以 460us 最小垂直消隐除以行周期再加 1 行；普通
+ *          模式以 550us 最小同步/后沿时间折算后再加最小前廊。得到的结果
+ *          还要与“同步宽度 + 最小后廊 + 最小前廊”的硬性下限比较，取
+ *          两者较大值，避免消隐区不足以容纳同步脉冲。
+ *
+ * @param[in] cvt CVT 计算上下文，需已算出 @c hperiod 与 @c vsync
+ *
+ * @return 垂直消隐行数
+ */
 
 static uint32_t fb_cvt_vbi_lines(struct fb_cvt_data *cvt)
 {
@@ -178,6 +238,19 @@ static uint32_t fb_cvt_vbi_lines(struct fb_cvt_data *cvt)
     return act_vbi_lines;
 }
 
+/**
+ * @brief 计算每帧总行数
+ *
+ * @details 在有效行数（按隔行系数折算）基础上叠加上下边距、隔行补偿
+ *          与垂直消隐行数；最后用按位或保证在隔行模式下总行数为奇数
+ *          （隔行要求半帧行数为整数）。
+ *
+ * @param[in] cvt CVT 计算上下文，需已算出 @c yres、@c v_margin、
+ *                @c interlace 与 @c vsync
+ *
+ * @return 每帧总行数
+ */
+
 static uint32_t fb_cvt_vtotal(struct fb_cvt_data *cvt)
 {
     uint32_t vtotal = udiv32(cvt->yres, cvt->interlace);
@@ -187,6 +260,19 @@ static uint32_t fb_cvt_vtotal(struct fb_cvt_data *cvt)
 
     return vtotal;
 }
+
+/**
+ * @brief 计算像素时钟频率
+ *
+ * @details 缩减消隐模式用 @c f_refresh*vtotal*htotal/1000 直接算出 kHz
+ *          值；普通模式用 @c htotal*1000000/hperiod 换算。随后把结果
+ *          向下取整到 250kHz 的整数倍，再乘 1000 换算成 Hz 返回。
+ *
+ * @param[in] cvt CVT 计算上下文，需已算出 @c htotal、@c vtotal、
+ *                @c f_refresh 与 @c hperiod
+ *
+ * @return 像素时钟（Hz，250kHz 对齐）
+ */
 
 static uint32_t fb_cvt_pixclock(struct fb_cvt_data *cvt)
 {
@@ -204,6 +290,19 @@ static uint32_t fb_cvt_pixclock(struct fb_cvt_data *cvt)
 
     return pixclock;
 }
+
+/**
+ * @brief 判定分辨率对应的 CVT 标准宽高比
+ *
+ * @details 依次按 4:3、16:9、16:10、5:4、15:9 精确整除关系匹配，
+ *          命中即返回对应的编号（0..4，与 @c fb_cvt_vbi_tab 下标对应）。
+ *          都不匹配时打印提示、返回保留编号 7（自定义），并把
+ *          @c cvt->status 置 1 表示非标准时序。
+ *
+ * @param[in,out] cvt CVT 计算上下文，非标准时会写 @c status
+ *
+ * @return 宽高比编号 0..4，7 表示非 CVT 标准
+ */
 
 static uint32_t fb_cvt_aspect_ratio(struct fb_cvt_data *cvt)
 {
@@ -229,6 +328,20 @@ static uint32_t fb_cvt_aspect_ratio(struct fb_cvt_data *cvt)
 
     return aspect;
 }
+
+/**
+ * @brief 按 CVT 命名规则打印模式名称
+ *
+ * @details 先以兆像素（保留三位小数）描述分辨率与刷新率，非标准时序
+ *          直接输出 "Not a CVT standard" 形式；标准时序则依次拼接兆像素
+ *          整数部分、".xxxM"、宽高比字符（3/4/9/A）以及缩减消隐时的
+ *          "-R" 后缀，最后整行打印。缓冲区从堆上申请 256 字节，申请失败
+ *          时静默返回。
+ *
+ * @param[in] cvt CVT 计算上下文
+ *
+ * @return 无
+ */
 
 static void fb_cvt_print_name(struct fb_cvt_data *cvt)
 {
@@ -291,6 +404,19 @@ static void fb_cvt_print_name(struct fb_cvt_data *cvt)
     vmm_free(buf);
 }
 
+/**
+ * @brief 把 CVT 计算结果写回显示模式结构
+ *
+ * @details 填充刷新率、像素时钟（由 Hz 换算成皮秒）、四个边距与两个
+ *          同步宽度；同步极性先清除两个 HIGH_ACT 位，缩减消隐模式置
+ *          水平正极性，否则置垂直正极性。@c xres/@c yres 不改动。
+ *
+ * @param[in] cvt 已算出全部时序参数的 CVT 上下文
+ * @param[in,out] mode 待填充的显示模式
+ *
+ * @return 无
+ */
+
 static void fb_cvt_convert_to_mode(struct fb_cvt_data *cvt, struct fb_videomode *mode)
 {
     mode->refresh      = cvt->f_refresh;
@@ -311,20 +437,22 @@ static void fb_cvt_convert_to_mode(struct fb_cvt_data *cvt, struct fb_videomode 
     }
 }
 
-/*
- * Calculate mode using VESA(TM) CVT
- * @mode: pointer to fb_videomode; xres, yres, refresh and vmode must be
- *        pre-filled with the desired values
- * @margins: add margin to calculation (1.8% of xres and yres)
- * @rb: compute with reduced blanking (for flatpanels)
+/**
+ * @brief 按 VESA CVT 规则计算一套显示时序
  *
- * RETURNS:
- * 0 for success
- * @mode is filled with computed values.  If interlaced, the refresh field
- * will be filled with the field rate (2x the frame rate)
+ * @details 以 @p mode 中预填的 @c xres/@c yres/@c refresh/@c vmode 为输入，
+ *          依次求出宽高比、行周期、垂直同步宽度、总行数、水平消隐与
+ *          同步宽度、像素时钟及前后廊，再把结果回填到 @p mode。隔行模式
+ *          下内部按半帧计算、@c f_refresh 加倍，填回的 @c refresh 为场频。
+ *          输入为 0 时打印错误并返回 1；刷新率不是 50/60/70/85Hz、
+ *          缩减消隐却非 60Hz、或宽高比非标准时仅告警并把内部 @c status
+ *          置 1，仍继续计算。@p margins 打开时按分辨率的 1.8% 增加边距。
  *
- * DESCRIPTION:
- * Computes video timings using VESA(TM) Coordinated Video Timings
+ * @param[in,out] mode 输入期望分辨率/刷新率，输出完整时序
+ * @param[in] margins 非 0 表示计算 1.8% 的显示边距
+ * @param[in] rb 非 0 表示使用缩减消隐（适合平板显示器）
+ *
+ * @return 0 表示成功，1 表示输入参数无效
  */
 int fb_find_mode_cvt(struct fb_videomode *mode, int margins, int rb)
 {

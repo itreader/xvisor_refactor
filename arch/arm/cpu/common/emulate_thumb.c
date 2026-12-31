@@ -29,7 +29,18 @@
 #include <vmm_scheduler.h>
 #include <vmm_vcpu_irq.h>
 
-/** FIXME: Emulate Thumb instructions */
+/**
+ * @brief 模拟 Thumb 指令（FIXME: 尚未实现）
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param inst 待模拟的 Thumb 指令编码
+ * @return vcpu 为空或不是普通 VCPU 时返回 VMM_ERR_FAIL；
+ *         否则挂起该 VCPU 后返回 VMM_OK
+ *
+ * @details Thumb 模式模拟尚未支持，遇到 Thumb 指令时直接调用
+ *          cpu_vcpu_halt 挂起该虚拟 CPU。
+ */
 int emulate_thumb_inst(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t inst)
 {
     /* Sanity check */

@@ -70,11 +70,22 @@ extern const struct imsic_local_config *imsic_get_local_config(uint32_t cpu);
 
 #else
 
+/**
+ * @brief 未启用 RISC-V IMSIC 时取全局 MSI 配置的桩
+ *
+ * @return 恒为 NULL，调用方须据此放弃 IMSIC 路径
+ */
 static inline const struct imsic_global_config *imsic_get_global_config(void)
 {
     return NULL;
 }
 
+/**
+ * @brief 未启用 RISC-V IMSIC 时取某 Hart 本地 MSI 配置的桩
+ *
+ * @param[in] cpu Hart 编号，本实现未使用
+ * @return 恒为 NULL
+ */
 static inline const struct imsic_local_config *imsic_get_local_config(uint32_t cpu)
 {
     return NULL;

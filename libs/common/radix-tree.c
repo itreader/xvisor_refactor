@@ -18,7 +18,14 @@
  *
  * @file radix-tree.c
  * @author Pranavkumar Sawargaonkar (pranav.sawargaonkar@gmail.com)
- * @brief Implementation of Radix Trees.
+ * @brief 基数树（radix tree）实现
+ *
+ * @details 键空间为 64 位无符号整数，每层按 6 位（64 个槽位）分段，
+ *          树高即层数；高度 h 可容纳的最大键为 2^(6h) - 1。内部节点为
+ *          struct radix_tree_node，叶子槽位既可直接存数据项，也可存带
+ *          RADIX_TREE_INDIRECT_PTR 标记的下一层节点指针；root->rnode 在
+ *          树高为 0 时直接保存数据项。插入/删除持写锁，查找与迭代持
+ *          读锁，迭代以“块”（叶子内连续槽位）为单位进行。
  *
  * The source has been largely adapted from:
  * linux-xxx/lib/radix-tree.c
@@ -70,6 +77,22 @@ struct radix_tree_node {
 static uint64_t height_to_maxindex[RADIX_TREE_MAX_PATH + 1];
 static bool     height_to_maxindex_init_done = FALSE;
 
+/**
+ * @brief 计算指定高度的基数树能容纳的最大键值
+ *
+ * @details 每层消耗 RADIX_TREE_MAP_SHIFT（6）位索引，高度 height 共可
+ *          表示 height × 6 位；剩余低位全部置 1 即为该高度的最大键。
+ *          可表示位数超过 64 位时返回全 1，没有可表示位时返回 0。
+ *
+ * @param[in] height 树高（0 表示只有根槽位，可存 1 个键）
+ *
+ * @return 该高度下的最大键值
+ *
+ * @note 掩码用 unsigned long 计算：ARCH_BITS_PER_LONG 为 32 时，
+ *       shift >= 32 的分支直接返回 0，其余分支的掩码也只有 32 位，
+ *       32 位架构下算出的 maxindex 远小于真实可表示范围。
+ *       属代码现状，本批仅登记不改。
+ */
 static uint64_t __maxindex(uint32_t height)
 {
     uint32_t width = height * RADIX_TREE_MAP_SHIFT;
@@ -86,6 +109,15 @@ static uint64_t __maxindex(uint32_t height)
     return ~0UL >> shift;
 }
 
+/**
+ * @brief 惰性初始化“高度到最大键值”的查找表
+ *
+ * @details 首次调用时按数组下标（即树高）逐个填入 __maxindex 的结果，
+ *          并置位初始化标志，后续调用直接返回。
+ *
+ * @note 初始化标志没有任何锁保护，多个 CPU 同时首次插入时可能并发执行
+ *       填充，属于良性竞争但缺少显式同步。属代码现状，本批仅登记不改。
+ */
 static void radix_tree_init_maxindex(void)
 {
     uint32_t i;
@@ -101,25 +133,55 @@ static void radix_tree_init_maxindex(void)
     height_to_maxindex_init_done = TRUE;
 }
 
+/**
+ * @brief 给节点指针打上“间接指针”标记
+ *
+ * @details 基数树要求被存指针按 2 字节对齐，因此用最低位区分根槽位保存
+ *          的是数据项（0）还是指向下一层的节点（1）。
+ *
+ * @param[in] ptr 节点指针，可为 NULL
+ *
+ * @return 置位 RADIX_TREE_INDIRECT_PTR 后的指针
+ */
 static inline void *ptr_to_indirect(void *ptr)
 {
     return (void *)((uint64_t)ptr | RADIX_TREE_INDIRECT_PTR);
 }
 
+/**
+ * @brief 去掉指针上的“间接指针”标记
+ *
+ * @param[in] ptr 带标记的指针
+ *
+ * @return 清除 RADIX_TREE_INDIRECT_PTR 后的指针
+ */
 static inline void *indirect_to_ptr(void *ptr)
 {
     return (void *)((uint64_t)ptr & ~RADIX_TREE_INDIRECT_PTR);
 }
 
-/*
- * This assumes that the caller has performed appropriate preallocation, and
- * that the caller has pinned this thread of control to the current CPU.
+/**
+ * @brief 分配并清零一个基数树内部节点
+ *
+ * @details 直接用 vmm_zalloc 从内核堆申请，节点的 slots 全为 NULL、
+ *          count 与 height 为 0，由调用者填写。
+ *
+ * @param[in] root 所属基数树根（本实现未使用，预留给预分配/缓存机制）
+ *
+ * @return 成功返回清零后的节点；内存不足返回 NULL
  */
 static struct radix_tree_node *radix_tree_node_alloc(struct radix_tree_root *root)
 {
     return vmm_zalloc(sizeof(struct radix_tree_node));
 }
 
+/**
+ * @brief 释放一个基数树内部节点
+ *
+ * @details 先把 slots[0] 与 count 清空再归还内存，避免残留引用。
+ *
+ * @param[in] node 待释放的节点
+ */
 static inline void radix_tree_node_free(struct radix_tree_node *node)
 {
     node->slots[0] = NULL;
@@ -128,9 +190,17 @@ static inline void radix_tree_node_free(struct radix_tree_node *node)
     vmm_free(node);
 }
 
-/*
- *  Return the maximum key which can be store into a
- *  radix tree with height HEIGHT.
+/**
+ * @brief 查询指定高度的基数树可容纳的最大键值
+ *
+ * @details 先确保查找表已完成初始化，再按下标取表。
+ *
+ * @param[in] height 树高
+ *
+ * @return 该高度下的最大键值
+ *
+ * @note height 必须不大于 RADIX_TREE_MAX_PATH，函数内没有做越界检查。
+ *       属代码现状，本批仅登记不改。
  */
 static inline uint64_t radix_tree_maxindex(uint32_t height)
 {
@@ -139,8 +209,17 @@ static inline uint64_t radix_tree_maxindex(uint32_t height)
     return height_to_maxindex[height];
 }
 
-/*
- *  Extend a radix tree so it can store key @index.
+/**
+ * @brief 增高基数树直到能容纳给定键值
+ *
+ * @details 先算出需要的高度，若树为空则只更新 root->height；否则反复
+ *          新建一层根节点，把旧根挂到新根的 slots[0]，并在新根不是叶子
+ *          层时修正旧根的 parent 指针，最后把新根标记为间接指针。
+ *
+ * @param[in,out] root  基数树根
+ * @param[in]     index 需要容纳的键值
+ *
+ * @return 成功返回 0；新节点内存不足返回 VMM_ERR_NOMEM（此时树保持原状）
  */
 static int radix_tree_extend(struct radix_tree_root *root, uint64_t index)
 {
@@ -193,12 +272,19 @@ out:
 }
 
 /**
- *  radix_tree_insert    -    insert into a radix tree
- *  @root:      radix tree root
- *  @index:     index key
- *  @item:      item to insert
+ * @brief 把数据项插入基数树的指定键位置
  *
- *  Insert an item into the radix tree at position @index.
+ * @details 先加写锁；若 index 超过当前最大键则先增高树，然后从根逐层
+ *          下降，途中遇到空节点就新建并挂到父节点对应槽位，到达叶子后
+ *          若目标槽位已被占用则返回 VMM_ERR_EXIST，否则写入 item 并
+ *          递增父节点计数。键空间为 64 位，每层 6 位。
+ *
+ * @param[in,out] root  基数树根
+ * @param[in]     index 键值
+ * @param[in]     item  待插入的数据项，不能为 NULL，也不能带间接指针标记
+ *
+ * @return 成功返回 0；item 非法返回 VMM_ERR_INVALID；该键已存在返回
+ *         VMM_ERR_EXIST；节点内存不足返回 VMM_ERR_NOMEM
  */
 int radix_tree_insert(struct radix_tree_root *root, uint64_t index, void *item)
 {
@@ -273,9 +359,18 @@ out:
     return rc;
 }
 
-/*
- * is_slot == 1 : search for the slot.
- * is_slot == 0 : search for the node.
+/**
+ * @brief 查找键对应的数据项或槽位指针（内部通用实现）
+ *
+ * @details 加读锁后处理两种形态：root->rnode 不是间接指针时树高为 0，
+ *          只有键 0 有效；否则按高度逐层下降，比较 index 与 maxindex
+ *          排除越界键，最终返回叶槽位地址或其指向的数据项。
+ *
+ * @param[in] root    基数树根
+ * @param[in] index   键值
+ * @param[in] is_slot 非 0 返回槽位指针（void **），0 返回数据项
+ *
+ * @return 找到时返回槽位地址或数据项；键不存在、越界或树为空返回 NULL
  */
 static void *radix_tree_lookup_element(struct radix_tree_root *root, uint64_t index, int is_slot)
 {
@@ -335,17 +430,15 @@ static void *radix_tree_lookup_element(struct radix_tree_root *root, uint64_t in
 }
 
 /**
- *  radix_tree_lookup_slot    -    lookup a slot in a radix tree
- *  @root:      radix tree root
- *  @index:     index key
+ * @brief 查找键对应的槽位指针
  *
- *  Returns:  the slot corresponding to the position @index in the
- *  radix tree @root. This is useful for update-if-exists operations.
+ * @details 返回槽位本身而非其中的值，便于“存在则更新”的场景；对槽位
+ *          解引用必须通过 radix_tree_deref_slot 完成。
  *
- *  This function can be called under rcu_read_lock iff the slot is not
- *  modified by radix_tree_replace_slot, otherwise it must be called
- *  exclusive from other writers. Any dereference of the slot must be done
- *  using radix_tree_deref_slot.
+ * @param[in] root  基数树根
+ * @param[in] index 键值
+ *
+ * @return 槽位地址；键不存在时返回 NULL
  */
 void **radix_tree_lookup_slot(struct radix_tree_root *root, uint64_t index)
 {
@@ -353,16 +446,12 @@ void **radix_tree_lookup_slot(struct radix_tree_root *root, uint64_t index)
 }
 
 /**
- *  radix_tree_lookup    -    perform lookup operation on a radix tree
- *  @root:      radix tree root
- *  @index:     index key
+ * @brief 查找键对应的数据项
  *
- *  Lookup the item at the position @index in the radix tree @root.
+ * @param[in] root  基数树根
+ * @param[in] index 键值
  *
- *  This function can be called under rcu_read_lock, however the caller
- *  must manage lifetimes of leaf nodes (eg. RCU may also be used to free
- *  them safely). No RCU barriers are required to access or modify the
- *  returned item, however.
+ * @return 找到的数据项；键不存在时返回 NULL
  */
 void *radix_tree_lookup(struct radix_tree_root *root, uint64_t index)
 {
@@ -370,12 +459,24 @@ void *radix_tree_lookup(struct radix_tree_root *root, uint64_t index)
 }
 
 /**
- * radix_tree_next_chunk - find next chunk of slots for iteration
+ * @brief 从迭代器当前位置查找下一个可遍历的槽位块
  *
- * @root:   radix tree root
- * @iter:   iterator state
- * @flags:  RADIX_TREE_ITER_* flags and tag index
- * Returns: pointer to chunk first slot, or NULL if iteration is over
+ * @details 一个块是叶子节点内一段最多 64 个连续槽位。函数先处理单槽位
+ *          树（树高为 0），否则按 iter->next_index 从根下降定位叶子，
+ *          命中后回填 iter->index 为本块首索引、iter->next_index 为本块
+ *          之后的索引，并返回块首槽位地址。index 与 next_index 同时为 0
+ *          表示迭代结束。
+ *
+ * @param[in]     root  基数树根
+ * @param[in,out] iter  迭代器状态
+ * @param[in]     flags RADIX_TREE_ITER_* 标志（本实现未使用）
+ *
+ * @return 块首槽位地址；没有更多块或索引越界时返回 NULL
+ *
+ * @note 两个问题：一是 flags 与 iter->tags 完全未处理，按标签迭代实际
+ *       不可用；二是中间层节点为空（稀疏树）时会跳回 restart 用同一个
+ *       index 重新下降，路径不变而索引不前进，会陷入死循环。
+ *       属代码现状，本批仅登记不改。
  */
 void **radix_tree_next_chunk(struct radix_tree_root *root, struct radix_tree_iter *iter, unsigned flags)
 {
@@ -431,7 +532,7 @@ restart:
 
     node = rnode;
 
-    while (1) {
+    for (;;) {
         /* This is leaf-node */
         if (!shift) {
             break;
@@ -457,24 +558,17 @@ restart:
 }
 
 /**
- *  radix_tree_next_hole    -    find the next hole (not-present entry)
- *  @root:      tree root
- *  @index:     index key
- *  @max_scan:  maximum range to search
+ * @brief 向后查找第一个空槽位（未存放数据项的键）
  *
- *  Search the set [index, min(index+max_scan-1, MAX_INDEX)] for the lowest
- *  indexed hole.
+ * @details 从 index 开始逐个调用 radix_tree_lookup，最多检查 max_scan 个
+ *          键；键回绕到 0 时提前结束。
  *
- *  Returns: the index of the hole if found, otherwise returns an index
- *  outside of the set specified (in which case 'return - index >= max_scan'
- *  will be true). In rare cases of index wrap-around, 0 will be returned.
+ * @param[in] root     基数树根
+ * @param[in] index    起始键值
+ * @param[in] max_scan 最多扫描的键个数
  *
- *  radix_tree_next_hole may be called under rcu_read_lock. However, like
- *  radix_tree_gang_lookup, this will not atomically search a snapshot of
- *  the tree at a single point in time. For example, if a hole is created
- *  at index 5, then subsequently a hole is created at index 10,
- *  radix_tree_next_hole covering both indexes may return 10 if called
- *  under rcu_read_lock.
+ * @return 找到的空槽位键值；未找到时返回越过扫描范围的键值（可用
+ *         “返回值 - index >= max_scan”判断）
  */
 uint64_t radix_tree_next_hole(struct radix_tree_root *root, uint64_t index, uint64_t max_scan)
 {
@@ -496,24 +590,16 @@ uint64_t radix_tree_next_hole(struct radix_tree_root *root, uint64_t index, uint
 }
 
 /**
- *  radix_tree_prev_hole    -    find the prev hole (not-present entry)
- *  @root:      tree root
- *  @index:     index key
- *  @max_scan:  maximum range to search
+ * @brief 向前查找第一个空槽位
  *
- *  Search backwards in the range [max(index-max_scan+1, 0), index]
- *  for the first hole.
+ * @details 从 index 开始逐键向前检查，最多检查 max_scan 个键；键回绕到
+ *         ULONG_MAX 时提前结束。
  *
- *  Returns: the index of the hole if found, otherwise returns an index
- *  outside of the set specified (in which case 'index - return >= max_scan'
- *  will be true). In rare cases of wrap-around, ULONG_MAX will be returned.
+ * @param[in] root     基数树根
+ * @param[in] index    起始键值
+ * @param[in] max_scan 最多扫描的键个数
  *
- *  radix_tree_next_hole may be called under rcu_read_lock. However, like
- *  radix_tree_gang_lookup, this will not atomically search a snapshot of
- *  the tree at a single point in time. For example, if a hole is created
- *  at index 10, then subsequently a hole is created at index 5,
- *  radix_tree_prev_hole covering both indexes may return 5 if called under
- *  rcu_read_lock.
+ * @return 找到的空槽位键值；未找到时返回越过扫描范围的键值
  */
 uint64_t radix_tree_prev_hole(struct radix_tree_root *root, uint64_t index, uint64_t max_scan)
 {
@@ -535,23 +621,18 @@ uint64_t radix_tree_prev_hole(struct radix_tree_root *root, uint64_t index, uint
 }
 
 /**
- *  radix_tree_gang_lookup - perform multiple lookup on a radix tree
- *  @root:      radix tree root
- *  @results:   where the results of the lookup are placed
- *  @first_index:   start the lookup from this key
- *  @max_items: place up to this many items at *results
+ * @brief 按键升序批量查找数据项
  *
- *  Performs an index-ascending scan of the tree for present items.  Places
- *  them at *@results and returns the number of items which were placed at
- *  *@results.
+ * @details 用块迭代器从 first_index 开始遍历，把每个非空槽位里的数据项
+ *          （去掉间接标记）依次写入 results，凑满 max_items 个或遍历结束
+ *          即返回。实现为朴素逐块扫描，不是原子快照。
  *
- *  The implementation is naive.
+ * @param[in]  root        基数树根
+ * @param[out] results     结果数组，容量至少 max_items
+ * @param[in]  first_index 起始键值
+ * @param[in]  max_items   最多返回的项数，为 0 时直接返回 0
  *
- *  Like radix_tree_lookup, radix_tree_gang_lookup may be called under
- *  rcu_read_lock. In this case, rather than the returned results being
- *  an atomic snapshot of the tree at a single point in time, the semantics
- *  of an RCU protected gang lookup are as though multiple radix_tree_lookups
- *  have been issued in individual locks, and results stored in 'results'.
+ * @return 实际写入 results 的项数
  */
 uint32_t radix_tree_gang_lookup(struct radix_tree_root *root, void **results, uint64_t first_index, uint32_t max_items)
 {
@@ -580,22 +661,22 @@ uint32_t radix_tree_gang_lookup(struct radix_tree_root *root, void **results, ui
 }
 
 /**
- *  radix_tree_gang_lookup_slot - perform multiple slot lookup on radix tree
- *  @root:      radix tree root
- *  @results:   where the results of the lookup are placed
- *  @indices:   where their indices should be placed (but usually NULL)
- *  @first_index:   start the lookup from this key
- *  @max_items: place up to this many items at *results
+ * @brief 按键升序批量查找槽位
  *
- *  Performs an index-ascending scan of the tree for present items.  Places
- *  their slots at *@results and returns the number of items which were
- *  placed at *@results.
+ * @details 与 radix_tree_gang_lookup 相同，但写入 results 的是槽位地址，
+ *          并可同时回填每个槽位对应的键值。槽位内容需用
+ *          radix_tree_deref_slot 解引用。
  *
- *  The implementation is naive.
+ * @param[in]  root        基数树根
+ * @param[out] results     槽位地址数组，容量至少 max_items
+ * @param[out] indices     可选，写入各槽位对应的键值，可为 NULL
+ * @param[in]  first_index 起始键值
+ * @param[in]  max_items   最多返回的槽位数，为 0 时直接返回 0
  *
- *  Like radix_tree_gang_lookup as far as RCU and locking goes. Slots must
- *  be dereferenced with radix_tree_deref_slot, and if using only RCU
- *  protection, radix_tree_deref_slot may fail requiring a retry.
+ * @return 实际写入 results 的槽位数
+ *
+ * @note 只在块内跳过空槽位，块首槽位为空时仍会被当作结果返回，因此
+ *       结果中可能混入空槽位。属代码现状，本批仅登记不改。
  */
 uint32_t radix_tree_gang_lookup_slot(struct radix_tree_root *root, void ***results, uint64_t *indices, uint64_t first_index, uint32_t max_items)
 {
@@ -624,8 +705,14 @@ uint32_t radix_tree_gang_lookup_slot(struct radix_tree_root *root, void ***resul
 }
 
 /**
- *  radix_tree_shrink    -    shrink height of a radix tree to minimal
- *  @root       radix tree root
+ * @brief 在不丢数据的前提下尽量降低树高
+ *
+ * @details 当根节点只有一个孩子且该孩子位于 slots[0] 时，可以把孩子提升
+ *          为新的根并释放旧根，循环执行直到不满足条件。若根不是间接
+ *          指针则打印告警并放弃收缩。降到树高 0 时给被释放节点的
+ *          slots[0] 打上间接标记，促使无锁读者重试。
+ *
+ * @param[in,out] root 基数树根
  */
 static inline void radix_tree_shrink(struct radix_tree_root *root)
 {
@@ -697,13 +784,17 @@ static inline void radix_tree_shrink(struct radix_tree_root *root)
 }
 
 /**
- *  radix_tree_delete    -    delete an item from a radix tree
- *  @root:      radix tree root
- *  @index:     index key
+ * @brief 删除指定键上的数据项
  *
- *  Remove the item at @index from the radix tree rooted at @root.
+ * @details 加写锁后按高度下降定位叶槽位；取出数据项后自底向上把沿途
+ *          节点计数减一，计数归零的节点被回收，若仍有孩子则视情况收缩
+ *          树高，最后把树清空或保留剩余结构。删除过程中被摘下的节点会
+ *          延迟到下一轮循环再释放。
  *
- *  Returns the address of the deleted item, or NULL if it was not present.
+ * @param[in,out] root  基数树根
+ * @param[in]     index 待删除的键值
+ *
+ * @return 被删除的数据项；该键不存在或越界时返回 NULL
  */
 void *radix_tree_delete(struct radix_tree_root *root, uint64_t index)
 {

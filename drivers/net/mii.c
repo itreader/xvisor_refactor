@@ -33,6 +33,21 @@
 #include <linux/module.h>
 #include <linux/netdevice.h>
 
+/**
+ * @brief 读取 MII 自协商寄存器并翻译为 ethtool 广告位图
+ *
+ * @details 通过 mii_if_info 注册的 mdio_read 读取指定寄存器，再交给
+ *          mii_lpa_to_ethtool_lpa_t 转换成 ADVERTISED_* 掩码。
+ *
+ * @param[in] mii MII 接口信息
+ * @param[in] addr MII 寄存器地址（如 MII_ADVERTISE、MII_LPA）
+ *
+ * @return 转换后的 ADVERTISED_* 位掩码
+ *
+ * @note 属代码现状，本批仅登记不改：未判断 mdio_read 的负返回值，
+ *       读取失败时会被当作全 1 数据参与模式转换。
+ */
+
 static uint32_t mii_get_an(struct mii_if_info *mii, uint16_t addr)
 {
     int advert;
@@ -43,14 +58,20 @@ static uint32_t mii_get_an(struct mii_if_info *mii, uint16_t addr)
 }
 
 /**
- * mii_ethtool_gset - get settings that are specified in @ecmd
- * @mii: MII interface
- * @ecmd: requested ethtool_cmd
+ * @brief 读取 MII PHY 的连接设置并填充 ethtool 命令结构
  *
- * The @ecmd parameter is expected to have been cleared before calling
- * mii_ethtool_gset().
+ * @details 先按固定能力（10/100 Mbps 全半双工、自协商、双绞线、MII）填写
+ *          supported，若支持 GMII 再补充 1000 Mbps 两种双工；随后读取 BMCR、
+ *          BMSR 以及（GMII 时的）CTRL1000、STAT1000。BMCR 开启自协商时，
+ *          合并本端广告、千兆广告，并在协商完成时合并对端 LPA 与 STAT1000，
+ *          取双方交集按 1000/100/10 的顺序选择速率与双工；自协商关闭时直接
+ *          由 BMCR 的速率位与全双工位推导。最后把双工状态同步到
+ *          @c mii->full_duplex。
  *
- * Returns 0 for success, negative on error.
+ * @param[in] mii MII 接口信息
+ * @param[out] ecmd ethtool 命令结构，调用前须已清零
+ *
+ * @return 恒返回 0
  */
 int mii_ethtool_gset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 {
@@ -131,11 +152,20 @@ int mii_ethtool_gset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 }
 
 /**
- * mii_ethtool_sset - set settings that are specified in @ecmd
- * @mii: MII interface
- * @ecmd: requested ethtool_cmd
+ * @brief 按 ethtool 请求配置 MII PHY 的速率、双工与自协商
  *
- * Returns 0 for success, negative on error.
+ * @details 依次校验速率（10/100/1000）、双工、端口类型、收发器类型、PHY
+ *          地址、自协商取值，并在请求 1000 Mbps 时要求支持 GMII，任一不满足
+ *          返回 -EINVAL。自协商开启时要求至少广告一种速率，随后在保留
+ *          ADVERTISE/CTRL1000 其它位的前提下替换速率与双工广告位，仅在有
+ *          变化时写寄存器，最后置位 ANENABLE|ANRESTART 强制重新协商并清除
+ *          force_media。自协商关闭时清除相关 BMCR 位后按请求写入速率与双工，
+ *          并置位 force_media 标记为强制模式。
+ *
+ * @param[in,out] mii MII 接口信息，更新 advertising/full_duplex/force_media
+ * @param[in] ecmd 期望的设置
+ *
+ * @return 参数合法并完成配置返回 0，参数非法返回 -EINVAL
  */
 int mii_ethtool_sset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 {
@@ -242,8 +272,14 @@ int mii_ethtool_sset(struct mii_if_info *mii, struct ethtool_cmd *ecmd)
 }
 
 /**
- * mii_check_gmii_support - check if the MII supports Gb interfaces
- * @mii: the MII interface
+ * @brief 探测 PHY 是否支持千兆速率
+ *
+ * @details 读取 BMSR，若扩展状态能力位 ESTATEN 置位，再读 ESTATUS 并检查
+ *          1000BASE-T 全双工或半双工能力位。
+ *
+ * @param[in] mii MII 接口信息
+ *
+ * @return 支持千兆返回 1，否则返回 0
  */
 int mii_check_gmii_support(struct mii_if_info *mii)
 {
@@ -263,10 +299,14 @@ int mii_check_gmii_support(struct mii_if_info *mii)
 }
 
 /**
- * mii_link_ok - is link status up/ok
- * @mii: the MII interface
+ * @brief 查询 MII PHY 的链路状态
  *
- * Returns 1 if the MII reports link status up/ok, 0 otherwise.
+ * @details 先对 BMSR 做一次哑读，使部分 PHY 锁存最新状态，再读一次并检查
+ *          BMSR_LSTATUS 位。
+ *
+ * @param[in] mii MII 接口信息
+ *
+ * @return 链路已建立返回 1，否则返回 0
  */
 int mii_link_ok(struct mii_if_info *mii)
 {
@@ -281,10 +321,14 @@ int mii_link_ok(struct mii_if_info *mii)
 }
 
 /**
- * mii_nway_restart - restart NWay (autonegotiation) for this interface
- * @mii: the MII interface
+ * @brief 重启 MII PHY 的自协商
  *
- * Returns 0 on success, negative on error.
+ * @details 仅当 BMCR 中自协商已使能时才置位 BMCR_ANRESTART 并写回，
+ *          否则视为错误。
+ *
+ * @param[in] mii MII 接口信息
+ *
+ * @return 成功返回 0，自协商未开启返回 -EINVAL
  */
 int mii_nway_restart(struct mii_if_info *mii)
 {
@@ -304,12 +348,13 @@ int mii_nway_restart(struct mii_if_info *mii)
 }
 
 /**
- * mii_check_link - check MII link status
- * @mii: MII interface
+ * @brief 检查链路状态并在变化时更新载波标志
  *
- * If the link status changed (previous != current), call
- * netif_carrier_on() if current link status is Up or call
- * netif_carrier_off() if current link status is Down.
+ * @details 比较 mii_link_ok 的当前结果与 netif_carrier_ok 记录的历史状态：
+ *          由断到通调用 netif_carrier_on，由通到断调用 netif_carrier_off，
+ *          状态未变化时不做任何操作。
+ *
+ * @param[in] mii MII 接口信息
  */
 void mii_check_link(struct mii_if_info *mii)
 {
@@ -324,13 +369,22 @@ void mii_check_link(struct mii_if_info *mii)
 }
 
 /**
- * mii_check_media - check the MII interface for a duplex change
- * @mii: the MII interface
- * @ok_to_print: OK to print link up/down messages
- * @init_media: OK to save duplex mode in @mii
+ * @brief 检查 MII 链路与双工状态，必要时打印链路事件
  *
- * Returns 1 if the duplex mode changed, 0 if not.
- * If the media type is forced, always returns 0.
+ * @details 强制媒体模式下直接返回 0。否则比较历史与当前载波状态：
+ *          - 非初始化调用且状态未变化时认为只是抖动，直接返回；
+ *          - 无载波时关闭载波标志，@p ok_to_print 非零则打印 link down；
+ *          - 有载波时打开载波标志，取本端广告（非初始化时优先使用缓存的
+ *            mii->advertising）与对端 LPA，必要时再读 STAT1000，用
+ *            mii_nway_result 计算公共模式与双工；千兆全双工位会强制全双工。
+ *          随后按需打印速率/双工/对端 LPA，并在初始化调用或双工发生变化时
+ *          更新 @c mii->full_duplex。
+ *
+ * @param[in] mii MII 接口信息
+ * @param[in] ok_to_print 非零时允许打印链路状态变化
+ * @param[in] init_media 非零表示初始化调用，跳过抖动判断并强制刷新双工
+ *
+ * @return 双工模式发生变化（或初始化调用）返回 1，否则返回 0
  */
 uint32_t mii_check_media(struct mii_if_info *mii, uint32_t ok_to_print, uint32_t init_media)
 {
@@ -429,14 +483,21 @@ uint32_t mii_check_media(struct mii_if_info *mii, uint32_t ok_to_print, uint32_t
 
 #if 0
 /**
- * generic_mii_ioctl - main MII ioctl interface
- * @mii_if: the MII interface
- * @mii_data: MII ioctl data structure
- * @cmd: MII ioctl command
- * @duplex_chg_out: pointer to @duplex_changed status if there was no
- *  ioctl error
+ * @brief 通用 MII ioctl 入口（未编译）
  *
- * Returns 0 on success, negative on error.
+ * @details 该函数整体位于 @c \#if 0 中，当前不参与编译。其逻辑为：先按
+ *          phy_id_mask/reg_num_mask 规范化请求参数，SIOCGMIIPHY 回填 PHY 地址
+ *          后与 SIOCGMIIREG 一起走读寄存器路径；SIOCSMIIREG 在写之前，若目标
+ *          正是本 PHY，则根据 BMCR 的 RESET/ANENABLE 位更新 force_media 与
+ *          full_duplex（据此报告双工变化），并缓存 MII_ADVERTISE 的写入值；
+ *          其他命令返回 -EOPNOTSUPP。最终按需设置 *duplex_chg_out。
+ *
+ * @param[in,out] mii_if MII 接口信息，更新 force_media/full_duplex/advertising
+ * @param[in,out] mii_data MII ioctl 数据，读操作时回填 val_out
+ * @param[in] cmd ioctl 命令
+ * @param[out] duplex_chg_out 非空时输出双工是否变化
+ *
+ * @return 成功返回 0，不支持的命令返回 -EOPNOTSUPP
  */
 int generic_mii_ioctl(struct mii_if_info *mii_if,
                       struct mii_ioctl_data *mii_data, int cmd,

@@ -26,41 +26,97 @@
 
 #include <vmm_types.h>
 
+/**
+ * @brief 无符号 64 位整数除法
+ *
+ * @param value 被除数
+ * @param divisor 除数
+ * @return value 除以 divisor 的商
+ */
 static inline uint64_t arch_udiv64(uint64_t value, uint64_t divisor)
 {
     return value / divisor;
 }
 
+/**
+ * @brief 无符号 64 位整数取模
+ *
+ * @param value 被除数
+ * @param divisor 除数
+ * @return value 除以 divisor 的余数
+ */
 static inline uint64_t arch_umod64(uint64_t value, uint64_t divisor)
 {
     return value % divisor;
 }
 
+/**
+ * @brief 有符号 64 位整数除法
+ *
+ * @param value 被除数
+ * @param divisor 除数
+ * @return value 除以 divisor 的商（向零取整）
+ */
 static inline int64_t arch_sdiv64(int64_t value, int64_t divisor)
 {
     return value / divisor;
 }
 
+/**
+ * @brief 有符号 64 位整数取模
+ *
+ * @param value 被除数
+ * @param divisor 除数
+ * @return value 除以 divisor 的余数（符号与被除数一致）
+ */
 static inline int64_t arch_smod64(int64_t value, int64_t divisor)
 {
     return value % divisor;
 }
 
+/**
+ * @brief 无符号 32 位整数除法
+ *
+ * @param value 被除数
+ * @param divisor 除数
+ * @return value 除以 divisor 的商
+ */
 static inline uint32_t arch_udiv32(uint32_t value, uint32_t divisor)
 {
     return value / divisor;
 }
 
+/**
+ * @brief 无符号 32 位整数取模
+ *
+ * @param value 被除数
+ * @param divisor 除数
+ * @return value 除以 divisor 的余数
+ */
 static inline uint32_t arch_umod32(uint32_t value, uint32_t divisor)
 {
     return value % divisor;
 }
 
+/**
+ * @brief 有符号 32 位整数除法
+ *
+ * @param value 被除数
+ * @param divisor 除数
+ * @return value 除以 divisor 的商（向零取整）
+ */
 static inline int32_t arch_sdiv32(int32_t value, int32_t divisor)
 {
     return value / divisor;
 }
 
+/**
+ * @brief 有符号 32 位整数取模
+ *
+ * @param value 被除数
+ * @param divisor 除数
+ * @return value 除以 divisor 的余数（符号与被除数一致）
+ */
 static inline int32_t arch_smod32(int32_t value, int32_t divisor)
 {
     return value % divisor;

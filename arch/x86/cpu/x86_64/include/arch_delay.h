@@ -25,15 +25,26 @@
 
 #include <vmm_types.h>
 
-/** FIXME: Low-level delay loop */
+/**
+ * @brief 低层空转延迟循环（FIXME：尚未实现真正的定时延迟）
+ *
+ * 仅以自减空循环消耗时间，实际时长取决于 CPU 频率与编译器优化。
+ *
+ * @param count 循环次数（为 0 时行为由 --count 下溢决定，调用方应避免 0）
+ */
 static inline void arch_delay_loop(uint64_t count)
 {
-    while (--count)
-        ;
+    while (--count) {
+    }
 }
 
-/** FIXME: Estimated cycles for given loop count
- *  Note: This can be processor specific
+/**
+ * @brief 估算给定循环次数对应的周期数（FIXME：粗略估计）
+ *
+ * 当前按每循环约 2 个周期估算；该比例与处理器具体实现相关。
+ *
+ * @param count 延迟循环次数
+ * @return 估算的总周期数（count * 2）
  */
 static inline uint64_t arch_delay_loop_cycles(uint64_t count)
 {

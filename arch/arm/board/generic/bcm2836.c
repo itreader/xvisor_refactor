@@ -39,6 +39,20 @@
  * Initialization functions
  */
 
+/**
+ * @brief BCM2836 板级 early 阶段初始化
+ *
+ * @param node 与该板级匹配的设备树节点（用作 unmap 的目标）
+ *
+ * @return 成功返回 VMM_OK；未找到 "brcm,bcm2836-l1-intc" 节点返回
+ *         VMM_ERR_NODEV；regmap 失败返回其错误码；prescaler 计算为 0
+ *         时返回 VMM_ERR_INVALID
+ *
+ * @details 查找本地中断控制器节点并映射其寄存器，按通用定时器频率换算
+ *          本地定时器 prescaler 值后写入 PRESCALER 寄存器，最后解除映射。
+ *          注意：switch 中 19200000 与 1000000 两个分支缺少 break，
+ *          实际会落入 default 分支重新计算 prescaler。
+ */
 static int __init bcm2836_early_init(vmm_device_tree_node_t *node)
 {
     int                     rc = VMM_OK;
@@ -91,6 +105,15 @@ done:
     return rc;
 }
 
+/**
+ * @brief BCM2836 板级 final 阶段初始化
+ *
+ * @param node 与该板级匹配的设备树节点（未使用）
+ *
+ * @return 始终返回 VMM_OK
+ *
+ * @details BCM2836 无 final 阶段操作。
+ */
 static int __init bcm2836_final_init(vmm_device_tree_node_t *node)
 {
     /* Nothing to do here. */

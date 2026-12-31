@@ -93,6 +93,14 @@ struct m25p {
     vmm_block_device_t *block_device;
 };
 
+/**
+ * @brief 由内嵌的 mtd_info 反查所属的 m25p 私有结构
+ *
+ * @param[in] mtd 指向 struct m25p 中的 mtd 成员
+ *
+ * @return 包含该 mtd 成员的 struct m25p 指针
+ */
+
 static inline struct m25p *mtd_to_m25p(struct mtd_info *mtd)
 {
     return container_of(mtd, struct m25p, mtd);

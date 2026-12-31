@@ -67,6 +67,19 @@ struct goldfish_rtc {
     struct rtc_device *rtc;
 };
 
+/**
+ * @brief 读取 Goldfish RTC 的闹钟设置
+ *
+ * @details 先读 TIMER_ALARM_LOW（硬件同时锁存高 32 位）再读 TIMER_ALARM_HIGH，
+ *          拼成 64 位纳秒值并换算为秒，再拆解为日历时间；
+ *          最后按 TIMER_ALARM_STATUS 填写 enabled 标志。结构体先整体清零。
+ *
+ * @param[in] dev RTC 设备，private 指向 struct goldfish_rtc
+ * @param[out] alrm 输出的闹钟信息（时间与使能状态）
+ *
+ * @return 始终返回 0
+ */
+
 static int goldfish_rtc_read_alarm(struct rtc_device *dev, struct rtc_wkalrm *alrm)
 {
     uint64_t             rtc_alarm;
@@ -95,6 +108,21 @@ static int goldfish_rtc_read_alarm(struct rtc_device *dev, struct rtc_wkalrm *al
 
     return 0;
 }
+
+/**
+ * @brief 设置或取消 Goldfish RTC 闹钟
+ *
+ * @details 实现要点：
+ *          - enabled 非 0 时把日历时间换算为纳秒，先写 TIMER_ALARM_HIGH
+ *            再写 TIMER_ALARM_LOW（写低位寄存器即激活闹钟）；
+ *          - enabled 为 0 时表示取消闹钟，仅当 ALARM_STATUS 显示闹钟处于
+ *            激活状态时才向 TIMER_CLEAR_ALARM 写 1。
+ *
+ * @param[in] dev RTC 设备，private 指向 struct goldfish_rtc
+ * @param[in] alrm 待设置的闹钟信息
+ *
+ * @return 始终返回 0
+ */
 
 static int goldfish_rtc_set_alarm(struct rtc_device *dev, struct rtc_wkalrm *alrm)
 {
@@ -126,6 +154,17 @@ static int goldfish_rtc_set_alarm(struct rtc_device *dev, struct rtc_wkalrm *alr
     return 0;
 }
 
+/**
+ * @brief 使能或禁止 Goldfish RTC 闹钟中断
+ *
+ * @details 向 TIMER_IRQ_ENABLED 写入 1（使能）或 0（禁止）。
+ *
+ * @param[in] dev RTC 设备，private 指向 struct goldfish_rtc
+ * @param[in] enabled 非 0 表示使能闹钟中断，0 表示禁止
+ *
+ * @return 始终返回 0
+ */
+
 static int goldfish_rtc_alarm_irq_enable(struct rtc_device *dev, uint32_t enabled)
 {
     void                *base;
@@ -143,6 +182,18 @@ static int goldfish_rtc_alarm_irq_enable(struct rtc_device *dev, uint32_t enable
     return 0;
 }
 
+/**
+ * @brief Goldfish RTC 闹钟中断处理
+ *
+ * @details 向 TIMER_CLEAR_INTERRUPT 写 1 清除中断，然后调用 rtc_update_irq()
+ *          以上报 1 个事件，事件类型为 RTC_IRQF | RTC_AF（闹钟中断）。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev_id 注册时传入的 struct goldfish_rtc 指针
+ *
+ * @return 始终返回 VMM_IRQ_HANDLED
+ */
+
 static vmm_irq_return_t goldfish_rtc_interrupt(int irq, void *dev_id)
 {
     struct goldfish_rtc *rtcdrv = dev_id;
@@ -154,6 +205,18 @@ static vmm_irq_return_t goldfish_rtc_interrupt(int irq, void *dev_id)
 
     return VMM_IRQ_HANDLED;
 }
+
+/**
+ * @brief 读取 Goldfish RTC 当前时间
+ *
+ * @details 先读 TIMER_TIME_LOW（硬件同时锁存高 32 位）再读 TIMER_TIME_HIGH，
+ *          拼成 64 位纳秒值后除以 NSEC_PER_SEC 得到秒数，再拆解为日历时间。
+ *
+ * @param[in] dev RTC 设备，private 指向 struct goldfish_rtc
+ * @param[out] tm 输出的当前日历时间
+ *
+ * @return 始终返回 0
+ */
 
 static int goldfish_rtc_read_time(struct rtc_device *dev, struct rtc_time *tm)
 {
@@ -177,6 +240,18 @@ static int goldfish_rtc_read_time(struct rtc_device *dev, struct rtc_time *tm)
     return 0;
 }
 
+/**
+ * @brief 设置 Goldfish RTC 当前时间
+ *
+ * @details 把日历时间换算为秒并乘以 NSEC_PER_SEC 得到纳秒值，
+ *          先写 TIMER_TIME_HIGH 再写 TIMER_TIME_LOW（写低位即生效）。
+ *
+ * @param[in] dev RTC 设备，private 指向 struct goldfish_rtc
+ * @param[in] tm 待设置的日历时间
+ *
+ * @return 始终返回 0
+ */
+
 static int goldfish_rtc_set_time(struct rtc_device *dev, struct rtc_time *tm)
 {
     struct goldfish_rtc *rtcdrv;
@@ -199,6 +274,22 @@ static const struct rtc_class_ops goldfish_rtc_ops = {
     .read_alarm       = goldfish_rtc_read_alarm,
     .set_alarm        = goldfish_rtc_set_alarm,
     .alarm_irq_enable = goldfish_rtc_alarm_irq_enable};
+
+/**
+ * @brief Goldfish RTC 设备探测
+ *
+ * @details 实现要点：
+ *          - 分配并清零设备私有结构；
+ *          - 映射第 0 个寄存器区域，解析第 0 个中断映射；
+ *          - 注册中断处理；
+ *          - 通过 rtc_device_register() 注册 RTC 设备，并把私有结构保存为
+ *            设备驱动数据供 remove 使用；
+ *          - 任一步失败按逆序注销中断、解除映射并释放内存。
+ *
+ * @param[in] dev 匹配到的设备（compatible 为 "google,goldfish-rtc"）
+ *
+ * @return VMM_OK 表示成功，否则为 VMM_ERR_NOMEM、VMM_ERR_NODEV 或注册错误码
+ */
 
 static int goldfish_rtc_probe(vmm_device_t *dev)
 {
@@ -253,6 +344,17 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief Goldfish RTC 设备移除
+ *
+ * @details 注销 RTC 设备、注销中断处理、解除寄存器映射并释放私有结构，
+ *          最后把设备驱动数据清空。
+ *
+ * @param[in] dev 待移除的设备
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_INVALID 表示驱动数据为空（未成功探测）
+ */
+
 static int goldfish_rtc_remove(vmm_device_t *dev)
 {
     struct goldfish_rtc *rtcdrv = vmm_device_driver_get_data(dev);
@@ -282,10 +384,25 @@ static vmm_driver_t goldfish_rtc_driver = {
     .remove      = goldfish_rtc_remove,
 };
 
+/**
+ * @brief Goldfish RTC 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 goldfish_rtc_driver，匹配
+ *          "google,goldfish-rtc" 设备树节点后触发 probe。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init goldfish_rtc_driver_init(void)
 {
     return vmm_device_driver_register_driver(&goldfish_rtc_driver);
 }
+
+/**
+ * @brief Goldfish RTC 驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 goldfish_rtc_driver，触发已绑定设备的 remove。
+ */
 
 static void __exit goldfish_rtc_driver_exit(void)
 {

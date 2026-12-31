@@ -14,7 +14,7 @@
  *
  * @file ipu_common.c
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief This file contains the IPU driver common API functions.
+ * @brief IPUv3 驱动公共层：探测与时钟、通道/缓冲区管理、中断与帧同步
  *
  * @ingroup IPU
  */
@@ -57,46 +57,127 @@ static vmm_irq_return_t ipu_sync_irq_handler(int irq, void *desc);
 static vmm_irq_return_t ipu_err_irq_handler(int irq, void *desc);
 #endif /* 0 */
 
+/**
+ * @brief 从逻辑通道编码中取出指定缓冲类型对应的 IDMAC 通道号
+ *
+ * @details 逻辑通道号按缓冲类型分段，每段 6 位：把通道号右移
+ *          6 乘以缓冲类型的位数后屏蔽低 6 位即得物理 DMA 通道号。
+ *
+ * @param[in] ch 逻辑通道编码
+ * @param[in] type 缓冲类型（输入、输出、图形输入、alpha 输入等）
+ *
+ * @return 6 位 IDMAC 通道号，无对应通道时为 NO_DMA
+ */
+
 static inline uint32_t channel_2_dma(ipu_channel_t ch, ipu_buffer_t type)
 {
     return ((uint32_t)ch >> (6 * type)) & 0x3F;
 };
+
+/**
+ * @brief 判断 DMA 通道是否为 IC 处理通道
+ *
+ * @details IC 通道号为 11 到 22，其中 17、18 保留不用。
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 是 IC 通道返回 1，否则返回 0
+ */
 
 static inline int _ipu_is_ic_chan(uint32_t dma_chan)
 {
     return (((dma_chan >= 11) && (dma_chan <= 22) && (dma_chan != 17) && (dma_chan != 18)));
 }
 
+/**
+ * @brief 判断 DMA 通道是否为 VDI 输出通道
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 通道 5（VDI 输出）返回 1，否则返回 0
+ */
+
 static inline int _ipu_is_vdi_out_chan(uint32_t dma_chan)
 {
     return (dma_chan == 5);
 }
+
+/**
+ * @brief 判断 DMA 通道是否为 IC 图形（叠加）输入通道
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 通道 14 或 15 返回 1，否则返回 0
+ */
 
 static inline int _ipu_is_ic_graphic_chan(uint32_t dma_chan)
 {
     return (dma_chan == 14 || dma_chan == 15);
 }
 
-/* Either DP BG or DP FG can be graphic window */
+/**
+ * @brief 判断 DMA 通道是否为 DP 图形窗口通道
+ *
+ * @details DP 的背景层与前景层都可以作为图形窗口，分别对应通道 23 与 27。
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 通道 23 或 27 返回 1，否则返回 0
+ */
 static inline int _ipu_is_dp_graphic_chan(uint32_t dma_chan)
 {
     return (dma_chan == 23 || dma_chan == 27);
 }
+
+/**
+ * @brief 判断 DMA 通道是否为 IC 旋转（IRT）通道
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 通道 45 到 50 返回 1，否则返回 0
+ */
 
 static inline int _ipu_is_irt_chan(uint32_t dma_chan)
 {
     return ((dma_chan >= 45) && (dma_chan <= 50));
 }
 
+/**
+ * @brief 判断 DMA 通道是否由 DMFC 服务
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 通道 23 到 29 返回 1，否则返回 0
+ */
+
 static inline int _ipu_is_dmfc_chan(uint32_t dma_chan)
 {
     return ((dma_chan >= 23) && (dma_chan <= 29));
 }
 
+/**
+ * @brief 判断 DMA 通道是否由 SMFC 服务（CSI 到内存通路）
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 通道 0 到 3 返回 1，否则返回 0
+ */
+
 static inline int _ipu_is_smfc_chan(uint32_t dma_chan)
 {
     return ((dma_chan >= 0) && (dma_chan <= 3));
 }
+
+/**
+ * @brief 判断 DMA 通道是否支持三缓冲模式
+ *
+ * @details 只有通道 8、9、10、13、21、23、27、28 支持，且要求 IPU 硬件版本
+ *          不低于 IPU_V3DEX（读取全局变量 g_ipu_hw_rev）。
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 支持三缓冲返回 1，否则返回 0
+ */
 
 static inline int _ipu_is_trb_chan(uint32_t dma_chan)
 {
@@ -106,16 +187,31 @@ static inline int _ipu_is_trb_chan(uint32_t dma_chan)
         (g_ipu_hw_rev >= IPU_V3DEX));
 }
 
-/*
- * We usually use IDMAC 23 as full plane and IDMAC 27 as partial
- * plane.
- * IDMAC 23/24/28/41 can drive a display respectively - primary
- * IDMAC 27 depends on IDMAC 23 - nonprimary
+/**
+ * @brief 判断 DMA 通道是否为主显示通道
+ *
+ * @details 主显示通道为 23、24、28、41；通道 27 依赖通道 23，属于非主显示。
+ *
+ * @param[in] dma_chan IDMAC 通道号
+ *
+ * @return 是主显示通道返回 1，否则返回 0
  */
 static inline int _ipu_is_primary_disp_chan(uint32_t dma_chan)
 {
     return ((dma_chan == 23) || (dma_chan == 24) || (dma_chan == 28) || (dma_chan == 41));
 }
+
+/**
+ * @brief 判断中断号属于同步（帧结束）中断还是错误中断
+ *
+ * @details 中断状态寄存器每组 32 个中断，寄存器序号为 irq/32 + 1。
+ *          序号 1 到 4、7、8、11 到 15 为同步中断寄存器；5、6、9、10
+ *          为错误中断寄存器。
+ *
+ * @param[in] irq IPU 内部中断号
+ *
+ * @return 同步中断返回 1，错误中断返回 0
+ */
 
 static inline int _ipu_is_sync_irq(uint32_t irq)
 {
@@ -143,6 +239,22 @@ static const char *const ipu_pixel_clock_sel[2][3] = {
     {"ipu1", "ipu1_di0", "ipu1_di1"},
     {"ipu2", "ipu2_di0", "ipu2_di1"}
 };
+
+/**
+ * @brief 建立并启用 IPU 的 DI 像素时钟树
+ *
+ * @details 依次注册 DI0/DI1 的像素时钟选择器（mux）、分频器（div）与门控
+ *          （gate），把两个选择器的父时钟设为 IPU 总线时钟，再取得
+ *          di0/di1 与 di0_sel/di1_sel 四个时钟句柄。寄存器名按 pdata->id
+ *          在 ipu1/ipu2 前缀之间选择。任一步失败都打印错误并返回相应错误码。
+ *
+ * @param[in] ipu IPU 实例，注册得到的时钟句柄写入其中
+ * @param[in] pdata 平台数据，id 决定时钟命名前缀
+ *
+ * @return 成功返回 0，否则返回负错误码
+ *
+ * @note 中途失败时已注册的时钟不会回滚。属代码现状，本批仅登记不改。
+ */
 
 static int ipu_clock_setup_enable(struct ipu_soc *ipu, struct ipu_pltfm_data *pdata)
 {
@@ -247,6 +359,18 @@ static int ipu_clock_setup_enable(struct ipu_soc *ipu, struct ipu_pltfm_data *pd
     return 0;
 }
 
+/**
+ * @brief 触发 IPU 内存接口软复位并等待完成
+ *
+ * @details 向 IPU_MEM_RST 写入 0x807FFFFF（置位复位并保留相关配置位），
+ *          随后轮询 bit31 直到硬件清零，每次间隔 1 毫秒，最多 1000 次；
+ *          超时返回 VMM_ERR_TIME。
+ *
+ * @param[in] ipu IPU 实例
+ *
+ * @return 复位完成返回 0，超时返回 VMM_ERR_TIME
+ */
+
 static int ipu_mem_reset(struct ipu_soc *ipu)
 {
     int timeout = 1000;
@@ -264,6 +388,17 @@ static int ipu_mem_reset(struct ipu_soc *ipu)
     return 0;
 }
 
+/**
+ * @brief 按编号取得在线的 IPU 实例
+ *
+ * @details 编号越界或对应实例尚未上线时返回错误指针，调用者需用
+ *          IS_ERR()/VMM_IS_ERR() 判断。
+ *
+ * @param[in] id IPU 编号
+ *
+ * @return 成功返回实例指针，否则返回携带 VMM_ERR_NODEV 的错误指针
+ */
+
 struct ipu_soc *ipu_get_soc(int id)
 {
     if (id >= MXC_IPU_MAX_NUM) {
@@ -277,6 +412,15 @@ struct ipu_soc *ipu_get_soc(int id)
 
 VMM_ERR_XPORT_SYMBOL_GPL(ipu_get_soc);
 
+/**
+ * @brief 增加 IPU 总线时钟引用并使其保持开启
+ *
+ * @details 调用 clock_enable() 打开 IPU 总线时钟；由于该时钟在探测阶段已
+ *          预先 enable，此处失败被视为不可恢复错误，直接 BUG()。
+ *
+ * @param[in] ipu IPU 实例
+ */
+
 void _ipu_get(struct ipu_soc *ipu)
 {
     int ret;
@@ -288,10 +432,27 @@ void _ipu_get(struct ipu_soc *ipu)
     }
 }
 
+/**
+ * @brief 释放一次 IPU 总线时钟引用
+ *
+ * @details 与 _ipu_get() 配对，调用 clock_disable()。由于时钟在探测阶段
+ *          已预先 enable，计数归零时只是回落到该基础引用，不会真正断电。
+ *
+ * @param[in] ipu IPU 实例
+ */
+
 void _ipu_put(struct ipu_soc *ipu)
 {
     clock_disable(ipu->ipu_clock);
 }
+
+/**
+ * @brief 关闭 HSP 使用的 IPU 时钟
+ *
+ * @details 实际就是 _ipu_put()，用于 HSP 协处理器一侧释放对 IPU 时钟的引用。
+ *
+ * @param[in] ipu IPU 实例
+ */
 
 void ipu_disable_hsp_clock(struct ipu_soc *ipu)
 {
@@ -320,14 +481,26 @@ static const struct vmm_device_tree_nodeid imx_ipuv3_device_tree_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, imx_ipuv3_device_tree_ids);
 
-/*!
- * This function is called by the driver framework to initialize the IPU
- * hardware.
+/**
+ * @brief IPU 设备探测与初始化
  *
- * @param   dev The device structure for the IPU passed in by the
- *          driver framework.
+ * @details 由设备驱动框架在匹配到 fsl,imx6q-ipu 时调用：
+ *          - 分配平台数据，读取设备树属性 bypass_reset，并分配实例编号；
+ *          - 按设备类型（IPUv3H/V3M/其它）修正寄存器基址，映射 CM、IC、
+ *            IDMAC、DP、DC、DMFC、DI0/1、SMFC、CSI0/1、CPMEM、TPMEM、
+ *            DC 模板、VDI 与显示区寄存器，任一映射失败返回 VMM_ERR_NOMEM；
+ *          - 解析同步与错误两个中断号；
+ *          - 取得并使能总线时钟，标记实例上线并记录到设备私有数据；
+ *          - 未指定 bypass_reset 时复位设备、复位 IPU 内存、初始化显示通路
+ *            并把 MCU 访问窗口一分为二；
+ *          - 建立 DI 像素时钟树，设置同步通道与 CSI 通道为高优先级，
+ *            并使能四组错误中断；
+ *          - 最后注册设备接口。
+ *          时钟树建立失败时会把实例重新标记为离线。
  *
- * @return      Returns 0 on success or negative error code on error
+ * @param[in] dev 设备框架传入的设备
+ *
+ * @return 成功返回 0，否则返回负错误码
  */
 static int ipu_probe(vmm_device_t *dev)
 {
@@ -525,6 +698,16 @@ static int ipu_probe(vmm_device_t *dev)
     return ret;
 }
 
+/**
+ * @brief IPU 设备移除
+ *
+ * @details 注销设备接口并释放探测阶段取得的 IPU 总线时钟引用。
+ *
+ * @param[in] dev 设备框架传入的设备
+ *
+ * @return 恒为 0
+ */
+
 int ipu_remove(vmm_device_t *dev)
 {
     struct ipu_soc *ipu = vmm_device_driver_get_data(dev);
@@ -535,6 +718,17 @@ int ipu_remove(vmm_device_t *dev)
 
     return 0;
 }
+
+/**
+ * @brief 打印 IPU 关键寄存器快照用于调试
+ *
+ * @details 通过 dev_dbg 依次输出 IPU_CONF、IDMAC 配置/通道使能/优先级/条带
+ *          使能、双缓冲与三缓冲选择、DMFC 各通道配置、各处理与显示流选择、
+ *          VDI 尺寸与配置以及 IC_CONF。三缓冲模式选择寄存器仅在 IPU 版本
+ *          不低于 IPU_V3DEX 时输出。该函数也用于关通道超时时的现场取证。
+ *
+ * @param[in] ipu IPU 实例
+ */
 
 void ipu_dump_registers(struct ipu_soc *ipu)
 {
@@ -568,16 +762,32 @@ void ipu_dump_registers(struct ipu_soc *ipu)
     dev_dbg(ipu->dev, "IPU_IC_CONF = \t0x%08X\n", ipu_ic_read(ipu, IC_CONF));
 }
 
-/*!
- * This function is called to initialize a logical IPU channel.
+/**
+ * @brief 初始化一个逻辑 IPU 通道
  *
- * @param   ipu ipu handler
- * @param       channel Input parameter for the logical channel ID to init.
+ * @details 先取用总线时钟并加锁，重新使能四组错误中断；若通道已初始化则仅
+ *          告警。之后按通道类型完成硬件配置：
+ *          - CSI_MEM0..3：校验 CSI 编号，记录隔行属性，增加 SMFC 计数，
+ *            按 MIPI 使能情况配置数据源、SMFC 与 MIPI 数据标识，再初始化 CSI；
+ *          - CSI_PRP_ENC_MEM / CSI_PRP_VF_MEM：校验 CSI 编号与 IC 直通通道
+ *            冲突，设置 IC 输入源、清除对应的“跳过缓冲区”位，初始化 CSI 与
+ *            IC 的编码/预览通路；
+ *          - MEM_PRP_VF_MEM / MEM_PP_MEM：图形合成时校验叠加格式的 alpha
+ *            位置，需要独立 alpha 通道时置第三通道标记，置第二通道标记，
+ *            并初始化 IC 预览或后处理；
+ *          - MEM_VDI_PRP_VF_MEM / MEM_VDI_MEM：校验与 IC 直通通道冲突，
+ *            设置 VDI 源，初始化 IC 与 VDI；P/N 场通道只做 VDI 初始化；
+ *          - 各旋转通道、MEM_PRP_ENC_MEM：初始化对应的 IC 旋转/编码通路；
+ *          - MEM_DC_SYNC / MEM_BG_SYNC / MEM_FG_SYNC / DIRECT_ASYNC0/1：
+ *            记录 DI 归属，初始化 DP 与 DC，并累加 DI/DC/DP/DMFC 使用计数。
+ *          结束后置位通道初始化标记并把累积的 IPU_CONF 写回；参数非法时
+ *          跳转到 err 仅解锁返回，不写 IPU_CONF。
  *
- * @param       params  Input parameter containing union of channel
- *                      initialization parameters.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] params 通道参数联合体，按通道类型取对应成员
  *
- * @return      Returns 0 on success or negative error code on fail
+ * @return 成功返回 0，参数非法返回 VMM_ERR_INVALID
  */
 int32_t ipu_init_channel(struct ipu_soc *ipu, ipu_channel_t channel, ipu_channel_params_t *params)
 {
@@ -945,6 +1155,22 @@ err:
 
 VMM_ERR_XPORT_SYMBOL(ipu_init_channel);
 
+/**
+ * @brief 申请一个逻辑通道并返回其句柄
+ *
+ * @details 先把输出句柄置空，检查通道号是否超出 ipu->chan 数组范围（超出返回
+ *          VMM_ERR_NODEV）；若该槽位已被另一个持有者占用则返回 VMM_ERR_BUSY。
+ *          登记持有者、IPU 与通道号后调用 ipu_init_channel() 完成硬件初始化，
+ *          失败时清除持有者标记，成功时把槽位地址回写给调用者。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] params 通道参数
+ * @param[out] p_ipu_chan 成功时指向通道槽位，同时作为持有者标识
+ *
+ * @return 成功返回 0，否则返回 VMM_ERR_NODEV、VMM_ERR_BUSY 或初始化错误码
+ */
+
 int32_t ipu_channel_request(struct ipu_soc *ipu, ipu_channel_t channel, ipu_channel_params_t *params, struct ipu_chan **p_ipu_chan)
 {
     struct ipu_chan *ipu_chan;
@@ -982,11 +1208,19 @@ int32_t ipu_channel_request(struct ipu_soc *ipu, ipu_channel_t channel, ipu_chan
 
 VMM_ERR_XPORT_SYMBOL(ipu_channel_request);
 
-/*!
- * This function is called to uninitialize a logical IPU channel.
+/**
+ * @brief 反初始化一个逻辑 IPU 通道
  *
- * @param   ipu ipu handler
- * @param       channel Input parameter for the logical channel ID to uninit.
+ * @details 未初始化过的通道（初始化标记未置位）直接返回；若输入或输出 DMA
+ *          仍在使能状态则拒绝执行并提示先关通道。随后清除双缓冲与三缓冲
+ *          模式位，对 IC/DP 图形通道清除第二、第三通道标记，再按通道类型
+ *          递减相应的使用计数并反初始化 IC、VDI、DC、DP 等子模块。
+ *          根据各类计数是否归零重新计算 IPU_CONF 中各功能使能位并写回，
+ *          清除通道初始化标记；主显示通道还会计时关闭对应像素时钟。
+ *          最后释放一次总线时钟引用，并对各计数做负值断言。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
  */
 void ipu_uninit_channel(struct ipu_soc *ipu, ipu_channel_t channel)
 {
@@ -1271,6 +1505,15 @@ void ipu_uninit_channel(struct ipu_soc *ipu, ipu_channel_t channel)
 
 VMM_ERR_XPORT_SYMBOL(ipu_uninit_channel);
 
+/**
+ * @brief 释放 ipu_channel_request() 申请的通道
+ *
+ * @details 先清空调用者的句柄，再清除槽位的持有者标记并反初始化通道；
+ *          句柄为空时什么也不做。
+ *
+ * @param[in,out] p_ipu_chan 通道句柄指针的地址
+ */
+
 void ipu_channel_free(struct ipu_chan **p_ipu_chan)
 {
     struct ipu_chan *ipu_chan = *p_ipu_chan;
@@ -1285,49 +1528,39 @@ void ipu_channel_free(struct ipu_chan **p_ipu_chan)
 
 VMM_ERR_XPORT_SYMBOL(ipu_channel_free);
 
-/*!
- * This function is called to initialize buffer(s) for logical IPU channel.
+/**
+ * @brief 初始化逻辑通道某个缓冲区的参数内存（CPMEM）与 DMA 属性
  *
- * @param   ipu     ipu handler
+ * @details 先由通道与缓冲类型取得 DMA 通道，无效则返回 VMM_ERR_INVALID；
+ *          跨度小于“宽度乘每像素字节数”时自动放大，且必须 4 字节对齐；
+ *          IC 与 IRT 通道宽度须为 8 的倍数；VDI 输出通道要求宽不小于 16、
+ *          高不小于 16、宽为偶数、高为 4 的倍数；三缓冲只允许在支持的通道上
+ *          使用，且给出第二缓冲地址时才能给出第三缓冲地址。
+ *          加锁后写入 CPMEM，并按通道类别补充配置：图形通道启用独立 alpha
+ *          通道时设置 alpha 内存与条件读、固定 alpha 宽度 8、突发长度 16，
+ *          IC 图形通道且像素格式自带 alpha 时关闭独立 alpha 通道；设置旋转；
+ *          IC/VDI 通道按宽度是否 16 对齐选择 16 或 8 像素突发，IRT 通道固定 8
+ *          并置块模式，DMFC 通道设置 wait4eot 与突发长度；隔行通道设置隔行
+ *          扫描；IC/IRT/VDI 再初始化 IDMA，SMFC 按像素格式右移得到突发长度。
+ *          随后按 IDMAC 优先级配置 AXI-id（IPUv3H 还写通道锁使能寄存器），
+ *          转储 CPMEM，并根据是否使用第三缓冲设置三缓冲或双缓冲模式，
+ *          把当前缓冲指针复位到 0。
  *
- * @param       channel         Input parameter for the logical channel ID.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ * @param[in] pixel_fmt 像素格式
+ * @param[in] width 缓冲区宽度（像素）
+ * @param[in] height 缓冲区高度（像素）
+ * @param[in] stride 行跨度（字节）
+ * @param[in] rot_mode 旋转模式，0 表示不旋转
+ * @param[in] phyaddr_0 缓冲 0 物理地址
+ * @param[in] phyaddr_1 缓冲 1 物理地址，非 0 表示启用双缓冲
+ * @param[in] phyaddr_2 缓冲 2 物理地址，非 0 表示启用三缓冲
+ * @param[in] u U 分量偏移
+ * @param[in] v V 分量偏移
  *
- * @param       type            Input parameter which buffer to initialize.
- *
- * @param       pixel_fmt       Input parameter for pixel format of buffer.
- *                              Pixel format is a FOURCC ASCII code.
- *
- * @param       width           Input parameter for width of buffer in pixels.
- *
- * @param       height          Input parameter for height of buffer in pixels.
- *
- * @param       stride          Input parameter for stride length of buffer
- *                              in pixels.
- *
- * @param       rot_mode        Input parameter for rotation setting of buffer.
- *                              A rotation setting other than
- *                              IPU_ROTATE_VERT_FLIP
- *                              should only be used for input buffers of
- *                              rotation channels.
- *
- * @param       phyaddr_0       Input parameter buffer 0 physical address.
- *
- * @param       phyaddr_1       Input parameter buffer 1 physical address.
- *                              Setting this to a value other than NULL enables
- *                              double buffering mode.
- *
- * @param       phyaddr_2       Input parameter buffer 2 physical address.
- *                              Setting this to a value other than NULL enables
- *                              triple buffering mode, phyaddr_1 should not be
- *                              NULL then.
- *
- * @param       u       private u offset for additional cropping,
- *              zero if not used.
- *
- * @param       v       private v offset for additional cropping,
- *              zero if not used.
- *
- * @return      Returns 0 on success or negative error code on fail
+ * @return 成功返回 0，参数不满足约束时返回 VMM_ERR_INVALID
  */
 int32_t ipu_init_channel_buffer(
     struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer_t type, uint32_t pixel_fmt, uint16_t width, uint16_t height, uint32_t stride,
@@ -1590,22 +1823,21 @@ int32_t ipu_init_channel_buffer(
 
 VMM_ERR_XPORT_SYMBOL(ipu_init_channel_buffer);
 
-/*!
- * This function is called to update the physical address of a buffer for
- * a logical IPU channel.
+/**
+ * @brief 更新逻辑通道某个缓冲区的物理地址
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 在就绪寄存器自旋锁保护下读取目标缓冲的 ready 位：未就绪才把新
+ *          地址写入 CPMEM，已就绪则返回 VMM_ERR_ACCESS，避免改写正在被
+ *          硬件使用的缓冲区。bufNum 为 0、1 分别对应前两个缓冲，其他值
+ *          一律按缓冲 2 处理。
  *
- * @param       type            Input parameter which buffer to initialize.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ * @param[in] bufNum 缓冲编号
+ * @param[in] phyaddr 新的物理地址
  *
- * @param       bufNum          Input parameter for buffer number to update.
- *                              0 or 1 are the only valid values.
- *
- * @param       phyaddr         Input parameter buffer physical address.
- *
- * @return      This function returns 0 on success or negative error code on
- *              fail. This function will fail if the buffer is set to ready.
+ * @return 成功返回 0，无对应 DMA 通道或缓冲已就绪时返回负错误码
  */
 int32_t ipu_update_channel_buffer(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer_t type, uint32_t bufNum, dma_addr_t phyaddr)
 {
@@ -1641,21 +1873,19 @@ int32_t ipu_update_channel_buffer(struct ipu_soc *ipu, ipu_channel_t channel, ip
 
 VMM_ERR_XPORT_SYMBOL(ipu_update_channel_buffer);
 
-/*!
- * This function is called to update the band mode setting for
- * a logical IPU channel.
+/**
+ * @brief 为逻辑通道启用条带（band）模式
  *
- * @param   ipu     ipu handler
+ * @details band_height 是条带行数的以 2 为底的对数，合法范围为 2 到 8
+ *          （即 4 到 256 行）。加锁后在 IDMAC_BAND_EN 中置位该通道，并把
+ *          对数写入 CPMEM 的条带模式字段。
  *
- * @param       channel         Input parameter for the logical channel ID.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ * @param[in] band_height 条带行数的对数值（2 到 8）
  *
- * @param       type            Input parameter which buffer to initialize.
- *
- * @param       band_height     Input parameter for band lines:
- *              shoule be log2(4/8/16/32/64/128/256).
- *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @return 成功返回 0，参数越界返回 VMM_ERR_INVALID
  */
 int32_t ipu_set_channel_bandmode(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer_t type, uint32_t band_height)
 {
@@ -1682,40 +1912,27 @@ int32_t ipu_set_channel_bandmode(struct ipu_soc *ipu, ipu_channel_t channel, ipu
 
 VMM_ERR_XPORT_SYMBOL(ipu_set_channel_bandmode);
 
-/*!
- * This function is called to initialize a buffer for logical IPU channel.
+/**
+ * @brief 更新逻辑通道缓冲区的偏移参数
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 在就绪寄存器自旋锁保护下检查各缓冲：只要缓冲 0 或缓冲 1 已就绪，
+ *          或缓冲 2 已就绪且该通道处于三缓冲模式，就返回 VMM_ERR_ACCESS；
+ *          否则调用 _ipu_ch_offset_update() 写入格式、尺寸、跨度、U/V 偏移
+ *          以及垂直/水平偏移。
  *
- * @param       type            Input parameter which buffer to initialize.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ * @param[in] pixel_fmt 像素格式
+ * @param[in] width 宽度（像素）
+ * @param[in] height 高度（像素）
+ * @param[in] stride 行跨度（字节）
+ * @param[in] u U 分量偏移
+ * @param[in] v V 分量偏移
+ * @param[in] vertical_offset 帧内垂直偏移
+ * @param[in] horizontal_offset 帧内水平偏移
  *
- * @param       pixel_fmt       Input parameter for pixel format of buffer.
- *                              Pixel format is a FOURCC ASCII code.
- *
- * @param       width           Input parameter for width of buffer in pixels.
- *
- * @param       height          Input parameter for height of buffer in pixels.
- *
- * @param       stride          Input parameter for stride length of buffer
- *                              in pixels.
- *
- * @param       u       predefined private u offset for additional cropping,
- *                              zero if not used.
- *
- * @param       v       predefined private v offset for additional cropping,
- *                              zero if not used.
- *
- * @param           vertical_offset vertical offset for Y coordinate
- *                              in the existed frame
- *
- *
- * @param           horizontal_offset horizontal offset for X coordinate
- *                              in the existed frame
- *
- *
- * @return      Returns 0 on success or negative error code on fail
- *              This function will fail if any buffer is set to ready.
+ * @return 成功返回 0，无对应 DMA 通道或缓冲已就绪时返回负错误码
  */
 
 int32_t ipu_update_channel_offset(
@@ -1748,18 +1965,19 @@ int32_t ipu_update_channel_offset(
 
 VMM_ERR_XPORT_SYMBOL(ipu_update_channel_offset);
 
-/*!
- * This function is called to set a channel's buffer as ready.
+/**
+ * @brief 把通道的指定缓冲区标记为就绪
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 就绪即表示该缓冲已填好数据可供硬件读取（输入）或可供写入（输出）。
+ *          在就绪寄存器自旋锁保护下向对应 BUFx_RDY 寄存器写通道掩码；
+ *          bufNum 为 0、1 分别对应缓冲 0、1，其他值按缓冲 2 处理。
  *
- * @param       type            Input parameter which buffer to initialize.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ * @param[in] bufNum 缓冲编号
  *
- * @param       bufNum          Input parameter for which buffer number set to
- *                              ready state.
- *
- * @return      Returns 0 on success or negative error code on fail
+ * @return 成功返回 0，无对应 DMA 通道返回 VMM_ERR_INVALID
  */
 int32_t ipu_select_buffer(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer_t type, uint32_t bufNum)
 {
@@ -1788,14 +2006,17 @@ int32_t ipu_select_buffer(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer
 
 VMM_ERR_XPORT_SYMBOL(ipu_select_buffer);
 
-/*!
- * This function is called to set a channel's buffer as ready.
+/**
+ * @brief 一次性把 VDI 当前场与前后场三个输入缓冲都标记为就绪
  *
- * @param   ipu     ipu handler
- * @param       bufNum          Input parameter for which buffer number set to
- *                              ready state.
+ * @details 三场去隔行需要同时就绪三个输入通道，这里以 MEM_VDI_PRP_VF_MEM
+ *          输入通道的 BUFx_RDY 寄存器为基址，写入当前场、前一场、后一场
+ *          三个通道掩码的并集。bufNum 为 0 用缓冲 0，非 0 用缓冲 1。
  *
- * @return      Returns 0 on success or negative error code on fail
+ * @param[in] ipu IPU 实例
+ * @param[in] bufNum 缓冲编号
+ *
+ * @return 恒为 0
  */
 int32_t ipu_select_multi_vdi_buffer(struct ipu_soc *ipu, uint32_t bufNum)
 {
@@ -1826,20 +2047,22 @@ static int proc_dest_sel[] = {0, 1, 1, 3, 5, 5, 4, 7, 8, 9, 10, 11, 12, 14, 15, 
 static int proc_src_sel[]  = {0, 6, 7, 6, 7, 8, 5, NA, NA, NA, NA, NA, NA, NA, NA, 1, 2, 3, 4, 7, 8, NA, 8, NA};
 static int disp_src_sel[]  = {0, 6, 7, 8, 3, 4, 5, NA, NA, NA, NA, NA, NA, NA, NA, 1, NA, 2, NA, 3, 4, 4, 4, 4};
 
-/*!
- * This function links 2 channels together for automatic frame
- * synchronization. The output of the source channel is linked to the input of
- * the destination channel.
+/**
+ * @brief 把两个逻辑通道链接起来实现自动帧同步
  *
- * @param   ipu     ipu handler
- * @param       src_ch          Input parameter for the logical channel ID of
- *                              the source channel.
+ * @details 加锁读取四个流选择寄存器后，按源通道类型在
+ *          IPU_FS_PROC_FLOW1/2/3 的对应目的选择字段写入 proc_dest_sel[]
+ *          查表值；按目的通道类型在 IPU_FS_PROC_FLOW1/FS_DISP_FLOW1 的
+ *          源选择字段写入 proc_src_sel[] 或 disp_src_sel[] 查表值。
+ *          VDOA 作为源时只能连到 VDI 或 PP，作为目的时只能由 VDOA 驱动。
+ *          查表得不到合法组合（值为 NA 或通道不在表中）时返回
+ *          VMM_ERR_INVALID，并且不写任何寄存器。
  *
- * @param       dest_ch         Input parameter for the logical channel ID of
- *                              the destination channel.
+ * @param[in] ipu IPU 实例
+ * @param[in] src_ch 源通道
+ * @param[in] dest_ch 目的通道
  *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @return 成功返回 0，组合非法返回 VMM_ERR_INVALID
  */
 int32_t ipu_link_channels(struct ipu_soc *ipu, ipu_channel_t src_ch, ipu_channel_t dest_ch)
 {
@@ -2042,19 +2265,19 @@ err:
 
 VMM_ERR_XPORT_SYMBOL(ipu_link_channels);
 
-/*!
- * This function unlinks 2 channels and disables automatic frame
- * synchronization.
+/**
+ * @brief 解除两个逻辑通道之间的帧同步链接
  *
- * @param   ipu     ipu handler
- * @param       src_ch          Input parameter for the logical channel ID of
- *                              the source channel.
+ * @details 与 ipu_link_channels() 对应，按源通道清掉 IPU_FS_PROC_FLOW2/3 中
+ *          的目的选择字段，按目的通道清掉 IPU_FS_PROC_FLOW1 或
+ *          IPU_FS_DISP_FLOW1 中的源选择字段，然后把四个寄存器写回。
+ *          任一通道不在支持的组合内时返回 VMM_ERR_INVALID 且不写寄存器。
  *
- * @param       dest_ch         Input parameter for the logical channel ID of
- *                              the destination channel.
+ * @param[in] ipu IPU 实例
+ * @param[in] src_ch 源通道
+ * @param[in] dest_ch 目的通道
  *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @return 成功返回 0，组合非法返回 VMM_ERR_INVALID
  */
 int32_t ipu_unlink_channels(struct ipu_soc *ipu, ipu_channel_t src_ch, ipu_channel_t dest_ch)
 {
@@ -2207,14 +2430,17 @@ err:
 
 VMM_ERR_XPORT_SYMBOL(ipu_unlink_channels);
 
-/*!
- * This function check whether a logical channel was enabled.
+/**
+ * @brief 查询逻辑通道的 DMA 是否处于使能状态
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 分别读取输入与输出 DMA 通道在 IDMAC_CHA_EN 中的掩码位，
+ *          任一置位即认为通道忙。注意这里判断的是“已使能”，而不是
+ *          IDMAC_CHA_BUSY 中的实时忙状态。
  *
- * @return      This function returns 1 while request channel is enabled or
- *              0 for not enabled.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ *
+ * @return 使能返回 1，未使能返回 0
  */
 int32_t ipu_is_channel_busy(struct ipu_soc *ipu, ipu_channel_t channel)
 {
@@ -2242,14 +2468,22 @@ int32_t ipu_is_channel_busy(struct ipu_soc *ipu, ipu_channel_t channel)
 
 VMM_ERR_XPORT_SYMBOL(ipu_is_channel_busy);
 
-/*!
- * This function enables a logical channel.
+/**
+ * @brief 使能一个已初始化的逻辑通道
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 通道已在使能集合中时打印警告并返回 VMM_ERR_ACCESS。随后根据
+ *          DI、DP、DC、DMFC、IC、VDI、ROT、SMFC 的使用计数重新置位
+ *          IPU_CONF 中的相应使能位并写回；使能输入、输出 DMA 通道；
+ *          图形合成通道按第二通道标记使能图形输入 DMA；需要独立 alpha 时
+ *          使能 alpha 输入 DMA 并置 IDMAC_SEP_ALPHA（PP/PRP VF 用图形通道
+ *          位，BG/FG 用输入通道位）；同步显示通道再使能水印并调用
+ *          _ipu_dp_dc_enable() 启动 DP/DC；IC/IRT/VDI 相关通道调用
+ *          _ipu_ic_enable_task() 启动 IC 任务；最后置位通道使能标记。
  *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ *
+ * @return 成功返回 0，重复使能返回 VMM_ERR_ACCESS
  */
 int32_t ipu_enable_channel(struct ipu_soc *ipu, ipu_channel_t channel)
 {
@@ -2367,17 +2601,17 @@ int32_t ipu_enable_channel(struct ipu_soc *ipu, ipu_channel_t channel)
 
 VMM_ERR_XPORT_SYMBOL(ipu_enable_channel);
 
-/*!
- * This function check buffer ready for a logical channel.
+/**
+ * @brief 查询通道指定缓冲区是否已就绪
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 在就绪寄存器自旋锁保护下读取对应 BUFx_RDY 寄存器的通道掩码位。
  *
- * @param       type            Input parameter which buffer to clear.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ * @param[in] bufNum 缓冲编号
  *
- * @param       bufNum          Input parameter for which buffer number clear
- *              ready state.
- *
+ * @return 已就绪返回 1，未就绪返回 0，无对应 DMA 通道返回 VMM_ERR_INVALID
  */
 int32_t ipu_check_buffer_ready(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer_t type, uint32_t bufNum)
 {
@@ -2410,17 +2644,17 @@ int32_t ipu_check_buffer_ready(struct ipu_soc *ipu, ipu_channel_t channel, ipu_b
 
 VMM_ERR_XPORT_SYMBOL(ipu_check_buffer_ready);
 
-/*!
- * This function clear buffer ready for a logical channel.
+/**
+ * @brief 清除通道指定缓冲区的就绪位（不加锁版本）
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 该寄存器为写 1 清零：先向 IPU_GPR 写入 0xF0300000 打开清除通路，
+ *          再向对应 BUFx_RDY 寄存器写通道掩码，最后把 IPU_GPR 清 0 关闭通路。
+ *          调用者需自行持有就绪寄存器锁。
  *
- * @param       type            Input parameter which buffer to clear.
- *
- * @param       bufNum          Input parameter for which buffer number clear
- *              ready state.
- *
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ * @param[in] bufNum 缓冲编号
  */
 void _ipu_clear_buffer_ready(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer_t type, uint32_t bufNum)
 {
@@ -2443,6 +2677,18 @@ void _ipu_clear_buffer_ready(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buf
     ipu_cm_write(ipu, 0x0, IPU_GPR); /* write one to set */
 }
 
+/**
+ * @brief 清除通道指定缓冲区的就绪位
+ *
+ * @details 在 ipu->rdy_reg_spin_lock 保护下调用 _ipu_clear_buffer_ready()，
+ *          适用于中断上下文或其他不能加互斥锁的场合。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ * @param[in] bufNum 缓冲编号
+ */
+
 void ipu_clear_buffer_ready(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer_t type, uint32_t bufNum)
 {
     uint64_t lock_flags;
@@ -2454,17 +2700,27 @@ void ipu_clear_buffer_ready(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buff
 
 VMM_ERR_XPORT_SYMBOL(ipu_clear_buffer_ready);
 
-/*!
- * This function disables a logical channel.
+/**
+ * @brief 停止并关闭一个逻辑通道
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 通道未使能时返回 VMM_ERR_ACCESS；输入与输出 DMA 都已关闭时返回
+ *          VMM_ERR_INVALID。确定第二、第三（图形/alpha）通道后分两种情况：
+ *          - DC/DP 同步通道：FG 先保存窗口位置并挪到 (0,0)，调用
+ *            _ipu_dp_dc_disable() 关 DP/DC；FG 还要等 BG 的帧结束中断，
+ *            最多 50 毫秒，避免出现 NFB4EOF 错误；
+ *          - 其他通道：wait_for_stop 为真、且不是 SMFC 或 CSI 到 IC 通道时，
+ *            轮询 IDMAC_CHA_BUSY，选中正在忙的通道后等其状态位，单次最长
+ *            50000 微秒，超时打印寄存器快照并强行继续。
+ *          随后清除同步通道的水印使能、停止 IC 任务、关闭输入/输出/第二/
+ *          第三 DMA 通道并复位各自当前缓冲指针、按通道类型清除
+ *          IDMAC_SEP_ALPHA、恢复 FG 窗口位置、在自旋锁内清除各缓冲就绪位，
+ *          最后清除通道使能标记。
  *
- * @param       wait_for_stop   Flag to set whether to wait for channel end
- *                              of frame or return immediately.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] wait_for_stop 是否等待当前帧结束再关闭
  *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @return 成功返回 0，未使能返回 VMM_ERR_ACCESS，DMA 已关闭返回 VMM_ERR_INVALID
  */
 int32_t ipu_disable_channel(struct ipu_soc *ipu, ipu_channel_t channel, bool wait_for_stop)
 {
@@ -2662,6 +2918,18 @@ int32_t ipu_disable_channel(struct ipu_soc *ipu, ipu_channel_t channel, bool wai
 
 VMM_ERR_XPORT_SYMBOL(ipu_disable_channel);
 
+/**
+ * @brief 通过通道句柄关闭通道
+ *
+ * @details 句柄为空或为错误指针时直接返回 0，否则转调
+ *          ipu_disable_channel()。
+ *
+ * @param[in] ipu_chan 通道句柄
+ * @param[in] wait_for_stop 是否等待当前帧结束再关闭
+ *
+ * @return 关闭结果，句柄无效时返回 0
+ */
+
 int32_t ipu_channel_disable(struct ipu_chan *ipu_chan, bool wait_for_stop)
 {
     if (ipu_chan) {
@@ -2675,14 +2943,17 @@ int32_t ipu_channel_disable(struct ipu_chan *ipu_chan, bool wait_for_stop)
 
 VMM_ERR_XPORT_SYMBOL(ipu_channel_disable);
 
-/*!
- * This function enables CSI.
+/**
+ * @brief 使能 CSI 接口
  *
- * @param   ipu     ipu handler
- * @param       csi csi num 0 or 1
+ * @details CSI 编号大于 1 时报错。取用总线时钟并在锁内递增该 CSI 的使用
+ *          计数，计数从 0 变 1 时置位 IPU_CONF 中对应的 CSI0/CSI1 使能位，
+ *          最后释放时钟引用。
  *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @param[in] ipu IPU 实例
+ * @param[in] csi CSI 编号（0 或 1）
+ *
+ * @return 成功返回 0，编号非法返回 VMM_ERR_INVALID
  */
 int32_t ipu_enable_csi(struct ipu_soc *ipu, uint32_t csi)
 {
@@ -2714,14 +2985,17 @@ int32_t ipu_enable_csi(struct ipu_soc *ipu, uint32_t csi)
 
 VMM_ERR_XPORT_SYMBOL(ipu_enable_csi);
 
-/*!
- * This function disables CSI.
+/**
+ * @brief 关闭 CSI 接口
  *
- * @param   ipu     ipu handler
- * @param       csi csi num 0 or 1
+ * @details CSI 编号大于 1 时报错。取用总线时钟并在锁内递减该 CSI 的使用
+ *          计数，计数归零时先等待该 CSI 对应的通道帧结束，再清除 IPU_CONF
+ *          中的使能位，最后释放时钟引用。
  *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @param[in] ipu IPU 实例
+ * @param[in] csi CSI 编号（0 或 1）
+ *
+ * @return 成功返回 0，编号非法返回 VMM_ERR_INVALID
  */
 int32_t ipu_disable_csi(struct ipu_soc *ipu, uint32_t csi)
 {
@@ -2755,6 +3029,21 @@ int32_t ipu_disable_csi(struct ipu_soc *ipu, uint32_t csi)
 VMM_ERR_XPORT_SYMBOL(ipu_disable_csi);
 
 #if 0
+/**
+ * @brief IPU 同步（帧结束）中断总处理函数
+ *
+ * @details 依次读取同步中断寄存器组（1 到 4、7、8、11 到 15）的状态与使能，
+ *          相与后写回状态寄存器应答。对每个置位的中断位换算成全局中断号，
+ *          调用注册在 irq_list 中的处理函数并汇总返回值；若该中断登记了
+ *          IPU_IRQF_ONESHOT 标志，则同时清除其使能位。整个处理过程由
+ *          int_reg_spin_lock 保护并关闭中断。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] desc IPU 实例
+ *
+ * @return 各子处理函数返回值的按位或；无处理函数认领时可能为 IRQ_NONE
+ */
+
 static vmm_irq_return_t ipu_sync_irq_handler(int irq, void *desc)
 {
     struct ipu_soc *ipu = desc;
@@ -2793,6 +3082,19 @@ static vmm_irq_return_t ipu_sync_irq_handler(int irq, void *desc)
     return result;
 }
 
+/**
+ * @brief IPU 错误中断总处理函数
+ *
+ * @details 依次读取错误中断寄存器组（5、6、9、10）的状态与使能并相与，
+ *          有置位时写回状态寄存器应答、打印寄存器值与组号，并清除对应的
+ *          使能位，使同一错误只上报一次。整个过程由 int_reg_spin_lock 保护。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] desc IPU 实例
+ *
+ * @return IRQ_HANDLED
+ */
+
 static vmm_irq_return_t ipu_err_irq_handler(int irq, void *desc)
 {
     struct ipu_soc *ipu = desc;
@@ -2824,15 +3126,18 @@ static vmm_irq_return_t ipu_err_irq_handler(int irq, void *desc)
 }
 #endif /* 0 */
 
-/*!
- * This function enables the interrupt for the specified interrupt line.
- * The interrupt lines are defined in \b ipu_irq_line enum.
+/**
+ * @brief 使能 IPU 内部的一条中断线
  *
- * @param   ipu     ipu handler
- * @param       irq             Interrupt line to enable interrupt for.
+ * @details 取用总线时钟后在 int_reg_spin_lock 保护下操作中断控制寄存器。
+ *          若该中断属于同步中断组而尚无处理函数注册，则报错并返回
+ *          VMM_ERR_ACCESS；错误中断不检查处理函数，因为错误中断只做打印。
+ *          检查通过后置位对应控制掩码，最后释放时钟引用。
  *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @param[in] ipu IPU 实例
+ * @param[in] irq IPU 内部中断号
+ *
+ * @return 成功返回 0，同步中断缺少处理函数返回 VMM_ERR_ACCESS
  */
 int ipu_enable_irq(struct ipu_soc *ipu, uint32_t irq)
 {
@@ -2872,13 +3177,14 @@ out:
 
 VMM_ERR_XPORT_SYMBOL(ipu_enable_irq);
 
-/*!
- * This function disables the interrupt for the specified interrupt line.
- * The interrupt lines are defined in \b ipu_irq_line enum.
+/**
+ * @brief 关闭 IPU 内部的一条中断线
  *
- * @param   ipu     ipu handler
- * @param       irq             Interrupt line to disable interrupt for.
+ * @details 取用总线时钟后在 int_reg_spin_lock 保护下清除该中断的控制掩码，
+ *          最后释放时钟引用。
  *
+ * @param[in] ipu IPU 实例
+ * @param[in] irq IPU 内部中断号
  */
 void ipu_disable_irq(struct ipu_soc *ipu, uint32_t irq)
 {
@@ -2900,13 +3206,14 @@ void ipu_disable_irq(struct ipu_soc *ipu, uint32_t irq)
 
 VMM_ERR_XPORT_SYMBOL(ipu_disable_irq);
 
-/*!
- * This function clears the interrupt for the specified interrupt line.
- * The interrupt lines are defined in \b ipu_irq_line enum.
+/**
+ * @brief 清除 IPU 内部中断线的挂起状态
  *
- * @param   ipu     ipu handler
- * @param       irq             Interrupt line to clear interrupt for.
+ * @details 该状态寄存器为写 1 清零：向状态寄存器写入该中断对应的掩码，
+ *          操作在 int_reg_spin_lock 保护下完成。
  *
+ * @param[in] ipu IPU 实例
+ * @param[in] irq IPU 内部中断号
  */
 void ipu_clear_irq(struct ipu_soc *ipu, uint32_t irq)
 {
@@ -2925,15 +3232,15 @@ void ipu_clear_irq(struct ipu_soc *ipu, uint32_t irq)
 
 VMM_ERR_XPORT_SYMBOL(ipu_clear_irq);
 
-/*!
- * This function returns the current interrupt status for the specified
- * interrupt line. The interrupt lines are defined in \b ipu_irq_line enum.
+/**
+ * @brief 查询 IPU 内部中断线是否处于挂起状态
  *
- * @param   ipu     ipu handler
- * @param       irq             Interrupt line to get status for.
+ * @details 在 int_reg_spin_lock 保护下读取状态寄存器，判断该中断的掩码位。
  *
- * @return      Returns true if the interrupt is pending/asserted or false if
- *              the interrupt is not pending.
+ * @param[in] ipu IPU 实例
+ * @param[in] irq IPU 内部中断号
+ *
+ * @return 挂起返回 true，未挂起返回 false
  */
 bool ipu_get_irq_status(struct ipu_soc *ipu, uint32_t irq)
 {
@@ -2957,26 +3264,23 @@ bool ipu_get_irq_status(struct ipu_soc *ipu, uint32_t irq)
 
 VMM_ERR_XPORT_SYMBOL(ipu_get_irq_status);
 
-/*!
- * This function registers an interrupt handler function for the specified
- * interrupt line. The interrupt lines are defined in \b ipu_irq_line enum.
+/**
+ * @brief 为 IPU 内部中断线注册处理函数并使能该中断
  *
- * @param   ipu     ipu handler
- * @param       irq             Interrupt line to get status for.
+ * @details 中断号必须小于 IPU_IRQ_COUNT（否则 BUG_ON）。取用总线时钟后在
+ *          int_reg_spin_lock 保护下检查：该中断已注册处理函数时返回
+ *          VMM_ERR_INVALID；属于同步中断组但处理函数为空时同样返回
+ *          VMM_ERR_INVALID。登记处理函数、标志、私有数据与名称后，
+ *          先清除一次历史挂起状态，再置位控制掩码使能中断。
  *
- * @param       handler         Input parameter for address of the handler
- *                              function.
+ * @param[in] ipu IPU 实例
+ * @param[in] irq IPU 内部中断号
+ * @param[in] handler 中断处理函数
+ * @param[in] irq_flags 中断标志（当前仅保存，用于 ONESHOT 判断）
+ * @param[in] devname 注册者名称
+ * @param[in] dev_id 传给处理函数的私有数据
  *
- * @param       irq_flags       Flags for interrupt mode. Currently not used.
- *
- * @param       devname         Input parameter for string name of driver
- *                              registering the handler.
- *
- * @param       dev_id          Input parameter for pointer of data to be
- *                              passed to the handler.
- *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @return 成功返回 0，重复注册或缺少处理函数返回 VMM_ERR_INVALID
  */
 int ipu_request_irq(
     struct ipu_soc *ipu, uint32_t irq, vmm_irq_return_t (*handler)(int, void *), uint32_t irq_flags, const char *devname, void *dev_id)
@@ -3029,17 +3333,19 @@ out:
 
 VMM_ERR_XPORT_SYMBOL(ipu_request_irq);
 
-/*!
- * This function unregisters an interrupt handler for the specified interrupt
- * line. The interrupt lines are defined in \b ipu_irq_line enum.
+/**
+ * @brief 注销 IPU 内部中断线的处理函数
  *
- * @param   ipu     ipu handler
- * @param       irq             Interrupt line to get status for.
+ * @details 先取用总线时钟，校验登记时的私有数据与 dev_id 一致；一致时在
+ *          int_reg_spin_lock 保护下清除控制掩码、清空该中断的登记项，
+ *          最后释放时钟引用。
  *
- * @param       dev_id          Input parameter for pointer of data to be passed
- *                              to the handler. This must match value passed to
- *                              ipu_request_irq().
+ * @param[in] ipu IPU 实例
+ * @param[in] irq IPU 内部中断号
+ * @param[in] dev_id 注册时传入的私有数据，必须与登记值一致
  *
+ * @note dev_id 不匹配时函数直接返回，跳过了末尾的 _ipu_put()，
+ *       会泄漏一次总线时钟引用。属代码现状，本批仅登记不改。
  */
 void ipu_free_irq(struct ipu_soc *ipu, uint32_t irq, void *dev_id)
 {
@@ -3066,6 +3372,20 @@ void ipu_free_irq(struct ipu_soc *ipu, uint32_t irq, void *dev_id)
 }
 
 VMM_ERR_XPORT_SYMBOL(ipu_free_irq);
+
+/**
+ * @brief 查询通道当前正在使用的缓冲区编号
+ *
+ * @details 三缓冲模式下读取 IPU_CHA_TRIPLE_CUR_BUF，取出该通道对应的 2 位
+ *          字段得到 0 到 2 的编号；双缓冲或单缓冲模式下读取
+ *          IPU_CHA_CUR_BUF，掩码置位为 1、清零为 0。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ * @param[in] type 缓冲类型
+ *
+ * @return 当前缓冲编号，无对应 DMA 通道时返回 VMM_ERR_INVALID
+ */
 
 uint32_t ipu_get_cur_buffer_idx(struct ipu_soc *ipu, ipu_channel_t channel, ipu_buffer_t type)
 {
@@ -3094,6 +3414,19 @@ uint32_t ipu_get_cur_buffer_idx(struct ipu_soc *ipu, ipu_channel_t channel, ipu_
 }
 
 VMM_ERR_XPORT_SYMBOL(ipu_get_cur_buffer_idx);
+
+/**
+ * @brief 从处理任务状态寄存器中取出通道的任务状态
+ *
+ * @details 读取 IPU_PROC_TASK_STAT，按通道类型选择对应的状态字段
+ *          （VF、VF 旋转、编码、编码旋转、PP、PP 旋转）并右移到最低位；
+ *          不在此表中的通道一律返回 TASK_STAT_IDLE。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
+ *
+ * @return 状态字段值（TASK_STAT_IDLE 等）
+ */
 
 uint32_t _ipu_channel_status(struct ipu_soc *ipu, ipu_channel_t channel)
 {
@@ -3137,14 +3470,16 @@ uint32_t _ipu_channel_status(struct ipu_soc *ipu, ipu_channel_t channel)
     return stat;
 }
 
-/*!
- * This function check for  a logical channel status
+/**
+ * @brief 查询逻辑通道是否正在工作
  *
- * @param   ipu     ipu handler
- * @param   channel         Input parameter for the logical channel ID.
+ * @details 取用总线时钟，在 ipu->mutex_lock 保护下调用 ipu_is_channel_busy()
+ *          读取 DMA 使能状态，随后释放锁与时钟，并打印调试信息。
  *
- * @return      This function returns 0 on idle and 1 on busy.
+ * @param[in] ipu IPU 实例
+ * @param[in] channel 逻辑通道号
  *
+ * @return 1 表示忙，0 表示空闲
  */
 uint32_t ipu_channel_status(struct ipu_soc *ipu, ipu_channel_t channel)
 {
@@ -3162,6 +3497,22 @@ uint32_t ipu_channel_status(struct ipu_soc *ipu, ipu_channel_t channel)
 }
 
 VMM_ERR_XPORT_SYMBOL(ipu_channel_status);
+
+/**
+ * @brief 把显示输出从源通道切换到目的通道
+ *
+ * @details 在 ipu->mutex_lock 保护下先使能目的通道的输入 DMA 并置位其通道
+ *          使能标记；再以等待方式关闭源通道的 DP/DC；随后关闭源通道输入
+ *          DMA、复位其当前缓冲与三缓冲指针、清除使能标记，并在就绪寄存器
+ *          锁内清除源通道三个输入缓冲的就绪位。注释说明该流程用于 DP/DC
+ *          的无缝切换。
+ *
+ * @param[in] ipu IPU 实例
+ * @param[in] from_ch 源逻辑通道
+ * @param[in] to_ch 目的逻辑通道
+ *
+ * @return 恒为 0
+ */
 
 int32_t ipu_swap_channel(struct ipu_soc *ipu, ipu_channel_t from_ch, ipu_channel_t to_ch)
 {
@@ -3201,6 +3552,19 @@ int32_t ipu_swap_channel(struct ipu_soc *ipu, ipu_channel_t from_ch, ipu_channel
 }
 
 VMM_ERR_XPORT_SYMBOL(ipu_swap_channel);
+
+/**
+ * @brief 查询像素格式的每像素字节数
+ *
+ * @details 1 字节：GENERIC、RGB332、YUV420P/YVU420P/YUV422P/YUV444P 等
+ *          分平面格式（按单分量计算）；2 字节：GENERIC_16、RGB565、
+ *          YUYV、UYVY；3 字节：BGR24、RGB24、YUV444；4 字节：GENERIC_32
+ *          与各 32 位 RGBA/BGRA/ABGR 格式。未列出的格式按 1 字节处理。
+ *
+ * @param[in] fmt 像素格式
+ *
+ * @return 每像素字节数
+ */
 
 uint32_t bytes_per_pixel(uint32_t fmt)
 {
@@ -3246,6 +3610,20 @@ uint32_t bytes_per_pixel(uint32_t fmt)
 
 VMM_ERR_XPORT_SYMBOL(bytes_per_pixel);
 
+/**
+ * @brief 判断像素格式属于 RGB 还是 YCbCr 色彩空间
+ *
+ * @details RGB666、RGB565、BGR24、RGB24、GBR24、各 32 位 RGB 格式以及
+ *          LVDS666/LVDS888 归为 RGB；其余（包括所有 YUV 格式与未知格式）
+ *          归为 YCbCr。
+ *
+ * @param[in] fmt 像素格式
+ *
+ * @return RGB 或 YCbCr
+ *
+ * @note 未知格式被默认为 YCbCr 而非报错。属代码现状，本批仅登记不改。
+ */
+
 ipu_color_space_t format_to_colorspace(uint32_t fmt)
 {
     switch (fmt) {
@@ -3272,6 +3650,16 @@ ipu_color_space_t format_to_colorspace(uint32_t fmt)
     return RGB;
 }
 
+/**
+ * @brief 判断像素格式是否自带 alpha 分量
+ *
+ * @details 仅 RGBA32、BGRA32、ABGR32 三种格式返回 true。
+ *
+ * @param[in] fmt 像素格式
+ *
+ * @return 带 alpha 返回 true，否则返回 false
+ */
+
 bool ipu_pixel_format_has_alpha(uint32_t fmt)
 {
     switch (fmt) {
@@ -3289,6 +3677,18 @@ bool ipu_pixel_format_has_alpha(uint32_t fmt)
     return false;
 }
 
+/**
+ * @brief 判断像素格式的 alpha 位置是否不受 CPMEM 支持
+ *
+ * @details 直接转调 CPMEM 辅助函数 _ipu_ch_param_bad_alpha_pos()，供本文件
+ *          之外的通道初始化代码复用。某些格式的 alpha 不在硬件期望的字节
+ *          位置上，此时不能使用独立 alpha 通道。
+ *
+ * @param[in] pixel_fmt 像素格式
+ *
+ * @return alpha 位置非法返回 true，否则返回 false
+ */
+
 bool ipu_ch_param_bad_alpha_pos(uint32_t pixel_fmt)
 {
     return _ipu_ch_param_bad_alpha_pos(pixel_fmt);
@@ -3297,6 +3697,17 @@ bool ipu_ch_param_bad_alpha_pos(uint32_t pixel_fmt)
 VMM_ERR_XPORT_SYMBOL(ipu_ch_param_bad_alpha_pos);
 
 #ifdef CONFIG_PM
+/**
+ * @brief IPU 系统挂起回调
+ *
+ * @details 平台数据提供了电源门控回调 pg 时调用 pg(1) 关闭 IPU 电源；
+ *          注释要求调用前所有 IDMAC 通道与 IPU 时钟均已关闭。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 恒为 0
+ */
+
 static int ipu_suspend(struct device *dev)
 {
     struct ipu_soc *ipu = dev_get_drvdata(dev);
@@ -3309,6 +3720,17 @@ static int ipu_suspend(struct device *dev)
     dev_dbg(dev, "ipu suspend.\n");
     return 0;
 }
+
+/**
+ * @brief IPU 系统恢复回调
+ *
+ * @details 平台数据提供了电源门控回调 pg 时先调用 pg(0) 上电，再取用总线
+ *          时钟重新初始化 DMFC、把同步刷新通道设为高优先级，最后释放时钟。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 恒为 0
+ */
 
 static int ipu_resume(struct device *dev)
 {
@@ -3328,6 +3750,16 @@ static int ipu_resume(struct device *dev)
     return 0;
 }
 
+/**
+ * @brief IPU 运行时挂起回调
+ *
+ * @details 释放对高总线频率的请求，允许系统降频。
+ *
+ * @param[in] dev 设备（未使用）
+ *
+ * @return 恒为 0
+ */
+
 int ipu_runtime_suspend(struct device *dev)
 {
     release_bus_freq(BUS_FREQ_HIGH);
@@ -3335,6 +3767,16 @@ int ipu_runtime_suspend(struct device *dev)
 
     return 0;
 }
+
+/**
+ * @brief IPU 运行时恢复回调
+ *
+ * @details 重新请求高总线频率，保证 IPU 带宽。
+ *
+ * @param[in] dev 设备（未使用）
+ *
+ * @return 恒为 0
+ */
 
 int ipu_runtime_resume(struct device *dev)
 {
@@ -3348,8 +3790,12 @@ static const struct dev_pm_ops ipu_pm_ops = {SET_RUNTIME_PM_OPS(ipu_runtime_susp
                                                  SET_SYSTEM_SLEEP_PM_OPS(ipu_suspend, ipu_resume)};
 #endif
 
-/*!
- * This structure contains pointers to the power management callback functions.
+/**
+ * @brief IPUv3 平台驱动描述
+ *
+ * @details 注册名为 "imx-ipuv3"，通过设备树 compatible 表匹配设备，
+ *          probe/remove 分别为 ipu_probe() 与 ipu_remove()；开启
+ *          CONFIG_PM 时还挂接系统睡眠与运行时电源管理回调。
  */
 static vmm_driver_t mxcipu_driver = {
     .name        = "imx-ipuv3",
@@ -3361,10 +3807,25 @@ static vmm_driver_t mxcipu_driver = {
     .remove = ipu_remove,
 };
 
+/**
+ * @brief 驱动模块初始化入口
+ *
+ * @details 向设备驱动框架注册 imx-ipuv3 驱动，匹配表为设备树 compatible
+ *          fsl,imx6q-ipu。
+ *
+ * @return 注册结果，成功为 0，否则为负错误码
+ */
+
 static int __init ipu_gen_init(void)
 {
     return vmm_device_driver_register_driver(&mxcipu_driver);
 }
+
+/**
+ * @brief 驱动模块退出入口
+ *
+ * @details 从设备驱动框架注销 imx-ipuv3 驱动。
+ */
 
 static void __exit ipu_gen_uninit(void)
 {

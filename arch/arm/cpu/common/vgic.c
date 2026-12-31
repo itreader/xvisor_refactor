@@ -117,8 +117,14 @@ struct vgic_guest_state {
     uint32_t              irq_pending[VGIC_MAX_NCPU][VGIC_MAX_NIRQ / 32];
 };
 
-/* Set interrupt enabled
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 在目标 CPU 上设置中断为使能状态
+ *
+ * @param[in] s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in] irq 中断号
+ * @param[in] cm  CPU 位掩码，仅对掩码中置位的 CPU 生效
+ *
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static void __vgic_set_enabled(struct vgic_guest_state *s, uint32_t irq, uint32_t cm)
 {
@@ -133,8 +139,14 @@ static void __vgic_set_enabled(struct vgic_guest_state *s, uint32_t irq, uint32_
     }
 }
 
-/* Clear interrupt enabled
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 在目标 CPU 上清除中断的使能状态
+ *
+ * @param[in] s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in] irq 中断号
+ * @param[in] cm  CPU 位掩码，仅对掩码中置位的 CPU 生效
+ *
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static void __vgic_clear_enabled(struct vgic_guest_state *s, uint32_t irq, uint32_t cm)
 {
@@ -149,8 +161,16 @@ static void __vgic_clear_enabled(struct vgic_guest_state *s, uint32_t irq, uint3
     }
 }
 
-/* Test interrupt enabled
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 测试中断在目标 CPU 上是否已使能
+ *
+ * @param[in] s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in] irq 中断号
+ * @param[in] cm  CPU 位掩码，仅检查掩码中置位的 CPU
+ *
+ * @return TRUE 表示任一目标 CPU 上该中断已使能，否则 FALSE
+ *
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static bool __vgic_test_enabled(struct vgic_guest_state *s, uint32_t irq, uint32_t cm)
 {
@@ -169,8 +189,14 @@ static bool __vgic_test_enabled(struct vgic_guest_state *s, uint32_t irq, uint32
     return FALSE;
 }
 
-/* Set interrupt pending
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 在目标 CPU 上设置中断为挂起状态
+ *
+ * @param[in] s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in] irq 中断号
+ * @param[in] cm  CPU 位掩码，仅对掩码中置位的 CPU 生效
+ *
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static void __vgic_set_pending(struct vgic_guest_state *s, uint32_t irq, uint32_t cm)
 {
@@ -185,8 +211,14 @@ static void __vgic_set_pending(struct vgic_guest_state *s, uint32_t irq, uint32_
     }
 }
 
-/* Clear interrupt pending
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 在目标 CPU 上清除中断的挂起状态
+ *
+ * @param[in] s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in] irq 中断号
+ * @param[in] cm  CPU 位掩码，仅对掩码中置位的 CPU 生效
+ *
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static void __vgic_clear_pending(struct vgic_guest_state *s, uint32_t irq, uint32_t cm)
 {
@@ -201,8 +233,16 @@ static void __vgic_clear_pending(struct vgic_guest_state *s, uint32_t irq, uint3
     }
 }
 
-/* Test interrupt pending
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 测试中断在目标 CPU 上是否处于挂起状态
+ *
+ * @param[in] s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in] irq 中断号
+ * @param[in] cm  CPU 位掩码，仅检查掩码中置位的 CPU
+ *
+ * @return TRUE 表示任一目标 CPU 上该中断已挂起，否则 FALSE
+ *
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static bool __vgic_test_pending(struct vgic_guest_state *s, uint32_t irq, uint32_t cm)
 {
@@ -272,9 +312,18 @@ static bool __vgic_test_pending(struct vgic_guest_state *s, uint32_t irq, uint32
 #define VGIC_SET_LR_MAP(vs, irq, lr) ((vs)->irq_lr[irq] = (lr))
 #define VGIC_GET_LR_MAP(vs, irq)     ((vs)->irq_lr[irq])
 
-/* Queue interrupt to given VCPU
- * Note: Must be called only when given VCPU is current VCPU
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 将中断排队写入给定 VCPU 的列表寄存器（LR）
+ *
+ * @param[in]     s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in,out] vs  目标 VCPU 的 VGIC 状态指针
+ * @param[in]     irq 中断号
+ *
+ * @return TRUE 表示排队成功（复用或新分配 LR）；FALSE 表示无空闲
+ *         LR 导致溢出
+ *
+ * @note 仅当给定 VCPU 为当前 VCPU 时调用
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static bool __vgic_queue_irq(struct vgic_guest_state *s, struct vgic_vcpu_state *vs, uint32_t irq)
 {
@@ -327,9 +376,18 @@ static bool __vgic_queue_irq(struct vgic_guest_state *s, struct vgic_vcpu_state 
     return TRUE;
 }
 
-/* Queue software generated interrupt to given VCPU
- * Note: Must be called only when given VCPU is current VCPU
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 将软件生成中断（SGI）排队写入给定 VCPU
+ *
+ * @param[in]     s         VGIC 虚拟中断控制器访客状态指针
+ * @param[in,out] vs        目标 VCPU 的 VGIC 状态指针
+ * @param[in]     irq       SGI 中断号（0-15）
+ *
+ * @return TRUE 表示所有源的 SGI 均已排队并清除挂起位；FALSE 表示
+ *         仍有源未排队
+ *
+ * @note 仅当给定 VCPU 为当前 VCPU 时调用
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static bool __vgic_queue_sgi(struct vgic_guest_state *s, struct vgic_vcpu_state *vs, uint32_t irq)
 {
@@ -355,9 +413,18 @@ static bool __vgic_queue_sgi(struct vgic_guest_state *s, struct vgic_vcpu_state 
     return FALSE;
 }
 
-/* Queue hardware interrupt to given VCPU
- * Note: Must be called only when given VCPU is current VCPU
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 将硬件中断排队写入给定 VCPU
+ *
+ * @param[in]     s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in,out] vs  目标 VCPU 的 VGIC 状态指针
+ * @param[in]     irq 硬件中断号
+ *
+ * @return TRUE 表示已排队（或电平中断已激活、此前已排队）；
+ *         FALSE 表示无空闲 LR、排队失败
+ *
+ * @note 仅当给定 VCPU 为当前 VCPU 时调用
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static bool __vgic_queue_hw_irq(struct vgic_guest_state *s, struct vgic_vcpu_state *vs, uint32_t irq)
 {
@@ -380,8 +447,16 @@ static bool __vgic_queue_hw_irq(struct vgic_guest_state *s, struct vgic_vcpu_sta
     return FALSE;
 }
 
-/* Check for interrupt pending to the VCPU
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 检查给定 VCPU 是否存在挂起的中断
+ *
+ * @param[in] s  VGIC 虚拟中断控制器访客状态指针
+ * @param[in] vs 目标 VCPU 的 VGIC 状态指针
+ *
+ * @return true 表示分发器已使能且有已使能的挂起中断、或仍有已
+ *         占用的 LR；false 表示无挂起中断
+ *
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static bool __vgic_vcpu_irq_pending(struct vgic_guest_state *s, struct vgic_vcpu_state *vs)
 {
@@ -412,9 +487,18 @@ static bool __vgic_vcpu_irq_pending(struct vgic_guest_state *s, struct vgic_vcpu
     return VGIC_HAVE_LR_USED(vs) ? true : false;
 }
 
-/* Flush VGIC state to VGIC HW for given VCPU
- * Note: Must be called only when given VCPU is current VCPU
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 将挂起的 VGIC 软件状态刷入 VGIC 硬件（针对给定 VCPU）
+ *
+ * @param[in]     s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in,out] vs  目标 VCPU 的 VGIC 状态指针
+ *
+ * @details 按 0-31（SGI/PPI）和 32 以上的顺序处理已使能且挂起的
+ *          中断；若 LR 不足导致溢出，则使能 underflow 中断。
+ *          分发器未使能时直接返回。
+ *
+ * @note 仅当给定 VCPU 为当前 VCPU 时调用
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static void __vgic_flush_vcpu_hwstate(struct vgic_guest_state *s, struct vgic_vcpu_state *vs)
 {
@@ -481,9 +565,18 @@ done:
     }
 }
 
-/* Sync current VCPU VGIC state with HW state
- * Note: Must be called only when given VCPU is current VCPU
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 将当前 VCPU 的 VGIC 软件状态与硬件状态同步
+ *
+ * @param[in]     s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in,out] vs  目标 VCPU 的 VGIC 状态指针
+ *
+ * @details 读取 EISR/ELRSR 并回收空的 LR：对电平触发中断清除激活
+ *          位，若电平仍为高且目标匹配则重新置挂起位；无已占用 LR
+ *          时直接返回。
+ *
+ * @note 仅当给定 VCPU 为当前 VCPU 时调用
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static void __vgic_sync_vcpu_hwstate(struct vgic_guest_state *s, struct vgic_vcpu_state *vs)
 {
@@ -552,9 +645,14 @@ static void __vgic_sync_vcpu_hwstate(struct vgic_guest_state *s, struct vgic_vcp
     }
 }
 
-/* Sync & Flush VCPU VGIC state with HW state
- * Note: Must be called only when given VCPU is current VCPU
- * Note: Must be called with VGIC distributor lock held
+/**
+ * @brief 先同步再刷新给定 VCPU 的 VGIC 软硬件状态
+ *
+ * @param[in]     s   VGIC 虚拟中断控制器访客状态指针
+ * @param[in,out] vs  目标 VCPU 的 VGIC 状态指针
+ *
+ * @note 仅当给定 VCPU 为当前 VCPU 时调用
+ * @note 必须在持有 VGIC 分发器锁的情况下调用
  */
 static void __vgic_sync_and_flush_vcpu(struct vgic_guest_state *s, struct vgic_vcpu_state *vs)
 {
@@ -570,7 +668,12 @@ static void __vgic_sync_and_flush_vcpu(struct vgic_guest_state *s, struct vgic_v
     __vgic_flush_vcpu_hwstate(s, vs);
 }
 
-/* Assert/Deassert VCPU interrupt */
+/**
+ * @brief 根据挂起状态断言/撤销 VCPU 的外部中断
+ *
+ * @param[in] vcpu        VCPU 结构体指针
+ * @param[in] irq_pending 是否存在挂起的中断
+ */
 static void vgic_vcpu_irq_update(vmm_vcpu_t *vcpu, bool irq_pending)
 {
     if (irq_pending) {
@@ -580,7 +683,21 @@ static void vgic_vcpu_irq_update(vmm_vcpu_t *vcpu, bool irq_pending)
     }
 }
 
-/* Process IRQ asserted by device emulation framework */
+/**
+ * @brief 处理设备仿真框架断言/撤销的中断（核心公共流程）
+ *
+ * @param[in] s          VGIC 虚拟中断控制器访客状态指针
+ * @param[in] irq        中断号
+ * @param[in] cpu        中断来源/目标 CPU 编号（SGI 与 PPI 场景；
+ *                       SPI 场景会被改写为路由到的目标 CPU）
+ * @param[in] two_levels 是否一次性处理两个电平变化
+ * @param[in] level0     第一个电平（TRUE 为拉高，FALSE 为拉低）
+ * @param[in] level1     第二个电平（仅 two_levels 为 TRUE 时生效）
+ *
+ * @details 更新电平、挂起与路由状态后，对当前运行的 VCPU 执行同步
+ *          与刷新，最后在锁外更新 VCPU 的中断断言状态。分发器未
+ *          使能或 SPI 无目标 CPU 时直接返回。
+ */
 static void __vgic_irq_handle(struct vgic_guest_state *s, uint32_t irq, int cpu, bool two_levels, int level0, int level1)
 {
     irq_flags_t             flags;
@@ -656,19 +773,43 @@ static void __vgic_irq_handle(struct vgic_guest_state *s, uint32_t irq, int cpu,
     vgic_vcpu_irq_update(vs->vcpu, irq_pending);
 }
 
-/* Process single IRQ level change */
+/**
+ * @brief 处理单次中断电平变化（irqchip handle 回调）
+ *
+ * @param[in] irq    中断号
+ * @param[in] cpu    CPU 编号
+ * @param[in] level  新的电平状态
+ * @param[in] opaque 指向 VGIC 访客状态的指针（注册时传入）
+ */
 static void vgic_irq_handle(uint32_t irq, int cpu, int level, void *opaque)
 {
     __vgic_irq_handle(opaque, irq, cpu, FALSE, level, 0);
 }
 
-/* Process two IRQ level changes */
+/**
+ * @brief 处理两次连续的中断电平变化（irqchip handle2 回调）
+ *
+ * @param[in] irq    中断号
+ * @param[in] cpu    CPU 编号
+ * @param[in] level0 第一个电平状态
+ * @param[in] level1 第二个电平状态
+ * @param[in] opaque 指向 VGIC 访客状态的指针（注册时传入）
+ */
 static void vgic_irq_handle2(uint32_t irq, int cpu, int level0, int level1, void *opaque)
 {
     __vgic_irq_handle(opaque, irq, cpu, TRUE, level0, level1);
 }
 
-/* Process map_host2guest request from device emulation framework */
+/**
+ * @brief 处理仿真框架的 host 中断到 guest 中断的映射请求
+ *
+ * @param[in] irq      中断号
+ * @param[in] host_irq 主机（物理）中断号
+ * @param[in] opaque   指向 VGIC 访客状态的指针（注册时传入）
+ *
+ * @details 中断号超出范围时忽略；否则记录映射，供排队硬件中断时
+ *          填入 LR 的物理中断号。
+ */
 void vgic_irq_map_host2guest(uint32_t irq, uint32_t host_irq, void *opaque)
 {
     irq_flags_t              flags;
@@ -690,7 +831,15 @@ done:
     vmm_spin_unlock_irq_restore_lite(&s->dist_lock, flags);
 }
 
-/* Process unmap_host2guest request from device emulation framework */
+/**
+ * @brief 处理仿真框架的取消 host 到 guest 中断映射请求
+ *
+ * @param[in] irq    中断号
+ * @param[in] opaque 指向 VGIC 访客状态的指针（注册时传入）
+ *
+ * @details 中断号超出范围时忽略；否则将映射的主机中断号重置为
+ *          UINT_MAX（表示未映射）。
+ */
 void vgic_irq_unmap_host2guest(uint32_t irq, void *opaque)
 {
     irq_flags_t              flags;
@@ -712,7 +861,17 @@ done:
     vmm_spin_unlock_irq_restore_lite(&s->dist_lock, flags);
 }
 
-/* Handle maintainence IRQ generated by VGIC */
+/**
+ * @brief 处理 VGIC 硬件产生的维护中断
+ *
+ * @param[in] irq_no 维护中断号（未使用）
+ * @param[in] dev    注册时传入的设备数据（未使用）
+ *
+ * @return 恒返回 VMM_IRQ_HANDLED
+ *
+ * @details 清除 underflow 后，同步并刷新当前 VCPU 的 VGIC 状态，
+ *          再依据挂起情况更新 VCPU 中断。
+ */
 static vmm_irq_return_t vgic_maint_irq(int irq_no, void *dev)
 {
     irq_flags_t              flags;
@@ -755,7 +914,13 @@ static vmm_irq_return_t vgic_maint_irq(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
-/* Check whether interrupt for the VCPU is pending or not */
+/**
+ * @brief 判断当前 VCPU 是否有中断挂起（VGIC 挂起回调）
+ *
+ * @param[in] vcpu_ptr 指向 VCPU 结构体的指针
+ *
+ * @return TRUE 表示有挂起中断；FALSE 表示无挂起中断
+ */
 static bool vgic_irq_pending(void *vcpu_ptr)
 {
     irq_flags_t              flags;
@@ -784,7 +949,13 @@ static bool vgic_irq_pending(void *vcpu_ptr)
     return intr_pending;
 }
 
-/* Save VCPU context for current VCPU */
+/**
+ * @brief 保存当前 VCPU 的 VGIC 上下文（切换出时调用）
+ *
+ * @param[in] vcpu_ptr 指向 VCPU 结构体的指针
+ *
+ * @details 先同步 VGIC 软硬件状态，再保存 VCPU 的 VGIC 硬件寄存器。
+ */
 static void vgic_save_vcpu_context(void *vcpu_ptr)
 {
     irq_flags_t              flags;
@@ -812,7 +983,14 @@ static void vgic_save_vcpu_context(void *vcpu_ptr)
     vgich.ops.save_state(&vs->hw, VGIC_MODEL_V2);
 }
 
-/* Restore VCPU context for current VCPU */
+/**
+ * @brief 恢复当前 VCPU 的 VGIC 上下文（切换入时调用）
+ *
+ * @param[in] vcpu_ptr 指向 VCPU 结构体的指针
+ *
+ * @details 先恢复 VCPU 的 VGIC 硬件寄存器，再将挂起的软件状态刷新
+ *          到硬件。
+ */
 static void vgic_restore_vcpu_context(void *vcpu_ptr)
 {
     irq_flags_t              flags;
@@ -841,6 +1019,19 @@ static void vgic_restore_vcpu_context(void *vcpu_ptr)
     vmm_spin_unlock_irq_restore_lite(&s->dist_lock, flags);
 }
 
+/**
+ * @brief 按字节读取 VGIC 分发器寄存器（内部实现）
+ *
+ * @param[in]     s      VGIC 虚拟中断控制器访客状态指针
+ * @param[in]     cpu    发起访问的 CPU 编号
+ * @param[in]     offset 分发器寄存器字节偏移
+ * @param[out]    dst    存放读出字节的缓冲区
+ *
+ * @return VMM_OK 表示偏移被识别并完成读取；VMM_ERR_FAIL 表示参数
+ *         无效或偏移未实现
+ *
+ * @note 调用者必须持有 VGIC 分发器锁（由 vgic_dist_read 保证）
+ */
 static int __vgic_dist_readb(struct vgic_guest_state *s, int cpu, uint32_t offset, uint8_t *dst)
 {
     uint32_t done = 0, i, irq, mask;
@@ -1000,6 +1191,19 @@ static int __vgic_dist_readb(struct vgic_guest_state *s, int cpu, uint32_t offse
     return (done) ? VMM_OK : VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 按字节写入 VGIC 分发器寄存器（内部实现）
+ *
+ * @param[in] s      VGIC 虚拟中断控制器访客状态指针
+ * @param[in] cpu    发起访问的 CPU 编号
+ * @param[in] offset 分发器寄存器字节偏移
+ * @param[in] src    待写入的字节值
+ *
+ * @return VMM_OK 表示偏移被识别并完成写入；VMM_ERR_FAIL 表示参数
+ *         无效或偏移未实现
+ *
+ * @note 调用者必须持有 VGIC 分发器锁（由 vgic_dist_write 保证）
+ */
 static int __vgic_dist_writeb(struct vgic_guest_state *s, int cpu, uint32_t offset, uint8_t src)
 {
     uint32_t done = 0, i, irq, mask, cm;
@@ -1201,6 +1405,19 @@ static int __vgic_dist_writeb(struct vgic_guest_state *s, int cpu, uint32_t offs
     return (done) ? VMM_OK : VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 以 32 位字读取 VGIC 分发器寄存器
+ *
+ * @param[in]     s      VGIC 虚拟中断控制器访客状态指针
+ * @param[in]     cpu    发起访问的 CPU 编号
+ * @param[in]     offset 分发器寄存器字节偏移
+ * @param[out]    dst    存放读出值的指针
+ *
+ * @return VMM_ERR_FAIL 表示 s 或 dst 为空；其余情况恒返回 VMM_OK
+ *
+ * @details 逐字节调用 __vgic_dist_readb() 组装 32 位值；字节读取
+ *          失败时提前停止但错误码不向上返回。
+ */
 static int vgic_dist_read(struct vgic_guest_state *s, int cpu, uint32_t offset, uint32_t *dst)
 {
     int         rc = VMM_OK, i;
@@ -1228,6 +1445,23 @@ static int vgic_dist_read(struct vgic_guest_state *s, int cpu, uint32_t offset, 
     return VMM_OK;
 }
 
+/**
+ * @brief 以 32 位字写入 VGIC 分发器寄存器
+ *
+ * @param[in] s        VGIC 虚拟中断控制器访客状态指针
+ * @param[in] cpu      发起访问的 CPU 编号
+ * @param[in] offset   分发器寄存器字节偏移
+ * @param[in] src_mask 字节写掩码（按位取反后决定哪些字节被写入）
+ * @param[in] src      待写入的 32 位值（偏移 0xF00 时为 SGI 触发值）
+ *
+ * @return VMM_OK 表示全部写入成功；VMM_ERR_FAIL 表示 s 为空；
+ *         其他非零值为最后一次字节写入返回的错误码
+ *
+ * @details 偏移 0xF00 为软件中断触发寄存器：解析中断号与目标 CPU
+ *          掩码后置挂起并记录 SGI 源；其余偏移逐字节调用
+ *          __vgic_dist_writeb()。写入后同步刷新 VGIC 状态并更新
+ *          各 VCPU 的中断断言。
+ */
 static int vgic_dist_write(struct vgic_guest_state *s, int cpu, uint32_t offset, uint32_t src_mask, uint32_t src)
 {
     int                     rc = VMM_OK;
@@ -1315,6 +1549,16 @@ static int vgic_dist_write(struct vgic_guest_state *s, int cpu, uint32_t offset,
     return rc;
 }
 
+/**
+ * @brief 由当前 VCPU 读取 VGIC 分发器寄存器（4 字节对齐）
+ *
+ * @param[in]  s      VGIC 虚拟中断控制器访客状态指针
+ * @param[in]  offset 分发器寄存器字节偏移
+ * @param[out] dst    存放读出值的指针
+ *
+ * @return VMM_OK 表示读取成功；VMM_ERR_FAIL 表示当前 VCPU 无效或
+ *         不属于该访客，其余为 vgic_dist_read() 的返回值
+ */
 static int vgic_dist_reg_read(struct vgic_guest_state *s, uint32_t offset, uint32_t *dst)
 {
     vmm_vcpu_t *vcpu;
@@ -1332,6 +1576,17 @@ static int vgic_dist_reg_read(struct vgic_guest_state *s, uint32_t offset, uint3
     return vgic_dist_read(s, vcpu->subid, offset & 0xFFC, dst);
 }
 
+/**
+ * @brief 由当前 VCPU 写入 VGIC 分发器寄存器（4 字节对齐）
+ *
+ * @param[in] s       VGIC 虚拟中断控制器访客状态指针
+ * @param[in] offset  分发器寄存器字节偏移
+ * @param[in] regmask 字节写掩码
+ * @param[in] regval  待写入的 32 位值
+ *
+ * @return VMM_ERR_FAIL 表示当前 VCPU 无效或不属于该访客，其余为
+ *         vgic_dist_write() 的返回值
+ */
 static int vgic_dist_reg_write(struct vgic_guest_state *s, uint32_t offset, uint32_t regmask, uint32_t regval)
 {
     vmm_vcpu_t *vcpu;
@@ -1349,6 +1604,15 @@ static int vgic_dist_reg_write(struct vgic_guest_state *s, uint32_t offset, uint
     return vgic_dist_write(s, vcpu->subid, offset & 0xFFC, regmask, regval);
 }
 
+/**
+ * @brief 分发器仿真设备的 8 位读回调
+ *
+ * @param[in]  edev   仿真设备结构体指针
+ * @param[in]  offset 分发器寄存器字节偏移
+ * @param[out] dst    存放读出字节的指针
+ *
+ * @return 读取成功返回 VMM_OK，否则返回底层错误码
+ */
 static int vgic_dist_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t *dst)
 {
     int      rc;
@@ -1363,6 +1627,15 @@ static int vgic_dist_emulator_read8(vmm_emulate_device_t *edev, physical_addr_t 
     return rc;
 }
 
+/**
+ * @brief 分发器仿真设备的 16 位读回调
+ *
+ * @param[in]  edev   仿真设备结构体指针
+ * @param[in]  offset 分发器寄存器字节偏移
+ * @param[out] dst    存放读出半字的指针
+ *
+ * @return 读取成功返回 VMM_OK，否则返回底层错误码
+ */
 static int vgic_dist_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t *dst)
 {
     int      rc;
@@ -1377,26 +1650,74 @@ static int vgic_dist_emulator_read16(vmm_emulate_device_t *edev, physical_addr_t
     return rc;
 }
 
+/**
+ * @brief 分发器仿真设备的 32 位读回调
+ *
+ * @param[in]  edev   仿真设备结构体指针
+ * @param[in]  offset 分发器寄存器字节偏移
+ * @param[out] dst    存放读出字的指针
+ *
+ * @return 透传 vgic_dist_reg_read() 的返回值
+ */
 static int vgic_dist_emulator_read32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst)
 {
     return vgic_dist_reg_read(edev->private, offset, dst);
 }
 
+/**
+ * @brief 分发器仿真设备的 8 位写回调
+ *
+ * @param[in] edev   仿真设备结构体指针
+ * @param[in] offset 分发器寄存器字节偏移
+ * @param[in] src    待写入的字节值
+ *
+ * @return 透传 vgic_dist_reg_write() 的返回值
+ */
 static int vgic_dist_emulator_write8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t src)
 {
     return vgic_dist_reg_write(edev->private, offset, 0xFFFFFF00, src);
 }
 
+/**
+ * @brief 分发器仿真设备的 16 位写回调
+ *
+ * @param[in] edev   仿真设备结构体指针
+ * @param[in] offset 分发器寄存器字节偏移
+ * @param[in] src    待写入的半字值
+ *
+ * @return 透传 vgic_dist_reg_write() 的返回值
+ */
 static int vgic_dist_emulator_write16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t src)
 {
     return vgic_dist_reg_write(edev->private, offset, 0xFFFF0000, src);
 }
 
+/**
+ * @brief 分发器仿真设备的 32 位写回调
+ *
+ * @param[in] edev   仿真设备结构体指针
+ * @param[in] offset 分发器寄存器字节偏移
+ * @param[in] src    待写入的字值
+ *
+ * @return 透传 vgic_dist_reg_write() 的返回值
+ */
 static int vgic_dist_emulator_write32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t src)
 {
     return vgic_dist_reg_write(edev->private, offset, 0x00000000, src);
 }
 
+/**
+ * @brief 复位分发器仿真设备（重置整个 VGIC 状态）
+ *
+ * @param[in] edev 仿真设备结构体指针
+ *
+ * @return 恒返回 VMM_OK
+ *
+ * @details 复位各 VCPU 的硬件状态与 LR 占用，清除 SGI 源、使能、
+ *          挂起、激活、配置与触发类型；0-15 号 SGI 恢复为默认使能
+ *          且边沿触发；最后禁用访客分发器接口。中断电平保持不变，
+ *          以免丢失已拉高的电平。
+ */
 static int vgic_dist_emulator_reset(vmm_emulate_device_t *edev)
 {
     uint32_t                 i, j;
@@ -1468,6 +1789,21 @@ static struct vmm_device_emulation_irqchip vgic_irqchip = {
     .unmap_host2guest = vgic_irq_unmap_host2guest,
 };
 
+/**
+ * @brief 分配并初始化 VGIC 访客状态
+ *
+ * @param[in] name       名称（当前未使用）
+ * @param[in] guest      所属访客结构体指针
+ * @param[in] num_cpu    虚拟 CPU 数量
+ * @param[in] num_irq    虚拟中断数量
+ * @param[in] parent_irq 父中断号（GIC 虚拟 CPU 接口对应的中断）
+ *
+ * @return 成功返回 VGIC 访客状态指针；内存分配失败返回 NULL
+ *
+ * @details 初始化寄存器 ID、断开主机中断映射、绑定各 VCPU 状态、
+ *          为每个中断注册 VGIC irqchip，并为访客内所有 VCPU 安装
+ *          VGIC 保存/恢复与挂起检查钩子。
+ */
 static struct vgic_guest_state *vgic_state_alloc(const char *name, struct vmm_guest *guest, uint32_t num_cpu, uint32_t num_irq, uint32_t parent_irq)
 {
     uint32_t                 i;
@@ -1519,6 +1855,16 @@ static struct vgic_guest_state *vgic_state_alloc(const char *name, struct vmm_gu
     return s;
 }
 
+/**
+ * @brief 释放 VGIC 访客状态
+ *
+ * @param[in] s VGIC 虚拟中断控制器访客状态指针
+ *
+ * @return VMM_OK 表示释放成功；VMM_ERR_FAIL 表示 s 为空
+ *
+ * @details 先清理各 VCPU 的保存/恢复钩子并注销 irqchip，再释放
+ *          状态内存。
+ */
 static int vgic_state_free(struct vgic_guest_state *s)
 {
     uint32_t    i;
@@ -1545,6 +1891,17 @@ static int vgic_state_free(struct vgic_guest_state *s)
     return VMM_OK;
 }
 
+/**
+ * @brief 分发器仿真设备的探测与初始化回调
+ *
+ * @param[in]     guest 访客结构体指针
+ * @param[in,out] edev  仿真设备结构体指针（成功后填入私有状态）
+ * @param[in]     eid   设备树匹配节点 ID（未使用）
+ *
+ * @return VMM_OK 表示探测成功；VMM_ERR_NODEV 表示硬件 VGIC 不可用
+ *         或不支持仿真 GICv2/VCPU 数超限；VMM_ERR_NOMEM 表示状态
+ *         分配失败；其他值为设备树读取错误码
+ */
 static int vgic_dist_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     int                      rc;
@@ -1588,6 +1945,13 @@ static int vgic_dist_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_
     return VMM_OK;
 }
 
+/**
+ * @brief 分发器仿真设备的移除回调
+ *
+ * @param[in,out] edev 仿真设备结构体指针
+ *
+ * @return VMM_OK 表示移除成功；VMM_ERR_FAIL 表示私有状态为空
+ */
 static int vgic_dist_emulator_remove(vmm_emulate_device_t *edev)
 {
     struct vgic_guest_state *s = edev->private;
@@ -1625,12 +1989,31 @@ static vmm_emulator_t vgic_dist_emulator = {
     .write32     = vgic_dist_emulator_write32,
 };
 
+/**
+ * @brief CPU 接口仿真设备的复位回调
+ *
+ * @param[in] edev 仿真设备结构体指针（未使用）
+ *
+ * @return 恒返回 VMM_OK（复位工作已由分发器设备统一完成）
+ */
 static int vgic_cpu_emulator_reset(vmm_emulate_device_t *edev)
 {
     /* Nothing to do here. */
     return VMM_OK;
 }
 
+/**
+ * @brief CPU 接口仿真设备的探测与初始化回调
+ *
+ * @param[in]     guest 访客结构体指针
+ * @param[in,out] edev  仿真设备结构体指针
+ * @param[in]     eid   设备树匹配节点 ID（未使用）
+ *
+ * @return VMM_OK 表示已将 CPU 接口区域重定向到真实硬件 VGIC 的
+ *         VCPU 接口物理地址；VMM_ERR_NODEV 表示硬件 VGIC 不可用、
+ *         不支持仿真 GICv2、VCPU 数超限或区域非真实映射；其他值
+ *         为地址空间覆写操作的返回错误码
+ */
 static int vgic_cpu_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     if (!vgich.avail) {
@@ -1652,6 +2035,13 @@ static int vgic_cpu_emulator_probe(struct vmm_guest *guest, vmm_emulate_device_t
     return vmm_guest_overwrite_real_device_mapping(guest, edev->reg, VMM_REGION_GPHYS_START(edev->reg), vgich.params.vcpu_pa);
 }
 
+/**
+ * @brief CPU 接口仿真设备的移除回调
+ *
+ * @param[in] edev 仿真设备结构体指针（未使用）
+ *
+ * @return 恒返回 VMM_OK（无需清理的私有状态）
+ */
 static int vgic_cpu_emulator_remove(vmm_emulate_device_t *edev)
 {
     /* Nothing to do here. */
@@ -1675,6 +2065,13 @@ static vmm_emulator_t vgic_cpu_emulator = {
     .reset       = vgic_cpu_emulator_reset,
 };
 
+/**
+ * @brief 在每个在线 CPU 上启用 VGIC 维护中断（IPI 回调）
+ *
+ * @param[in] arg0 维护中断号（以 void 指针携带的 uint32_t）
+ * @param[in] arg1 维护中断处理函数指针（vgic_maint_irq）
+ * @param[in] arg3 附加参数（未使用）
+ */
 static void vgic_enable_maint_irq(void *arg0, void *arg1, void *arg3)
 {
     int      rc;
@@ -1687,6 +2084,16 @@ static void vgic_enable_maint_irq(void *arg0, void *arg1, void *arg3)
     }
 }
 
+/**
+ * @brief VGIC 仿真模块初始化入口
+ *
+ * @return VMM_OK 表示初始化成功（或未找到 GIC 节点而视为不可用）；
+ *         其他值为探测或注册仿真设备失败的错误码
+ *
+ * @details 依次探测 GICv2/GICv3 虚拟化扩展能力，注册分发器与 CPU
+ *          接口两个仿真设备，并在各在线 CPU 上启用维护中断。任一步
+ *          失败时按相反顺序回滚。
+ */
 static int __init vgic_emulator_init(void)
 {
     int rc;
@@ -1740,6 +2147,13 @@ fail:
     return rc;
 }
 
+/**
+ * @brief 在每个在线 CPU 上禁用 VGIC 维护中断（IPI 回调）
+ *
+ * @param[in] arg0 维护中断号（以 void 指针携带的 uint32_t）
+ * @param[in] arg1 附加参数（未使用）
+ * @param[in] arg3 附加参数（未使用）
+ */
 static void vgic_disable_maint_irq(void *arg0, void *arg1, void *arg3)
 {
     int      rc;
@@ -1752,6 +2166,13 @@ static void vgic_disable_maint_irq(void *arg0, void *arg1, void *arg3)
     }
 }
 
+/**
+ * @brief VGIC 仿真模块退出入口
+ *
+ * @details 在各在线 CPU 上禁用维护中断，注销 CPU 接口与分发器仿真
+ *          设备，最后移除 GICv2 驱动。模块未处于可用状态时仅打印
+ *          提示并返回。
+ */
 static void __exit vgic_emulator_exit(void)
 {
     if (!vgich.avail) {

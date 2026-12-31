@@ -18,7 +18,7 @@
  *
  * @file vmm_mutex.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 孤儿VCPU（或线程）互斥锁实现
+ * @brief 互斥锁（Mutex）实现
  */
 
 #include <arch_cpu_irq.h>
@@ -28,9 +28,13 @@
 #include <vmm_stdio.h>
 
 /**
- * @brief   互斥锁 清理
- * @param vcpu 指向VCPU结构体的指针
- * @param vcpu_res 指向VCPU结构体的指针
+ * @brief          VCPU 资源清理回调：释放该 VCPU 持有的互斥锁
+ *
+ * @param[in]      vcpu     即将清理的 VCPU 指针
+ * @param[in]      vcpu_res 资源条目指针（指向互斥锁内嵌的 res 成员）
+ *
+ * @note           若该 VCPU 正是锁的持有者，则强制释放锁并唤醒所有等待者，
+ *                 防止 VCPU 销毁后锁被永久持有
  */
 void __vmm_mutex_cleanup(vmm_vcpu_t *vcpu, vmm_vcpu_resource_t *vcpu_res)
 {
@@ -53,9 +57,11 @@ void __vmm_mutex_cleanup(vmm_vcpu_t *vcpu, vmm_vcpu_resource_t *vcpu_res)
 }
 
 /**
- * @brief 检查互斥锁是否可用
- * @param mut 互斥锁指针
- * @return 条件满足返回TRUE，否则返回FALSE
+ * @brief          检查互斥锁是否可用（未被任何 VCPU 持有）
+ *
+ * @param[in]      mut 互斥锁指针
+ *
+ * @return         可用返回 TRUE，已被持有返回 FALSE
  */
 bool vmm_mutex_avail(vmm_mutex_t *mut)
 {
@@ -72,9 +78,11 @@ bool vmm_mutex_avail(vmm_mutex_t *mut)
 }
 
 /**
- * @brief 获取互斥锁持有者
- * @param mut 互斥锁指针
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          获取互斥锁的持有者
+ *
+ * @param[in]      mut 互斥锁指针
+ *
+ * @return         当前持有者的 VCPU 指针；锁未被持有时返回 NULL
  */
 vmm_vcpu_t *vmm_mutex_owner(vmm_mutex_t *mut)
 {
@@ -91,9 +99,14 @@ vmm_vcpu_t *vmm_mutex_owner(vmm_mutex_t *mut)
 }
 
 /**
- * @brief 释放互斥锁锁
- * @param mut 互斥锁指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          释放互斥锁
+ *
+ * @param[in]      mut 互斥锁指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_INVALID 表示当前 VCPU 并非持有者
+ *
+ * @note           递归锁语义：每次 vmm_mutex_lock() 需对应一次释放，
+ *                 持有计数归零时唤醒第一个等待者
  */
 int vmm_mutex_unlock(vmm_mutex_t *mut)
 {
@@ -128,9 +141,13 @@ int vmm_mutex_unlock(vmm_mutex_t *mut)
 }
 
 /**
- * @brief 尝试获取互斥锁（非阻塞）
- * @param mut 互斥锁指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          尝试获取互斥锁（非阻塞）
+ *
+ * @param[in]      mut 互斥锁指针
+ *
+ * @return         获取成功返回 1；锁已被其它 VCPU 持有返回 0
+ *
+ * @note           递归锁语义：若当前 VCPU 已持有该锁，则直接增加持有计数并返回 1
  */
 int vmm_mutex_trylock(vmm_mutex_t *mut)
 {
@@ -154,6 +171,7 @@ int vmm_mutex_trylock(vmm_mutex_t *mut)
          */
         mut->lock++;
         ret = 1;
+    } else {
     }
 
     vmm_spin_unlock_irq(&mut->wait_queue.lock);
@@ -162,10 +180,15 @@ int vmm_mutex_trylock(vmm_mutex_t *mut)
 }
 
 /**
- * @brief 互斥锁获取的通用实现
- * @param mut 互斥锁指针
- * @param timeout 时间值（纳秒）
- * @return 获取到的值，失败返回错误码
+ * @brief          获取互斥锁的内部通用实现
+ *
+ * @param[in]      mut     互斥锁指针
+ * @param[in,out]  timeout 超时时间指针，单位纳秒；NULL 表示无限等待
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_TIMEDOUT 表示超时；其它为错误码
+ *
+ * @note           调用者必须处于孤儿（orphan）上下文；
+ *                 支持 POSIX 风格递归获取（同一 VCPU 重复获取只增加计数）
  */
 static int mutex_lock_common(vmm_mutex_t *mut, uint64_t *timeout)
 {
@@ -178,10 +201,9 @@ static int mutex_lock_common(vmm_mutex_t *mut, uint64_t *timeout)
 
     vmm_spin_lock_irq_save(&mut->wait_queue.lock, flags);
 
-    while (mut->lock) {
+    while (mut->lock != 0U) {
         /*
          * If VCPU owning the lock try to acquire it again then let
-
          * it acquire lock multiple times (as-per POSIX standard).
          */
         if (mut->owner == current_vcpu) {
@@ -190,7 +212,7 @@ static int mutex_lock_common(vmm_mutex_t *mut, uint64_t *timeout)
 
         rc = __vmm_waitqueue_sleep(&mut->wait_queue, timeout);
 
-        if (rc) {
+        if (rc != 0) {
             /* Timeout or some other failure */
             break;
         }
@@ -212,9 +234,11 @@ static int mutex_lock_common(vmm_mutex_t *mut, uint64_t *timeout)
 }
 
 /**
- * @brief 获取互斥锁锁
- * @param mut 互斥锁指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          获取互斥锁（无限等待）
+ *
+ * @param[in]      mut 互斥锁指针
+ *
+ * @return         VMM_OK 表示成功；其它为错误码
  */
 int vmm_mutex_lock(vmm_mutex_t *mut)
 {
@@ -222,10 +246,15 @@ int vmm_mutex_lock(vmm_mutex_t *mut)
 }
 
 /**
- * @brief 带超时的获取互斥锁
- * @param mut 互斥锁指针
- * @param timeout 时间值（纳秒）
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          带超时获取互斥锁
+ *
+ * @param[in]      mut     互斥锁指针
+ * @param[in,out]  timeout 超时时间指针，单位纳秒：
+ *                         输入为相对超时时间；成功返回时被更新为剩余时间
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_TIMEDOUT 表示超时；其它为错误码
+ *
+ * @note           超时后返回 VMM_ERR_TIMEDOUT 并放弃本次获取
  */
 int vmm_mutex_lock_timeout(vmm_mutex_t *mut, uint64_t *timeout)
 {

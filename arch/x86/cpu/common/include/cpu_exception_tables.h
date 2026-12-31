@@ -27,6 +27,13 @@
 #include <arch_regs.h>
 #include <vmm_exception_table.h>
 
+/**
+ * @brief 在异常表中查找出错指令对应的修复项并改写 RIP（异常修复）
+ *
+ * @param[in,out] regs 异常发生时的 CPU 寄存器现场；命中修复表时其 rip
+ *                     被改写为对应异常表项的 fixup 地址
+ * @return 找到修复项并完成修复返回 1；异常表中无匹配项返回 0
+ */
 extern int fixup_exception(struct arch_regs *regs);
 
 #endif /* __CPU_EXCEPTION_TABLES_H */

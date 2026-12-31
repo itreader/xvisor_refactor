@@ -19,7 +19,12 @@ struct eth_addr     test_ethaddr3 = {1, 1, 1, 1, 1, 3};
 struct eth_addr     test_ethaddr4 = {1, 1, 1, 1, 1, 4};
 static int          linkoutput_ctr;
 
-/* Helper functions */
+/**
+ * @brief 清空 ARP 表中的动态表项
+ *
+ * @details ARP 动态表项只能由定时器驱动老化，因此连续调用 etharp_tmr()
+ *          0xff 次，使所有动态表项因超时被删除（静态表项不受影响）。
+ */
 static void etharp_remove_all(void)
 {
     int i;
@@ -30,6 +35,17 @@ static void etharp_remove_all(void)
     }
 }
 
+/**
+ * @brief 测试网卡的链路层发送回调
+ *
+ * @details 断言传入的 netif 就是全局模拟网卡 test_netif 且报文非空，随后递增
+ *          linkoutput_ctr 计数；用例据此判断协议栈是否真的发出了报文。
+ *
+ * @param[in] netif 要发送报文的网络接口
+ * @param[in] p 待发送的报文
+ *
+ * @return 恒为 ERR_OK
+ */
 static err_t default_netif_linkoutput(struct netif *netif, struct pbuf *p)
 {
     fail_unless(netif == &test_netif);
@@ -38,6 +54,17 @@ static err_t default_netif_linkoutput(struct netif *netif, struct pbuf *p)
     return ERR_OK;
 }
 
+/**
+ * @brief 测试网卡的初始化回调
+ *
+ * @details 挂接 linkoutput/output 回调，设置 MTU 为 1500、标志位
+ *          NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_LINK_UP，
+ *          并把硬件地址长度设为 ETHARP_HWADDR_LEN。
+ *
+ * @param[in,out] netif 由 netif_add() 传入、待初始化的网络接口
+ *
+ * @return 恒为 ERR_OK
+ */
 static err_t default_netif_init(struct netif *netif)
 {
     fail_unless(netif != NULL);
@@ -49,6 +76,13 @@ static err_t default_netif_init(struct netif *netif)
     return ERR_OK;
 }
 
+/**
+ * @brief 构造并注册模拟的默认网络接口
+ *
+ * @details 把全局 test_ipaddr 与 test_gw 都设为 192.168.0.1、test_netmask 设为
+ *          255.255.0.0；断言当前没有默认 netif 后，用 netif_add() 注册
+ *          test_netif 并设为默认接口，最后 netif_set_up() 使其进入 up 状态。
+ */
 static void default_netif_add(void)
 {
     IP4_ADDR(&test_gw, 192, 168, 0, 1);
@@ -60,12 +94,29 @@ static void default_netif_add(void)
     netif_set_up(&test_netif);
 }
 
+/**
+ * @brief 注销模拟的默认网络接口
+ *
+ * @details 断言当前默认 netif 仍是 test_netif，然后调用 netif_remove() 将其
+ *          从 netif_list 摘除并清除默认接口。
+ */
 static void default_netif_remove(void)
 {
     fail_unless(netif_default == &test_netif);
     netif_remove(&test_netif);
 }
 
+/**
+ * @brief 构造一个 ARP 应答报文并注入输入路径
+ *
+ * @details 申请 PBUF_RAM 缓冲区，依次填充以太网头（目的 test_ethaddr、源
+ *          test_ethaddr2、类型 ETHTYPE_ARP）与 ARP 头（opcode 为 ARP_REPLY、
+ *          发送方 IP 为 addr、目标 IP 为 test_ipaddr），再逐字节写入双方
+ *          硬件地址；最后通过 ethernet_input() 交给 test_netif，使协议栈
+ *          学习到 addr 对应的 MAC 地址并发出此前排队的报文。
+ *
+ * @param[in] addr 应答报文声明的发送方 IP 地址，即期望被学习到的表项地址
+ */
 static void create_arp_response(ip_addr_t *addr)
 {
     int                k;
@@ -108,22 +159,37 @@ static void create_arp_response(ip_addr_t *addr)
     ethernet_input(p, &test_netif);
 }
 
-/* Setups/teardown functions */
-
+/**
+ * @brief 用例前置钩子
+ *
+ * @details 先清空 ARP 动态表项，再注册模拟默认网卡，使每个用例都从
+ *          「ARP 表为空且 netif_default 为 test_netif」的状态开始。
+ */
 static void etharp_setup(void)
 {
     etharp_remove_all();
     default_netif_add();
 }
 
+/**
+ * @brief 用例后置钩子
+ *
+ * @details 清空 ARP 动态表项并注销模拟默认网卡，避免用例之间互相影响。
+ */
 static void etharp_teardown(void)
 {
     etharp_remove_all();
     default_netif_remove();
 }
 
-/* Test functions */
-
+/**
+ * @brief 用例：校验 ARP 表的动态表项、静态表项与老化行为
+ *
+ * @details 通过 UDP 发包触发 ARP 请求、再用 create_arp_response() 注入应答，
+ *          结合 linkoutput_ctr 计数校验 etharp_find_addr() 返回的表项下标；
+ *          在启用 ETHARP_SUPPORT_STATIC_ENTRIES 时还验证静态表项的建立、
+ *          不被动态表项覆盖、不被 etharp_tmr() 老化以及删除后的查询结果。
+ */
 START_TEST(test_etharp_table)
 {
 #if ETHARP_SUPPORT_STATIC_ENTRIES
@@ -255,7 +321,14 @@ START_TEST(test_etharp_table)
 
 END_TEST
 
-/** Create the suite including all tests for this module */
+/**
+ * @brief 创建 ETHARP 模块的测试套件
+ *
+ * @details 套件名为 "ETHARP"，注册用例 test_etharp_table，并以
+ *          etharp_setup()/etharp_teardown() 作为每个用例的前置与后置钩子。
+ *
+ * @return 新建的测试套件指针
+ */
 Suite *etharp_suite(void)
 {
     TFun tests[] = {test_etharp_table};

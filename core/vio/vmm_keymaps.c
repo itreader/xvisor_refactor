@@ -41,8 +41,8 @@
  */
 struct vmm_keymap_file {
     const char           name[32]; /**< 名称 */
-    const char          *start; /**< 起始 */
-    const unsigned long *size; /**< 大小 */
+    const char          *start;    /**< 起始 */
+    const unsigned long *size;     /**< 大小 */
 };
 
 #define DECLARE_KEYMAP_FILE(__kf__)                                                                                                                  \
@@ -529,8 +529,8 @@ static struct vmm_keymap_layout *parse_keyboard_layout(const struct vmm_name2key
         if (!strncmp(line, "include ", 8)) {
             parse_keyboard_layout(table, line + 8, k);
         } else {
-            int keysym;
-            int keycode;
+            int         keysym;
+            int         keycode;
             const char *rest;
             char       *end_of_keysym = line;
 
@@ -552,30 +552,30 @@ static struct vmm_keymap_layout *parse_keyboard_layout(const struct vmm_name2key
             rest    = end_of_keysym + 1;
             keycode = strtol(rest, NULL, 0);
 
-            if (strstr(rest, "numlock")) {
+            if (strstr(rest, "numlock") != NULL) {
                 add_to_key_range(&k->keypad_range, keycode);
                 add_to_key_range(&k->numlock_range, keysym);
             }
 
-            if (strstr(rest, "shift")) {
+            if (strstr(rest, "shift") != NULL) {
                 keycode |= SCANCODE_SHIFT;
             }
 
-            if (strstr(rest, "altgr")) {
+            if (strstr(rest, "altgr") != NULL) {
                 keycode |= SCANCODE_ALTGR;
             }
 
-            if (strstr(rest, "ctrl")) {
+            if (strstr(rest, "ctrl") != NULL) {
                 keycode |= SCANCODE_CTRL;
             }
 
             add_keysym(line, keysym, keycode, k);
 
-            if (strstr(rest, "addupper")) {
+            if (strstr(rest, "addupper") != NULL) {
                 str2upper(line);
                 keysym = get_keysym(table, line);
 
-                if (keysym) {
+                if (keysym != 0) {
                     add_keysym(line, keysym, keycode | SCANCODE_SHIFT, k);
                 }
             }
@@ -585,9 +585,16 @@ static struct vmm_keymap_layout *parse_keyboard_layout(const struct vmm_name2key
     return k;
 }
 
+/**
+ * @brief 根据键名映射表和语言名解析键盘布局
+ *
+ * @param table 键名到键码的映射表
+ * @param lang 语言名称
+ * @return 键盘布局指针，失败返回 NULL
+ */
 struct vmm_keymap_layout *vmm_keymap_alloc_layout(const struct vmm_name2keysym *table, const char *lang)
 {
-    return parse_keyboard_layout(table, lang, NULL); /**< NULL)成员 */
+    return parse_keyboard_layout(table, lang, NULL);
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_keymap_alloc_layout);
@@ -598,21 +605,21 @@ VMM_ERR_XPORT_SYMBOL(vmm_keymap_alloc_layout);
  */
 void vmm_keymap_free_layout(struct vmm_keymap_layout *layout)
 {
-    struct vmm_keymap_layout *k = layout;
-    struct vmm_key_range *kr = NULL;
-    struct vmm_key_range *next_kr = NULL;
+    struct vmm_keymap_layout *k       = layout;
+    struct vmm_key_range     *kr      = NULL;
+    struct vmm_key_range     *next_kr = NULL;
 
-    kr = k->keypad_range;
+    kr                                = k->keypad_range;
 
-    while (kr) {
-        next_kr = kr->next; /**< kr->next成员 */
+    while (kr != NULL) {
+        next_kr = kr->next;
         vmm_free(kr);
-        kr = next_kr; /**< next_kr成员 */
+        kr = next_kr;
     }
 
     kr = k->numlock_range;
 
-    while (kr) {
+    while (kr != NULL) {
         next_kr = kr->next;
         vmm_free(kr);
         kr = next_kr;
@@ -637,11 +644,11 @@ int vmm_keysym2scancode(struct vmm_keymap_layout *layout, int keysym)
         if (k->keysym2keycode[keysym] == 0) {
             vmm_printf(
                 "Warning: no scancode found"
-                " for keysym %d\n", /**< %d\n"成员 */
+                " for keysym %d\n",
                 keysym);
         }
 
-        return k->keysym2keycode[keysym]; /**< keysym2keycode成员 */
+        return k->keysym2keycode[keysym];
     } else {
         int i;
 #ifdef XK_ISO_Left_Tab
@@ -677,7 +684,7 @@ bool vmm_keycode_is_keypad(struct vmm_keymap_layout *layout, int keycode)
 
     for (kr = k->keypad_range; kr; kr = kr->next) {
         if (keycode >= kr->start && keycode <= kr->end) {
-            return TRUE; /**< TRUE成员 */
+            return TRUE;
         }
     }
 
@@ -699,7 +706,7 @@ bool vmm_keysym_is_numlock(struct vmm_keymap_layout *layout, int keysym)
 
     for (kr = k->numlock_range; kr; kr = kr->next) {
         if (keysym >= kr->start && keysym <= kr->end) {
-            return TRUE; /**< TRUE成员 */
+            return TRUE;
         }
     }
 

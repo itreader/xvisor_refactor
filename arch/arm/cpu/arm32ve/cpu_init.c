@@ -18,7 +18,10 @@
  *
  * @file cpu_init.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief intialization functions for CPU
+ * @brief ARM32-VE（AArch32 虚拟化扩展）CPU 的初始化函数
+ *
+ * @details 提供代码段地址与大小查询，以及 nascent/early/final
+ *          各阶段的 CPU 初始化流程与 CPU 启动入口。
  */
 
 #include <arch_cpu.h>
@@ -33,50 +36,95 @@ extern uint8_t  _code_end;
 extern uint32_t _load_start;
 extern uint32_t _load_end;
 
+/**
+ * @brief 获取代码段的虚拟起始地址
+ *
+ * @return 代码段起始虚拟地址（链接符号 _code_start）
+ */
 virtual_addr_t arch_code_vaddr_start(void)
 {
     return (virtual_addr_t)&_code_start;
 }
 
+/**
+ * @brief 获取代码段的加载物理起始地址
+ *
+ * @return 代码段加载物理地址（链接符号 _load_start）
+ */
 physical_addr_t arch_code_paddr_start(void)
 {
     return (physical_addr_t)_load_start;
 }
 
+/**
+ * @brief 获取代码段大小
+ *
+ * @return 代码段大小（字节），即 _code_end 与 _code_start 之差
+ */
 virtual_size_t arch_code_size(void)
 {
     return (virtual_size_t)(&_code_end - &_code_start);
 }
 
+/**
+ * @brief 打印指定 CPU 的信息
+ *
+ * @param cdev 输出字符设备（当前未使用）
+ * @param cpu CPU 编号（当前未使用）
+ *
+ * @details 当前尚未实现，保留为空函数。
+ */
 void arch_cpu_print(vmm_char_device_t *cdev, uint32_t cpu)
 {
-    /* FIXME: To be implemented. */
+    /* FIXME: 待实现。 */
 }
 
+/**
+ * @brief 打印 CPU 概要信息
+ *
+ * @param cdev 输出字符设备（当前未使用）
+ *
+ * @details 当前尚未实现，保留为空函数。
+ */
 void arch_cpu_print_summary(vmm_char_device_t *cdev)
 {
-    /* FIXME: To be implemented. */
+    /* FIXME: 待实现。 */
 }
 
+/**
+ * @brief CPU nascent 阶段初始化
+ *
+ * @return 始终返回 0（成功）
+ *
+ * @details 此时宿主地址空间、堆和设备树已可用；在此完成 PSCI 初始化。
+ */
 int __init arch_cpu_nascent_init(void)
 {
-    /* Host addr_space, Heap, and Device tree available. */
+    /* 此时宿主地址空间、堆和设备树已可用。 */
 
-    /* Do PSCI init */
+    /* 执行 PSCI 初始化 */
     psci_init();
 
     return 0;
 }
 
+/**
+ * @brief CPU early 阶段初始化
+ *
+ * @return chosen 节点不存在返回 VMM_ERR_NODEV，否则返回 VMM_OK
+ *
+ * @details 此时宿主虚拟内存、设备树、堆和宿主中断已可用；在此从
+ *          chosen 节点读取 bootargs 并解析早期启动参数。
+ */
 int __init arch_cpu_early_init(void)
 {
     const char             *options;
     vmm_device_tree_node_t *node;
 
     /*
-     * Host virtual memory, device tree, heap, and host irq available.
-     * Do necessary early stuff like iomapping devices
-     * memory or boot time memory reservation here.
+     * 此时宿主虚拟内存、设备树、堆和宿主中断已可用。
+     * 可在此完成必要的早期工作，例如 IO 设备内存映射
+     * 或启动阶段内存预留。
      */
 
     node = vmm_device_tree_getnode(VMM_DEVICE_TREE_PATH_SEPARATOR_STRING VMM_DEVICE_TREE_CHOSEN_NODE_NAME);
@@ -94,19 +142,32 @@ int __init arch_cpu_early_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief CPU final 阶段初始化
+ *
+ * @return 始终返回 VMM_OK
+ *
+ * @details 此时全部 VMM API 均可用，可在此注册 CPU 相关资源。
+ */
 int __init arch_cpu_final_init(void)
 {
-    /* All VMM API's are available here */
-    /* We can register a CPU specific resources here */
+    /* 此时所有 VMM API 均可用 */
+    /* 可在此注册 CPU 相关资源 */
 
     return VMM_OK;
 }
 
+/**
+ * @brief CPU 初始化入口
+ *
+ * @details 初始化 VMM（此后 VMM API 才可用），随后进入挂死状态；
+ *          该函数不会返回。
+ */
 void __init cpu_init(void)
 {
-    /* Initialize VMM (APIs only available after this) */
+    /* 初始化 VMM（此后 API 才可用） */
     vmm_init();
 
-    /* We will never come back here. */
+    /* 不会从这里返回 */
     vmm_hang();
 }

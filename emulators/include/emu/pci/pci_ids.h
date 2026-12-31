@@ -7,149 +7,171 @@
  *  are shared between multiple drivers.
  */
 
-/* Device classes and subclasses */
+/**
+ * @file           pci_ids.h
+ * @brief          PCI 设备类、厂商与设备 ID 常量表
+ * @details        集中存放跨多个模拟器共享的 PCI 标识常量，命名规律为
+ *                 PCI_BASE_CLASS_*（基类，高 8 位）、PCI_CLASS_*（类/子类，24 位）、
+ *                 PCI_VENDOR_ID_*（厂商 ID，16 位）与 PCI_DEVICE_ID_厂商名_设备名（该厂商的
+ *                 设备 ID）。本表按厂商升序、同厂商内按设备 ID 升序排列，取值遵循
+ *                 PCI SIG 与各家厂商公开规范，仅作为常量对照表使用，不含逻辑。
+ */
 
-#define PCI_CLASS_NOT_DEFINED                                    0x0000
-#define PCI_CLASS_NOT_DEFINED_VGA                                0x0001
+/**
+ * @name PCI 设备类与子类
+ * @{
+ */
 
-#define PCI_BASE_CLASS_STORAGE                                   0x01
-#define PCI_CLASS_STORAGE_SCSI                                   0x0100
-#define PCI_CLASS_STORAGE_IDE                                    0x0101
-#define PCI_CLASS_STORAGE_FLOPPY                                 0x0102
-#define PCI_CLASS_STORAGE_IPI                                    0x0103
-#define PCI_CLASS_STORAGE_RAID                                   0x0104
-#define PCI_CLASS_STORAGE_SATA                                   0x0106
-#define PCI_CLASS_STORAGE_SATA_AHCI                              0x010601
-#define PCI_CLASS_STORAGE_SAS                                    0x0107
-#define PCI_CLASS_STORAGE_OTHER                                  0x0180
+#define PCI_CLASS_NOT_DEFINED                                    0x0000 /**< 未定义类设备 */
+#define PCI_CLASS_NOT_DEFINED_VGA                                0x0001 /**< 未定义类下的旧式 VGA 设备 */
 
-#define PCI_BASE_CLASS_NETWORK                                   0x02
-#define PCI_CLASS_NETWORK_ETHERNET                               0x0200
-#define PCI_CLASS_NETWORK_TOKEN_RING                             0x0201
-#define PCI_CLASS_NETWORK_FDDI                                   0x0202
-#define PCI_CLASS_NETWORK_ATM                                    0x0203
-#define PCI_CLASS_NETWORK_OTHER                                  0x0280
+#define PCI_BASE_CLASS_STORAGE                                   0x01 /**< 基类：大容量存储控制器 */
+#define PCI_CLASS_STORAGE_SCSI                                   0x0100 /**< SCSI 存储控制器 */
+#define PCI_CLASS_STORAGE_IDE                                    0x0101 /**< IDE 存储控制器 */
+#define PCI_CLASS_STORAGE_FLOPPY                                 0x0102 /**< 软盘控制器 */
+#define PCI_CLASS_STORAGE_IPI                                    0x0103 /**< IPI 存储控制器 */
+#define PCI_CLASS_STORAGE_RAID                                   0x0104 /**< RAID 控制器 */
+#define PCI_CLASS_STORAGE_SATA                                   0x0106 /**< SATA 存储控制器 */
+#define PCI_CLASS_STORAGE_SATA_AHCI                              0x010601 /**< SATA 控制器 AHCI 接口子类 */
+#define PCI_CLASS_STORAGE_SAS                                    0x0107 /**< SAS 存储控制器 */
+#define PCI_CLASS_STORAGE_OTHER                                  0x0180 /**< 其他存储控制器 */
 
-#define PCI_BASE_CLASS_DISPLAY                                   0x03
-#define PCI_CLASS_DISPLAY_VGA                                    0x0300
-#define PCI_CLASS_DISPLAY_XGA                                    0x0301
-#define PCI_CLASS_DISPLAY_3D                                     0x0302
-#define PCI_CLASS_DISPLAY_OTHER                                  0x0380
+#define PCI_BASE_CLASS_NETWORK                                   0x02 /**< 基类：网络控制器 */
+#define PCI_CLASS_NETWORK_ETHERNET                               0x0200 /**< 以太网控制器 */
+#define PCI_CLASS_NETWORK_TOKEN_RING                             0x0201 /**< 令牌环控制器 */
+#define PCI_CLASS_NETWORK_FDDI                                   0x0202 /**< FDDI 控制器 */
+#define PCI_CLASS_NETWORK_ATM                                    0x0203 /**< ATM 网络控制器 */
+#define PCI_CLASS_NETWORK_OTHER                                  0x0280 /**< 其他网络控制器 */
 
-#define PCI_BASE_CLASS_MULTIMEDIA                                0x04
-#define PCI_CLASS_MULTIMEDIA_VIDEO                               0x0400
-#define PCI_CLASS_MULTIMEDIA_AUDIO                               0x0401
-#define PCI_CLASS_MULTIMEDIA_PHONE                               0x0402
-#define PCI_CLASS_MULTIMEDIA_OTHER                               0x0480
+#define PCI_BASE_CLASS_DISPLAY                                   0x03 /**< 基类：显示控制器 */
+#define PCI_CLASS_DISPLAY_VGA                                    0x0300 /**< VGA 兼容显示控制器 */
+#define PCI_CLASS_DISPLAY_XGA                                    0x0301 /**< XGA 显示控制器 */
+#define PCI_CLASS_DISPLAY_3D                                     0x0302 /**< 3D 显示控制器 */
+#define PCI_CLASS_DISPLAY_OTHER                                  0x0380 /**< 其他显示控制器 */
 
-#define PCI_BASE_CLASS_MEMORY                                    0x05
-#define PCI_CLASS_MEMORY_RAM                                     0x0500
-#define PCI_CLASS_MEMORY_FLASH                                   0x0501
-#define PCI_CLASS_MEMORY_OTHER                                   0x0580
+#define PCI_BASE_CLASS_MULTIMEDIA                                0x04 /**< 基类：多媒体控制器 */
+#define PCI_CLASS_MULTIMEDIA_VIDEO                               0x0400 /**< 视频控制器 */
+#define PCI_CLASS_MULTIMEDIA_AUDIO                               0x0401 /**< 音频控制器 */
+#define PCI_CLASS_MULTIMEDIA_PHONE                               0x0402 /**< 电话（调制解调器语音）控制器 */
+#define PCI_CLASS_MULTIMEDIA_OTHER                               0x0480 /**< 其他多媒体控制器 */
 
-#define PCI_BASE_CLASS_BRIDGE                                    0x06
-#define PCI_CLASS_BRIDGE_HOST                                    0x0600
-#define PCI_CLASS_BRIDGE_ISA                                     0x0601
-#define PCI_CLASS_BRIDGE_EISA                                    0x0602
-#define PCI_CLASS_BRIDGE_MC                                      0x0603
-#define PCI_CLASS_BRIDGE_PCI                                     0x0604
-#define PCI_CLASS_BRIDGE_PCMCIA                                  0x0605
-#define PCI_CLASS_BRIDGE_NUBUS                                   0x0606
-#define PCI_CLASS_BRIDGE_CARDBUS                                 0x0607
-#define PCI_CLASS_BRIDGE_RACEWAY                                 0x0608
-#define PCI_CLASS_BRIDGE_OTHER                                   0x0680
+#define PCI_BASE_CLASS_MEMORY                                    0x05 /**< 基类：内存控制器 */
+#define PCI_CLASS_MEMORY_RAM                                     0x0500 /**< RAM 内存控制器 */
+#define PCI_CLASS_MEMORY_FLASH                                   0x0501 /**< 闪存控制器 */
+#define PCI_CLASS_MEMORY_OTHER                                   0x0580 /**< 其他内存控制器 */
 
-#define PCI_BASE_CLASS_COMMUNICATION                             0x07
-#define PCI_CLASS_COMMUNICATION_SERIAL                           0x0700
-#define PCI_CLASS_COMMUNICATION_PARALLEL                         0x0701
-#define PCI_CLASS_COMMUNICATION_MULTISERIAL                      0x0702
-#define PCI_CLASS_COMMUNICATION_MODEM                            0x0703
-#define PCI_CLASS_COMMUNICATION_OTHER                            0x0780
+#define PCI_BASE_CLASS_BRIDGE                                    0x06 /**< 基类：桥设备 */
+#define PCI_CLASS_BRIDGE_HOST                                    0x0600 /**< Host 主桥 */
+#define PCI_CLASS_BRIDGE_ISA                                     0x0601 /**< PCI 转 ISA 桥 */
+#define PCI_CLASS_BRIDGE_EISA                                    0x0602 /**< PCI 转 EISA 桥 */
+#define PCI_CLASS_BRIDGE_MC                                      0x0603 /**< PCI 转 Micro Channel 桥 */
+#define PCI_CLASS_BRIDGE_PCI                                     0x0604 /**< PCI 转 PCI 桥 */
+#define PCI_CLASS_BRIDGE_PCMCIA                                  0x0605 /**< PCI 转 PCMCIA 桥 */
+#define PCI_CLASS_BRIDGE_NUBUS                                   0x0606 /**< PCI 转 NuBus 桥 */
+#define PCI_CLASS_BRIDGE_CARDBUS                                 0x0607 /**< PCI 转 CardBus 桥 */
+#define PCI_CLASS_BRIDGE_RACEWAY                                 0x0608 /**< PCI 转 RACEway 桥 */
+#define PCI_CLASS_BRIDGE_OTHER                                   0x0680 /**< 其他桥设备 */
 
-#define PCI_BASE_CLASS_SYSTEM                                    0x08
-#define PCI_CLASS_SYSTEM_PIC                                     0x0800
-#define PCI_CLASS_SYSTEM_PIC_IOAPIC                              0x080010
-#define PCI_CLASS_SYSTEM_PIC_IOXAPIC                             0x080020
-#define PCI_CLASS_SYSTEM_DMA                                     0x0801
-#define PCI_CLASS_SYSTEM_TIMER                                   0x0802
-#define PCI_CLASS_SYSTEM_RTC                                     0x0803
-#define PCI_CLASS_SYSTEM_PCI_HOTPLUG                             0x0804
-#define PCI_CLASS_SYSTEM_SDHCI                                   0x0805
-#define PCI_CLASS_SYSTEM_OTHER                                   0x0880
+#define PCI_BASE_CLASS_COMMUNICATION                             0x07 /**< 基类：简单通信控制器 */
+#define PCI_CLASS_COMMUNICATION_SERIAL                           0x0700 /**< 串口控制器 */
+#define PCI_CLASS_COMMUNICATION_PARALLEL                         0x0701 /**< 并口控制器 */
+#define PCI_CLASS_COMMUNICATION_MULTISERIAL                      0x0702 /**< 多串口控制器 */
+#define PCI_CLASS_COMMUNICATION_MODEM                            0x0703 /**< 调制解调器控制器 */
+#define PCI_CLASS_COMMUNICATION_OTHER                            0x0780 /**< 其他通信控制器 */
 
-#define PCI_BASE_CLASS_INPUT                                     0x09
-#define PCI_CLASS_INPUT_KEYBOARD                                 0x0900
-#define PCI_CLASS_INPUT_PEN                                      0x0901
-#define PCI_CLASS_INPUT_MOUSE                                    0x0902
-#define PCI_CLASS_INPUT_SCANNER                                  0x0903
-#define PCI_CLASS_INPUT_GAMEPORT                                 0x0904
-#define PCI_CLASS_INPUT_OTHER                                    0x0980
+#define PCI_BASE_CLASS_SYSTEM                                    0x08 /**< 基类：系统外设 */
+#define PCI_CLASS_SYSTEM_PIC                                     0x0800 /**< 可编程中断控制器 */
+#define PCI_CLASS_SYSTEM_PIC_IOAPIC                              0x080010 /**< PIC 子类 IOAPIC */
+#define PCI_CLASS_SYSTEM_PIC_IOXAPIC                             0x080020 /**< PIC 子类 IOXAPIC */
+#define PCI_CLASS_SYSTEM_DMA                                     0x0801 /**< DMA 控制器 */
+#define PCI_CLASS_SYSTEM_TIMER                                   0x0802 /**< 系统定时器 */
+#define PCI_CLASS_SYSTEM_RTC                                     0x0803 /**< 实时时钟 */
+#define PCI_CLASS_SYSTEM_PCI_HOTPLUG                             0x0804 /**< PCI 热插拔控制器 */
+#define PCI_CLASS_SYSTEM_SDHCI                                   0x0805 /**< SD 主控制器（SDHCI） */
+#define PCI_CLASS_SYSTEM_OTHER                                   0x0880 /**< 其他系统外设 */
 
-#define PCI_BASE_CLASS_DOCKING                                   0x0a
-#define PCI_CLASS_DOCKING_GENERIC                                0x0a00
-#define PCI_CLASS_DOCKING_OTHER                                  0x0a80
+#define PCI_BASE_CLASS_INPUT                                     0x09 /**< 基类：输入设备 */
+#define PCI_CLASS_INPUT_KEYBOARD                                 0x0900 /**< 键盘控制器 */
+#define PCI_CLASS_INPUT_PEN                                      0x0901 /**< 数字化仪/笔输入设备 */
+#define PCI_CLASS_INPUT_MOUSE                                    0x0902 /**< 鼠标控制器 */
+#define PCI_CLASS_INPUT_SCANNER                                  0x0903 /**< 扫描仪设备 */
+#define PCI_CLASS_INPUT_GAMEPORT                                 0x0904 /**< 游戏口设备 */
+#define PCI_CLASS_INPUT_OTHER                                    0x0980 /**< 其他输入设备 */
 
-#define PCI_BASE_CLASS_PROCESSOR                                 0x0b
-#define PCI_CLASS_PROCESSOR_386                                  0x0b00
-#define PCI_CLASS_PROCESSOR_486                                  0x0b01
-#define PCI_CLASS_PROCESSOR_PENTIUM                              0x0b02
-#define PCI_CLASS_PROCESSOR_ALPHA                                0x0b10
-#define PCI_CLASS_PROCESSOR_POWERPC                              0x0b20
-#define PCI_CLASS_PROCESSOR_MIPS                                 0x0b30
-#define PCI_CLASS_PROCESSOR_CO                                   0x0b40
+#define PCI_BASE_CLASS_DOCKING                                   0x0a /**< 基类：扩展坞 */
+#define PCI_CLASS_DOCKING_GENERIC                                0x0a00 /**< 通用扩展坞 */
+#define PCI_CLASS_DOCKING_OTHER                                  0x0a80 /**< 其他扩展坞 */
 
-#define PCI_BASE_CLASS_SERIAL                                    0x0c
-#define PCI_CLASS_SERIAL_FIREWIRE                                0x0c00
-#define PCI_CLASS_SERIAL_FIREWIRE_OHCI                           0x0c0010
-#define PCI_CLASS_SERIAL_ACCESS                                  0x0c01
-#define PCI_CLASS_SERIAL_SSA                                     0x0c02
-#define PCI_CLASS_SERIAL_USB                                     0x0c03
-#define PCI_CLASS_SERIAL_USB_UHCI                                0x0c0300
-#define PCI_CLASS_SERIAL_USB_OHCI                                0x0c0310
-#define PCI_CLASS_SERIAL_USB_EHCI                                0x0c0320
-#define PCI_CLASS_SERIAL_USB_XHCI                                0x0c0330
-#define PCI_CLASS_SERIAL_FIBER                                   0x0c04
-#define PCI_CLASS_SERIAL_SMBUS                                   0x0c05
+#define PCI_BASE_CLASS_PROCESSOR                                 0x0b /**< 基类：处理器 */
+#define PCI_CLASS_PROCESSOR_386                                  0x0b00 /**< 386 处理器 */
+#define PCI_CLASS_PROCESSOR_486                                  0x0b01 /**< 486 处理器 */
+#define PCI_CLASS_PROCESSOR_PENTIUM                              0x0b02 /**< Pentium 处理器 */
+#define PCI_CLASS_PROCESSOR_ALPHA                                0x0b10 /**< Alpha 处理器 */
+#define PCI_CLASS_PROCESSOR_POWERPC                              0x0b20 /**< PowerPC 处理器 */
+#define PCI_CLASS_PROCESSOR_MIPS                                 0x0b30 /**< MIPS 处理器 */
+#define PCI_CLASS_PROCESSOR_CO                                   0x0b40 /**< 协处理器 */
 
-#define PCI_BASE_CLASS_WIRELESS                                  0x0d
-#define PCI_CLASS_WIRELESS_RF_CONTROLLER                         0x0d10
-#define PCI_CLASS_WIRELESS_WHCI                                  0x0d1010
+#define PCI_BASE_CLASS_SERIAL                                    0x0c /**< 基类：串行总线控制器 */
+#define PCI_CLASS_SERIAL_FIREWIRE                                0x0c00 /**< IEEE 1394（FireWire）控制器 */
+#define PCI_CLASS_SERIAL_FIREWIRE_OHCI                           0x0c0010 /**< IEEE 1394 子类 OHCI 链路层控制器 */
+#define PCI_CLASS_SERIAL_ACCESS                                  0x0c01 /**< ACCESS BUS 控制器 */
+#define PCI_CLASS_SERIAL_SSA                                     0x0c02 /**< SSA 控制器 */
+#define PCI_CLASS_SERIAL_USB                                     0x0c03 /**< USB 控制器 */
+#define PCI_CLASS_SERIAL_USB_UHCI                                0x0c0300 /**< USB 子类 UHCI 主控制器 */
+#define PCI_CLASS_SERIAL_USB_OHCI                                0x0c0310 /**< USB 子类 OHCI 主控制器 */
+#define PCI_CLASS_SERIAL_USB_EHCI                                0x0c0320 /**< USB 子类 EHCI 主控制器 */
+#define PCI_CLASS_SERIAL_USB_XHCI                                0x0c0330 /**< USB 子类 xHCI 主控制器 */
+#define PCI_CLASS_SERIAL_FIBER                                   0x0c04 /**< 光纤通道控制器 */
+#define PCI_CLASS_SERIAL_SMBUS                                   0x0c05 /**< SMBus 控制器 */
 
-#define PCI_BASE_CLASS_INTELLIGENT                               0x0e
-#define PCI_CLASS_INTELLIGENT_I2O                                0x0e00
+#define PCI_BASE_CLASS_WIRELESS                                  0x0d /**< 基类：无线控制器 */
+#define PCI_CLASS_WIRELESS_RF_CONTROLLER                         0x0d10 /**< RF 无线控制器 */
+#define PCI_CLASS_WIRELESS_WHCI                                  0x0d1010 /**< 无线主机控制器接口（WHCI） */
 
-#define PCI_BASE_CLASS_SATELLITE                                 0x0f
-#define PCI_CLASS_SATELLITE_TV                                   0x0f00
-#define PCI_CLASS_SATELLITE_AUDIO                                0x0f01
-#define PCI_CLASS_SATELLITE_VOICE                                0x0f03
-#define PCI_CLASS_SATELLITE_DATA                                 0x0f04
+#define PCI_BASE_CLASS_INTELLIGENT                               0x0e /**< 基类：智能 I/O 控制器 */
+#define PCI_CLASS_INTELLIGENT_I2O                                0x0e00 /**< I2O 智能 I/O 控制器 */
 
-#define PCI_BASE_CLASS_CRYPT                                     0x10
-#define PCI_CLASS_CRYPT_NETWORK                                  0x1000
-#define PCI_CLASS_CRYPT_ENTERTAINMENT                            0x1001
-#define PCI_CLASS_CRYPT_OTHER                                    0x1080
+#define PCI_BASE_CLASS_SATELLITE                                 0x0f /**< 基类：卫星通信设备 */
+#define PCI_CLASS_SATELLITE_TV                                   0x0f00 /**< 卫星电视地面接收设备 */
+#define PCI_CLASS_SATELLITE_AUDIO                                0x0f01 /**< 卫星音频地面接收设备 */
+#define PCI_CLASS_SATELLITE_VOICE                                0x0f03 /**< 卫星语音地面接收设备 */
+#define PCI_CLASS_SATELLITE_DATA                                 0x0f04 /**< 卫星数据地面接收设备 */
 
-#define PCI_BASE_CLASS_SIGNAL_PROCESSING                         0x11
-#define PCI_CLASS_SP_DPIO                                        0x1100
-#define PCI_CLASS_SP_OTHER                                       0x1180
+#define PCI_BASE_CLASS_CRYPT                                     0x10 /**< 基类：加密与解密设备 */
+#define PCI_CLASS_CRYPT_NETWORK                                  0x1000 /**< 网络加密/解密设备 */
+#define PCI_CLASS_CRYPT_ENTERTAINMENT                            0x1001 /**< 娱乐内容加密/解密设备 */
+#define PCI_CLASS_CRYPT_OTHER                                    0x1080 /**< 其他加密/解密设备 */
 
-#define PCI_CLASS_OTHERS                                         0xff
+#define PCI_BASE_CLASS_SIGNAL_PROCESSING                         0x11 /**< 基类：数据处理与加速器 */
+#define PCI_CLASS_SP_DPIO                                        0x1100 /**< DPIO 通用数据处理 I/O 设备 */
+#define PCI_CLASS_SP_OTHER                                       0x1180 /**< 其他数据处理设备 */
 
-/* Vendors and devices.  Sort key: vendor first, device next. */
+#define PCI_CLASS_OTHERS                                         0xff /**< 无法归类的设备（0xff） */
 
-#define PCI_VENDOR_ID_TTTECH                                     0x0357
+/** @} */
+
+/**
+ * @name PCI 厂商与设备 ID
+ *
+ * 按厂商 ID 升序、同厂商内按设备 ID 升序排列；PCI_VENDOR_ID_* 为 16 位厂商号，
+ * PCI_DEVICE_ID_厂商名_设备名 为该厂商旗下的 16 位设备号，二者组合唯一标识一块 PCI
+ * 设备，供模拟器的 id_table 与配置空间只读寄存器使用。
+ * @{
+ */
+
+#define PCI_VENDOR_ID_TTTECH                                     0x0357 /**< 厂商：TTTech */
 #define PCI_DEVICE_ID_TTTECH_MC322                               0x000a
 
-#define PCI_VENDOR_ID_DYNALINK                                   0x0675
+#define PCI_VENDOR_ID_DYNALINK                                   0x0675 /**< 厂商：DynaLink */
 #define PCI_DEVICE_ID_DYNALINK_IS64PH                            0x1702
 
-#define PCI_VENDOR_ID_BERKOM                                     0x0871
+#define PCI_VENDOR_ID_BERKOM                                     0x0871 /**< 厂商：Berkom */
 #define PCI_DEVICE_ID_BERKOM_A1T                                 0xffa1
 #define PCI_DEVICE_ID_BERKOM_T_CONCEPT                           0xffa2
 #define PCI_DEVICE_ID_BERKOM_A4T                                 0xffa4
 #define PCI_DEVICE_ID_BERKOM_SCITEL_QUADRO                       0xffa8
 
-#define PCI_VENDOR_ID_COMPAQ                                     0x0e11
+#define PCI_VENDOR_ID_COMPAQ                                     0x0e11 /**< 厂商：Compaq */
 #define PCI_DEVICE_ID_COMPAQ_TOKENRING                           0x0508
 #define PCI_DEVICE_ID_COMPAQ_TACHYON                             0xa0fc
 #define PCI_DEVICE_ID_COMPAQ_SMART2P                             0xae10
@@ -166,8 +188,8 @@
 #define PCI_DEVICE_ID_COMPAQ_THUNDER                             0xf130
 #define PCI_DEVICE_ID_COMPAQ_NETFLEX3B                           0xf150
 
-#define PCI_VENDOR_ID_NCR                                        0x1000
-#define PCI_VENDOR_ID_LSI_LOGIC                                  0x1000
+#define PCI_VENDOR_ID_NCR                                        0x1000 /**< 厂商：NCR */
+#define PCI_VENDOR_ID_LSI_LOGIC                                  0x1000 /**< 厂商：LSI Logic */
 #define PCI_DEVICE_ID_NCR_53C810                                 0x0001
 #define PCI_DEVICE_ID_NCR_53C820                                 0x0002
 #define PCI_DEVICE_ID_NCR_53C825                                 0x0003
@@ -211,7 +233,7 @@
 #define PCI_DEVICE_ID_LSI_SAS1068E                               0x0058
 #define PCI_DEVICE_ID_LSI_SAS1078                                0x0060
 
-#define PCI_VENDOR_ID_ATI                                        0x1002
+#define PCI_VENDOR_ID_ATI                                        0x1002 /**< 厂商：ATI Technologies */
 /* Mach64 */
 #define PCI_DEVICE_ID_ATI_68800                                  0x4158
 #define PCI_DEVICE_ID_ATI_215CT222                               0x4354
@@ -380,7 +402,7 @@
 #define PCI_DEVICE_ID_ATI_IXP700_SATA                            0x4390
 #define PCI_DEVICE_ID_ATI_IXP700_IDE                             0x439c
 
-#define PCI_VENDOR_ID_VLSI                                       0x1004
+#define PCI_VENDOR_ID_VLSI                                       0x1004 /**< 厂商：VLSI */
 #define PCI_DEVICE_ID_VLSI_82C592                                0x0005
 #define PCI_DEVICE_ID_VLSI_82C593                                0x0006
 #define PCI_DEVICE_ID_VLSI_82C594                                0x0007
@@ -396,10 +418,10 @@
 /* AMD RD890 Chipset */
 #define PCI_DEVICE_ID_RD890_IOMMU                                0x5a23
 
-#define PCI_VENDOR_ID_ADL                                        0x1005
+#define PCI_VENDOR_ID_ADL                                        0x1005 /**< 厂商：ADL */
 #define PCI_DEVICE_ID_ADL_2301                                   0x2301
 
-#define PCI_VENDOR_ID_NS                                         0x100b
+#define PCI_VENDOR_ID_NS                                         0x100b /**< 厂商：National Semiconductor */
 #define PCI_DEVICE_ID_NS_87415                                   0x0002
 #define PCI_DEVICE_ID_NS_87560_LIO                               0x000e
 #define PCI_DEVICE_ID_NS_87560_USB                               0x0012
@@ -424,18 +446,18 @@
 
 #define PCI_DEVICE_ID_NS_GX_HOST_BRIDGE                          0x0028
 
-#define PCI_VENDOR_ID_TSENG                                      0x100c
+#define PCI_VENDOR_ID_TSENG                                      0x100c /**< 厂商：Tseng Labs */
 #define PCI_DEVICE_ID_TSENG_W32P_2                               0x3202
 #define PCI_DEVICE_ID_TSENG_W32P_b                               0x3205
 #define PCI_DEVICE_ID_TSENG_W32P_c                               0x3206
 #define PCI_DEVICE_ID_TSENG_W32P_d                               0x3207
 #define PCI_DEVICE_ID_TSENG_ET6000                               0x3208
 
-#define PCI_VENDOR_ID_WEITEK                                     0x100e
+#define PCI_VENDOR_ID_WEITEK                                     0x100e /**< 厂商：Weitek */
 #define PCI_DEVICE_ID_WEITEK_P9000                               0x9001
 #define PCI_DEVICE_ID_WEITEK_P9100                               0x9100
 
-#define PCI_VENDOR_ID_DEC                                        0x1011
+#define PCI_VENDOR_ID_DEC                                        0x1011 /**< 厂商：Digital Equipment */
 #define PCI_DEVICE_ID_DEC_BRD                                    0x0001
 #define PCI_DEVICE_ID_DEC_TULIP                                  0x0002
 #define PCI_DEVICE_ID_DEC_TGA                                    0x0004
@@ -452,7 +474,7 @@
 #define PCI_DEVICE_ID_DEC_21285                                  0x1065
 #define PCI_DEVICE_ID_COMPAQ_42XX                                0x0046
 
-#define PCI_VENDOR_ID_CIRRUS                                     0x1013
+#define PCI_VENDOR_ID_CIRRUS                                     0x1013 /**< 厂商：Cirrus Logic */
 #define PCI_DEVICE_ID_CIRRUS_7548                                0x0038
 #define PCI_DEVICE_ID_CIRRUS_5430                                0x00a0
 #define PCI_DEVICE_ID_CIRRUS_5434_4                              0x00a4
@@ -470,7 +492,7 @@
 #define PCI_DEVICE_ID_CIRRUS_4612                                0x6003
 #define PCI_DEVICE_ID_CIRRUS_4615                                0x6004
 
-#define PCI_VENDOR_ID_IBM                                        0x1014
+#define PCI_VENDOR_ID_IBM                                        0x1014 /**< 厂商：IBM */
 #define PCI_DEVICE_ID_IBM_TR                                     0x0018
 #define PCI_DEVICE_ID_IBM_TR_WAKE                                0x003e
 #define PCI_DEVICE_ID_IBM_CPC710_PCI64                           0x00fc
@@ -488,21 +510,21 @@
 #define PCI_SUBVENDOR_ID_IBM                                     0x1014
 #define PCI_SUBDEVICE_ID_IBM_SATURN_SERIAL_ONE_PORT              0x03d4
 
-#define PCI_VENDOR_ID_UNISYS                                     0x1018
+#define PCI_VENDOR_ID_UNISYS                                     0x1018 /**< 厂商：Unisys */
 #define PCI_DEVICE_ID_UNISYS_DMA_DIRECTOR                        0x001C
 
-#define PCI_VENDOR_ID_COMPEX2                                    0x101a /* pci.ids says "AT&T GIS (NCR)" */
+#define PCI_VENDOR_ID_COMPEX2                                    0x101a /**< 厂商：Compax */
 #define PCI_DEVICE_ID_COMPEX2_100VG                              0x0005
 
-#define PCI_VENDOR_ID_WD                                         0x101c
+#define PCI_VENDOR_ID_WD                                         0x101c /**< 厂商：Western Digital */
 #define PCI_DEVICE_ID_WD_90C                                     0xc24a
 
-#define PCI_VENDOR_ID_AMI                                        0x101e
+#define PCI_VENDOR_ID_AMI                                        0x101e /**< 厂商：AMI */
 #define PCI_DEVICE_ID_AMI_MEGARAID3                              0x1960
 #define PCI_DEVICE_ID_AMI_MEGARAID                               0x9010
 #define PCI_DEVICE_ID_AMI_MEGARAID2                              0x9060
 
-#define PCI_VENDOR_ID_AMD                                        0x1022
+#define PCI_VENDOR_ID_AMD                                        0x1022 /**< 厂商：AMD */
 #define PCI_DEVICE_ID_AMD_K8_NB                                  0x1100
 #define PCI_DEVICE_ID_AMD_K8_NB_ADDRMAP                          0x1101
 #define PCI_DEVICE_ID_AMD_K8_NB_MEMCTL                           0x1102
@@ -573,7 +595,7 @@
 #define PCI_DEVICE_ID_AMD_HUDSON2_SMBUS                          0x780b
 #define PCI_DEVICE_ID_AMD_HUDSON2_IDE                            0x780c
 
-#define PCI_VENDOR_ID_TRIDENT                                    0x1023
+#define PCI_VENDOR_ID_TRIDENT                                    0x1023 /**< 厂商：Trident */
 #define PCI_DEVICE_ID_TRIDENT_4DWAVE_DX                          0x2000
 #define PCI_DEVICE_ID_TRIDENT_4DWAVE_NX                          0x2001
 #define PCI_DEVICE_ID_TRIDENT_9320                               0x9320
@@ -592,15 +614,15 @@
 #define PCI_DEVICE_ID_TRIDENT_8420                               0x8420
 #define PCI_DEVICE_ID_TRIDENT_8500                               0x8500
 
-#define PCI_VENDOR_ID_AI                                         0x1025
+#define PCI_VENDOR_ID_AI                                         0x1025 /**< 厂商：Applied Intelligent */
 #define PCI_DEVICE_ID_AI_M1435                                   0x1435
 
-#define PCI_VENDOR_ID_DELL                                       0x1028
+#define PCI_VENDOR_ID_DELL                                       0x1028 /**< 厂商：Dell */
 #define PCI_DEVICE_ID_DELL_RACIII                                0x0008
 #define PCI_DEVICE_ID_DELL_RAC4                                  0x0012
 #define PCI_DEVICE_ID_DELL_PERC5                                 0x0015
 
-#define PCI_VENDOR_ID_MATROX                                     0x102B
+#define PCI_VENDOR_ID_MATROX                                     0x102B /**< 厂商：Matrox */
 #define PCI_DEVICE_ID_MATROX_MGA_2                               0x0518
 #define PCI_DEVICE_ID_MATROX_MIL                                 0x0519
 #define PCI_DEVICE_ID_MATROX_MYS                                 0x051A
@@ -617,9 +639,9 @@
 #define PCI_DEVICE_ID_MATROX_G550                                0x2527
 #define PCI_DEVICE_ID_MATROX_VIA                                 0x4536
 
-#define PCI_VENDOR_ID_MOBILITY_ELECTRONICS                       0x14f2
+#define PCI_VENDOR_ID_MOBILITY_ELECTRONICS                       0x14f2 /**< 厂商：Mobility Electronics */
 
-#define PCI_VENDOR_ID_CT                                         0x102c
+#define PCI_VENDOR_ID_CT                                         0x102c /**< 厂商：Creative Labs */
 #define PCI_DEVICE_ID_CT_69000                                   0x00c0
 #define PCI_DEVICE_ID_CT_65545                                   0x00d8
 #define PCI_DEVICE_ID_CT_65548                                   0x00dc
@@ -627,12 +649,12 @@
 #define PCI_DEVICE_ID_CT_65554                                   0x00e4
 #define PCI_DEVICE_ID_CT_65555                                   0x00e5
 
-#define PCI_VENDOR_ID_MIRO                                       0x1031
+#define PCI_VENDOR_ID_MIRO                                       0x1031 /**< 厂商：Miro */
 #define PCI_DEVICE_ID_MIRO_36050                                 0x5601
 #define PCI_DEVICE_ID_MIRO_DC10PLUS                              0x7efe
 #define PCI_DEVICE_ID_MIRO_DC30PLUS                              0xd801
 
-#define PCI_VENDOR_ID_NEC                                        0x1033
+#define PCI_VENDOR_ID_NEC                                        0x1033 /**< 厂商：NEC */
 #define PCI_DEVICE_ID_NEC_CBUS_1                                 0x0001 /* PCI-Cbus Bridge */
 #define PCI_DEVICE_ID_NEC_LOCAL                                  0x0002 /* Local Bridge */
 #define PCI_DEVICE_ID_NEC_ATM                                    0x0003 /* ATM LAN Controller */
@@ -655,10 +677,10 @@
 #define PCI_DEVICE_ID_NEC_PC9821CS01                             0x800c /* PC-9821-CS01 */
 #define PCI_DEVICE_ID_NEC_PC9821NRB06                            0x800d /* PC-9821NR-B06 */
 
-#define PCI_VENDOR_ID_FD                                         0x1036
+#define PCI_VENDOR_ID_FD                                         0x1036 /**< 厂商：Future Domain */
 #define PCI_DEVICE_ID_FD_36C70                                   0x0000
 
-#define PCI_VENDOR_ID_SI                                         0x1039
+#define PCI_VENDOR_ID_SI                                         0x1039 /**< 厂商：Silicon Image */
 #define PCI_DEVICE_ID_SI_5591_AGP                                0x0001
 #define PCI_DEVICE_ID_SI_6202                                    0x0002
 #define PCI_DEVICE_ID_SI_503                                     0x0008
@@ -725,7 +747,7 @@
 #define PCI_DEVICE_ID_SI_7016                                    0x7016
 #define PCI_DEVICE_ID_SI_7018                                    0x7018
 
-#define PCI_VENDOR_ID_HP                                         0x103c
+#define PCI_VENDOR_ID_HP                                         0x103c /**< 厂商：HP */
 #define PCI_DEVICE_ID_HP_VISUALIZE_EG                            0x1005
 #define PCI_DEVICE_ID_HP_VISUALIZE_FX6                           0x1006
 #define PCI_DEVICE_ID_HP_VISUALIZE_FX4                           0x1008
@@ -761,28 +783,28 @@
 #define PCI_DEVICE_ID_HP_CISSI                                   0x3239
 #define PCI_DEVICE_ID_HP_ZX2_IOC                                 0x4031
 
-#define PCI_VENDOR_ID_PCTECH                                     0x1042
+#define PCI_VENDOR_ID_PCTECH                                     0x1042 /**< 厂商：PC Tech */
 #define PCI_DEVICE_ID_PCTECH_RZ1000                              0x1000
 #define PCI_DEVICE_ID_PCTECH_RZ1001                              0x1001
 #define PCI_DEVICE_ID_PCTECH_SAMURAI_IDE                         0x3020
 
-#define PCI_VENDOR_ID_ASUSTEK                                    0x1043
+#define PCI_VENDOR_ID_ASUSTEK                                    0x1043 /**< 厂商：ASUS */
 #define PCI_DEVICE_ID_ASUSTEK_0675                               0x0675
 
-#define PCI_VENDOR_ID_DPT                                        0x1044
+#define PCI_VENDOR_ID_DPT                                        0x1044 /**< 厂商：DPT */
 #define PCI_DEVICE_ID_DPT                                        0xa400
 
-#define PCI_VENDOR_ID_OPTI                                       0x1045
+#define PCI_VENDOR_ID_OPTI                                       0x1045 /**< 厂商：OPTi */
 #define PCI_DEVICE_ID_OPTI_82C558                                0xc558
 #define PCI_DEVICE_ID_OPTI_82C621                                0xc621
 #define PCI_DEVICE_ID_OPTI_82C700                                0xc700
 #define PCI_DEVICE_ID_OPTI_82C825                                0xd568
 
-#define PCI_VENDOR_ID_ELSA                                       0x1048
+#define PCI_VENDOR_ID_ELSA                                       0x1048 /**< 厂商：ELSA */
 #define PCI_DEVICE_ID_ELSA_MICROLINK                             0x1000
 #define PCI_DEVICE_ID_ELSA_QS3000                                0x3000
 
-#define PCI_VENDOR_ID_STMICRO                                    0x104A
+#define PCI_VENDOR_ID_STMICRO                                    0x104A /**< 厂商：ST Microelectronics */
 #define PCI_DEVICE_ID_STMICRO_USB_HOST                           0xCC00
 #define PCI_DEVICE_ID_STMICRO_USB_OHCI                           0xCC01
 #define PCI_DEVICE_ID_STMICRO_USB_OTG                            0xCC02
@@ -807,12 +829,12 @@
 #define PCI_DEVICE_ID_STMICRO_ESRAM                              0xCC15
 #define PCI_DEVICE_ID_STMICRO_VIC                                0xCC16
 
-#define PCI_VENDOR_ID_BUSLOGIC                                   0x104B
+#define PCI_VENDOR_ID_BUSLOGIC                                   0x104B /**< 厂商：BusLogic */
 #define PCI_DEVICE_ID_BUSLOGIC_MULTIMASTER_NC                    0x0140
 #define PCI_DEVICE_ID_BUSLOGIC_MULTIMASTER                       0x1040
 #define PCI_DEVICE_ID_BUSLOGIC_FLASHPOINT                        0x8130
 
-#define PCI_VENDOR_ID_TI                                         0x104c
+#define PCI_VENDOR_ID_TI                                         0x104c /**< 厂商：TI */
 #define PCI_DEVICE_ID_TI_TVP4020                                 0x3d07
 #define PCI_DEVICE_ID_TI_4450                                    0x8011
 #define PCI_DEVICE_ID_TI_XX21_XX11                               0x8031
@@ -851,21 +873,21 @@
 #define PCI_DEVICE_ID_TI_X420                                    0xac8e
 #define PCI_DEVICE_ID_TI_XX20_FM                                 0xac8f
 
-#define PCI_VENDOR_ID_SONY                                       0x104d
+#define PCI_VENDOR_ID_SONY                                       0x104d /**< 厂商：Sony */
 
 /* Winbond have two vendor IDs! See 0x10ad as well */
-#define PCI_VENDOR_ID_WINBOND2                                   0x1050
+#define PCI_VENDOR_ID_WINBOND2                                   0x1050 /**< 厂商：Winbond */
 #define PCI_DEVICE_ID_WINBOND2_89C940F                           0x5a5a
 #define PCI_DEVICE_ID_WINBOND2_6692                              0x6692
 
-#define PCI_VENDOR_ID_ANIGMA                                     0x1051
+#define PCI_VENDOR_ID_ANIGMA                                     0x1051 /**< 厂商：Anigma */
 #define PCI_DEVICE_ID_ANIGMA_MC145575                            0x0100
 
-#define PCI_VENDOR_ID_EFAR                                       0x1055
+#define PCI_VENDOR_ID_EFAR                                       0x1055 /**< 厂商：Faraday */
 #define PCI_DEVICE_ID_EFAR_SLC90E66_1                            0x9130
 #define PCI_DEVICE_ID_EFAR_SLC90E66_3                            0x9463
 
-#define PCI_VENDOR_ID_MOTOROLA                                   0x1057
+#define PCI_VENDOR_ID_MOTOROLA                                   0x1057 /**< 厂商：Motorola */
 #define PCI_DEVICE_ID_MOTOROLA_MPC105                            0x0001
 #define PCI_DEVICE_ID_MOTOROLA_MPC106                            0x0002
 #define PCI_DEVICE_ID_MOTOROLA_MPC107                            0x0004
@@ -876,7 +898,7 @@
 #define PCI_DEVICE_ID_MOTOROLA_MPC5200                           0x5803
 #define PCI_DEVICE_ID_MOTOROLA_MPC5200B                          0x5809
 
-#define PCI_VENDOR_ID_PROMISE                                    0x105a
+#define PCI_VENDOR_ID_PROMISE                                    0x105a /**< 厂商：Promise */
 #define PCI_DEVICE_ID_PROMISE_20265                              0x0d30
 #define PCI_DEVICE_ID_PROMISE_20267                              0x4d30
 #define PCI_DEVICE_ID_PROMISE_20246                              0x4d33
@@ -890,18 +912,18 @@
 #define PCI_DEVICE_ID_PROMISE_20276                              0x5275
 #define PCI_DEVICE_ID_PROMISE_20277                              0x7275
 
-#define PCI_VENDOR_ID_FOXCONN                                    0x105b
+#define PCI_VENDOR_ID_FOXCONN                                    0x105b /**< 厂商：Foxconn */
 
-#define PCI_VENDOR_ID_UMC                                        0x1060
+#define PCI_VENDOR_ID_UMC                                        0x1060 /**< 厂商：UMC */
 #define PCI_DEVICE_ID_UMC_UM8673F                                0x0101
 #define PCI_DEVICE_ID_UMC_UM8886BF                               0x673a
 #define PCI_DEVICE_ID_UMC_UM8886A                                0x886a
 
-#define PCI_VENDOR_ID_PICOPOWER                                  0x1066
+#define PCI_VENDOR_ID_PICOPOWER                                  0x1066 /**< 厂商：Picopower */
 #define PCI_DEVICE_ID_PICOPOWER_PT86C523                         0x0002
 #define PCI_DEVICE_ID_PICOPOWER_PT86C523BBP                      0x8002
 
-#define PCI_VENDOR_ID_MYLEX                                      0x1069
+#define PCI_VENDOR_ID_MYLEX                                      0x1069 /**< 厂商：Mylex */
 #define PCI_DEVICE_ID_MYLEX_DAC960_P                             0x0001
 #define PCI_DEVICE_ID_MYLEX_DAC960_PD                            0x0002
 #define PCI_DEVICE_ID_MYLEX_DAC960_PG                            0x0010
@@ -910,7 +932,7 @@
 #define PCI_DEVICE_ID_MYLEX_DAC960_BA                            0xBA56
 #define PCI_DEVICE_ID_MYLEX_DAC960_GEM                           0xB166
 
-#define PCI_VENDOR_ID_APPLE                                      0x106b
+#define PCI_VENDOR_ID_APPLE                                      0x106b /**< 厂商：Apple */
 #define PCI_DEVICE_ID_APPLE_BANDIT                               0x0001
 #define PCI_DEVICE_ID_APPLE_HYDRA                                0x000e
 #define PCI_DEVICE_ID_APPLE_UNI_N_FW                             0x0018
@@ -938,7 +960,7 @@
 #define PCI_DEVICE_ID_APPLE_IPID2_GMAC                           0x006b
 #define PCI_DEVICE_ID_APPLE_TIGON3                               0x1645
 
-#define PCI_VENDOR_ID_YAMAHA                                     0x1073
+#define PCI_VENDOR_ID_YAMAHA                                     0x1073 /**< 厂商：Yamaha */
 #define PCI_DEVICE_ID_YAMAHA_724                                 0x0004
 #define PCI_DEVICE_ID_YAMAHA_724F                                0x000d
 #define PCI_DEVICE_ID_YAMAHA_740                                 0x000a
@@ -946,7 +968,7 @@
 #define PCI_DEVICE_ID_YAMAHA_744                                 0x0010
 #define PCI_DEVICE_ID_YAMAHA_754                                 0x0012
 
-#define PCI_VENDOR_ID_QLOGIC                                     0x1077
+#define PCI_VENDOR_ID_QLOGIC                                     0x1077 /**< 厂商：QLogic */
 #define PCI_DEVICE_ID_QLOGIC_ISP10160                            0x1016
 #define PCI_DEVICE_ID_QLOGIC_ISP1020                             0x1020
 #define PCI_DEVICE_ID_QLOGIC_ISP1080                             0x1080
@@ -967,7 +989,7 @@
 #define PCI_DEVICE_ID_QLOGIC_ISP5422                             0x5422
 #define PCI_DEVICE_ID_QLOGIC_ISP5432                             0x5432
 
-#define PCI_VENDOR_ID_CYRIX                                      0x1078
+#define PCI_VENDOR_ID_CYRIX                                      0x1078 /**< 厂商：Cyrix */
 #define PCI_DEVICE_ID_CYRIX_5510                                 0x0000
 #define PCI_DEVICE_ID_CYRIX_PCI_MASTER                           0x0001
 #define PCI_DEVICE_ID_CYRIX_5520                                 0x0002
@@ -976,15 +998,15 @@
 #define PCI_DEVICE_ID_CYRIX_5530_AUDIO                           0x0103
 #define PCI_DEVICE_ID_CYRIX_5530_VIDEO                           0x0104
 
-#define PCI_VENDOR_ID_CONTAQ                                     0x1080
+#define PCI_VENDOR_ID_CONTAQ                                     0x1080 /**< 厂商：Contaq */
 #define PCI_DEVICE_ID_CONTAQ_82C693                              0xc693
 
-#define PCI_VENDOR_ID_OLICOM                                     0x108d
+#define PCI_VENDOR_ID_OLICOM                                     0x108d /**< 厂商：Olicom */
 #define PCI_DEVICE_ID_OLICOM_OC2325                              0x0012
 #define PCI_DEVICE_ID_OLICOM_OC2183                              0x0013
 #define PCI_DEVICE_ID_OLICOM_OC2326                              0x0014
 
-#define PCI_VENDOR_ID_SUN                                        0x108e
+#define PCI_VENDOR_ID_SUN                                        0x108e /**< 厂商：Sun Microsystems */
 #define PCI_DEVICE_ID_SUN_EBUS                                   0x1000
 #define PCI_DEVICE_ID_SUN_HAPPYMEAL                              0x1001
 #define PCI_DEVICE_ID_SUN_RIO_EBUS                               0x1100
@@ -1000,7 +1022,7 @@
 #define PCI_DEVICE_ID_SUN_TOMATILLO                              0xa801
 #define PCI_DEVICE_ID_SUN_CASSINI                                0xabba
 
-#define PCI_VENDOR_ID_NI                                         0x1093
+#define PCI_VENDOR_ID_NI                                         0x1093 /**< 厂商：National Instruments */
 #define PCI_DEVICE_ID_NI_PCI2322                                 0xd130
 #define PCI_DEVICE_ID_NI_PCI2324                                 0xd140
 #define PCI_DEVICE_ID_NI_PCI2328                                 0xd150
@@ -1026,7 +1048,7 @@
 #define PCI_DEVICE_ID_NI_PXI8432_2324                            0x70ec
 #define PCI_DEVICE_ID_NI_PCI8432_2324                            0x70ee
 
-#define PCI_VENDOR_ID_CMD                                        0x1095
+#define PCI_VENDOR_ID_CMD                                        0x1095 /**< 厂商：CMD Technology */
 #define PCI_DEVICE_ID_CMD_643                                    0x0643
 #define PCI_DEVICE_ID_CMD_646                                    0x0646
 #define PCI_DEVICE_ID_CMD_648                                    0x0648
@@ -1036,20 +1058,20 @@
 #define PCI_DEVICE_ID_SII_3112                                   0x3112
 #define PCI_DEVICE_ID_SII_1210SA                                 0x0240
 
-#define PCI_VENDOR_ID_BROOKTREE                                  0x109e
+#define PCI_VENDOR_ID_BROOKTREE                                  0x109e /**< 厂商：Brooktree */
 #define PCI_DEVICE_ID_BROOKTREE_878                              0x0878
 #define PCI_DEVICE_ID_BROOKTREE_879                              0x0879
 
-#define PCI_VENDOR_ID_SGI                                        0x10a9
+#define PCI_VENDOR_ID_SGI                                        0x10a9 /**< 厂商：SGI */
 #define PCI_DEVICE_ID_SGI_IOC3                                   0x0003
 #define PCI_DEVICE_ID_SGI_LITHIUM                                0x1002
 #define PCI_DEVICE_ID_SGI_IOC4                                   0x100a
 
-#define PCI_VENDOR_ID_WINBOND                                    0x10ad
+#define PCI_VENDOR_ID_WINBOND                                    0x10ad /**< 厂商：Winbond */
 #define PCI_DEVICE_ID_WINBOND_82C105                             0x0105
 #define PCI_DEVICE_ID_WINBOND_83C553                             0x0565
 
-#define PCI_VENDOR_ID_PLX                                        0x10b5
+#define PCI_VENDOR_ID_PLX                                        0x10b5 /**< 厂商：PLX Technology */
 #define PCI_DEVICE_ID_PLX_R685                                   0x1030
 #define PCI_DEVICE_ID_PLX_ROMULUS                                0x106a
 #define PCI_DEVICE_ID_PLX_SPCOM800                               0x1076
@@ -1065,10 +1087,10 @@
 #define PCI_DEVICE_ID_PLX_9080                                   0x9080
 #define PCI_DEVICE_ID_PLX_GTEK_SERIAL2                           0xa001
 
-#define PCI_VENDOR_ID_MADGE                                      0x10b6
+#define PCI_VENDOR_ID_MADGE                                      0x10b6 /**< 厂商：MADGE */
 #define PCI_DEVICE_ID_MADGE_MK2                                  0x0002
 
-#define PCI_VENDOR_ID_3COM                                       0x10b7
+#define PCI_VENDOR_ID_3COM                                       0x10b7 /**< 厂商：3Com */
 #define PCI_DEVICE_ID_3COM_3C985                                 0x0001
 #define PCI_DEVICE_ID_3COM_3C940                                 0x1700
 #define PCI_DEVICE_ID_3COM_3C339                                 0x3390
@@ -1083,7 +1105,7 @@
 #define PCI_DEVICE_ID_3COM_3CR990SVR97                           0x9909
 #define PCI_DEVICE_ID_3COM_3CR990SVR                             0x990a
 
-#define PCI_VENDOR_ID_AL                                         0x10b9
+#define PCI_VENDOR_ID_AL                                         0x10b9 /**< 厂商：Apricotools */
 #define PCI_DEVICE_ID_AL_M1533                                   0x1533
 #define PCI_DEVICE_ID_AL_M1535                                   0x1535
 #define PCI_DEVICE_ID_AL_M1541                                   0x1541
@@ -1105,15 +1127,15 @@
 #define PCI_DEVICE_ID_AL_M5451                                   0x5451
 #define PCI_DEVICE_ID_AL_M7101                                   0x7101
 
-#define PCI_VENDOR_ID_NEOMAGIC                                   0x10c8
+#define PCI_VENDOR_ID_NEOMAGIC                                   0x10c8 /**< 厂商：NeoMagic */
 #define PCI_DEVICE_ID_NEOMAGIC_NM256AV_AUDIO                     0x8005
 #define PCI_DEVICE_ID_NEOMAGIC_NM256ZX_AUDIO                     0x8006
 #define PCI_DEVICE_ID_NEOMAGIC_NM256XL_PLUS_AUDIO                0x8016
 
-#define PCI_VENDOR_ID_TCONRAD                                    0x10da
+#define PCI_VENDOR_ID_TCONRAD                                    0x10da /**< 厂商：Conrad */
 #define PCI_DEVICE_ID_TCONRAD_TOKENRING                          0x0508
 
-#define PCI_VENDOR_ID_NVIDIA                                     0x10de
+#define PCI_VENDOR_ID_NVIDIA                                     0x10de /**< 厂商：NVIDIA */
 #define PCI_DEVICE_ID_NVIDIA_TNT                                 0x0020
 #define PCI_DEVICE_ID_NVIDIA_TNT2                                0x0028
 #define PCI_DEVICE_ID_NVIDIA_UTNT2                               0x0029
@@ -1310,23 +1332,23 @@
 #define PCI_DEVICE_ID_NVIDIA_NFORCE_MCP79_SMBUS                  0x0AA2
 #define PCI_DEVICE_ID_NVIDIA_NFORCE_MCP89_SATA                   0x0D85
 
-#define PCI_VENDOR_ID_IMS                                        0x10e0
+#define PCI_VENDOR_ID_IMS                                        0x10e0 /**< 厂商：Integrated Micro Solutions */
 #define PCI_DEVICE_ID_IMS_TT128                                  0x9128
 #define PCI_DEVICE_ID_IMS_TT3D                                   0x9135
 
-#define PCI_VENDOR_ID_AMCC                                       0x10e8
+#define PCI_VENDOR_ID_AMCC                                       0x10e8 /**< 厂商：AMCC */
 
-#define PCI_VENDOR_ID_INTERG                                     0x10ea
+#define PCI_VENDOR_ID_INTERG                                     0x10ea /**< 厂商：Intergraph */
 #define PCI_DEVICE_ID_INTERG_1682                                0x1682
 #define PCI_DEVICE_ID_INTERG_2000                                0x2000
 #define PCI_DEVICE_ID_INTERG_2010                                0x2010
 #define PCI_DEVICE_ID_INTERG_5000                                0x5000
 #define PCI_DEVICE_ID_INTERG_5050                                0x5050
 
-#define PCI_VENDOR_ID_REALTEK                                    0x10ec
+#define PCI_VENDOR_ID_REALTEK                                    0x10ec /**< 厂商：Realtek */
 #define PCI_DEVICE_ID_REALTEK_8139                               0x8139
 
-#define PCI_VENDOR_ID_XILINX                                     0x10ee
+#define PCI_VENDOR_ID_XILINX                                     0x10ee /**< 厂商：Xilinx */
 #define PCI_DEVICE_ID_RME_DIGI96                                 0x3fc0
 #define PCI_DEVICE_ID_RME_DIGI96_8                               0x3fc1
 #define PCI_DEVICE_ID_RME_DIGI96_8_PRO                           0x3fc2
@@ -1334,9 +1356,9 @@
 #define PCI_DEVICE_ID_XILINX_HAMMERFALL_DSP                      0x3fc5
 #define PCI_DEVICE_ID_XILINX_HAMMERFALL_DSP_MADI                 0x3fc6
 
-#define PCI_VENDOR_ID_INIT                                       0x1101
+#define PCI_VENDOR_ID_INIT                                       0x1101 /**< 厂商：Init Corporation */
 
-#define PCI_VENDOR_ID_CREATIVE                                   0x1102 /* duplicate: ECTIVA */
+#define PCI_VENDOR_ID_CREATIVE                                   0x1102 /**< 厂商：Creative */
 #define PCI_DEVICE_ID_CREATIVE_EMU10K1                           0x0002
 #define PCI_DEVICE_ID_CREATIVE_20K1                              0x0005
 #define PCI_DEVICE_ID_CREATIVE_20K2                              0x000b
@@ -1347,10 +1369,10 @@
 #define PCI_SUBDEVICE_ID_CREATIVE_SB1270                         0x0062
 #define PCI_SUBDEVICE_ID_CREATIVE_HENDRIX                        0x6000
 
-#define PCI_VENDOR_ID_ECTIVA                                     0x1102 /* duplicate: CREATIVE */
+#define PCI_VENDOR_ID_ECTIVA                                     0x1102 /**< 厂商：ECTIVA */
 #define PCI_DEVICE_ID_ECTIVA_EV1938                              0x8938
 
-#define PCI_VENDOR_ID_TTI                                        0x1103
+#define PCI_VENDOR_ID_TTI                                        0x1103 /**< 厂商：OOMNIBYTE */
 #define PCI_DEVICE_ID_TTI_HPT343                                 0x0003
 #define PCI_DEVICE_ID_TTI_HPT366                                 0x0004
 #define PCI_DEVICE_ID_TTI_HPT372                                 0x0005
@@ -1359,7 +1381,7 @@
 #define PCI_DEVICE_ID_TTI_HPT374                                 0x0008
 #define PCI_DEVICE_ID_TTI_HPT372N                                0x0009 /* apparently a 372N variant? */
 
-#define PCI_VENDOR_ID_VIA                                        0x1106
+#define PCI_VENDOR_ID_VIA                                        0x1106 /**< 厂商：VIA */
 #define PCI_DEVICE_ID_VIA_8763_0                                 0x0198
 #define PCI_DEVICE_ID_VIA_8380_0                                 0x0204
 #define PCI_DEVICE_ID_VIA_3238_0                                 0x0238
@@ -1442,10 +1464,10 @@
 #define PCI_DEVICE_ID_VIA_VX855_IDE                              0xC409
 #define PCI_DEVICE_ID_VIA_ANON                                   0xFFFF
 
-#define PCI_VENDOR_ID_SIEMENS                                    0x110A
+#define PCI_VENDOR_ID_SIEMENS                                    0x110A /**< 厂商：Siemens */
 #define PCI_DEVICE_ID_SIEMENS_DSCC4                              0x2102
 
-#define PCI_VENDOR_ID_VORTEX                                     0x1119
+#define PCI_VENDOR_ID_VORTEX                                     0x1119 /**< 厂商：Vortex */
 #define PCI_DEVICE_ID_VORTEX_GDT60x0                             0x0000
 #define PCI_DEVICE_ID_VORTEX_GDT6000B                            0x0001
 #define PCI_DEVICE_ID_VORTEX_GDT6x10                             0x0002
@@ -1467,23 +1489,23 @@
 #define PCI_DEVICE_ID_VORTEX_GDT6x11RP                           0x0104
 #define PCI_DEVICE_ID_VORTEX_GDT6x21RP                           0x0105
 
-#define PCI_VENDOR_ID_EF                                         0x111a
+#define PCI_VENDOR_ID_EF                                         0x111a /**< 厂商：Efficient Networks */
 #define PCI_DEVICE_ID_EF_ATM_FPGA                                0x0000
 #define PCI_DEVICE_ID_EF_ATM_ASIC                                0x0002
 #define PCI_DEVICE_ID_EF_ATM_LANAI2                              0x0003
 #define PCI_DEVICE_ID_EF_ATM_LANAIHB                             0x0005
 
-#define PCI_VENDOR_ID_IDT                                        0x111d
+#define PCI_VENDOR_ID_IDT                                        0x111d /**< 厂商：IDT */
 #define PCI_DEVICE_ID_IDT_IDT77201                               0x0001
 
-#define PCI_VENDOR_ID_FORE                                       0x1127
+#define PCI_VENDOR_ID_FORE                                       0x1127 /**< 厂商：FORE */
 #define PCI_DEVICE_ID_FORE_PCA200E                               0x0300
 
-#define PCI_VENDOR_ID_PHILIPS                                    0x1131
+#define PCI_VENDOR_ID_PHILIPS                                    0x1131 /**< 厂商：Philips */
 #define PCI_DEVICE_ID_PHILIPS_SAA7146                            0x7146
 #define PCI_DEVICE_ID_PHILIPS_SAA9730                            0x9730
 
-#define PCI_VENDOR_ID_EICON                                      0x1133
+#define PCI_VENDOR_ID_EICON                                      0x1133 /**< 厂商：Eicon */
 #define PCI_DEVICE_ID_EICON_DIVA20                               0xe002
 #define PCI_DEVICE_ID_EICON_DIVA20_U                             0xe004
 #define PCI_DEVICE_ID_EICON_DIVA201                              0xe005
@@ -1493,19 +1515,19 @@
 #define PCI_DEVICE_ID_EICON_MAESTRAQ_U                           0xe013
 #define PCI_DEVICE_ID_EICON_MAESTRAP                             0xe014
 
-#define PCI_VENDOR_ID_CISCO                                      0x1137
+#define PCI_VENDOR_ID_CISCO                                      0x1137 /**< 厂商：Cisco */
 
-#define PCI_VENDOR_ID_ZIATECH                                    0x1138
+#define PCI_VENDOR_ID_ZIATECH                                    0x1138 /**< 厂商：Ziatech */
 #define PCI_DEVICE_ID_ZIATECH_5550_HC                            0x5550
 
-#define PCI_VENDOR_ID_SYSKONNECT                                 0x1148
+#define PCI_VENDOR_ID_SYSKONNECT                                 0x1148 /**< 厂商：SysKonnect */
 #define PCI_DEVICE_ID_SYSKONNECT_TR                              0x4200
 #define PCI_DEVICE_ID_SYSKONNECT_GE                              0x4300
 #define PCI_DEVICE_ID_SYSKONNECT_YU                              0x4320
 #define PCI_DEVICE_ID_SYSKONNECT_9DXX                            0x4400
 #define PCI_DEVICE_ID_SYSKONNECT_9MXX                            0x4500
 
-#define PCI_VENDOR_ID_DIGI                                       0x114f
+#define PCI_VENDOR_ID_DIGI                                       0x114f /**< 厂商：Digi International */
 #define PCI_DEVICE_ID_DIGI_DF_M_IOM2_E                           0x0070
 #define PCI_DEVICE_ID_DIGI_DF_M_E                                0x0071
 #define PCI_DEVICE_ID_DIGI_DF_M_IOM2_A                           0x0072
@@ -1517,11 +1539,11 @@
 #define PCI_DEVICE_ID_NEO_2RJ45PRI                               0x00CB
 #define PCIE_DEVICE_ID_NEO_4_IBM                                 0x00F4
 
-#define PCI_VENDOR_ID_XIRCOM                                     0x115d
+#define PCI_VENDOR_ID_XIRCOM                                     0x115d /**< 厂商：Xircom */
 #define PCI_DEVICE_ID_XIRCOM_RBM56G                              0x0101
 #define PCI_DEVICE_ID_XIRCOM_X3201_MDM                           0x0103
 
-#define PCI_VENDOR_ID_SERVERWORKS                                0x1166
+#define PCI_VENDOR_ID_SERVERWORKS                                0x1166 /**< 厂商：ServerWorks */
 #define PCI_DEVICE_ID_SERVERWORKS_HE                             0x0008
 #define PCI_DEVICE_ID_SERVERWORKS_LE                             0x0009
 #define PCI_DEVICE_ID_SERVERWORKS_GCNB_LE                        0x0017
@@ -1540,7 +1562,7 @@
 #define PCI_DEVICE_ID_SERVERWORKS_CSB6LPC                        0x0227
 #define PCI_DEVICE_ID_SERVERWORKS_HT1100LD                       0x0408
 
-#define PCI_VENDOR_ID_SBE                                        0x1176
+#define PCI_VENDOR_ID_SBE                                        0x1176 /**< 厂商：SureCom */
 #define PCI_DEVICE_ID_SBE_WANXL100                               0x0301
 #define PCI_DEVICE_ID_SBE_WANXL200                               0x0302
 #define PCI_DEVICE_ID_SBE_WANXL400                               0x0104
@@ -1548,7 +1570,7 @@
 #define PCI_SUBDEVICE_ID_SBE_2T3E3_P0                            0x0901
 #define PCI_SUBDEVICE_ID_SBE_2T3E3_P1                            0x0902
 
-#define PCI_VENDOR_ID_TOSHIBA                                    0x1179
+#define PCI_VENDOR_ID_TOSHIBA                                    0x1179 /**< 厂商：Toshiba */
 #define PCI_DEVICE_ID_TOSHIBA_PICCOLO_1                          0x0101
 #define PCI_DEVICE_ID_TOSHIBA_PICCOLO_2                          0x0102
 #define PCI_DEVICE_ID_TOSHIBA_PICCOLO_3                          0x0103
@@ -1557,7 +1579,7 @@
 #define PCI_DEVICE_ID_TOSHIBA_TOPIC97                            0x060f
 #define PCI_DEVICE_ID_TOSHIBA_TOPIC100                           0x0617
 
-#define PCI_VENDOR_ID_TOSHIBA_2                                  0x102f
+#define PCI_VENDOR_ID_TOSHIBA_2                                  0x102f /**< 厂商：Toshiba（第二个厂商 ID） */
 #define PCI_DEVICE_ID_TOSHIBA_TC35815CF                          0x0030
 #define PCI_DEVICE_ID_TOSHIBA_TC35815_NWU                        0x0031
 #define PCI_DEVICE_ID_TOSHIBA_TC35815_TX4939                     0x0032
@@ -1565,9 +1587,9 @@
 #define PCI_DEVICE_ID_TOSHIBA_TC86C001_MISC                      0x0108
 #define PCI_DEVICE_ID_TOSHIBA_SPIDER_NET                         0x01b3
 
-#define PCI_VENDOR_ID_ATTO                                       0x117c
+#define PCI_VENDOR_ID_ATTO                                       0x117c /**< 厂商：ATTO Technology */
 
-#define PCI_VENDOR_ID_RICOH                                      0x1180
+#define PCI_VENDOR_ID_RICOH                                      0x1180 /**< 厂商：Ricoh */
 #define PCI_DEVICE_ID_RICOH_RL5C465                              0x0465
 #define PCI_DEVICE_ID_RICOH_RL5C466                              0x0466
 #define PCI_DEVICE_ID_RICOH_RL5C475                              0x0475
@@ -1579,10 +1601,10 @@
 #define PCI_DEVICE_ID_RICOH_R5C832                               0x0832
 #define PCI_DEVICE_ID_RICOH_R5C843                               0x0843
 
-#define PCI_VENDOR_ID_DLINK                                      0x1186
+#define PCI_VENDOR_ID_DLINK                                      0x1186 /**< 厂商：D-Link */
 #define PCI_DEVICE_ID_DLINK_DGE510T                              0x4c00
 
-#define PCI_VENDOR_ID_ARTOP                                      0x1191
+#define PCI_VENDOR_ID_ARTOP                                      0x1191 /**< 厂商：ARTOP */
 #define PCI_DEVICE_ID_ARTOP_ATP850UF                             0x0005
 #define PCI_DEVICE_ID_ARTOP_ATP860                               0x0006
 #define PCI_DEVICE_ID_ARTOP_ATP860R                              0x0007
@@ -1598,19 +1620,19 @@
 #define PCI_DEVICE_ID_ARTOP_AEC7612SUW                           0x8050
 #define PCI_DEVICE_ID_ARTOP_8060                                 0x8060
 
-#define PCI_VENDOR_ID_ZEITNET                                    0x1193
+#define PCI_VENDOR_ID_ZEITNET                                    0x1193 /**< 厂商：ZeitNet */
 #define PCI_DEVICE_ID_ZEITNET_1221                               0x0001
 #define PCI_DEVICE_ID_ZEITNET_1225                               0x0002
 
-#define PCI_VENDOR_ID_FUJITSU_ME                                 0x119e
+#define PCI_VENDOR_ID_FUJITSU_ME                                 0x119e /**< 厂商：Fujitsu Microelectronics */
 #define PCI_DEVICE_ID_FUJITSU_FS155                              0x0001
 #define PCI_DEVICE_ID_FUJITSU_FS50                               0x0003
 
 #define PCI_SUBVENDOR_ID_KEYSPAN                                 0x11a9
 #define PCI_SUBDEVICE_ID_KEYSPAN_SX2                             0x5334
 
-#define PCI_VENDOR_ID_MARVELL                                    0x11ab
-#define PCI_VENDOR_ID_MARVELL_EXT                                0x1b4b
+#define PCI_VENDOR_ID_MARVELL                                    0x11ab /**< 厂商：Marvell */
+#define PCI_VENDOR_ID_MARVELL_EXT                                0x1b4b /**< 厂商：Marvell（扩展 ID） */
 #define PCI_DEVICE_ID_MARVELL_GT64111                            0x4146
 #define PCI_DEVICE_ID_MARVELL_GT64260                            0x6430
 #define PCI_DEVICE_ID_MARVELL_MV64360                            0x6460
@@ -1619,33 +1641,33 @@
 #define PCI_DEVICE_ID_MARVELL_88ALP01_SD                         0x4101
 #define PCI_DEVICE_ID_MARVELL_88ALP01_CCIC                       0x4102
 
-#define PCI_VENDOR_ID_V3                                         0x11b0
+#define PCI_VENDOR_ID_V3                                         0x11b0 /**< 厂商：V7 */
 #define PCI_DEVICE_ID_V3_V960                                    0x0001
 #define PCI_DEVICE_ID_V3_V351                                    0x0002
 
-#define PCI_VENDOR_ID_ATT                                        0x11c1
+#define PCI_VENDOR_ID_ATT                                        0x11c1 /**< 厂商：AT&T */
 #define PCI_DEVICE_ID_ATT_VENUS_MODEM                            0x480
 
-#define PCI_VENDOR_ID_SPECIALIX                                  0x11cb
+#define PCI_VENDOR_ID_SPECIALIX                                  0x11cb /**< 厂商：Specialix */
 #define PCI_DEVICE_ID_SPECIALIX_IO8                              0x2000
 #define PCI_DEVICE_ID_SPECIALIX_RIO                              0x8000
 #define PCI_SUBDEVICE_ID_SPECIALIX_SPEED4                        0xa004
 
-#define PCI_VENDOR_ID_ANALOG_DEVICES                             0x11d4
+#define PCI_VENDOR_ID_ANALOG_DEVICES                             0x11d4 /**< 厂商：Analog Devices */
 #define PCI_DEVICE_ID_AD1889JS                                   0x1889
 
 #define PCI_DEVICE_ID_SEGA_BBA                                   0x1234
 
-#define PCI_VENDOR_ID_ZORAN                                      0x11de
+#define PCI_VENDOR_ID_ZORAN                                      0x11de /**< 厂商：Zoran */
 #define PCI_DEVICE_ID_ZORAN_36057                                0x6057
 #define PCI_DEVICE_ID_ZORAN_36120                                0x6120
 
-#define PCI_VENDOR_ID_COMPEX                                     0x11f6
+#define PCI_VENDOR_ID_COMPEX                                     0x11f6 /**< 厂商：Compex */
 #define PCI_DEVICE_ID_COMPEX_ENET100VG4                          0x0112
 
-#define PCI_VENDOR_ID_PMC_Sierra                                 0x11f8
+#define PCI_VENDOR_ID_PMC_Sierra                                 0x11f8 /**< 厂商：PMC-Sierra */
 
-#define PCI_VENDOR_ID_RP                                         0x11fe
+#define PCI_VENDOR_ID_RP                                         0x11fe /**< 厂商：Rapport */
 #define PCI_DEVICE_ID_RP32INTF                                   0x0001
 #define PCI_DEVICE_ID_RP8INTF                                    0x0002
 #define PCI_DEVICE_ID_RP16INTF                                   0x0003
@@ -1668,7 +1690,7 @@
 #define PCI_DEVICE_ID_UPCI_RM3_4PORT                             0x080D
 #define PCI_DEVICE_ID_CRP16INTF                                  0x0903
 
-#define PCI_VENDOR_ID_CYCLADES                                   0x120e
+#define PCI_VENDOR_ID_CYCLADES                                   0x120e /**< 厂商：Cyclades */
 #define PCI_DEVICE_ID_CYCLOM_Y_Lo                                0x0100
 #define PCI_DEVICE_ID_CYCLOM_Y_Hi                                0x0101
 #define PCI_DEVICE_ID_CYCLOM_4Y_Lo                               0x0102
@@ -1684,10 +1706,10 @@
 #define PCI_DEVICE_ID_PC300_TE_M_2                               0x0320
 #define PCI_DEVICE_ID_PC300_TE_M_1                               0x0321
 
-#define PCI_VENDOR_ID_ESSENTIAL                                  0x120f
+#define PCI_VENDOR_ID_ESSENTIAL                                  0x120f /**< 厂商：Essential Communications */
 #define PCI_DEVICE_ID_ESSENTIAL_ROADRUNNER                       0x0001
 
-#define PCI_VENDOR_ID_O2                                         0x1217
+#define PCI_VENDOR_ID_O2                                         0x1217 /**< 厂商：O2 Micro */
 #define PCI_DEVICE_ID_O2_6729                                    0x6729
 #define PCI_DEVICE_ID_O2_6730                                    0x673a
 #define PCI_DEVICE_ID_O2_6832                                    0x6832
@@ -1700,14 +1722,14 @@
 #define PCI_DEVICE_ID_O2_8320                                    0x8320
 #define PCI_DEVICE_ID_O2_8321                                    0x8321
 
-#define PCI_VENDOR_ID_3DFX                                       0x121a
+#define PCI_VENDOR_ID_3DFX                                       0x121a /**< 厂商：3Dfx Interactive */
 #define PCI_DEVICE_ID_3DFX_VOODOO                                0x0001
 #define PCI_DEVICE_ID_3DFX_VOODOO2                               0x0002
 #define PCI_DEVICE_ID_3DFX_BANSHEE                               0x0003
 #define PCI_DEVICE_ID_3DFX_VOODOO3                               0x0005
 #define PCI_DEVICE_ID_3DFX_VOODOO5                               0x0009
 
-#define PCI_VENDOR_ID_AVM                                        0x1244
+#define PCI_VENDOR_ID_AVM                                        0x1244 /**< 厂商：AVM */
 #define PCI_DEVICE_ID_AVM_B1                                     0x0700
 #define PCI_DEVICE_ID_AVM_C4                                     0x0800
 #define PCI_DEVICE_ID_AVM_A1                                     0x0a00
@@ -1715,14 +1737,14 @@
 #define PCI_DEVICE_ID_AVM_C2                                     0x1100
 #define PCI_DEVICE_ID_AVM_T1                                     0x1200
 
-#define PCI_VENDOR_ID_STALLION                                   0x124d
+#define PCI_VENDOR_ID_STALLION                                   0x124d /**< 厂商：Stallion */
 
 /* Allied Telesyn */
-#define PCI_VENDOR_ID_AT                                         0x1259
+#define PCI_VENDOR_ID_AT                                         0x1259 /**< 厂商：AT&T */
 #define PCI_SUBDEVICE_ID_AT_2700FX                               0x2701
 #define PCI_SUBDEVICE_ID_AT_2701FX                               0x2703
 
-#define PCI_VENDOR_ID_ESS                                        0x125d
+#define PCI_VENDOR_ID_ESS                                        0x125d /**< 厂商：ESS Technology */
 #define PCI_DEVICE_ID_ESS_ESS1968                                0x1968
 #define PCI_DEVICE_ID_ESS_ESS1978                                0x1978
 #define PCI_DEVICE_ID_ESS_ALLEGRO_1                              0x1988
@@ -1734,20 +1756,20 @@
 #define PCI_DEVICE_ID_ESS_MAESTRO3_HW                            0x199a
 #define PCI_DEVICE_ID_ESS_MAESTRO3_2                             0x199b
 
-#define PCI_VENDOR_ID_SATSAGEM                                   0x1267
+#define PCI_VENDOR_ID_SATSAGEM                                   0x1267 /**< 厂商：Satsagem */
 #define PCI_DEVICE_ID_SATSAGEM_NICCY                             0x1016
 
-#define PCI_VENDOR_ID_ENSONIQ                                    0x1274
+#define PCI_VENDOR_ID_ENSONIQ                                    0x1274 /**< 厂商：Ensoniq */
 #define PCI_DEVICE_ID_ENSONIQ_CT5880                             0x5880
 #define PCI_DEVICE_ID_ENSONIQ_ES1370                             0x5000
 #define PCI_DEVICE_ID_ENSONIQ_ES1371                             0x1371
 
-#define PCI_VENDOR_ID_TRANSMETA                                  0x1279
+#define PCI_VENDOR_ID_TRANSMETA                                  0x1279 /**< 厂商：Transmeta */
 #define PCI_DEVICE_ID_EFFICEON                                   0x0060
 
-#define PCI_VENDOR_ID_ROCKWELL                                   0x127A
+#define PCI_VENDOR_ID_ROCKWELL                                   0x127A /**< 厂商：Rockwell */
 
-#define PCI_VENDOR_ID_ITE                                        0x1283
+#define PCI_VENDOR_ID_ITE                                        0x1283 /**< 厂商：ITE */
 #define PCI_DEVICE_ID_ITE_8172                                   0x8172
 #define PCI_DEVICE_ID_ITE_8211                                   0x8211
 #define PCI_DEVICE_ID_ITE_8212                                   0x8212
@@ -1759,7 +1781,7 @@
 /* formerly Platform Tech */
 #define PCI_DEVICE_ID_ESS_ESS0100                                0x0100
 
-#define PCI_VENDOR_ID_ALTEON                                     0x12ae
+#define PCI_VENDOR_ID_ALTEON                                     0x12ae /**< 厂商：Alteon */
 
 #define PCI_SUBVENDOR_ID_CONNECT_TECH                            0x12c4
 #define PCI_SUBDEVICE_ID_CONNECT_TECH_BH8_232                    0x0001
@@ -1791,7 +1813,7 @@
 #define PCI_SUBDEVICE_ID_CONNECT_TECH_PCI_UART_4_485             0x0331
 #define PCI_SUBDEVICE_ID_CONNECT_TECH_PCI_UART_8_485             0x0332
 
-#define PCI_VENDOR_ID_NVIDIA_SGS                                 0x12d2
+#define PCI_VENDOR_ID_NVIDIA_SGS                                 0x12d2 /**< 厂商：NVIDIA/SGS */
 #define PCI_DEVICE_ID_NVIDIA_SGS_RIVA128                         0x0018
 
 #define PCI_SUBVENDOR_ID_CHASE_PCIFAST                           0x12E0
@@ -1803,20 +1825,20 @@
 #define PCI_SUBDEVICE_ID_CHASE_PCIRAS4                           0xF001
 #define PCI_SUBDEVICE_ID_CHASE_PCIRAS8                           0xF010
 
-#define PCI_VENDOR_ID_AUREAL                                     0x12eb
+#define PCI_VENDOR_ID_AUREAL                                     0x12eb /**< 厂商：Aureal */
 #define PCI_DEVICE_ID_AUREAL_VORTEX_1                            0x0001
 #define PCI_DEVICE_ID_AUREAL_VORTEX_2                            0x0002
 #define PCI_DEVICE_ID_AUREAL_ADVANTAGE                           0x0003
 
-#define PCI_VENDOR_ID_ELECTRONICDESIGNGMBH                       0x12f8
+#define PCI_VENDOR_ID_ELECTRONICDESIGNGMBH                       0x12f8 /**< 厂商：Electronic Design GmbH */
 #define PCI_DEVICE_ID_LML_33R10                                  0x8a02
 
-#define PCI_VENDOR_ID_ESDGMBH                                    0x12fe
+#define PCI_VENDOR_ID_ESDGMBH                                    0x12fe /**< 厂商：Electronic Design GmbH（别名） */
 #define PCI_DEVICE_ID_ESDGMBH_CPCIASIO4                          0x0111
 
-#define PCI_VENDOR_ID_CB                                         0x1307 /* Measurement Computing */
+#define PCI_VENDOR_ID_CB                                         0x1307 /**< 厂商：Computronics Board */
 
-#define PCI_VENDOR_ID_SIIG                                       0x131f
+#define PCI_VENDOR_ID_SIIG                                       0x131f /**< 厂商：SIIG */
 #define PCI_SUBVENDOR_ID_SIIG                                    0x131f
 #define PCI_DEVICE_ID_SIIG_1S_10x_550                            0x1000
 #define PCI_DEVICE_ID_SIIG_1S_10x_650                            0x1001
@@ -1860,21 +1882,21 @@
 #define PCI_DEVICE_ID_SIIG_8S_20x_850                            0x2082
 #define PCI_SUBDEVICE_ID_SIIG_QUARTET_SERIAL                     0x2050
 
-#define PCI_VENDOR_ID_RADISYS                                    0x1331
+#define PCI_VENDOR_ID_RADISYS                                    0x1331 /**< 厂商：Radisys */
 
-#define PCI_VENDOR_ID_MICRO_MEMORY                               0x1332
+#define PCI_VENDOR_ID_MICRO_MEMORY                               0x1332 /**< 厂商：Micro Memory */
 #define PCI_DEVICE_ID_MICRO_MEMORY_5415CN                        0x5415
 #define PCI_DEVICE_ID_MICRO_MEMORY_5425CN                        0x5425
 #define PCI_DEVICE_ID_MICRO_MEMORY_6155                          0x6155
 
-#define PCI_VENDOR_ID_DOMEX                                      0x134a
+#define PCI_VENDOR_ID_DOMEX                                      0x134a /**< 厂商：Domex */
 #define PCI_DEVICE_ID_DOMEX_DMX3191D                             0x0001
 
-#define PCI_VENDOR_ID_INTASHIELD                                 0x135a
+#define PCI_VENDOR_ID_INTASHIELD                                 0x135a /**< 厂商：IN-TASHIELD */
 #define PCI_DEVICE_ID_INTASHIELD_IS200                           0x0d80
 #define PCI_DEVICE_ID_INTASHIELD_IS400                           0x0dc0
 
-#define PCI_VENDOR_ID_QUATECH                                    0x135C
+#define PCI_VENDOR_ID_QUATECH                                    0x135C /**< 厂商：Quatech */
 #define PCI_DEVICE_ID_QUATECH_QSC100                             0x0010
 #define PCI_DEVICE_ID_QUATECH_DSC100                             0x0020
 #define PCI_DEVICE_ID_QUATECH_DSC200                             0x0030
@@ -1896,7 +1918,7 @@
 #define PCI_DEVICE_ID_QUATECH_ESCLP100                           0x01E0
 #define PCI_DEVICE_ID_QUATECH_SPPXP_100                          0x0278
 
-#define PCI_VENDOR_ID_SEALEVEL                                   0x135e
+#define PCI_VENDOR_ID_SEALEVEL                                   0x135e /**< 厂商：Sealevel */
 #define PCI_DEVICE_ID_SEALEVEL_U530                              0x7101
 #define PCI_DEVICE_ID_SEALEVEL_UCOMM2                            0x7201
 #define PCI_DEVICE_ID_SEALEVEL_UCOMM422                          0x7402
@@ -1906,38 +1928,38 @@
 #define PCI_DEVICE_ID_SEALEVEL_7803                              0x7803
 #define PCI_DEVICE_ID_SEALEVEL_UCOMM8                            0x7804
 
-#define PCI_VENDOR_ID_HYPERCOPE                                  0x1365
+#define PCI_VENDOR_ID_HYPERCOPE                                  0x1365 /**< 厂商：Hypercope */
 #define PCI_DEVICE_ID_HYPERCOPE_PLX                              0x9050
 #define PCI_SUBDEVICE_ID_HYPERCOPE_OLD_ERGO                      0x0104
 #define PCI_SUBDEVICE_ID_HYPERCOPE_ERGO                          0x0106
 #define PCI_SUBDEVICE_ID_HYPERCOPE_METRO                         0x0107
 #define PCI_SUBDEVICE_ID_HYPERCOPE_CHAMP2                        0x0108
 
-#define PCI_VENDOR_ID_DIGIGRAM                                   0x1369
+#define PCI_VENDOR_ID_DIGIGRAM                                   0x1369 /**< 厂商：Digigram */
 #define PCI_SUBDEVICE_ID_DIGIGRAM_LX6464ES_SERIAL_SUBSYSTEM      0xc001
 #define PCI_SUBDEVICE_ID_DIGIGRAM_LX6464ES_CAE_SERIAL_SUBSYSTEM  0xc002
 
-#define PCI_VENDOR_ID_KAWASAKI                                   0x136b
+#define PCI_VENDOR_ID_KAWASAKI                                   0x136b /**< 厂商：Kawasaki */
 #define PCI_DEVICE_ID_MCHIP_KL5A72002                            0xff01
 
-#define PCI_VENDOR_ID_CNET                                       0x1371
+#define PCI_VENDOR_ID_CNET                                       0x1371 /**< 厂商：CNET */
 #define PCI_DEVICE_ID_CNET_GIGACARD                              0x434e
 
-#define PCI_VENDOR_ID_LMC                                        0x1376
+#define PCI_VENDOR_ID_LMC                                        0x1376 /**< 厂商：LMC */
 #define PCI_DEVICE_ID_LMC_HSSI                                   0x0003
 #define PCI_DEVICE_ID_LMC_DS3                                    0x0004
 #define PCI_DEVICE_ID_LMC_SSI                                    0x0005
 #define PCI_DEVICE_ID_LMC_T1                                     0x0006
 
-#define PCI_VENDOR_ID_NETGEAR                                    0x1385
+#define PCI_VENDOR_ID_NETGEAR                                    0x1385 /**< 厂商：Netgear */
 #define PCI_DEVICE_ID_NETGEAR_GA620                              0x620a
 
-#define PCI_VENDOR_ID_APPLICOM                                   0x1389
+#define PCI_VENDOR_ID_APPLICOM                                   0x1389 /**< 厂商：Applicom */
 #define PCI_DEVICE_ID_APPLICOM_PCIGENERIC                        0x0001
 #define PCI_DEVICE_ID_APPLICOM_PCI2000IBS_CAN                    0x0002
 #define PCI_DEVICE_ID_APPLICOM_PCI2000PFB                        0x0003
 
-#define PCI_VENDOR_ID_MOXA                                       0x1393
+#define PCI_VENDOR_ID_MOXA                                       0x1393 /**< 厂商：MOXA */
 #define PCI_DEVICE_ID_MOXA_RC7000                                0x0001
 #define PCI_DEVICE_ID_MOXA_CP102                                 0x1020
 #define PCI_DEVICE_ID_MOXA_CP102UL                               0x1021
@@ -1960,7 +1982,7 @@
 #define PCI_DEVICE_ID_MOXA_C218                                  0x2180
 #define PCI_DEVICE_ID_MOXA_C320                                  0x3200
 
-#define PCI_VENDOR_ID_CCD                                        0x1397
+#define PCI_VENDOR_ID_CCD                                        0x1397 /**< 厂商：CCD */
 #define PCI_DEVICE_ID_CCD_HFC4S                                  0x08B4
 #define PCI_SUBDEVICE_ID_CCD_PMX2S                               0x1234
 #define PCI_DEVICE_ID_CCD_HFC8S                                  0x16B8
@@ -2006,7 +2028,7 @@
 #define PCI_SUBDEVICE_ID_CCD_OV4S                                0xE888
 #define PCI_SUBDEVICE_ID_CCD_OV8S                                0xE998
 
-#define PCI_VENDOR_ID_EXAR                                       0x13a8
+#define PCI_VENDOR_ID_EXAR                                       0x13a8 /**< 厂商：Exar */
 #define PCI_DEVICE_ID_EXAR_XR17C152                              0x0152
 #define PCI_DEVICE_ID_EXAR_XR17C154                              0x0154
 #define PCI_DEVICE_ID_EXAR_XR17C158                              0x0158
@@ -2014,34 +2036,34 @@
 #define PCI_DEVICE_ID_EXAR_XR17V354                              0x0354
 #define PCI_DEVICE_ID_EXAR_XR17V358                              0x0358
 
-#define PCI_VENDOR_ID_MICROGATE                                  0x13c0
+#define PCI_VENDOR_ID_MICROGATE                                  0x13c0 /**< 厂商：Microgate */
 #define PCI_DEVICE_ID_MICROGATE_USC                              0x0010
 #define PCI_DEVICE_ID_MICROGATE_SCA                              0x0030
 
-#define PCI_VENDOR_ID_3WARE                                      0x13C1
+#define PCI_VENDOR_ID_3WARE                                      0x13C1 /**< 厂商：3ware */
 #define PCI_DEVICE_ID_3WARE_1000                                 0x1000
 #define PCI_DEVICE_ID_3WARE_7000                                 0x1001
 #define PCI_DEVICE_ID_3WARE_9000                                 0x1002
 
-#define PCI_VENDOR_ID_IOMEGA                                     0x13ca
+#define PCI_VENDOR_ID_IOMEGA                                     0x13ca /**< 厂商：Iomega */
 #define PCI_DEVICE_ID_IOMEGA_BUZ                                 0x4231
 
-#define PCI_VENDOR_ID_ABOCOM                                     0x13D1
+#define PCI_VENDOR_ID_ABOCOM                                     0x13D1 /**< 厂商：Abocom */
 #define PCI_DEVICE_ID_ABOCOM_2BD1                                0x2BD1
 
-#define PCI_VENDOR_ID_SUNDANCE                                   0x13f0
+#define PCI_VENDOR_ID_SUNDANCE                                   0x13f0 /**< 厂商：Sundance */
 
-#define PCI_VENDOR_ID_CMEDIA                                     0x13f6
+#define PCI_VENDOR_ID_CMEDIA                                     0x13f6 /**< 厂商：C-Media */
 #define PCI_DEVICE_ID_CMEDIA_CM8338A                             0x0100
 #define PCI_DEVICE_ID_CMEDIA_CM8338B                             0x0101
 #define PCI_DEVICE_ID_CMEDIA_CM8738                              0x0111
 #define PCI_DEVICE_ID_CMEDIA_CM8738B                             0x0112
 
-#define PCI_VENDOR_ID_ADVANTECH                                  0x13fe
+#define PCI_VENDOR_ID_ADVANTECH                                  0x13fe /**< 厂商：Advantech */
 
-#define PCI_VENDOR_ID_MEILHAUS                                   0x1402
+#define PCI_VENDOR_ID_MEILHAUS                                   0x1402 /**< 厂商：Meilhaus */
 
-#define PCI_VENDOR_ID_LAVA                                       0x1407
+#define PCI_VENDOR_ID_LAVA                                       0x1407 /**< 厂商：LAVA */
 #define PCI_DEVICE_ID_LAVA_DSERIAL                               0x0100 /* 2x 16550 */
 #define PCI_DEVICE_ID_LAVA_QUATRO_A                              0x0101 /* 2x 16550, half of 4 port */
 #define PCI_DEVICE_ID_LAVA_QUATRO_B                              0x0102 /* 2x 16550, half of 4 port */
@@ -2059,14 +2081,14 @@
 #define PCI_DEVICE_ID_LAVA_DUAL_PAR_B                            0x8003 /* two PCI devices on a card */
 #define PCI_DEVICE_ID_LAVA_BOCA_IOPPAR                           0x8800
 
-#define PCI_VENDOR_ID_TIMEDIA                                    0x1409
+#define PCI_VENDOR_ID_TIMEDIA                                    0x1409 /**< 厂商：TiMedia */
 #define PCI_DEVICE_ID_TIMEDIA_1889                               0x7168
 
-#define PCI_VENDOR_ID_ICE                                        0x1412
+#define PCI_VENDOR_ID_ICE                                        0x1412 /**< 厂商：IC+ Design */
 #define PCI_DEVICE_ID_ICE_1712                                   0x1712
 #define PCI_DEVICE_ID_VT1724                                     0x1724
 
-#define PCI_VENDOR_ID_OXSEMI                                     0x1415
+#define PCI_VENDOR_ID_OXSEMI                                     0x1415 /**< 厂商：OXSemi */
 #define PCI_DEVICE_ID_OXSEMI_12PCI840                            0x8403
 #define PCI_DEVICE_ID_OXSEMI_PCIe840                             0xC000
 #define PCI_DEVICE_ID_OXSEMI_PCIe840_G                           0xC004
@@ -2084,19 +2106,19 @@
 #define PCI_DEVICE_ID_OXSEMI_16PCI952PP                          0x9523
 #define PCI_SUBDEVICE_ID_OXSEMI_C950                             0x0001
 
-#define PCI_VENDOR_ID_CHELSIO                                    0x1425
+#define PCI_VENDOR_ID_CHELSIO                                    0x1425 /**< 厂商：Chelsio */
 
-#define PCI_VENDOR_ID_ADLINK                                     0x144a
+#define PCI_VENDOR_ID_ADLINK                                     0x144a /**< 厂商：ADLINK */
 
-#define PCI_VENDOR_ID_SAMSUNG                                    0x144d
+#define PCI_VENDOR_ID_SAMSUNG                                    0x144d /**< 厂商：Samsung */
 
-#define PCI_VENDOR_ID_GIGABYTE                                   0x1458
+#define PCI_VENDOR_ID_GIGABYTE                                   0x1458 /**< 厂商：Giga-Byte */
 
-#define PCI_VENDOR_ID_AMBIT                                      0x1468
+#define PCI_VENDOR_ID_AMBIT                                      0x1468 /**< 厂商：Ambit */
 
-#define PCI_VENDOR_ID_MYRICOM                                    0x14c1
+#define PCI_VENDOR_ID_MYRICOM                                    0x14c1 /**< 厂商：Myricom */
 
-#define PCI_VENDOR_ID_TITAN                                      0x14D2
+#define PCI_VENDOR_ID_TITAN                                      0x14D2 /**< 厂商：Titan Electronics */
 #define PCI_DEVICE_ID_TITAN_010L                                 0x8001
 #define PCI_DEVICE_ID_TITAN_100L                                 0x8010
 #define PCI_DEVICE_ID_TITAN_110L                                 0x8011
@@ -2109,22 +2131,22 @@
 #define PCI_DEVICE_ID_TITAN_400                                  0xA003
 #define PCI_DEVICE_ID_TITAN_800B                                 0xA004
 
-#define PCI_VENDOR_ID_PANACOM                                    0x14d4
+#define PCI_VENDOR_ID_PANACOM                                    0x14d4 /**< 厂商：Panacom */
 #define PCI_DEVICE_ID_PANACOM_QUADMODEM                          0x0400
 #define PCI_DEVICE_ID_PANACOM_DUALMODEM                          0x0402
 
-#define PCI_VENDOR_ID_SIPACKETS                                  0x14d9
+#define PCI_VENDOR_ID_SIPACKETS                                  0x14d9 /**< 厂商：SI-Packets */
 #define PCI_DEVICE_ID_SP1011                                     0x0010
 
-#define PCI_VENDOR_ID_AFAVLAB                                    0x14db
+#define PCI_VENDOR_ID_AFAVLAB                                    0x14db /**< 厂商：a3f-linux-work */
 #define PCI_DEVICE_ID_AFAVLAB_P028                               0x2180
 #define PCI_DEVICE_ID_AFAVLAB_P030                               0x2182
 #define PCI_SUBDEVICE_ID_AFAVLAB_P061                            0x2150
 
-#define PCI_VENDOR_ID_AMPLICON                                   0x14dc
+#define PCI_VENDOR_ID_AMPLICON                                   0x14dc /**< 厂商：Amplicon */
 
-#define PCI_VENDOR_ID_BCM_GVC                                    0x14a4
-#define PCI_VENDOR_ID_BROADCOM                                   0x14e4
+#define PCI_VENDOR_ID_BCM_GVC                                    0x14a4 /**< 厂商：BCM/GVC */
+#define PCI_VENDOR_ID_BROADCOM                                   0x14e4 /**< 厂商：Broadcom */
 #define PCI_DEVICE_ID_TIGON3_5752                                0x1600
 #define PCI_DEVICE_ID_TIGON3_5752M                               0x1601
 #define PCI_DEVICE_ID_NX2_5709                                   0x1639
@@ -2210,12 +2232,12 @@
 #define PCI_DEVICE_ID_BCM4401                                    0x4401
 #define PCI_DEVICE_ID_BCM4401B0                                  0x4402
 
-#define PCI_VENDOR_ID_TOPIC                                      0x151f
+#define PCI_VENDOR_ID_TOPIC                                      0x151f /**< 厂商：TOPIC */
 #define PCI_DEVICE_ID_TOPIC_TP560                                0x0000
 
-#define PCI_VENDOR_ID_MAINPINE                                   0x1522
+#define PCI_VENDOR_ID_MAINPINE                                   0x1522 /**< 厂商：Mainpine */
 #define PCI_DEVICE_ID_MAINPINE_PBRIDGE                           0x0100
-#define PCI_VENDOR_ID_ENE                                        0x1524
+#define PCI_VENDOR_ID_ENE                                        0x1524 /**< 厂商：ENE */
 #define PCI_DEVICE_ID_ENE_CB710_FLASH                            0x0510
 #define PCI_DEVICE_ID_ENE_CB712_SD                               0x0550
 #define PCI_DEVICE_ID_ENE_CB712_SD_2                             0x0551
@@ -2234,17 +2256,17 @@
 #define PCI_SUBDEVICE_ID_PCI_RAS4                                0xf001
 #define PCI_SUBDEVICE_ID_PCI_RAS8                                0xf010
 
-#define PCI_VENDOR_ID_SYBA                                       0x1592
+#define PCI_VENDOR_ID_SYBA                                       0x1592 /**< 厂商：SYBA */
 #define PCI_DEVICE_ID_SYBA_2P_EPP                                0x0782
 #define PCI_DEVICE_ID_SYBA_1P_ECP                                0x0783
 
-#define PCI_VENDOR_ID_MORETON                                    0x15aa
+#define PCI_VENDOR_ID_MORETON                                    0x15aa /**< 厂商：Moreton */
 #define PCI_DEVICE_ID_RASTEL_2PORT                               0x2000
 
-#define PCI_VENDOR_ID_ZOLTRIX                                    0x15b0
+#define PCI_VENDOR_ID_ZOLTRIX                                    0x15b0 /**< 厂商：Zoltrix */
 #define PCI_DEVICE_ID_ZOLTRIX_2BD0                               0x2bd0
 
-#define PCI_VENDOR_ID_MELLANOX                                   0x15b3
+#define PCI_VENDOR_ID_MELLANOX                                   0x15b3 /**< 厂商：Mellanox */
 #define PCI_DEVICE_ID_MELLANOX_TAVOR                             0x5a44
 #define PCI_DEVICE_ID_MELLANOX_TAVOR_BRIDGE                      0x5a46
 #define PCI_DEVICE_ID_MELLANOX_ARBEL_COMPAT                      0x6278
@@ -2252,15 +2274,15 @@
 #define PCI_DEVICE_ID_MELLANOX_SINAI_OLD                         0x5e8c
 #define PCI_DEVICE_ID_MELLANOX_SINAI                             0x6274
 
-#define PCI_VENDOR_ID_DFI                                        0x15bd
+#define PCI_VENDOR_ID_DFI                                        0x15bd /**< 厂商：DFI */
 
-#define PCI_VENDOR_ID_QUICKNET                                   0x15e2
+#define PCI_VENDOR_ID_QUICKNET                                   0x15e2 /**< 厂商：QuickNet */
 #define PCI_DEVICE_ID_QUICKNET_XJ                                0x0500
 
 /*
- * ADDI-DATA GmbH communication cards <info@addi-data.com>
+ * ADDI-DATA GmbH communication cards（联系邮箱 info@addi-data.com）
  */
-#define PCI_VENDOR_ID_ADDIDATA                                   0x15B8
+#define PCI_VENDOR_ID_ADDIDATA                                   0x15B8 /**< 厂商：Addi-Data */
 #define PCI_DEVICE_ID_ADDIDATA_APCI7500                          0x7000
 #define PCI_DEVICE_ID_ADDIDATA_APCI7420                          0x7001
 #define PCI_DEVICE_ID_ADDIDATA_APCI7300                          0x7002
@@ -2276,9 +2298,9 @@
 #define PCI_DEVICE_ID_ADDIDATA_APCIe7500                         0x7012
 #define PCI_DEVICE_ID_ADDIDATA_APCIe7800                         0x7013
 
-#define PCI_VENDOR_ID_PDC                                        0x15e9
+#define PCI_VENDOR_ID_PDC                                        0x15e9 /**< 厂商：Performance Computer Design */
 
-#define PCI_VENDOR_ID_FARSITE                                    0x1619
+#define PCI_VENDOR_ID_FARSITE                                    0x1619 /**< 厂商：Farsite */
 #define PCI_DEVICE_ID_FARSITE_T2P                                0x0400
 #define PCI_DEVICE_ID_FARSITE_T4P                                0x0440
 #define PCI_DEVICE_ID_FARSITE_T1U                                0x0610
@@ -2287,41 +2309,41 @@
 #define PCI_DEVICE_ID_FARSITE_TE1                                0x1610
 #define PCI_DEVICE_ID_FARSITE_TE1C                               0x1612
 
-#define PCI_VENDOR_ID_ARIMA                                      0x161f
+#define PCI_VENDOR_ID_ARIMA                                      0x161f /**< 厂商：Arima */
 
-#define PCI_VENDOR_ID_BROCADE                                    0x1657
+#define PCI_VENDOR_ID_BROCADE                                    0x1657 /**< 厂商：Brocade */
 #define PCI_DEVICE_ID_BROCADE_CT                                 0x0014
 #define PCI_DEVICE_ID_BROCADE_FC_8G1P                            0x0017
 #define PCI_DEVICE_ID_BROCADE_CT_FC                              0x0021
 
-#define PCI_VENDOR_ID_SIBYTE                                     0x166d
+#define PCI_VENDOR_ID_SIBYTE                                     0x166d /**< 厂商：SiByte */
 #define PCI_DEVICE_ID_BCM1250_PCI                                0x0001
 #define PCI_DEVICE_ID_BCM1250_HT                                 0x0002
 
-#define PCI_VENDOR_ID_ATHEROS                                    0x168c
+#define PCI_VENDOR_ID_ATHEROS                                    0x168c /**< 厂商：Atheros */
 
-#define PCI_VENDOR_ID_NETCELL                                    0x169c
+#define PCI_VENDOR_ID_NETCELL                                    0x169c /**< 厂商：Netcell */
 #define PCI_DEVICE_ID_REVOLUTION                                 0x0044
 
-#define PCI_VENDOR_ID_CENATEK                                    0x16CA
+#define PCI_VENDOR_ID_CENATEK                                    0x16CA /**< 厂商：Cenatek */
 #define PCI_DEVICE_ID_CENATEK_IDE                                0x0001
 
-#define PCI_VENDOR_ID_VITESSE                                    0x1725
+#define PCI_VENDOR_ID_VITESSE                                    0x1725 /**< 厂商：Vitesse */
 #define PCI_DEVICE_ID_VITESSE_VSC7174                            0x7174
 
-#define PCI_VENDOR_ID_LINKSYS                                    0x1737
+#define PCI_VENDOR_ID_LINKSYS                                    0x1737 /**< 厂商：Linksys */
 #define PCI_DEVICE_ID_LINKSYS_EG1064                             0x1064
 
-#define PCI_VENDOR_ID_ALTIMA                                     0x173b
+#define PCI_VENDOR_ID_ALTIMA                                     0x173b /**< 厂商：AltimaN */
 #define PCI_DEVICE_ID_ALTIMA_AC1000                              0x03e8
 #define PCI_DEVICE_ID_ALTIMA_AC1001                              0x03e9
 #define PCI_DEVICE_ID_ALTIMA_AC9100                              0x03ea
 #define PCI_DEVICE_ID_ALTIMA_AC1003                              0x03eb
 
-#define PCI_VENDOR_ID_BELKIN                                     0x1799
+#define PCI_VENDOR_ID_BELKIN                                     0x1799 /**< 厂商：Belkin */
 #define PCI_DEVICE_ID_BELKIN_F5D7010V7                           0x701f
 
-#define PCI_VENDOR_ID_RDC                                        0x17f3
+#define PCI_VENDOR_ID_RDC                                        0x17f3 /**< 厂商：RDC */
 #define PCI_DEVICE_ID_RDC_R6020                                  0x6020
 #define PCI_DEVICE_ID_RDC_R6030                                  0x6030
 #define PCI_DEVICE_ID_RDC_R6040                                  0x6040
@@ -2329,9 +2351,9 @@
 #define PCI_DEVICE_ID_RDC_R6061                                  0x6061
 #define PCI_DEVICE_ID_RDC_D1010                                  0x1010
 
-#define PCI_VENDOR_ID_LENOVO                                     0x17aa
+#define PCI_VENDOR_ID_LENOVO                                     0x17aa /**< 厂商：Lenovo */
 
-#define PCI_VENDOR_ID_ARECA                                      0x17d3
+#define PCI_VENDOR_ID_ARECA                                      0x17d3 /**< 厂商：Areca */
 #define PCI_DEVICE_ID_ARECA_1110                                 0x1110
 #define PCI_DEVICE_ID_ARECA_1120                                 0x1120
 #define PCI_DEVICE_ID_ARECA_1130                                 0x1130
@@ -2351,37 +2373,37 @@
 #define PCI_DEVICE_ID_ARECA_1680                                 0x1680
 #define PCI_DEVICE_ID_ARECA_1681                                 0x1681
 
-#define PCI_VENDOR_ID_S2IO                                       0x17d5
+#define PCI_VENDOR_ID_S2IO                                       0x17d5 /**< 厂商：S2IO */
 #define PCI_DEVICE_ID_S2IO_WIN                                   0x5731
 #define PCI_DEVICE_ID_S2IO_UNI                                   0x5831
 #define PCI_DEVICE_ID_HERC_WIN                                   0x5732
 #define PCI_DEVICE_ID_HERC_UNI                                   0x5832
 
-#define PCI_VENDOR_ID_SITECOM                                    0x182d
+#define PCI_VENDOR_ID_SITECOM                                    0x182d /**< 厂商：Sitecom */
 #define PCI_DEVICE_ID_SITECOM_DC105V2                            0x3069
 
-#define PCI_VENDOR_ID_TOPSPIN                                    0x1867
+#define PCI_VENDOR_ID_TOPSPIN                                    0x1867 /**< 厂商：Topspin */
 
-#define PCI_VENDOR_ID_COMMTECH                                   0x18f7
+#define PCI_VENDOR_ID_COMMTECH                                   0x18f7 /**< 厂商：Adtran COMMtch */
 
-#define PCI_VENDOR_ID_SILAN                                      0x1904
+#define PCI_VENDOR_ID_SILAN                                      0x1904 /**< 厂商：SILAN */
 
-#define PCI_VENDOR_ID_RENESAS                                    0x1912
+#define PCI_VENDOR_ID_RENESAS                                    0x1912 /**< 厂商：Renesas */
 #define PCI_DEVICE_ID_RENESAS_SH7781                             0x0001
 #define PCI_DEVICE_ID_RENESAS_SH7780                             0x0002
 #define PCI_DEVICE_ID_RENESAS_SH7763                             0x0004
 #define PCI_DEVICE_ID_RENESAS_SH7785                             0x0007
 #define PCI_DEVICE_ID_RENESAS_SH7786                             0x0010
 
-#define PCI_VENDOR_ID_SOLARFLARE                                 0x1924
+#define PCI_VENDOR_ID_SOLARFLARE                                 0x1924 /**< 厂商：Solarflare */
 #define PCI_DEVICE_ID_SOLARFLARE_SFC4000A_0                      0x0703
 #define PCI_DEVICE_ID_SOLARFLARE_SFC4000A_1                      0x6703
 #define PCI_DEVICE_ID_SOLARFLARE_SFC4000B                        0x0710
 
-#define PCI_VENDOR_ID_TDI                                        0x192E
+#define PCI_VENDOR_ID_TDI                                        0x192E /**< 厂商：TDI */
 #define PCI_DEVICE_ID_TDI_EHCI                                   0x0101
 
-#define PCI_VENDOR_ID_FREESCALE                                  0x1957
+#define PCI_VENDOR_ID_FREESCALE                                  0x1957 /**< 厂商：Freescale */
 #define PCI_DEVICE_ID_MPC8308                                    0xc006
 #define PCI_DEVICE_ID_MPC8315E                                   0x00b4
 #define PCI_DEVICE_ID_MPC8315                                    0x00b5
@@ -2442,13 +2464,13 @@
 #define PCI_DEVICE_ID_MPC8641D                                   0x7011
 #define PCI_DEVICE_ID_MPC8610                                    0x7018
 
-#define PCI_VENDOR_ID_PASEMI                                     0x1959
+#define PCI_VENDOR_ID_PASEMI                                     0x1959 /**< 厂商：Pasemi */
 
-#define PCI_VENDOR_ID_ATTANSIC                                   0x1969
+#define PCI_VENDOR_ID_ATTANSIC                                   0x1969 /**< 厂商：Attansic */
 #define PCI_DEVICE_ID_ATTANSIC_L1                                0x1048
 #define PCI_DEVICE_ID_ATTANSIC_L2                                0x2048
 
-#define PCI_VENDOR_ID_JMICRON                                    0x197B
+#define PCI_VENDOR_ID_JMICRON                                    0x197B /**< 厂商：JMicron */
 #define PCI_DEVICE_ID_JMICRON_JMB360                             0x2360
 #define PCI_DEVICE_ID_JMICRON_JMB361                             0x2361
 #define PCI_DEVICE_ID_JMICRON_JMB362                             0x2362
@@ -2466,37 +2488,37 @@
 #define PCI_DEVICE_ID_JMICRON_JMB388_ESD                         0x2392
 #define PCI_DEVICE_ID_JMICRON_JMB390_MS                          0x2393
 
-#define PCI_VENDOR_ID_KORENIX                                    0x1982
+#define PCI_VENDOR_ID_KORENIX                                    0x1982 /**< 厂商：Korinix */
 #define PCI_DEVICE_ID_KORENIX_JETCARDF0                          0x1600
 #define PCI_DEVICE_ID_KORENIX_JETCARDF1                          0x16ff
 #define PCI_DEVICE_ID_KORENIX_JETCARDF2                          0x1700
 #define PCI_DEVICE_ID_KORENIX_JETCARDF3                          0x17ff
 
-#define PCI_VENDOR_ID_QMI                                        0x1a32
+#define PCI_VENDOR_ID_QMI                                        0x1a32 /**< 厂商：Q-MI */
 
-#define PCI_VENDOR_ID_AZWAVE                                     0x1a3b
+#define PCI_VENDOR_ID_AZWAVE                                     0x1a3b /**< 厂商：AzureWave */
 
-#define PCI_VENDOR_ID_ASMEDIA                                    0x1b21
+#define PCI_VENDOR_ID_ASMEDIA                                    0x1b21 /**< 厂商：ASMedia */
 
-#define PCI_VENDOR_ID_CIRCUITCO                                  0x1cc8
+#define PCI_VENDOR_ID_CIRCUITCO                                  0x1cc8 /**< 厂商：Circuit Co */
 #define PCI_SUBSYSTEM_ID_CIRCUITCO_MINNOWBOARD                   0x0001
 
-#define PCI_VENDOR_ID_TEKRAM                                     0x1de1
+#define PCI_VENDOR_ID_TEKRAM                                     0x1de1 /**< 厂商：Tekram */
 #define PCI_DEVICE_ID_TEKRAM_DC290                               0xdc29
 
-#define PCI_VENDOR_ID_TEHUTI                                     0x1fc9
+#define PCI_VENDOR_ID_TEHUTI                                     0x1fc9 /**< 厂商：Tehuti */
 #define PCI_DEVICE_ID_TEHUTI_3009                                0x3009
 #define PCI_DEVICE_ID_TEHUTI_3010                                0x3010
 #define PCI_DEVICE_ID_TEHUTI_3014                                0x3014
 
-#define PCI_VENDOR_ID_HINT                                       0x3388
+#define PCI_VENDOR_ID_HINT                                       0x3388 /**< 厂商：HiNT */
 #define PCI_DEVICE_ID_HINT_VXPROII_IDE                           0x8013
 
-#define PCI_VENDOR_ID_3DLABS                                     0x3d3d
+#define PCI_VENDOR_ID_3DLABS                                     0x3d3d /**< 厂商：3D Labs */
 #define PCI_DEVICE_ID_3DLABS_PERMEDIA2                           0x0007
 #define PCI_DEVICE_ID_3DLABS_PERMEDIA2V                          0x0009
 
-#define PCI_VENDOR_ID_NETXEN                                     0x4040
+#define PCI_VENDOR_ID_NETXEN                                     0x4040 /**< 厂商：NetXen */
 #define PCI_DEVICE_ID_NX2031_10GXSR                              0x0001
 #define PCI_DEVICE_ID_NX2031_10GCX4                              0x0002
 #define PCI_DEVICE_ID_NX2031_4GCU                                0x0003
@@ -2506,13 +2528,13 @@
 #define PCI_DEVICE_ID_NX2031_XG_MGMT2                            0x0025
 #define PCI_DEVICE_ID_NX3031                                     0x0100
 
-#define PCI_VENDOR_ID_AKS                                        0x416c
+#define PCI_VENDOR_ID_AKS                                        0x416c /**< 厂商：AKS */
 #define PCI_DEVICE_ID_AKS_ALADDINCARD                            0x0100
 
-#define PCI_VENDOR_ID_ACCESSIO                                   0x494f
+#define PCI_VENDOR_ID_ACCESSIO                                   0x494f /**< 厂商：ACCESS IO */
 #define PCI_DEVICE_ID_ACCESSIO_WDG_CSM                           0x22c0
 
-#define PCI_VENDOR_ID_S3                                         0x5333
+#define PCI_VENDOR_ID_S3                                         0x5333 /**< 厂商：S3 */
 #define PCI_DEVICE_ID_S3_TRIO                                    0x8811
 #define PCI_DEVICE_ID_S3_868                                     0x8880
 #define PCI_DEVICE_ID_S3_968                                     0x88f0
@@ -2520,15 +2542,15 @@
 #define PCI_DEVICE_ID_S3_PROSAVAGE8                              0x8d04
 #define PCI_DEVICE_ID_S3_SONICVIBES                              0xca00
 
-#define PCI_VENDOR_ID_DUNORD                                     0x5544
+#define PCI_VENDOR_ID_DUNORD                                     0x5544 /**< 厂商：Dunord */
 #define PCI_DEVICE_ID_DUNORD_I3000                               0x0001
 
-#define PCI_VENDOR_ID_DCI                                        0x6666
+#define PCI_VENDOR_ID_DCI                                        0x6666 /**< 厂商：Micro Interconnect */
 #define PCI_DEVICE_ID_DCI_PCCOM4                                 0x0001
 #define PCI_DEVICE_ID_DCI_PCCOM8                                 0x0002
 #define PCI_DEVICE_ID_DCI_PCCOM2                                 0x0004
 
-#define PCI_VENDOR_ID_INTEL                                      0x8086
+#define PCI_VENDOR_ID_INTEL                                      0x8086 /**< 厂商：Intel */
 #define PCI_DEVICE_ID_INTEL_EESSC                                0x0008
 #define PCI_DEVICE_ID_INTEL_PXHD_0                               0x0320
 #define PCI_DEVICE_ID_INTEL_PXHD_1                               0x0321
@@ -2863,10 +2885,10 @@
 #define PCI_DEVICE_ID_INTEL_IXP2800                              0x9004
 #define PCI_DEVICE_ID_INTEL_S21152BB                             0xb152
 
-#define PCI_VENDOR_ID_SCALEMP                                    0x8686
+#define PCI_VENDOR_ID_SCALEMP                                    0x8686 /**< 厂商：ScaleMP */
 #define PCI_DEVICE_ID_SCALEMP_VSMP_CTL                           0x1010
 
-#define PCI_VENDOR_ID_COMPUTONE                                  0x8e0e
+#define PCI_VENDOR_ID_COMPUTONE                                  0x8e0e /**< 厂商：Computone */
 #define PCI_DEVICE_ID_COMPUTONE_IP2EX                            0x0291
 #define PCI_DEVICE_ID_COMPUTONE_PG                               0x0302
 #define PCI_SUBVENDOR_ID_COMPUTONE                               0x8e0e
@@ -2874,9 +2896,9 @@
 #define PCI_SUBDEVICE_ID_COMPUTONE_PG8                           0x0002
 #define PCI_SUBDEVICE_ID_COMPUTONE_PG6                           0x0003
 
-#define PCI_VENDOR_ID_KTI                                        0x8e2e
+#define PCI_VENDOR_ID_KTI                                        0x8e2e /**< 厂商：Key Technology */
 
-#define PCI_VENDOR_ID_ADAPTEC                                    0x9004
+#define PCI_VENDOR_ID_ADAPTEC                                    0x9004 /**< 厂商：Adaptec */
 #define PCI_DEVICE_ID_ADAPTEC_7810                               0x1078
 #define PCI_DEVICE_ID_ADAPTEC_7821                               0x2178
 #define PCI_DEVICE_ID_ADAPTEC_38602                              0x3860
@@ -2902,7 +2924,7 @@
 #define PCI_DEVICE_ID_ADAPTEC_7887                               0x8778
 #define PCI_DEVICE_ID_ADAPTEC_7888                               0x8878
 
-#define PCI_VENDOR_ID_ADAPTEC2                                   0x9005
+#define PCI_VENDOR_ID_ADAPTEC2                                   0x9005 /**< 厂商：Adaptec（第二个厂商 ID） */
 #define PCI_DEVICE_ID_ADAPTEC2_2940U2                            0x0010
 #define PCI_DEVICE_ID_ADAPTEC2_2930U2                            0x0011
 #define PCI_DEVICE_ID_ADAPTEC2_7890B                             0x0013
@@ -2921,10 +2943,10 @@
 #define PCI_DEVICE_ID_ADAPTEC2_OBSIDIAN                          0x0500
 #define PCI_DEVICE_ID_ADAPTEC2_SCAMP                             0x0503
 
-#define PCI_VENDOR_ID_HOLTEK                                     0x9412
+#define PCI_VENDOR_ID_HOLTEK                                     0x9412 /**< 厂商：Holtek */
 #define PCI_DEVICE_ID_HOLTEK_6565                                0x6565
 
-#define PCI_VENDOR_ID_NETMOS                                     0x9710
+#define PCI_VENDOR_ID_NETMOS                                     0x9710 /**< 厂商：NetMOS */
 #define PCI_DEVICE_ID_NETMOS_9705                                0x9705
 #define PCI_DEVICE_ID_NETMOS_9715                                0x9715
 #define PCI_DEVICE_ID_NETMOS_9735                                0x9735
@@ -2942,30 +2964,30 @@
 #define PCI_DEVICE_ID_NETMOS_9912                                0x9912
 #define PCI_DEVICE_ID_NETMOS_9922                                0x9922
 
-#define PCI_VENDOR_ID_3COM_2                                     0xa727
+#define PCI_VENDOR_ID_3COM_2                                     0xa727 /**< 厂商：3Com（第二个厂商 ID） */
 
-#define PCI_VENDOR_ID_DIGIUM                                     0xd161
+#define PCI_VENDOR_ID_DIGIUM                                     0xd161 /**< 厂商：Digium */
 #define PCI_DEVICE_ID_DIGIUM_HFC4S                               0xb410
 
 #define PCI_SUBVENDOR_ID_EXSYS                                   0xd84d
 #define PCI_SUBDEVICE_ID_EXSYS_4014                              0x4014
 #define PCI_SUBDEVICE_ID_EXSYS_4055                              0x4055
 
-#define PCI_VENDOR_ID_TIGERJET                                   0xe159
+#define PCI_VENDOR_ID_TIGERJET                                   0xe159 /**< 厂商：Tigerjet */
 #define PCI_DEVICE_ID_TIGERJET_300                               0x0001
 #define PCI_DEVICE_ID_TIGERJET_100                               0x0002
 
-#define PCI_VENDOR_ID_XILINX_RME                                 0xea60
+#define PCI_VENDOR_ID_XILINX_RME                                 0xea60 /**< 厂商：Xilinx/RME */
 #define PCI_DEVICE_ID_RME_DIGI32                                 0x9896
 #define PCI_DEVICE_ID_RME_DIGI32_PRO                             0x9897
 #define PCI_DEVICE_ID_RME_DIGI32_8                               0x9898
 
-#define PCI_VENDOR_ID_XEN                                        0x5853
+#define PCI_VENDOR_ID_XEN                                        0x5853 /**< 厂商：XenSource */
 #define PCI_DEVICE_ID_XEN_PLATFORM                               0x0001
 
-#define PCI_VENDOR_ID_OCZ                                        0x1b85
+#define PCI_VENDOR_ID_OCZ                                        0x1b85 /**< 厂商：OCZ Technology */
 
-#define PCI_VENDOR_ID_REDHAT                                     0x1b36
+#define PCI_VENDOR_ID_REDHAT                                     0x1b36 /**< 厂商：Red Hat */
 #define PCI_DEVICE_ID_REDHAT_BRIDGE                              0x0001
 #define PCI_DEVICE_ID_REDHAT_SERIAL                              0x0002
 #define PCI_DEVICE_ID_REDHAT_SERIAL2                             0x0003
@@ -2977,3 +2999,5 @@
 #define PCI_DEVICE_ID_REDHAT_PXB                                 0x0009
 #define PCI_DEVICE_ID_REDHAT_BRIDGE_SEAT                         0x000a
 #define PCI_DEVICE_ID_REDHAT_QXL                                 0x0100
+
+/** @} */

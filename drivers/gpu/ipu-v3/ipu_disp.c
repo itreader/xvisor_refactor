@@ -51,6 +51,24 @@ struct dp_csc_param_t {
 
 int dmfc_type_setup;
 
+/**
+ * @brief 按分辨率模式初始化 DMFC 分段与各通道 FIFO 大小
+ *
+ * @details first 非 0（每个 IPU 的首次初始化）时，若已记录的 dmfc_type_setup 比
+ *          本次请求更高则沿用已记录值，否则记录本次类型，并写 DMFC_IC_CTRL=0x2
+ *          关闭 DMFC-IC 通道；first 为 0 时，若当前已是高分辨率 DC 模式则直接返回
+ *          （不允许降级），否则记录本次类型。
+ *          随后按四种模式选择 DMFC_WR_CHAN 与 DMFC_DP_CHAN 的分段取值，并设置
+ *          dmfc_size_23/24/27/28/29（对应各 IDMAC 通道可用的 FIFO 大小，单位为
+ *          字节，数值形如 128*4）：高分辨率 DC、高分辨率 DP、仅 DP 高分辨率、
+ *          普通模式各有一套分段表。最后把两个通道寄存器连同固定的
+ *          DMFC_WR_CHAN_DEF、DMFC_DP_CHAN_DEF 水位配置写入硬件。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] dmfc_type DMFC 模式（DMFC_NORMAL 或三种高分辨率模式）
+ * @param[in] first 是否为本 IPU 的首次初始化
+ */
+
 void _ipu_dmfc_init(struct ipu_soc *ipu, int dmfc_type, int first)
 {
     uint32_t dmfc_wr_chan, dmfc_dp_chan;
@@ -136,6 +154,18 @@ void _ipu_dmfc_init(struct ipu_soc *ipu, int dmfc_type, int first)
 }
 
 #if 0
+/**
+ * @brief 解析 dmfc= 启动参数的初始化钩子
+ *
+ * @details 函数体与 __setup 注册一起被 @c \#if @c 0 屏蔽，当前构建中不会编译。
+ *          启用时它通过 get_option 把参数值写入全局 dmfc_type_setup，并把超过
+ *          DMFC_HIGH_RESOLUTION_ONLY_DP 的取值截断到该上限，最后返回 1。
+ *
+ * @param[in] options 命令行参数字符串
+ *
+ * @return 恒为 1
+ */
+
 static int __init dmfc_setup(char *options)
 {
     get_option(&options, &dmfc_type_setup);
@@ -147,6 +177,20 @@ static int __init dmfc_setup(char *options)
 }
 __setup("dmfc=", dmfc_setup);
 #endif /* 0 */
+
+/**
+ * @brief 按通道宽度决定是否等待内存写完成（EOT）
+ *
+ * @details 宽度达到 HIGH_RESOLUTION_WIDTH 时，通道 23、28 会先以非首次方式把 DMFC
+ *          切到高分辨率 DP 或 DC 模式，从而刷新各通道 FIFO 大小。随后按通道
+ *          23、24、27、28、29 分别用其 FIFO 大小除以宽度，与阈值（大于 3、1、2、2、
+ *          1）比较后置位或清除 DMFC_GENERAL1 的 bit20、22、21、16、23；其他通道
+ *          不改变任何位。最后把寄存器整体写回。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] dma_chan IDMAC 通道号
+ * @param[in] width 当前图像宽度（像素）
+ */
 
 void _ipu_dmfc_set_wait4eot(struct ipu_soc *ipu, int dma_chan, int width)
 {
@@ -195,6 +239,19 @@ void _ipu_dmfc_set_wait4eot(struct ipu_soc *ipu, int dma_chan, int width)
     ipu_dmfc_write(ipu, dmfc_gen1, DMFC_GENERAL1);
 }
 
+/**
+ * @brief 设置 DMFC 通道的突发长度
+ *
+ * @details 把突发长度换算成 2 位编码：64 对应 0x40、32 与 20 对应 0x80、16 对应
+ *          0xc0，其他取值打印错误后直接返回。随后按通道写入：23（5B）写
+ *          DMFC_DP_CHAN 的低 2 位，27（5F）写 DMFC_DP_CHAN 的 bit8 起的 2 位，
+ *          28（1）写 DMFC_WR_CHAN 的低 2 位；其他通道只把读到的值原样写回。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] dma_chan IDMAC 通道号
+ * @param[in] burst_size 突发长度（像素），仅支持 64、32、20、16
+ */
+
 void _ipu_dmfc_set_burst_size(struct ipu_soc *ipu, int dma_chan, int burst_size)
 {
     uint32_t dmfc_wr_chan = ipu_dmfc_read(ipu, DMFC_WR_CHAN);
@@ -235,12 +292,42 @@ void _ipu_dmfc_set_burst_size(struct ipu_soc *ipu, int dma_chan, int burst_size)
     ipu_dmfc_write(ipu, dmfc_dp_chan, DMFC_DP_CHAN);
 }
 
+/**
+ * @brief 配置 DI 数据波形的访问长度与分量大小
+ *
+ * @details 直接用 access_size 与 component_size 组装 DI_DW_GEN(wave_gen) 并整体覆盖
+ *          写入，不读取保留原有内容，因此调用前该波形发生器的引脚配置会被清除。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] di 显示接口编号
+ * @param[in] wave_gen 波形发生器编号
+ * @param[in] access_size 每次访问的数据长度编码
+ * @param[in] component_size 单个分量的长度编码
+ */
+
 static void _ipu_di_data_wave_config(struct ipu_soc *ipu, int di, int wave_gen, int access_size, int component_size)
 {
     uint32_t reg;
     reg = (access_size << DI_DW_GEN_ACCESS_SIZE_OFFSET) | (component_size << DI_DW_GEN_COMPONENT_SIZE_OFFSET);
     ipu_di_write(ipu, di, reg, DI_DW_GEN(wave_gen));
 }
+
+/**
+ * @brief 配置 DI 数据引脚在某波形发生器下的电平跳变
+ *
+ * @details 在 DI_DW_GEN(wave_gen) 中先清除该引脚的 2 位字段（每个引脚占 2 位，位置为
+ *          di_pin 乘 2），写入 set 选择该引脚使用哪一路 set 编号，再把“上升沿计数 up
+ *          与下降沿计数 down”写入 DI_DW_SET(wave_gen, set)：低 16 位为 up、bit16 起
+ *          为 down。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] di 显示接口编号
+ * @param[in] wave_gen 波形发生器编号
+ * @param[in] di_pin 引脚编号
+ * @param[in] set 该引脚使用的 set 编号
+ * @param[in] up 上升沿所处的计数位置
+ * @param[in] down 下降沿所处的计数位置
+ */
 
 static void _ipu_di_data_pin_config(struct ipu_soc *ipu, int di, int wave_gen, int di_pin, int set, int up, int down)
 {
@@ -253,6 +340,34 @@ static void _ipu_di_data_pin_config(struct ipu_soc *ipu, int di, int wave_gen, i
 
     ipu_di_write(ipu, di, (down << 16) | up, DI_DW_SET(wave_gen, set));
 }
+
+/**
+ * @brief 配置一个 DI 同步计数器的运行、偏移与极性参数
+ *
+ * @details 先做范围检查：run_count、offset_count、repeat_count 必须小于 0x1000，
+ *          cnt_up、cnt_down 必须小于 0x200，否则打印错误并放弃配置。
+ *          通过检查后写三个寄存器：DI_SW_GEN0 由运行计数、运行源、偏移计数与偏移源
+ *          组成；DI_SW_GEN1 由极性生成使能、清除源、触发源、极性清除源以及下降/上升
+ *          计数组成，repeat_count 为 0 时额外置自动重载位；DI_STP_REP 按波形发生器
+ *          编号的奇偶选择高 16 位或低 16 位写入 repeat_count。
+ *          所有同步源参数在写入前都会自增 1，因此调用者传 DI_SYNC_NONE（-1）时
+ *          实际写入的是 0，表示不使用该源。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] di 显示接口编号
+ * @param[in] wave_gen 波形发生器（计数器）编号
+ * @param[in] run_count 运行计数
+ * @param[in] run_src 运行计数所依据的同步源
+ * @param[in] offset_count 偏移计数
+ * @param[in] offset_src 偏移计数所依据的同步源
+ * @param[in] repeat_count 重复次数，0 表示启用自动重载
+ * @param[in] cnt_clr_src 计数器清除源
+ * @param[in] cnt_polarity_gen_en 是否使能极性生成
+ * @param[in] cnt_polarity_clr_src 极性清除源
+ * @param[in] cnt_polarity_trigger_src 极性触发源
+ * @param[in] cnt_up 上升沿计数位置
+ * @param[in] cnt_down 下降沿计数位置
+ */
 
 static void _ipu_di_sync_config(
     struct ipu_soc *ipu, int di, int wave_gen, int run_count, int run_src, int offset_count, int offset_src, int repeat_count, int cnt_clr_src,
@@ -282,6 +397,27 @@ static void _ipu_di_sync_config(
     ipu_di_write(ipu, di, reg, DI_STP_REP(wave_gen));
 }
 
+/**
+ * @brief 让一个 DC 映射整体引用另外三个映射的字节配置
+ *
+ * @details 把三组“基映射号乘 3 加字节号”得到的指针打包成一个 15 位值（ptr_0 在低
+ *          5 位、ptr_1 居中、ptr_2 在高 5 位），写入 DC_MAP_CONF_PTR(current_map)
+ *          中对应 current_map 奇偶的 16 位半区。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] current_map 被配置的映射编号
+ * @param[in] base_map_0 第 0 个字节引用的基映射编号
+ * @param[in] buf_num_0 第 0 个字节在基映射中的字节号
+ * @param[in] base_map_1 第 1 个字节引用的基映射编号
+ * @param[in] buf_num_1 第 1 个字节在基映射中的字节号
+ * @param[in] base_map_2 第 2 个字节引用的基映射编号
+ * @param[in] buf_num_2 第 2 个字节在基映射中的字节号
+ *
+ * @note 写入前只清除了半区内的低 5 位掩码，却随后按位或进 15 位指针；若该半区此前
+ *       已有非零内容（例如未先调用 _ipu_dc_map_clear），高 10 位会残留旧值导致指针
+ *       出错。属代码现状，本批仅登记不改。
+ */
+
 static void _ipu_dc_map_link(
     struct ipu_soc *ipu, int current_map, int base_map_0, int buf_num_0, int base_map_1, int buf_num_1, int base_map_2, int buf_num_2)
 {
@@ -297,6 +433,21 @@ static void _ipu_dc_map_link(
     reg |= ptr << ((16 * (current_map & 0x1)));
     ipu_dc_write(ipu, reg, DC_MAP_CONF_PTR(current_map));
 }
+
+/**
+ * @brief 配置某个 DC 映射中一个字节的取位方式
+ *
+ * @details 先用 map 与 byte_num 算出该字节对应的指针值，把“偏移左移 8 位或掩码”
+ *          写入 DC_MAP_CONF_VAL(ptr) 中按指针奇偶选择的 16 位半区；再把该指针写入
+ *          DC_MAP_CONF_PTR(map) 中对应字节的 5 位字段（字节号越大位段越高）。
+ *          两处写入都是先清掩码再置值。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] map 映射编号
+ * @param[in] byte_num 映射内的字节号（0 至 2）
+ * @param[in] offset 该字节在像素数据中的比特偏移
+ * @param[in] mask 取位掩码
+ */
 
 static void _ipu_dc_map_config(struct ipu_soc *ipu, int map, int byte_num, int offset, int mask)
 {
@@ -314,11 +465,44 @@ static void _ipu_dc_map_config(struct ipu_soc *ipu, int map, int byte_num, int o
     ipu_dc_write(ipu, reg, DC_MAP_CONF_PTR(map));
 }
 
+/**
+ * @brief 清除某个 DC 映射的字节指针配置
+ *
+ * @details 读出 DC_MAP_CONF_PTR(map)，把对应 map 奇偶的 16 位半区整体清零后写回，
+ *          使该映射的三个字节指针全部失效（后续由 _ipu_dc_map_config 或
+ *          _ipu_dc_map_link 重新填充）。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] map 要清除的映射编号
+ */
+
 static void _ipu_dc_map_clear(struct ipu_soc *ipu, int map)
 {
     uint32_t reg = ipu_dc_read(ipu, DC_MAP_CONF_PTR(map));
     ipu_dc_write(ipu, reg & ~(0xFFFF << (16 * (map & 0x1))), DC_MAP_CONF_PTR(map));
 }
+
+/**
+ * @brief 写入一条 DC 模板微码指令
+ *
+ * @details 每条指令占模板内存中的两个字（word 乘 8 处的偏移与紧随其后的 4 字节）。
+ *          写操作指令 WROD 与读操作指令 WRG 采用不同编码：两者都把 sync 放在低位、
+ *          glue 放在 bit4，并把 wave 自增后写入 bit11 起的字段；WROD 把 map 自增后
+ *          写入 bit15、operand 的低 17 位写入 bit15 之后的高位，第二个字存放
+ *          operand 右移 12 位后的剩余部分、opcode 与 stop；WRG 则把 operand 低
+ *          17 位写入 bit15 起，第二个字存放 operand 右移 17 位后的剩余部分，并把
+ *          opcode 放在 bit7、stop 放在 bit9。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] word 模板指令序号，乘 8 得到模板内存偏移
+ * @param[in] opcode 指令操作码（WROD 或 WRG）
+ * @param[in] operand 指令操作数
+ * @param[in] map 数据映射编号，写入前自增
+ * @param[in] wave 波形发生器编号，写入前自增
+ * @param[in] glue 与前后指令的粘接方式
+ * @param[in] sync 同步信号选择
+ * @param[in] stop 是否在该指令处停止模板执行
+ */
 
 static void _ipu_dc_write_tmpl(struct ipu_soc *ipu, int word, uint32_t opcode, uint32_t operand, int map, int wave, int glue, int sync, int stop)
 {
@@ -349,6 +533,23 @@ static void _ipu_dc_write_tmpl(struct ipu_soc *ipu, int word, uint32_t opcode, u
         ipu_dc_tmpl_write(ipu, reg, word * 8 + 4);
     }
 }
+
+/**
+ * @brief 把 DC 通道的某个事件链接到模板地址
+ *
+ * @details 事件号小于 DC_EVEN_UGDE0 时属于普通行链接事件：把“地址左移 8 位或优先级”
+ *          写入 DC_RL_CH(chan, event) 中按事件号奇偶选择的 16 位半区。事件号不小于
+ *          DC_EVEN_UGDE0 时属于用户自定义事件（UGDE）：奇数事件只把地址写入 bit16
+ *          起的高半区，并在 priority 非 0 时置 bit24；偶数事件重算通道编码（priority
+ *          为 0 时填 0x7），按事件所属组选择地址左移 7 位或 8 位，并把优先级与通道
+ *          编码一起写入同一寄存器。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] chan DC 通道号
+ * @param[in] event 事件号（DC_EVT_xxx 或 UGDE 类事件）
+ * @param[in] addr 模板微码地址
+ * @param[in] priority 事件优先级
+ */
 
 static void _ipu_dc_link_event(struct ipu_soc *ipu, int chan, int event, int addr, int priority)
 {
@@ -409,7 +610,21 @@ static const int ycbcr2rgb_coeff[5][3] = {
 #define mask_a(a) ((uint32_t)(a) & 0x3FF)
 #define mask_b(b) ((uint32_t)(b) & 0x3FFF)
 
-/* Pls keep S0, S1 and S2 as 0x2 by using this convertion */
+/**
+ * @brief 用 5x3 定点系数把 RGB 单分量换算为 YUV 分量
+ *
+ * @details 按 n 选择系数行（0 为 Y、1 为 U、2 为 V），把 R/G/B 与 3 个系数相乘求和后
+ *          右移量除以 16 做第一级定点化，再加上偏移系数乘 4 与舍入量 8，再次除以 16
+ *          得到结果，最后饱和到 0 至 255。系数表刻意把缩放项固定为 0x2，以保证转换后
+ *          的色键仍能被 DP 正确比较。
+ *
+ * @param[in] n 目标分量（0 为 Y、1 为 U、2 为 V）
+ * @param[in] red 红色分量（0 至 255）
+ * @param[in] green 绿色分量（0 至 255）
+ * @param[in] blue 蓝色分量（0 至 255）
+ *
+ * @return 换算并饱和后的分量值（0 至 255）
+ */
 static int _rgb_to_yuv(int n, int red, int green, int blue)
 {
     int c;
@@ -452,6 +667,22 @@ static struct dp_csc_param_t dp_csc_array[CSC_NUM][CSC_NUM] = {
     {{DP_COM_CONF_CSC_DEF_FG, (void *)&rgb2ycbcr_coeff},   {DP_COM_CONF_CSC_DEF_FG, (void *)&ycbcr2rgb_coeff}, {0, 0}, {0, 0}, {0, 0}}
 };
 
+/**
+ * @brief 配置 DP 的色彩空间转换矩阵
+ *
+ * @details mode 不小于 0 时改写 DP_COM_CONF 的 CSC 定义字段（决定对前景、背景或两者
+ *          做转换）；操作集指针非空时，把系数表的前三行分别拆成 9 位定点数写入
+ *          DP_CSC_A_0 至 DP_CSC_A_3，第四行（偏移量）截取 14 位、与第五行（缩放）
+ *          一起写入 DP_CSC_0 与 DP_CSC_1。srm_mode_update 为 true 时置
+ *          IPU_SRM_PRI2 的 bit3，请求在下一帧边界同步更新。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] dp DP 通道（DP_SYNC、DP_ASYNC0 或 DP_ASYNC1）
+ * @param[in] dp_csc_param CSC 参数，mode 为负表示只更新系数；coeff 为指向 5 行 3 列
+ *            系数表的指针，可为空
+ * @param[in] srm_mode_update 是否请求同步模式更新
+ */
+
 void __ipu_dp_csc_setup(struct ipu_soc *ipu, int dp, struct dp_csc_param_t dp_csc_param, bool srm_mode_update)
 {
     uint32_t reg;
@@ -480,6 +711,24 @@ void __ipu_dp_csc_setup(struct ipu_soc *ipu, int dp, struct dp_csc_param_t dp_cs
         ipu_cm_write(ipu, reg, IPU_SRM_PRI2);
     }
 }
+
+/**
+ * @brief 初始化 DP 通道的色彩空间转换
+ *
+ * @details 由 channel 决定操作 DP_SYNC 还是 DP_ASYNC0，并标记是前景（partial）还是
+ *          背景；按输入、输出色彩空间把前景或背景的 CSC 类型设为 RGB2YUV、YUV2RGB、
+ *          RGB2RGB 或 YUV2YUV。若色键当前是按 RGB 保存、色键比较已使能，且前景与
+ *          背景的 CSC 组合会把色键送进 YUV 域，则用 _rgb_to_yuv 把色键就地转换为
+ *          YUV 后写回 DP_GRAPH_WIND_CTRL，并清除 color_key_4rgb 标记。最后以
+ *          dp_csc_array[背景类型][前景类型] 查表调用 __ipu_dp_csc_setup，并请求同步更新。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel DP 相关通道
+ * @param[in] in_pixel_fmt 输入像素格式
+ * @param[in] out_pixel_fmt 输出像素格式
+ *
+ * @return 成功返回 0；通道不是 MEM_FG_SYNC、MEM_BG_SYNC 或 MEM_BG_ASYNC0 时返回 -EINVAL
+ */
 
 int _ipu_dp_init(struct ipu_soc *ipu, ipu_channel_t channel, uint32_t in_pixel_fmt, uint32_t out_pixel_fmt)
 {
@@ -567,6 +816,17 @@ int _ipu_dp_init(struct ipu_soc *ipu, ipu_channel_t channel, uint32_t in_pixel_f
     return 0;
 }
 
+/**
+ * @brief 撤销 DP 通道的色彩空间转换
+ *
+ * @details 按通道定位 DP 与前景/背景属性，把对应的 CSC 类型置为 CSC_NONE，再以
+ *          更新后的类型查 dp_csc_array 重新配置矩阵；由于不请求同步更新，配置在
+ *          写寄存器后立即生效。通道不合法时直接返回。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel DP 相关通道
+ */
+
 void _ipu_dp_uninit(struct ipu_soc *ipu, ipu_channel_t channel)
 {
     int dp;
@@ -593,6 +853,26 @@ void _ipu_dp_uninit(struct ipu_soc *ipu, ipu_channel_t channel)
 
     __ipu_dp_csc_setup(ipu, dp, dp_csc_array[ipu->bg_csc_type][ipu->fg_csc_type], false);
 }
+
+/**
+ * @brief 初始化一个 DC 写通道的事件链接与工作模式
+ *
+ * @details 同步通道（1 或 5）：隔行时把 NL、EOL、NEW_DATA 链接到模板地址 0，优先级
+ *          依次为 3、2、1；逐行时按 di 选择两组不同地址（di 为 0 用 5、6、12，di 为
+ *          1 用 2、3、1），并在像素格式为打包 YUV422（YUYV/UYVY/YVYU/VYUY）时额外
+ *          链接奇偶 UGDE 事件以支持两字节像素。随后把 NF、NFIELD、EOF、EOFIELD、
+ *          NEW_CHAN、NEW_ADDR 六个事件以优先级 0 链接，组装 DC_WR_CH_CONF：低 2 位
+ *          固定写 0x2，bit2 起写入 DI 编号、bit3 起写入同步显示 ID，隔行时再置
+ *          场模式位（bit9）。
+ *          异步通道（8 或 9）只把 NEW_DATA_W_0/1 链接到模板 0x64，并使用串行显示 ID。
+ *          最后写 DC_WR_CH_CONF、把 DC_WR_CH_ADDR 清零，并把 DC_GEN 置为 0x84。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] dc_chan DC 通道号（1、5、8 或 9）
+ * @param[in] di 显示接口编号
+ * @param[in] interlaced 是否为隔行模式
+ * @param[in] pixel_fmt 像素格式，用于判断是否需要额外的 UGDE 链接
+ */
 
 void _ipu_dc_init(struct ipu_soc *ipu, int dc_chan, int di, bool interlaced, uint32_t pixel_fmt)
 {
@@ -657,6 +937,17 @@ void _ipu_dc_init(struct ipu_soc *ipu, int dc_chan, int di, bool interlaced, uin
     ipu_dc_write(ipu, 0x00000084, DC_GEN);
 }
 
+/**
+ * @brief 解除一个 DC 写通道的模板事件链接
+ *
+ * @details 同步通道（1 或 5）把 NL、EOL、NEW_DATA、NF、NFIELD、EOF、EOFIELD、
+ *          NEW_CHAN、NEW_ADDR 以及四个 UGDE 事件全部重链接为地址 0、优先级 0；
+ *          异步通道（8 或 9）把读写各 6 个事件同样清零。其他通道不做任何操作。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] dc_chan DC 通道号
+ */
+
 void _ipu_dc_uninit(struct ipu_soc *ipu, int dc_chan)
 {
     if ((dc_chan == 1) || (dc_chan == 5)) {
@@ -689,6 +980,18 @@ void _ipu_dc_uninit(struct ipu_soc *ipu, int dc_chan)
     }
 }
 
+/**
+ * @brief 查询显示通道是否工作在隔行模式
+ *
+ * @details MEM_DC_SYNC 读 DC_WR_CH_CONF_1，MEM_BG_SYNC 与 MEM_FG_SYNC 读
+ *          DC_WR_CH_CONF_5，取其中的场模式位并归一化为 0 或 1；其他通道返回 0。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel 显示通道
+ *
+ * @return 隔行返回 1，逐行或通道不支持时返回 0
+ */
+
 int _ipu_disp_chan_is_interlaced(struct ipu_soc *ipu, ipu_channel_t channel)
 {
     if (channel == MEM_DC_SYNC) {
@@ -699,6 +1002,25 @@ int _ipu_disp_chan_is_interlaced(struct ipu_soc *ipu, ipu_channel_t channel)
 
     return 0;
 }
+
+/**
+ * @brief 使能 DC 同步通道并把像素时钟接到对应 DI
+ *
+ * @details 只有 MEM_DC_SYNC（DC 通道 1）与 MEM_BG_SYNC（DC 通道 5）会继续执行，
+ *          其他通道直接返回。背景同步通道会先置 IPU_SRM_PRI2 的 bit3 请求同步更新。
+ *          随后取该 DC 通道已分配的 DI 编号，若另一条同步通道占用同一 DI，则改写
+ *          对方通道的 DI ID 字段以让出该 DI；再把本通道 DC_WR_CH_CONF 的程序类型
+ *          字段置为 4，最后对相应像素时钟执行 prepare_enable。
+ *          文件中的 @c \#if @c 0 块保留了基于 DP 帧结束中断的旧实现，未参与编译。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel 显示通道
+ *
+ * @note 函数开头只处理 MEM_DC_SYNC 与 MEM_BG_SYNC，其余通道（包括 MEM_FG_SYNC）
+ *       在 else 分支直接返回；因此后面专门针对 MEM_FG_SYNC 的“使能前景通道”分支
+ *       永远不可达，前景平面的 DP_COM_CONF_FG_EN 实际不会被本函数打开。
+ *       属代码现状，本批仅登记不改。
+ */
 
 void _ipu_dp_dc_enable(struct ipu_soc *ipu, ipu_channel_t channel)
 {
@@ -754,6 +1076,21 @@ void _ipu_dp_dc_enable(struct ipu_soc *ipu, ipu_channel_t channel)
     clock_prepare_enable(ipu->pixel_clock[di]);
 }
 
+/**
+ * @brief DC 帧结束中断处理函数
+ *
+ * @details 由中断号区分 DC 通道：IPU_IRQ_DC_FC_1 对应通道 1，其余按通道 5 处理。
+ *          若当前不在通道交换流程中（dc_swap 为假），先清除该通道 DC_WR_CH_CONF 的
+ *          程序类型字段，再按该通道的 DI 分配清除 IPU_DISP_GEN 中 DI0 或 DI1 的
+ *          计数器释放位，从而停止像素计数；无论是否交换，最后都完成 dc_comp 并返回
+ *          IRQ_HANDLED。
+ *
+ * @param[in] irq 中断号
+ * @param[in] dev_id 指向 ipu_soc 的上下文指针
+ *
+ * @return IRQ_HANDLED
+ */
+
 static irqreturn_t dc_irq_handler(int irq, void *dev_id)
 {
     struct ipu_soc    *ipu  = dev_id;
@@ -786,6 +1123,26 @@ static irqreturn_t dc_irq_handler(int irq, void *dev_id)
     complete(comp);
     return IRQ_HANDLED;
 }
+
+/**
+ * @brief 关闭 DC 同步通道或前景通道
+ *
+ * @details 先记录 dc_swap 供中断处理与后续交换使用。MEM_DC_SYNC 对应 DC 通道 1 与
+ *          中断 IPU_IRQ_DC_FC_1；MEM_BG_SYNC 对应通道 5 与中断 IPU_IRQ_DP_SF_END，
+ *          两者都注册中断并最多等待 50ms 让硬件在帧边界完成关闭，随后释放中断；
+ *          swap 为真时把当前通道配置搬到 6 减 dc_chan 的另一通道，并清除旧通道的
+ *          程序类型、翻转其 DI ID。MEM_FG_SYNC 走单独路径：若 CSC 定义只作用于前景
+ *          则清除该定义，清除前景使能并请求同步更新，在背景通道仍忙时先清除 DP 帧
+ *          结束中断状态，再以 2ms 为步长轮询最多 50ms 等待该状态置位，然后返回；
+ *          其他通道直接返回。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel 要关闭的显示通道
+ * @param[in] swap 是否在关闭后交换两条同步通道的配置
+ *
+ * @note 调试日志 “DC stop timeout - %d * 10ms” 中的 5 减 ret 把等待函数返回的 jiffies
+ *       剩余量当作 10ms 单位换算，数值没有实际含义。属代码现状，本批仅登记不改。
+ */
 
 void _ipu_dp_dc_disable(struct ipu_soc *ipu, ipu_channel_t channel, bool swap)
 {
@@ -861,6 +1218,19 @@ void _ipu_dp_dc_disable(struct ipu_soc *ipu, ipu_channel_t channel, bool swap)
     }
 }
 
+/**
+ * @brief 建立 DC 的像素格式到数据映射表
+ *
+ * @details 依次配置映射 0 至 14，每个映射都先清除字节指针，再为 3 个字节分别设置
+ *          比特偏移与取位掩码：0 为 RGB24（每字节 8 位）、1 为 RGB666（每通道取高
+ *          6 位）、2 为 YUV444、3 为 RGB565、4 为 LVDS666、5 与 6 为 VYUY 的奇偶
+ *          两个 16 位字、7 至 12 通过 _ipu_dc_map_link 复用 5/6 的字节配置形成 UYVY、
+ *          YUYV、YVYU 的变体、13 用于 GBR24 与 VYU444 的通道重排、14 用于 BGR24。
+ *          这些映射编号与 _ipu_pixfmt_to_map 的返回值一一对应。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ */
+
 void _ipu_init_dc_mappings(struct ipu_soc *ipu)
 {
     /* IPU_PIX_FMT_RGB24 */
@@ -931,6 +1301,19 @@ void _ipu_init_dc_mappings(struct ipu_soc *ipu)
     _ipu_dc_map_link(ipu, 14, 0, 2, 0, 1, 0, 0);
 }
 
+/**
+ * @brief 查询像素格式对应的 DC 数据映射编号
+ *
+ * @details 映射关系为：GENERIC 与 RGB24 用 0、RGB666 用 1、YUV444 用 2、RGB565 用 3、
+ *          LVDS666 用 4、VYUY 用 6、UYVY 用 8、YUYV 用 10、YVYU 用 12、GBR24 与
+ *          VYU444 用 13、BGR24 用 14。打包 YUV 格式返回的是 link 映射对中较大的
+ *          编号，模板配置时会用“返回值减一”取到与之配对的奇数字节映射。
+ *
+ * @param[in] fmt 像素格式（IPU_PIX_FMT_xxx）
+ *
+ * @return 映射编号；不支持的格式返回 -1
+ */
+
 int _ipu_pixfmt_to_map(uint32_t fmt)
 {
     switch (fmt) {
@@ -968,22 +1351,27 @@ int _ipu_pixfmt_to_map(uint32_t fmt)
 
         case IPU_PIX_FMT_BGR24:
             return 14;
+        default:
+            break;
     }
 
     return -1;
 }
 
-/*!
- * This function sets the colorspace for of dp.
- * modes.
+/**
+ * @brief 只更新 DP 的 CSC 系数表
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 按通道定位 DP 通道，把 mode 置为 -1（表示不改变 CSC 定义字段），仅以
+ *          param 作为系数表调用 __ipu_dp_csc_setup，并请求同步更新。通道不合法时
+ *          直接返回。
  *
- * @param       param           If it's not NULL, update the csc table
- *                              with this parameter.
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel DP 相关通道
+ * @param[in] param 系数表，实际按下游 5 行 3 列读取：前 3 行为转换系数，第 4 行为
+ *            偏移量，第 5 行为缩放
  *
- * @return      N/A
+ * @note param 声明为 int32_t[][3]，但 __ipu_dp_csc_setup 会按 5 行 3 列访问第 3、4 行，
+ *       调用者若只提供 3 行会越界读取。属代码现状，本批仅登记不改。
  */
 void _ipu_dp_set_csc_coefficients(struct ipu_soc *ipu, ipu_channel_t channel, int32_t param[][3])
 {
@@ -1005,6 +1393,17 @@ void _ipu_dp_set_csc_coefficients(struct ipu_soc *ipu, ipu_channel_t channel, in
     __ipu_dp_csc_setup(ipu, dp, dp_csc_param, true);
 }
 
+/**
+ * @brief 对外导出的 DP CSC 系数设置接口
+ *
+ * @details 直接转调 _ipu_dp_set_csc_coefficients，行为与其完全一致：只更新系数表、
+ *          不改变 CSC 定义字段，并请求同步更新。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel DP 相关通道
+ * @param[in] param 系数表，需要 5 行 3 列（3 行系数、1 行偏移、1 行缩放）
+ */
+
 void ipu_set_csc_coefficients(struct ipu_soc *ipu, ipu_channel_t channel, int32_t param[][3])
 {
     _ipu_dp_set_csc_coefficients(ipu, channel, param);
@@ -1012,9 +1411,17 @@ void ipu_set_csc_coefficients(struct ipu_soc *ipu, ipu_channel_t channel, int32_
 
 EXPORT_SYMBOL(ipu_set_csc_coefficients);
 
-/*!
- * This function is called to adapt synchronous LCD panel to IPU restriction.
+/**
+ * @brief 按 IPU 限制修正场同步后沿的行数
  *
+ * @details IPU 要求垂直后沿至少为 2 行（否则同步信号无效）。当后沿小于 2 时，先尝试
+ *          从前沿借出差额，前沿不够再尝试从同步脉宽借；两者都不足时只打印错误日志，
+ *          此时后沿仍保持小于 2 的非法值。发生任何修正或失败都会打印一条警告日志。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in,out] v_start_width 垂直前沿行数，需要时被减小
+ * @param[in,out] v_sync_width 垂直同步脉宽行数，在前沿不足时被减小
+ * @param[in,out] v_end_width 垂直后沿行数，被修正为 2
  */
 void adapt_panel_to_ipu_restricitions(struct ipu_soc *ipu, uint16_t *v_start_width, uint16_t *v_sync_width, uint16_t *v_end_width)
 {
@@ -1035,42 +1442,45 @@ void adapt_panel_to_ipu_restricitions(struct ipu_soc *ipu, uint16_t *v_start_wid
     }
 }
 
-/*!
- * This function is called to initialize a synchronous LCD panel.
+/**
+ * @brief 初始化同步 LCD 面板的 DI 时序与 DC 模板
  *
- * @param   ipu     ipu handler
- * @param       disp            The DI the panel is attached to.
+ * @details 步骤依次为：同步脉宽为 0 时返回 -EINVAL；按 IPU 限制修正垂直后沿；计算
+ *          行、场总周期。接着选择像素时钟源：取 DI 时钟的父时钟，若该父时钟是
+ *          ldb_di0 或 ldb_di1 则保持特殊父源，直接令像素时钟选择器指向 DI 时钟；
+ *          否则先尝试 IPU 内部时钟，在未要求内部时钟且 round 后误差超过千分之五时
+ *          改配外部 DI 时钟再切换。然后对像素时钟执行 round 与 set，休眠 5ms，用
+ *          父时钟频率除以实际像素频率得到分频值，为 0 时报错返回。
+ *          加锁后配置 SYNC_WAVE 的访问/分量长度与 DI_PIN15 的跳变时序，查映射编号
+ *          （小于 0 时解锁并返回 -EINVAL），清除 DI_GENERAL 除 bit20/21 以外的内容。
+ *          隔行模式下按硬件版本分两套 9 个计数器的时序（新版按半行/半场计数并设置
+ *          极性、y_sel 与 SCR 值，旧版用场偏移处理奇偶场首行）；逐行模式下配置
+ *          内外部 HSYNC、VSYNC 与有效数据计数器，disp 为 1 时额外配置 VGA 延迟同步，
+ *          并清空未使用的计数器。随后按 disp 写入两套模板微码，打包 YUV422 格式还会
+ *          写入额外的模板与 UGDE 用户事件。最后设置行场同步极性、YUV 格式的时钟
+ *          反相位、固定置位 DISP_CLK 极性，写 DI_SYNC_AS_GEN 选择内部同步源、写
+ *          DI_POL 的数据/使能极性，并把面板宽度写入 DC_DISP_CONF2，解锁后返回 0。
  *
- * @param       pixel_clock       Desired pixel clock frequency in Hz.
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] disp 面板所接的显示接口编号
+ * @param[in] pixel_clock 期望像素时钟频率（Hz）
+ * @param[in] width 面板宽度（像素）
+ * @param[in] height 面板高度（像素）
+ * @param[in] pixel_fmt 像素格式（IPU_PIX_FMT_xxx）
+ * @param[in] h_start_width 行同步脉冲到有效数据之间的像素时钟数
+ * @param[in] h_sync_width 行同步脉宽（像素时钟数）
+ * @param[in] h_end_width 有效数据结束到下一行行同步之间的像素时钟数
+ * @param[in] v_start_width 场同步脉冲到有效数据之间的行数
+ * @param[in] v_sync_width 场同步脉宽（行数）
+ * @param[in] v_end_width 有效数据结束到下一帧场同步之间的行数
+ * @param[in] v_to_h_sync 场同步相对行同步的延迟（内部以像素时钟数换算）
+ * @param[in] sig 显示接口信号配置（内部/外部时钟、隔行、奇偶场、各极性等）
  *
- * @param       pixel_fmt       Input parameter for pixel format of buffer.
- *                              Pixel format is a FOURCC ASCII code.
+ * @return 成功返回 0；同步脉宽为 0、时钟源或频率设置失败、映射编号非法时返回负错误码
  *
- * @param       width           The width of panel in pixels.
- *
- * @param       height          The height of panel in pixels.
- *
- * @param       hStartWidth     The number of pixel clocks between the HSYNC
- *                              signal pulse and the start of valid data.
- *
- * @param       hSyncWidth      The width of the HSYNC signal in units of pixel
- *                              clocks.
- *
- * @param       hEndWidth       The number of pixel clocks between the end of
- *                              valid data and the HSYNC signal for next line.
- *
- * @param       vStartWidth     The number of lines between the VSYNC
- *                              signal pulse and the start of valid data.
- *
- * @param       vSyncWidth      The width of the VSYNC signal in units of lines
- *
- * @param       vEndWidth       The number of lines between the end of valid
- *                              data and the VSYNC signal for next frame.
- *
- * @param       sig             Bitfield of signal polarities for LCD interface.
- *
- * @return      This function returns 0 on success or negative error code on
- *              fail.
+ * @note 用 clock_get 取得的 ldb_di0 与 ldb_di1 句柄只在“特殊父源”分支里 clock_put，
+ *       走内部时钟分支以及之后任一错误返回路径时都不归还，存在时钟引用泄漏。
+ *       属代码现状，本批仅登记不改。
  */
 int32_t ipu_init_sync_panel(
     struct ipu_soc *ipu, int disp, uint32_t pixel_clock, uint16_t width, uint16_t height, uint32_t pixel_fmt, uint16_t h_start_width,
@@ -1571,6 +1981,20 @@ int32_t ipu_init_sync_panel(
 
 EXPORT_SYMBOL(ipu_init_sync_panel);
 
+/**
+ * @brief 复位同步面板的 DI 输出（当前实现不会生效）
+ *
+ * @details 函数本意是给指定 DI 置位 DI_GENERAL 的低 10 位与 DISP_CLK 极性、并把
+ *          DI_POL 的低 26 位置位以停止输出，但入口处的判断写成“disp 不等于 0 或
+ *          disp 不等于 1”，对任何 disp 取值都为真，函数总是立即返回。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] disp 显示接口编号
+ *
+ * @note 入口条件应为“disp 不等于 0 且 disp 不等于 1”才表示非法；现状使整个函数
+ *       成为死代码，DI 的停止配置永远不会执行。属代码现状，本批仅登记不改。
+ */
+
 void ipu_uninit_sync_panel(struct ipu_soc *ipu, int disp)
 {
     uint32_t reg;
@@ -1594,6 +2018,27 @@ void ipu_uninit_sync_panel(struct ipu_soc *ipu, int disp)
 }
 
 EXPORT_SYMBOL(ipu_uninit_sync_panel);
+
+/**
+ * @brief 初始化异步（串行）面板的 DI 时序
+ *
+ * @details 以 IPU 时钟为基准，把周期时间（ns）向上取整到至少一个时钟周期，再用
+ *          先除后乘的方式（时钟频率先除 256）换算成分频值以避免中间结果溢出。
+ *          查像素格式映射编号，非法时返回 -EINVAL。加锁后，若 type 为串行面板，
+ *          则写入串行波形发生器的分频与接口位宽，配置 CS、串行时钟、RS 三个引脚的
+ *          跳变时序，写模板 0x64、配置 DC_DISP_CONF1，并按 sig 的时钟、数据、RS、
+ *          CS 极性组装 DI_SER_CONF。最后解锁返回 0；非串行类型只做格式检查而不写
+ *          任何寄存器。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] disp 显示接口编号
+ * @param[in] type 面板类型（IPU_PANEL_SERIAL 或其他）
+ * @param[in] cycle_time 一个串行时钟周期的时间（ns）
+ * @param[in] pixel_fmt 像素格式（IPU_PIX_FMT_xxx）
+ * @param[in] sig 异步面板信号配置（接口位宽与各信号极性）
+ *
+ * @return 成功返回 0；像素格式不支持时返回 -EINVAL
+ */
 
 int ipu_init_async_panel(struct ipu_soc *ipu, int disp, int type, uint32_t cycle_time, uint32_t pixel_fmt, ipu_adc_sig_cfg_t sig)
 {
@@ -1651,20 +2096,21 @@ int ipu_init_async_panel(struct ipu_soc *ipu, int disp, int type, uint32_t cycle
 
 EXPORT_SYMBOL(ipu_init_async_panel);
 
-/*!
- * This function sets the foreground and background plane global alpha blending
- * modes. This function also sets the DP graphic plane according to the
- * parameter of IPUv3 DP channel.
+/**
+ * @brief 设置前景或背景平面的全局 alpha 混合
  *
- * @param   ipu     ipu handler
- * @param   channel     IPUv3 DP channel
+ * @details 按通道选出对应 DP 通道并判断是否为背景平面：背景平面清除 DP_COM_CONF 的
+ *          全局窗口选择位，前景平面则置位，从而决定全局 alpha 作用于哪个平面。
+ *          enable 为真时把 alpha 写入 DP_GRAPH_WIND_CTRL 的最高 8 位并置全局 alpha
+ *          混合使能位，为假时只清除该使能位（alpha 值保留）。最后请求同步更新。
+ *          整个过程持有 mutex_lock 并由 _ipu_get/_ipu_put 包裹 IPU 时钟。
  *
- * @param       enable          Boolean to enable or disable global alpha
- *                              blending. If disabled, local blending is used.
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel DP 通道
+ * @param[in] enable 是否启用全局 alpha 混合，禁用时回落到局部混合
+ * @param[in] alpha 全局 alpha 值（0 至 255）
  *
- * @param       alpha           Global alpha value.
- *
- * @return      Returns 0 on success or negative error code on fail
+ * @return 成功返回 0；通道非法时返回 -EINVAL
  */
 int32_t ipu_disp_set_global_alpha(struct ipu_soc *ipu, ipu_channel_t channel, bool enable, uint8_t alpha)
 {
@@ -1723,17 +2169,21 @@ int32_t ipu_disp_set_global_alpha(struct ipu_soc *ipu, ipu_channel_t channel, bo
 
 EXPORT_SYMBOL(ipu_disp_set_global_alpha);
 
-/*!
- * This function sets the transparent color key for SDC graphic plane.
+/**
+ * @brief 设置前景平面的透明色键
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 按通道选出 DP 通道后，先把 color_key_4rgb 标记置为真。若前景与背景的
+ *          CSC 组合会让色键进入 YUV 域（例如 RGB 输入转 YUV 输出），则把 24 位 RGB
+ *          色键拆成三分量，经 _rgb_to_yuv 转换为 YUV 后重新打包，并清除该标记。
+ *          enable 为真时把色键写入 DP_GRAPH_WIND_CTRL 的低 24 位并置色键比较使能位，
+ *          为假时只清除使能位。最后请求同步更新，全过程持有锁并开关 IPU 时钟。
  *
- * @param       enable          Boolean to enable or disable color key
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel DP 通道
+ * @param[in] enable 是否启用色键透明
+ * @param[in] color_key 24 位 RGB 色键值
  *
- * @param       colorKey        24-bit RGB color for transparent color key.
- *
- * @return      Returns 0 on success or negative error code on fail
+ * @return 成功返回 0；通道非法时返回 -EINVAL
  */
 int32_t ipu_disp_set_color_key(struct ipu_soc *ipu, ipu_channel_t channel, bool enable, uint32_t color_key)
 {
@@ -1800,19 +2250,23 @@ int32_t ipu_disp_set_color_key(struct ipu_soc *ipu, ipu_channel_t channel, bool 
 
 EXPORT_SYMBOL(ipu_disp_set_color_key);
 
-/*!
- * This function sets the gamma correction for DP output.
+/**
+ * @brief 配置 DP 输出的伽马校正
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 按通道选出 DP 通道（注意 MEM_BG_SYNC 与 MEM_FG_SYNC 共用 DP_SYNC 的
+ *          伽马表）。无论是否启用校正，都会先把 16 个常数按每两个一组打包成 9 位
+ *          写入 DP_GAMMA_C 的 8 个寄存器，再把 16 个斜率按每四个一组打包成 8 位
+ *          写入 DP_GAMMA_S 的 4 个寄存器。随后根据背景 CSC 类型决定是否置
+ *          DP_COM_CONF 的伽马 YUV 使能位（背景输入被转换为 YUV 时需要），最后按
+ *          enable 置位或清除伽马使能位，并请求同步更新。
  *
- * @param       enable          Boolean to enable or disable gamma correction.
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel DP 通道
+ * @param[in] enable 是否启用伽马校正
+ * @param[in] constk 16 个分段线性近似常数，两两一组对应 8 段
+ * @param[in] slopek 16 个分段斜率，四个一组对应 4 个斜率寄存器
  *
- * @param       constk          Gamma piecewise linear approximation constk coeff.
- *
- * @param       slopek          Gamma piecewise linear approximation slopek coeff.
- *
- * @return      Returns 0 on success or negative error code on fail
+ * @return 成功返回 0；通道非法时返回 -EINVAL
  */
 int32_t ipu_disp_set_gamma_correction(struct ipu_soc *ipu, ipu_channel_t channel, bool enable, int constk[], int slopek[])
 {
@@ -1868,20 +2322,21 @@ int32_t ipu_disp_set_gamma_correction(struct ipu_soc *ipu, ipu_channel_t channel
 
 EXPORT_SYMBOL(ipu_disp_set_gamma_correction);
 
-/*!
- * This function sets the window position of the foreground or background plane.
- * modes.
+/**
+ * @brief 设置前景窗口位置（不加锁的内部实现）
  *
- * @param   ipu     ipu handler
- * @param       channel         Input parameter for the logical channel ID.
+ * @details 支持 MEM_FG_SYNC 与 MEM_BG_SYNC（共用 DP_SYNC，SRM 优先级位移为 3）、
+ *          MEM_FG_ASYNC0（位移 5）、MEM_FG_ASYNC1（位移 7），其他通道返回 -EINVAL。
+ *          先把 x、y 拼成 DP_FG_POS 写入。若该通道当前正在输出，则把 IPU_SRM_PRI2
+ *          中对应的 2 位设为 1，表示窗口位置由帧同步单元在帧边界更新；否则清零，
+ *          表示由软件直接控制。调用者需自行持有 mutex_lock 并打开 IPU 时钟。
  *
- * @param       x_pos           The X coordinate position to place window at.
- *                              The position is relative to the top left corner.
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel 显示通道
+ * @param[in] x_pos 窗口左上角横坐标
+ * @param[in] y_pos 窗口左上角纵坐标
  *
- * @param       y_pos           The Y coordinate position to place window at.
- *                              The position is relative to the top left corner.
- *
- * @return      Returns 0 on success or negative error code on fail
+ * @return 成功返回 0；通道非法时返回 -EINVAL
  */
 int32_t _ipu_disp_set_window_pos(struct ipu_soc *ipu, ipu_channel_t channel, int16_t x_pos, int16_t y_pos)
 {
@@ -1918,6 +2373,20 @@ int32_t _ipu_disp_set_window_pos(struct ipu_soc *ipu, ipu_channel_t channel, int
     return 0;
 }
 
+/**
+ * @brief 设置前景窗口位置（对外导出的加锁封装）
+ *
+ * @details 依次打开 IPU 时钟、持有 mutex_lock，调用 _ipu_disp_set_window_pos 完成
+ *          实际配置，然后解锁并关闭时钟，最后返回内部实现的错误码。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel 显示通道
+ * @param[in] x_pos 窗口左上角横坐标
+ * @param[in] y_pos 窗口左上角纵坐标
+ *
+ * @return 成功返回 0；通道非法时返回 -EINVAL
+ */
+
 int32_t ipu_disp_set_window_pos(struct ipu_soc *ipu, ipu_channel_t channel, int16_t x_pos, int16_t y_pos)
 {
     int ret;
@@ -1931,6 +2400,21 @@ int32_t ipu_disp_set_window_pos(struct ipu_soc *ipu, ipu_channel_t channel, int1
 }
 
 EXPORT_SYMBOL(ipu_disp_set_window_pos);
+
+/**
+ * @brief 读取前景窗口位置（不加锁的内部实现）
+ *
+ * @details 只支持 MEM_FG_SYNC、MEM_FG_ASYNC0 与 MEM_FG_ASYNC1，其他通道返回 -EINVAL。
+ *          读出 DP_FG_POS 后取 bit16 起的 11 位作为横坐标、低 11 位作为纵坐标，
+ *          结果直接写入调用者的输出参数。调用者需自行加锁并打开 IPU 时钟。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel 显示通道
+ * @param[out] x_pos 返回的窗口横坐标
+ * @param[out] y_pos 返回的窗口纵坐标
+ *
+ * @return 成功返回 0；通道非法时返回 -EINVAL
+ */
 
 int32_t _ipu_disp_get_window_pos(struct ipu_soc *ipu, ipu_channel_t channel, int16_t *x_pos, int16_t *y_pos)
 {
@@ -1955,6 +2439,20 @@ int32_t _ipu_disp_get_window_pos(struct ipu_soc *ipu, ipu_channel_t channel, int
     return 0;
 }
 
+/**
+ * @brief 读取前景窗口位置（对外导出的加锁封装）
+ *
+ * @details 依次打开 IPU 时钟、持有 mutex_lock，调用 _ipu_disp_get_window_pos 读出
+ *          坐标，然后解锁并关闭时钟，最后返回内部实现的错误码。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel 显示通道
+ * @param[out] x_pos 返回的窗口横坐标
+ * @param[out] y_pos 返回的窗口纵坐标
+ *
+ * @return 成功返回 0；通道非法时返回 -EINVAL
+ */
+
 int32_t ipu_disp_get_window_pos(struct ipu_soc *ipu, ipu_channel_t channel, int16_t *x_pos, int16_t *y_pos)
 {
     int ret;
@@ -1969,6 +2467,19 @@ int32_t ipu_disp_get_window_pos(struct ipu_soc *ipu, ipu_channel_t channel, int1
 
 EXPORT_SYMBOL(ipu_disp_get_window_pos);
 
+/**
+ * @brief 直接写异步显示面板的寄存器
+ *
+ * @details DIRECT_ASYNC0 写入 disp_base[0]，DIRECT_ASYNC1 写入 disp_base[1]，偏移
+ *          按字节直接相加；其他通道不做任何操作。函数不加锁、不检查目标寄存器状态，
+ *          适用于绕过 DP 直接操作面板控制器的场景。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] channel 直通通道（DIRECT_ASYNC0 或 DIRECT_ASYNC1）
+ * @param[in] value 待写入的值
+ * @param[in] offset 相对面板寄存器基址的字节偏移
+ */
+
 void ipu_disp_direct_write(struct ipu_soc *ipu, ipu_channel_t channel, uint32_t value, uint32_t offset)
 {
     if (channel == DIRECT_ASYNC0) {
@@ -1979,6 +2490,16 @@ void ipu_disp_direct_write(struct ipu_soc *ipu, ipu_channel_t channel, uint32_t 
 }
 
 EXPORT_SYMBOL(ipu_disp_direct_write);
+
+/**
+ * @brief 复位显示面板
+ *
+ * @details 固定操作 DI1：置位 DI_GENERAL 的 bit3 拉低复位信号，休眠 10ms（满足
+ *          复位脉宽不小于 100us 的要求），再清除该位释放复位，随后休眠 60ms 等待
+ *          面板稳定。函数不操作其他 DI，也不检查面板是否已就绪。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ */
 
 void ipu_reset_disp_panel(struct ipu_soc *ipu)
 {
@@ -1995,6 +2516,16 @@ void ipu_reset_disp_panel(struct ipu_soc *ipu)
 }
 
 EXPORT_SYMBOL(ipu_reset_disp_panel);
+
+/**
+ * @brief 初始化显示子模块的软件状态
+ *
+ * @details 把前景与背景的 CSC 类型都置为 CSC_NONE，将 color_key_4rgb 重置为真
+ *          （表示色键目前按 RGB 保存），随后建立 DC 的全部数据映射，并以
+ *          DMFC_NORMAL 模式、首次初始化标志调用 DMFC 初始化。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ */
 
 void ipu_disp_init(struct ipu_soc *ipu)
 {

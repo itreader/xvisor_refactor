@@ -86,15 +86,42 @@ struct bcm2835_spi {
     int               len;
 };
 
+/**
+ * @brief 读取 BCM2835 SPI 寄存器
+ *
+ * @param[in] bs 控制器私有结构，提供寄存器基址
+ * @param[in] reg 寄存器偏移
+ *
+ * @return 寄存器值
+ */
+
 static inline uint32_t bcm2835_rd(struct bcm2835_spi *bs, unsigned reg)
 {
     return readl(bs->regs + reg);
 }
 
+/**
+ * @brief 写 BCM2835 SPI 寄存器
+ *
+ * @param[in] bs 控制器私有结构，提供寄存器基址
+ * @param[in] reg 寄存器偏移
+ * @param[in] val 待写入的值
+ */
+
 static inline void bcm2835_wr(struct bcm2835_spi *bs, unsigned reg, uint32_t val)
 {
     writel(val, bs->regs + reg);
 }
+
+/**
+ * @brief 从 RX FIFO 读出指定数量的字节
+ *
+ * @details 连续读 len 次 FIFO 寄存器；若设置了 rx_buf，则依次写入接收
+ *          缓冲区并推进指针，否则丢弃数据。
+ *
+ * @param[in,out] bs 控制器私有结构，rx_buf 指针会被推进
+ * @param[in] len 要读取的字节数
+ */
 
 static inline void bcm2835_rd_fifo(struct bcm2835_spi *bs, int len)
 {
@@ -108,6 +135,17 @@ static inline void bcm2835_rd_fifo(struct bcm2835_spi *bs, int len)
         }
     }
 }
+
+/**
+ * @brief 向 TX FIFO 写入最多 len 个字节
+ *
+ * @details 实际写入量同时受 bs->len（剩余待发送字节数）限制；tx_buf 为空
+ *          时写入 0 以产生时钟。每写一个字节递减 bs->len，因此该函数同时
+ *          维护传输进度。
+ *
+ * @param[in,out] bs 控制器私有结构，tx_buf 与 len 会被更新
+ * @param[in] len 本次希望写入的字节数
+ */
 
 static inline void bcm2835_wr_fifo(struct bcm2835_spi *bs, int len)
 {
@@ -123,6 +161,23 @@ static inline void bcm2835_wr_fifo(struct bcm2835_spi *bs, int len)
         bs->len--;
     }
 }
+
+/**
+ * @brief BCM2835 SPI 中断处理程序
+ *
+ * @details 读取 CS 寄存器后分两种情况：
+ *          1. RXR（接收 FIFO 需要读取）且仍有待发送字节时，读走 12 字节
+ *             并补写最多 12 字节，然后直接返回，以保持 FIFO 流水；
+ *          2. DONE（TX 空）时，若仍有待发送字节（传输刚开始）则先填充
+ *             16 字节；否则说明传输结束，关闭 INTR/INTD 中断位并
+ *             complete(&bs->done) 唤醒 bcm2835_spi_transfer_one。
+ *          其他情况返回 IRQ_NONE。
+ *
+ * @param[in] irq 中断号（本实现未使用）
+ * @param[in] dev_id spi_master 指针
+ *
+ * @return IRQ_HANDLED 表示已处理，IRQ_NONE 表示非本设备中断
+ */
 
 static irqreturn_t bcm2835_spi_interrupt(int irq, void *dev_id)
 {
@@ -186,6 +241,24 @@ static irqreturn_t bcm2835_spi_interrupt(int irq, void *dev_id)
     return IRQ_NONE;
 }
 
+/**
+ * @brief 启动一次 SPI 传输
+ *
+ * @details 实现要点：
+ *          1. 依据 tfr->speed_hz 与控制器时钟计算分频：频率不低于时钟一半
+ *             时取 2，否则取不小于 clock/spi 的 2 的幂，超过 65535 时改用
+ *             0（最慢）；speed_hz 为 0 时也用 0；
+ *          2. 按 spi->mode 设置 CPOL、CPHA，若非 SPI_NO_CS 则按
+ *             SPI_CS_HIGH 设置片选极性并写入片选号；
+ *          3. 重置 done 完成量、记录 tx_buf/rx_buf/len，写 CLK 分频后写
+ *             CS（含 TA 位）启动硬件，硬件会立即产生一次 DONE 中断。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] tfr 本次传输描述
+ *
+ * @return 恒为 0
+ */
+
 static int bcm2835_spi_start_transfer(struct spi_device *spi, struct spi_transfer *tfr)
 {
     struct bcm2835_spi *bs = spi_master_get_devdata(spi->master);
@@ -242,6 +315,20 @@ static int bcm2835_spi_start_transfer(struct spi_device *spi, struct spi_transfe
     return 0;
 }
 
+/**
+ * @brief 结束一次 SPI 传输：排空 RX FIFO 并按需释放片选
+ *
+ * @details 只要 CS 中 RXD 位仍置位就继续读走 1 字节，直至 RX FIFO 空；
+ *          若 tfr->delay_usecs 非零则延时；cs_change 为真时清除 TA 位
+ *          以结束本次片选。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] tfr 本次传输描述
+ * @param[in] cs_change 是否在本次传输后释放片选
+ *
+ * @return 恒为 0
+ */
+
 static int bcm2835_spi_finish_transfer(struct spi_device *spi, struct spi_transfer *tfr, bool cs_change)
 {
     struct bcm2835_spi *bs = spi_master_get_devdata(spi->master);
@@ -264,6 +351,21 @@ static int bcm2835_spi_finish_transfer(struct spi_device *spi, struct spi_transf
 
     return 0;
 }
+
+/**
+ * @brief 逐条执行消息中的传输
+ *
+ * @details 对 m->transfers 中每个 transfer 依次执行 start_transfer，然后
+ *          以 BCM2835_SPI_TIMEOUT_MS 为超时等待 done 完成量；超时则置
+ *          -ETIMEDOUT。随后根据 tfr->cs_change 或是否为最后一条决定是否
+ *          释放片选并调用 finish_transfer，累加 actual_length。
+ *          退出时清空收发 FIFO、记录 mesg->status 并结束当前消息。
+ *
+ * @param[in] master SPI 控制器
+ * @param[in,out] mesg 待处理消息，status 与 actual_length 会被更新
+ *
+ * @return 恒为 0（真正的错误通过 mesg->status 返回）
+ */
 
 static int bcm2835_spi_transfer_one(struct spi_master *master, struct spi_message *mesg)
 {
@@ -308,6 +410,22 @@ out:
 
     return 0;
 }
+
+/**
+ * @brief BCM2835 SPI 控制器 probe
+ *
+ * @details 实现要点：
+ *          1. spi_alloc_master 分配控制器，保存到设备私有数据；
+ *          2. 设置 mode_bits、8 位字宽、3 个片选、总线号 0 及
+ *             transfer_one_message 回调，初始化 done 完成量；
+ *          3. 申请寄存器映射、取时钟并使能、解析并注册中断；
+ *          4. 清空收发 FIFO 完成硬件初始配置，最后注册 spi_master。
+ *          失败路径分别解映射、关时钟并释放 master。
+ *
+ * @param[in] dev 设备模型中的 BCM2835 SPI 设备
+ *
+ * @return 0 表示成功，否则为负错误码
+ */
 
 static int bcm2835_spi_probe(vmm_device_t *dev)
 {
@@ -441,6 +559,20 @@ out_master_put:
     return err;
 }
 
+/**
+ * @brief BCM2835 SPI 控制器 remove
+ *
+ * @details 清空收发 FIFO、释放中断、解映射寄存器并关闭时钟。
+ *
+ * @param[in] dev 设备模型中的 BCM2835 SPI 设备
+ *
+ * @return 恒为 0
+ *
+ * @note 此处以 bs 作为 dev_id 调用 free_irq，而 probe 中注册时传入的
+ *       dev_id 是 master，两者不一致；同时未调用 spi_master_put 释放
+ *       控制器的引用。
+ */
+
 static int bcm2835_spi_remove(vmm_device_t *dev)
 {
     struct spi_master  *master = vmm_device_driver_get_data(dev);
@@ -485,10 +617,22 @@ static vmm_driver_t bcm2835_spi_driver = {
     .remove      = bcm2835_spi_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 BCM2835 SPI 控制器驱动
+ *
+ * @details 以 compatible = "brcm,bcm2835-spi" 匹配表注册 vmm_driver。
+ *
+ * @return 注册结果，0 表示成功
+ */
+
 static int __init bcm_spi_init(void)
 {
     return vmm_device_driver_register_driver(&bcm2835_spi_driver);
 }
+
+/**
+ * @brief 模块退出：注销 BCM2835 SPI 控制器驱动
+ */
 
 static void __exit bcm_spi_exit(void)
 {

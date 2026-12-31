@@ -18,7 +18,7 @@
  *
  * @file vmm_semaphore.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 孤儿VCPU（或线程）信号量实现
+ * @brief 信号量（Semaphore）实现
  */
 
 #include <arch_cpu_irq.h>
@@ -28,22 +28,25 @@
 #include <vmm_stdio.h>
 
 /**
- * @brief 信号量资源结构，封装等待队列中的等待者信息
+ * @brief   信号量资源结构，记录单个 VCPU 对信号量的持有信息
  */
 struct vmm_semaphore_resource {
-    double_list_t       head; /**< 链表头 */
-    uint32_t            count; /**< 计数 */
-    vmm_semaphore_t    *sem; /**< 信号量 */
-    vmm_vcpu_t         *vcpu; /**< 虚拟CPU */
-    vmm_vcpu_resource_t res; /**< 保留/结果 */
+    double_list_t       head;  /**< 挂入 sem->res_list 的链表节点 */
+    uint32_t            count; /**< 该 VCPU 持有的信号量计数 */
+    vmm_semaphore_t    *sem;   /**< 所属信号量 */
+    vmm_vcpu_t         *vcpu;  /**< 资源所属 VCPU */
+    vmm_vcpu_resource_t res;   /**< VCPU 资源条目（用于清理通知） */
 };
 
-/* 注意：此函数必须在信号量等待队列锁持有状态下调用 */
 /**
- * @brief 查找信号量资源
- * @param sem 信号量指针
- * @param vcpu 指向VCPU结构体的指针
- * @return 成功返回匹配的对象指针，未找到返回NULL
+ * @brief          查找指定 VCPU 的信号量资源
+ *
+ * @param[in]      sem  信号量指针
+ * @param[in]      vcpu VCPU 指针
+ *
+ * @return         找到的资源指针；未找到返回 NULL
+ *
+ * @note           调用者必须持有信号量等待队列锁
  */
 static struct vmm_semaphore_resource *__semaphore_find_resource(vmm_semaphore_t *sem, vmm_vcpu_t *vcpu)
 {
@@ -53,7 +56,7 @@ static struct vmm_semaphore_resource *__semaphore_find_resource(vmm_semaphore_t 
     list_for_each_entry(sres, &sem->res_list, head)
     {
         if (sres->vcpu == vcpu) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
@@ -61,15 +64,18 @@ static struct vmm_semaphore_resource *__semaphore_find_resource(vmm_semaphore_t 
     return (found) ? sres : NULL;
 }
 
-/* 注意：此函数必须在信号量等待队列锁持有状态下调用 */
 /**
- * @brief 获取信号量等待队列中的首个资源
- * @param sem 信号量指针
- * @return 成功返回匹配的对象指针，未找到返回NULL
+ * @brief          获取信号量资源链表中的首个资源
+ *
+ * @param[in]      sem 信号量指针
+ *
+ * @return         首个资源指针；链表为空时返回 NULL
+ *
+ * @note           调用者必须持有信号量等待队列锁
  */
 static struct vmm_semaphore_resource *__semaphore_first_resource(vmm_semaphore_t *sem)
 {
-    if (list_empty(&sem->res_list)) {
+    if (list_empty(&sem->res_list) != 0) {
         return NULL;
     }
 
@@ -77,9 +83,13 @@ static struct vmm_semaphore_resource *__semaphore_first_resource(vmm_semaphore_t
 }
 
 /**
- * @brief   信号量 清理
- * @param vcpu 指向VCPU结构体的指针
- * @param vcpu_res 指向VCPU结构体的指针
+ * @brief          VCPU 资源清理回调：归还该 VCPU 持有的信号量计数
+ *
+ * @param[in]      vcpu     即将清理的 VCPU 指针
+ * @param[in]      vcpu_res 资源条目指针（指向资源结构内嵌的 res 成员）
+ *
+ * @note           归还计数时受信号量上限（limit）约束；若确有计数归还，
+ *                 则唤醒等待队列中的所有等待者；随后释放资源内存
  */
 static void __vmm_semaphore_cleanup(vmm_vcpu_t *vcpu, vmm_vcpu_resource_t *vcpu_res)
 {
@@ -94,7 +104,7 @@ static void __vmm_semaphore_cleanup(vmm_vcpu_t *vcpu, vmm_vcpu_resource_t *vcpu_
 
     vmm_spin_lock_irq_save(&sem->wait_queue.lock, flags);
 
-    if (sres->count) {
+    if (sres->count != 0U) {
         sem->value += sres->count;
 
         if (sem->value > sem->limit) {
@@ -116,9 +126,11 @@ static void __vmm_semaphore_cleanup(vmm_vcpu_t *vcpu, vmm_vcpu_resource_t *vcpu_
 }
 
 /**
- * @brief 获取信号量当前可用计数
- * @param sem 信号量指针
- * @return 当前信号量可用计数
+ * @brief          获取信号量当前可用计数
+ *
+ * @param[in]      sem 信号量指针
+ *
+ * @return         当前可用计数（sem->value）
  */
 uint32_t vmm_semaphore_avail(vmm_semaphore_t *sem)
 {
@@ -137,9 +149,11 @@ uint32_t vmm_semaphore_avail(vmm_semaphore_t *sem)
 }
 
 /**
- * @brief 获取信号量最大限制值
- * @param sem 信号量指针
- * @return 信号量最大限制值
+ * @brief          获取信号量最大限制值
+ *
+ * @param[in]      sem 信号量指针
+ *
+ * @return         信号量上限（sem->limit）
  */
 uint32_t vmm_semaphore_limit(vmm_semaphore_t *sem)
 {
@@ -158,9 +172,13 @@ uint32_t vmm_semaphore_limit(vmm_semaphore_t *sem)
 }
 
 /**
- * @brief 释放信号量（V操作）
- * @param sem 信号量指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          释放信号量（V 操作）
+ *
+ * @param[in]      sem 信号量指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_INVALID 表示计数已达上限
+ *
+ * @note           优先归还当前 VCPU 持有的计数，否则归还给等待队列中的首个等待者
  */
 int vmm_semaphore_up(vmm_semaphore_t *sem)
 {
@@ -183,8 +201,8 @@ int vmm_semaphore_up(vmm_semaphore_t *sem)
             sres = __semaphore_first_resource(sem);
         }
 
-        if (sres) {
-            if (sres->count) {
+        if (sres != NULL) {
+            if (sres->count != 0U) {
                 sres->count--;
             }
 
@@ -210,10 +228,15 @@ int vmm_semaphore_up(vmm_semaphore_t *sem)
 }
 
 /**
- * @brief 信号量获取的通用实现
- * @param sem 信号量指针
- * @param timeout 时间值（纳秒）
- * @return 获取到的值，失败返回错误码
+ * @brief          获取信号量的内部通用实现（P 操作）
+ *
+ * @param[in]      sem     信号量指针
+ * @param[in,out]  timeout 超时时间指针，单位纳秒；NULL 表示无限等待
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_TIMEDOUT 表示超时；其它为错误码
+ *
+ * @note           调用者必须处于孤儿（orphan）上下文；
+ *                 获取成功后记录资源并递减可用计数
  */
 static int semaphore_down_common(vmm_semaphore_t *sem, uint64_t *timeout)
 {
@@ -231,7 +254,7 @@ static int semaphore_down_common(vmm_semaphore_t *sem, uint64_t *timeout)
     while (!sem->value) {
         rc = __vmm_waitqueue_sleep(&sem->wait_queue, timeout);
 
-        if (rc) {
+        if (rc != 0) {
             /* Timeout or some other failure */
             break;
         }
@@ -263,9 +286,11 @@ static int semaphore_down_common(vmm_semaphore_t *sem, uint64_t *timeout)
 }
 
 /**
- * @brief 获取信号量（P操作）
- * @param sem 信号量指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          获取信号量（P 操作，无限等待）
+ *
+ * @param[in]      sem 信号量指针
+ *
+ * @return         VMM_OK 表示成功；其它为错误码
  */
 int vmm_semaphore_down(vmm_semaphore_t *sem)
 {
@@ -273,10 +298,15 @@ int vmm_semaphore_down(vmm_semaphore_t *sem)
 }
 
 /**
- * @brief 带超时的获取信号量
- * @param sem 信号量指针
- * @param timeout 时间值（纳秒）
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          带超时获取信号量（P 操作）
+ *
+ * @param[in]      sem     信号量指针
+ * @param[in,out]  timeout 超时时间指针，单位纳秒：
+ *                         输入为相对超时时间；成功返回时被更新为剩余时间
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_TIMEDOUT 表示超时；其它为错误码
+ *
+ * @note           超时后返回 VMM_ERR_TIMEDOUT 并放弃本次获取
  */
 int vmm_semaphore_down_timeout(vmm_semaphore_t *sem, uint64_t *timeout)
 {

@@ -18,7 +18,7 @@
  *
  * @file waitqueue1.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief waitqueue1 test implementation
+ * @brief 等待队列 sleep/wakefirst/wakeall 测试（waitqueue1）
  *
  * This test verifies waitqueue sleep(), wakefirst(), wakeall() APIs
  * by creating four worker threads sleeping on separate waitqueues
@@ -56,6 +56,15 @@ static DECLARE_WAITQUEUE(wq2, NULL);
 static DECLARE_WAITQUEUE(wq3, NULL);
 static volatile int shared_data[NUM_THREADS];
 
+/**
+ * @brief 按线程编号返回对应的等待队列
+ *
+ * @details 通过 switch 把 0..3 映射到 wq0..wq3，供工作线程和测试主体取得同一等待队列对象。
+ *
+ * @param[in] thread_id 线程编号，取值 0..3
+ *
+ * @return 返回对应的等待队列指针；编号越界返回 NULL
+ */
 static vmm_wait_queue_t *waitqueue1_wq(int thread_id)
 {
     switch (thread_id) {
@@ -70,11 +79,22 @@ static vmm_wait_queue_t *waitqueue1_wq(int thread_id)
 
         case 3:
             return &wq3;
+        default:
+            break;
     };
 
     return NULL;
 }
 
+/**
+ * @brief waitqueue1 工作线程入口
+ *
+ * @details 根据线程编号选择 wq0..wq3 之一，循环在该等待队列上 sleep；每次被唤醒后把 shared_data[thread_id] 置 1。编号非法时直接结束。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return 线程编号非法时返回 0；否则不返回
+ */
 static int waitqueue1_worker_thread_main(void *data)
 {
     /* Pull out thread ID */
@@ -100,6 +120,17 @@ done:
     return 0;
 }
 
+/**
+ * @brief 执行 waitqueue1 测试主体
+ *
+ * @details 启动 4 个工作线程并等待其入睡；重复 10 轮，分别对每个等待队列调用 vmm_waitqueue_wakefirst() 与 vmm_waitqueue_wakeall()，每次唤醒后等待若干时间片并检查对应线程是否更新了共享标志。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 未检测到失败时返回 VMM_OK，出现共享标志未更新时返回 VMM_ERR_FAIL
+ *
+ * @note wakefirst 与 wakeall 两处检查均固定读取 shared_data[0] 而不是 shared_data[w]：w>0 时无法验证对应队列的唤醒结果，且 w=0 的清零会干扰后续判断。属代码现状，本批仅登记不改。
+ */
 static int waitqueue1_do_test(vmm_char_device_t *cdev)
 {
     int               i, w, failures = 0;
@@ -175,6 +206,17 @@ static int waitqueue1_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 waitqueue1 测试
+ *
+ * @details 以当前优先级创建 4 个工作线程，执行测试后统一销毁；工作线程在测试结束时保持阻塞并在此被回收。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 测试通过返回 VMM_OK；线程创建、绑定或测试失败时返回相应错误码
+ */
 static int waitqueue1_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int     i, ret = VMM_OK;
@@ -216,11 +258,23 @@ static struct white_box_test waitqueue1 = {
     .run  = waitqueue1_run,
 };
 
+/**
+ * @brief 注册 waitqueue1 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init waitqueue1_init(void)
 {
     return wboxtest_register("threads", &waitqueue1);
 }
 
+/**
+ * @brief 注销 waitqueue1 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit waitqueue1_exit(void)
 {
     wboxtest_unregister(&waitqueue1);

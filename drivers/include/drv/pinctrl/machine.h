@@ -17,7 +17,7 @@
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  * @file machine.h
- * @author Anup Patel (anup@brainfault.org)
+ * @author Anup Patel (anupbrainfault.org)
  * @brief Machine interface for the pinctrl subsystem.
  *
  * Adapted from linux/include/linux/pinctrl/machine.h
@@ -26,7 +26,7 @@
  * Written on behalf of Linaro for ST-Ericsson
  * Based on bits of regulator core, gpio core and clk core
  *
- * Author: Linus Walleij <linus.walleij@linaro.org>
+ * Author: Linus Walleij <linus.walleijlinaro.org>
  *
  * The original source is licensed under GPL.
  */
@@ -45,11 +45,12 @@ enum pinctrl_map_type {
 };
 
 /**
- * struct pinctrl_map_mux - mapping table content for MAP_TYPE_MUX_GROUP
- * @group: the name of the group whose mux function is to be configured. This
+ * @brief mapping table content for MAP_TYPE_MUX_GROUP
+ *
+ * - group：the name of the group whose mux function is to be configured. This
  *  field may be left NULL, and the first applicable group for the function
  *  will be used.
- * @function: the mux function to select for the group
+ * - function：the mux function to select for the group
  */
 struct pinctrl_map_mux {
     const char *group;
@@ -57,13 +58,14 @@ struct pinctrl_map_mux {
 };
 
 /**
- * struct pinctrl_map_configs - mapping table content for MAP_TYPE_CONFIGS_*
- * @group_or_pin: the name of the pin or group whose configuration parameters
+ * @brief mapping table content for MAP_TYPE_CONFIGS_*
+ *
+ * - group_or_pin：the name of the pin or group whose configuration parameters
  *  are to be configured.
- * @configs: a pointer to an array of config parameters/values to program into
+ * - configs：a pointer to an array of config parameters/values to program into
  *  hardware. Each individual pin controller defines the format and meaning
  *  of config parameters.
- * @num_configs: the number of entries in array @configs
+ * - num_configs：the number of entries in array configs
  */
 struct pinctrl_map_configs {
     const char *group_or_pin;
@@ -72,18 +74,19 @@ struct pinctrl_map_configs {
 };
 
 /**
- * struct pinctrl_map - boards/machines shall provide this map for devices
- * @dev_name: the name of the device using this specific mapping, the name
+ * @brief boards/machines shall provide this map for devices
+ *
+ * - dev_name：the name of the device using this specific mapping, the name
  *  must be the same as in your struct device*. If this name is set to the
  *  same name as the pin controllers own dev_name(), the map entry will be
  *  hogged by the driver itself upon registration
- * @name: the name of this specific map entry for the particular machine.
+ * - name：the name of this specific map entry for the particular machine.
  *  This is the parameter passed to pinmux_lookup_state()
- * @type: the type of mapping table entry
- * @ctrl_dev_name: the name of the device controlling this specific mapping,
+ * - type：the type of mapping table entry
+ * - ctrl_dev_name：the name of the device controlling this specific mapping,
  *  the name must be the same as in your struct device*. This field is not
  *  used for PIN_MAP_TYPE_DUMMY_STATE
- * @data: Data specific to the mapping type
+ * - data：Data specific to the mapping type
  */
 struct pinctrl_map {
     const char           *dev_name;
@@ -157,6 +160,15 @@ extern int  pinctrl_register_mappings(const struct pinctrl_map *map, unsigned nu
 extern void pinctrl_provide_dummies(void);
 #else
 
+/**
+ * @brief 未启用 PINCTRL 时注册板级映射表的空实现
+ *
+ * `CONFIG_PINCTRL` 关闭时使用，映射表被直接丢弃。
+ *
+ * @param[in] map       静态映射表首地址（桩内未使用）
+ * @param[in] num_maps  映射表条目数（桩内未使用）
+ * @return 恒为 0，表示注册成功
+ */
 static inline int pinctrl_register_mappings(const struct pinctrl_map *map, unsigned num_maps)
 {
     return 0;

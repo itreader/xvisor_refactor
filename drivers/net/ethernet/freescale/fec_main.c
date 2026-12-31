@@ -1,4 +1,4 @@
-/*
+/**
  * Fast Ethernet Controller (FEC) driver for Motorola MPC8xx.
  * Copyright (c) 1997 Dan Malek (dmalek@jlc.net)
  *
@@ -25,7 +25,12 @@
  *
  * @file fec_main.c
  * @author Jimmy Durand Wesolowski <jimmy.durand-wesolowski@openwide.fr>
- * @brief Fast Ethernet Controller (FEC) driver for Motorola MPC8xx.
+ * @brief Motorola MPC8xx 快速以太网控制器（FEC）驱动
+ *
+ * @details 在 Linux 3.19-rc1 同名驱动的基础上改用 Xvisor 驱动模型：维护
+ * 多组收发描述符环与 NAPI 轮询，经 MDIO 访问外部 PHY，并向上提供 ethtool、
+ * 中断合并（ITR）与组播过滤等能力。设备句柄使用 vmm_device_t，数据面使用
+ * skb_data()/skb_len() 访问报文缓冲。
  */
 
 #if 1
@@ -120,10 +125,10 @@ static struct platform_device_id fec_devtype[] = {
         .driver_data = FEC_QUIRK_ENET_MAC | FEC_QUIRK_HAS_GBIT |
         FEC_QUIRK_HAS_BUFDESC_EX | FEC_QUIRK_HAS_CSUM |
         FEC_QUIRK_HAS_VLAN | FEC_QUIRK_ERR006358,
-#else /* 0 */
+#else   /* 0 */
      /* FIXME: TEMPORARY */
         .driver_data = FEC_QUIRK_ENET_MAC | FEC_QUIRK_HAS_GBIT | FEC_QUIRK_HAS_CSUM | FEC_QUIRK_HAS_VLAN | FEC_QUIRK_ERR006358,
-#endif /* 0 */
+#endif  /* 0 */
      },
     {
      .name        = "mvf600-fec",
@@ -255,6 +260,21 @@ MODULE_PARM_DESC(macaddr, "FEC Ethernet MAC address");
 
 static int mii_cnt;
 
+/**
+ * @brief 取得环形缓冲区中的下一个描述符
+ *
+ * 依据 bdp 位于发送环还是接收环选择对应的基址与环长；越过环尾时回绕到基址。
+ * 启用扩展描述符时按 struct bufdesc_ex 的步长推进。
+ *
+ * @param[in] bdp      当前描述符
+ * @param[in] fep      网卡私有数据
+ * @param[in] queue_id 队列号
+ *
+ * @return 下一个描述符指针（到达末尾时返回环基址）
+ *
+ * @note 用 `bdp >= txq->tx_bd_base` 区分收发环，比较的是两个不同对象的指针，
+ *       仅当发送环地址恰低于接收环时才正确；属代码现状，本批仅登记不改。
+ */
 static inline struct bufdesc *fec_enet_get_nextdesc(struct bufdesc *bdp, struct fec_enet_private *fep, int queue_id)
 {
     struct bufdesc            *new_bd    = bdp + 1;
@@ -282,6 +302,17 @@ static inline struct bufdesc *fec_enet_get_nextdesc(struct bufdesc *bdp, struct 
     }
 }
 
+/**
+ * @brief 取得环形缓冲区中的前一个描述符
+ *
+ * 与 fec_enet_get_nextdesc() 方向相反，越过环首时回绕到环尾。
+ *
+ * @param[in] bdp      当前描述符
+ * @param[in] fep      网卡私有数据
+ * @param[in] queue_id 队列号
+ *
+ * @return 前一个描述符指针（到达环首时返回环尾）
+ */
 static inline struct bufdesc *fec_enet_get_prevdesc(struct bufdesc *bdp, struct fec_enet_private *fep, int queue_id)
 {
     struct bufdesc            *new_bd    = bdp - 1;
@@ -309,11 +340,36 @@ static inline struct bufdesc *fec_enet_get_prevdesc(struct bufdesc *bdp, struct 
     }
 }
 
+/**
+ * @brief 计算描述符在环内的下标
+ *
+ * 以字节地址差除以描述符大小得到下标，兼容基础描述符与扩展描述符两种布局。
+ *
+ * @param[in] base 环基址
+ * @param[in] bdp  目标描述符
+ * @param[in] fep  网卡私有数据，提供 bufdesc_size
+ *
+ * @return 环内下标
+ */
 static int fec_enet_get_bd_index(struct bufdesc *base, struct bufdesc *bdp, struct fec_enet_private *fep)
 {
     return sdiv32((const char *)bdp - (const char *)base, fep->bufdesc_size);
 }
 
+/**
+ * @brief 计算发送环中剩余可用描述符数量
+ *
+ * 以 dirty_tx 与 cur_tx 之间的距离减去一个保留项；结果不大于 0 时再加上环长，
+ * 使可用的描述符数落在 0..环长 的范围内。
+ *
+ * @param[in] fep 网卡私有数据
+ * @param[in] txq 发送队列
+ *
+ * @return 可用发送描述符数量
+ *
+ * @note 同一条差值表达式连续计算了两次，第一次赋值未被使用；且当差值为负且绝对值
+ *       超过环长时结果仍为负；属代码现状，本批仅登记不改。
+ */
 static int fec_enet_get_free_txdesc_num(struct fec_enet_private *fep, struct fec_enet_priv_tx_q *txq)
 {
     int entries;
@@ -324,6 +380,19 @@ static int fec_enet_get_free_txdesc_num(struct fec_enet_private *fep, struct fec
     return entries > 0 ? entries : entries + txq->tx_ring_size;
 }
 
+/**
+ * @brief 就地按 32 位字做大小端交换
+ *
+ * 用于满足需要交换字节序的 FEC 变体，按 4 字节向上取整处理。
+ *
+ * @param[in,out] bufaddr 待交换的缓冲区
+ * @param[in]     len     缓冲区字节数
+ *
+ * @return 传入的缓冲区指针
+ *
+ * @note 长度不是 4 的倍数时，最后一个字会越过 len 读写 1 至 3 字节；属代码现状，
+ *       本批仅登记不改。
+ */
 static void *swap_buffer(void *bufaddr, int len)
 {
     int       i;
@@ -336,6 +405,18 @@ static void *swap_buffer(void *bufaddr, int len)
     return bufaddr;
 }
 
+/**
+ * @brief 从源缓冲区按 32 位字交换字节序后写入目标缓冲区
+ *
+ * 每次处理 4 字节，步长固定为 4。
+ *
+ * @param[out] dst_buf 目标缓冲区
+ * @param[in]  src_buf 源缓冲区
+ * @param[in]  len     字节数
+ *
+ * @note 循环以 `i < len` 且步长 4 推进，len 不是 4 的倍数时尾部字节不会被复制；
+ *       属代码现状，本批仅登记不改。
+ */
 static void swap_buffer2(void *dst_buf, void *src_buf, int len)
 {
     int       i;
@@ -348,6 +429,15 @@ static void swap_buffer2(void *dst_buf, void *src_buf, int len)
 }
 
 #ifdef FEC_DEBUG
+
+/**
+ * @brief 转储发送环的全部描述符状态
+ *
+ * 仅在定义 FEC_DEBUG 时编译。逐项打印描述符状态字、缓冲区地址、数据长度与
+ * 关联的 skb，并用 S 标记 cur_tx、H 标记 dirty_tx。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_dump(struct net_device *ndev)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -423,6 +513,13 @@ static const struct fec_reg {
     {"Set multi queues Qos scheme",  FEC_QOS_SCHEME         },
 };
 
+/**
+ * @brief 打印 fec_regs 表中登记的全部控制器寄存器
+ *
+ * 仅在定义 FEC_DEBUG 时编译。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_dump_regs(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -435,11 +532,32 @@ static void fec_dump_regs(struct net_device *ndev)
 #endif /* FEC_DEBUG */
 
 #if 0
+
+/**
+ * @brief 判断报文是否为 IPv4
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。
+ *
+ * @param[in] skb 待判断的报文
+ *
+ * @return 协议为 IPv4 且版本字段为 4 时返回 true
+ */
 static inline bool is_ipv4_pkt(struct sk_buff *skb)
 {
     return skb->protocol == htons(ETH_P_IP) && ip_hdr(skb)->version == 4;
 }
 
+/**
+ * @brief 清除需要由硬件重算的校验和字段
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。仅处理 CHECKSUM_PARTIAL 报文：必要时
+ * 复制首部，清零 IPv4 首部校验和与传输层校验和字段。
+ *
+ * @param[in,out] skb  待处理的报文
+ * @param[in]     ndev 网络设备（未使用）
+ *
+ * @return 0 表示成功，-1 表示首部复制失败
+ */
 static int
 fec_enet_clear_csum(struct sk_buff *skb, struct net_device *ndev)
 {
@@ -458,6 +576,19 @@ fec_enet_clear_csum(struct sk_buff *skb, struct net_device *ndev)
     return 0;
 }
 
+/**
+ * @brief 把 skb 的分散片段（frags）提交到发送环
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。为每个片段取一个描述符，设置长度、
+ * DMA 地址与状态位，最后一段附加中断与 LAST 标志；任一映射失败时释放报文并
+ * 回滚已映射的描述符。
+ *
+ * @param[in,out] txq 发送队列
+ * @param[in]     skb 待发送报文
+ * @param[in]     ndev 网络设备
+ *
+ * @return 0 表示成功，NETDEV_TX_OK 表示映射失败且报文已释放
+ */
 static int
 fec_enet_txq_submit_frag_skb(struct fec_enet_priv_tx_q *txq,
                              struct sk_buff *skb,
@@ -560,6 +691,22 @@ dma_mapping_error:
 }
 #endif /* 0 */
 
+/**
+ * @brief 把一个 skb 整包提交到发送环
+ *
+ * 检查剩余描述符，必要时复制到 bounce 缓冲并做字节序交换，建立 DMA 映射，
+ * 填写长度、地址与状态（READY、TC、INTR、LAST），保存 skb 指针，推进 cur_tx
+ * 并写 X_DES_ACTIVE 触发发送。
+ *
+ * @param[in,out] txq  发送队列
+ * @param[in]     skb  待发送报文
+ * @param[in]     ndev 网络设备
+ *
+ * @return 0 表示已提交；描述符不足或 DMA 映射失败时释放报文并返回 NETDEV_TX_OK
+ *
+ * @note 本适配版本关闭了分散聚集路径，始终按单描述符整包发送；属代码现状，
+ *       本批仅登记不改。
+ */
 static int fec_enet_txq_submit_skb(struct fec_enet_priv_tx_q *txq, struct sk_buff *skb, struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -752,6 +899,25 @@ static int fec_enet_txq_submit_skb(struct fec_enet_priv_tx_q *txq, struct sk_buf
 }
 
 #if 0
+
+/**
+ * @brief 为软件 TSO 提交一段数据到发送环
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。设置写回状态字、按需 bounce/交换字节序
+ * 并建立 DMA 映射，最后依据是否首/末段设置 LAST 与中断标志。
+ *
+ * @param[in,out] txq     发送队列
+ * @param[in]     skb     原始报文
+ * @param[in]     ndev    网络设备
+ * @param[in,out] bdp     目标描述符
+ * @param[in]     index   描述符下标
+ * @param[in]     data    数据地址
+ * @param[in]     size    本段长度
+ * @param[in]     last_tcp 是否为该分片内最后一个 TCP 段
+ * @param[in]     is_last  是否为整包最后一段
+ *
+ * @return 0 表示成功，NETDEV_TX_BUSY 表示 DMA 映射失败
+ */
 static int
 fec_enet_txq_put_data_tso(struct fec_enet_priv_tx_q *txq, struct sk_buff *skb,
                           struct net_device *ndev,
@@ -822,6 +988,20 @@ fec_enet_txq_put_data_tso(struct fec_enet_priv_tx_q *txq, struct sk_buff *skb,
     return 0;
 }
 
+/**
+ * @brief 为软件 TSO 提交报文首部到发送环
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。首部取自 tso_hdrs 中的预留缓冲，
+ * 必要时 bounce 并交换字节序后建立 DMA 映射。
+ *
+ * @param[in,out] txq   发送队列
+ * @param[in]     skb   原始报文
+ * @param[in]     ndev  网络设备
+ * @param[in,out] bdp   目标描述符
+ * @param[in]     index 描述符下标，同时用于定位首部缓冲
+ *
+ * @return 0 表示成功，NETDEV_TX_BUSY 表示 DMA 映射失败
+ */
 static int
 fec_enet_txq_put_hdr_tso(struct fec_enet_priv_tx_q *txq,
                          struct sk_buff *skb, struct net_device *ndev,
@@ -885,6 +1065,22 @@ fec_enet_txq_put_hdr_tso(struct fec_enet_priv_tx_q *txq,
     return 0;
 }
 
+/**
+ * @brief 软件方式完成 TCP 分段卸载
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。按 gso_size 把报文切分为多个段，为每段
+ * 生成首部与数据描述符，最后触发发送。
+ *
+ * @param[in,out] txq  发送队列
+ * @param[in]     skb  待发送报文
+ * @param[in]     ndev 网络设备
+ *
+ * @return 0 表示成功，NETDEV_TX_OK 表示描述符不足或校验和清理失败，其余为
+ *         提交过程中的错误码
+ *
+ * @note 错误路径仅以 TODO 注释标注，未释放已占用的数据描述符；属代码现状，
+ *       本批仅登记不改。
+ */
 static int fec_enet_txq_submit_tso(struct fec_enet_priv_tx_q *txq,
                                    struct sk_buff *skb,
                                    struct net_device *ndev)
@@ -984,6 +1180,20 @@ err_release:
 static void fec_dump_stats(struct net_device *dev);
 #endif /* FEC_DEBUG */
 
+/**
+ * @brief 网络设备发送入口
+ *
+ * 按 skb 的队列映射选择发送队列与 netdev_queue，确保 DMA 映射后交给
+ * fec_enet_txq_submit_skb()；提交后若剩余描述符低于停止阈值则停止该队列。
+ *
+ * @param[in] skb  待发送报文
+ * @param[in] ndev 网络设备
+ *
+ * @return NETDEV_TX_OK（提交失败时也返回该值）
+ *
+ * @note TSO 分支被 `#if 0` 关闭，所有报文都走单描述符整包路径；属代码现状，
+ *       本批仅登记不改。
+ */
 static int fec_enet_start_xmit(struct sk_buff *skb, struct net_device *ndev)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -1027,7 +1237,14 @@ static int fec_enet_start_xmit(struct sk_buff *skb, struct net_device *ndev)
     return NETDEV_TX_OK;
 }
 
-/* Init RX & TX buffer descriptors
+/**
+ * @brief 初始化所有队列的发送与接收描述符环
+ *
+ * 接收侧把已分配缓冲的描述符标记为空闲、未分配的清零，末项置 WRAP 并复位
+ * cur_rx；发送侧清零状态与地址、释放在途 skb，末项置 WRAP 并复位 cur_tx 与
+ * dirty_tx。
+ *
+ * @param[in] dev 网络设备
  */
 static void fec_enet_bd_init(struct net_device *dev)
 {
@@ -1088,6 +1305,13 @@ static void fec_enet_bd_init(struct net_device *dev)
     }
 }
 
+/**
+ * @brief 激活所有接收队列的 DMA
+ *
+ * 向每个队列的 R_DES_ACTIVE 寄存器写 0，通知控制器取用描述符。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_enet_active_rxring(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -1098,6 +1322,14 @@ static void fec_enet_active_rxring(struct net_device *ndev)
     }
 }
 
+/**
+ * @brief 把各队列的描述符基址写入控制器并启用多队列
+ *
+ * 接收与发送队列分别写 R_DES_START 与 X_DES_START；编号非 0 的队列额外使能
+ * 接收分类匹配与 DMA class。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_enet_enable_ring(struct net_device *ndev)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -1126,6 +1358,11 @@ static void fec_enet_enable_ring(struct net_device *ndev)
     }
 }
 
+/**
+ * @brief 释放所有发送队列中残留的 skb 引用
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_enet_reset_skb(struct net_device *ndev)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -1144,10 +1381,17 @@ static void fec_enet_reset_skb(struct net_device *ndev)
     }
 }
 
-/*
- * This function is called to start or restart the FEC during a link
- * change, transmit timeout, or to reconfigure the FEC.  The network
- * packet processing for this device must be stopped before this call.
+/**
+ * @brief 复位并重新初始化 FEC 控制器
+ *
+ * 复位 MAC（AVB 变体改为关闭 MAC），恢复 MAC 地址，清中断与接收缓冲大小，
+ * 初始化描述符环并使能队列，随后按双工模式、接口类型、速率、MII gasket、
+ * 流控、校验和与扩展描述符等条件配置控制寄存器，最后使能收发、中断与中断合并。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @note `id_entry` 仅在 AVB 判断处做了判空，其余位置无条件下解引用；属代码现状，
+ *       本批仅登记不改。
  */
 static void fec_restart(struct net_device *ndev)
 {
@@ -1351,6 +1595,15 @@ static void fec_restart(struct net_device *ndev)
     fec_enet_itr_coal_init(ndev);
 }
 
+/**
+ * @brief 停止 FEC 控制器
+ *
+ * 链路在线时先请求优雅停止发送并检查 GRA 事件；随后复位（或关闭）MAC，
+ * 恢复 MII 速度与中断掩码；对 enet-mac 变体保持 ECNTRL 使能以维持 MII 中断，
+ * 并恢复 RMII 模式位。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_stop(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -1394,6 +1647,14 @@ static void fec_stop(struct net_device *ndev)
 }
 
 #if 0
+
+/**
+ * @brief 发送超时处理
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。转储发送环、累加发送错误并调度复位工作。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void
 fec_timeout(struct net_device *ndev)
 {
@@ -1407,6 +1668,14 @@ fec_timeout(struct net_device *ndev)
 }
 #endif /* 0 */
 
+/**
+ * @brief 发送超时复位工作队列回调
+ *
+ * 持有 rtnl 锁，设备在位时先停止 NAPI 与发送队列，重启 FEC，再唤醒队列并
+ * 恢复 NAPI。
+ *
+ * @param[in] work 所属工作项
+ */
 static void fec_enet_timeout_work(struct work_struct *work)
 {
     struct fec_enet_private *fep  = container_of(work, struct fec_enet_private, tx_timeout_work);
@@ -1427,6 +1696,17 @@ static void fec_enet_timeout_work(struct work_struct *work)
 }
 
 #if 0
+
+/**
+ * @brief 把硬件时间戳计数器值转换为内核时间戳
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。在 tmreg_lock 保护下用时间计数器换算
+ * 为纳秒并写入 hwtstamps。
+ *
+ * @param[in]  fep       网卡私有数据
+ * @param[in]  ts        硬件时间戳值
+ * @param[out] hwtstamps 输出的硬件时间戳
+ */
 static void
 fec_enet_hwtstamp(struct fec_enet_private *fep, unsigned ts,
                   struct skb_shared_hwtstamps *hwtstamps)
@@ -1443,6 +1723,16 @@ fec_enet_hwtstamp(struct fec_enet_private *fep, unsigned ts,
 }
 #endif /* 0 */
 
+/**
+ * @brief 回收一个发送队列中已完成的描述符
+ *
+ * 从 dirty_tx 的下一个描述符开始扫描，直到遇到未就绪项或回到 cur_tx：解除 DMA
+ * 映射、按状态字累计各类错误与字节/包统计、释放 skb 并推进 dirty_tx；空间足够
+ * 时唤醒被停止的发送队列。末尾按 ERR006538 的规避措施重新触发发送。
+ *
+ * @param[in] ndev     网络设备
+ * @param[in] queue_id 队列号
+ */
 static void fec_enet_tx_queue(struct net_device *ndev, uint16_t queue_id)
 {
     struct fec_enet_private   *fep;
@@ -1570,6 +1860,13 @@ static void fec_enet_tx_queue(struct net_device *ndev, uint16_t queue_id)
     }
 }
 
+/**
+ * @brief 回收所有待处理的发送队列
+ *
+ * 遍历 work_tx 位图中置位的队列，清除标志后逐个调用 fec_enet_tx_queue()。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_enet_tx(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -1583,6 +1880,17 @@ static void fec_enet_tx(struct net_device *ndev)
     return;
 }
 
+/**
+ * @brief 为接收 skb 建立描述符并做 DMA 映射
+ *
+ * 按 rx_align 调整 skb 数据区起点，再把缓冲映射为 DMA_FROM_DEVICE 写入描述符。
+ *
+ * @param[in]     ndev 网络设备
+ * @param[in,out] bdp  接收描述符
+ * @param[in,out] skb  接收缓冲
+ *
+ * @return 0 表示成功；DMA 映射失败返回 -ENOMEM
+ */
 static int fec_enet_new_rxbdp(struct net_device *ndev, struct bufdesc *bdp, struct sk_buff *skb)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -1626,6 +1934,20 @@ static int fec_enet_new_rxbdp(struct net_device *ndev, struct bufdesc *bdp, stru
     return 0;
 }
 
+/**
+ * @brief 小包复制优化
+ *
+ * 当报文长度不超过 rx_copybreak 时，新分配一个恰好大小的 skb 并把数据复制过去
+ * （按需做字节序交换），避免整块缓冲被长期占用。
+ *
+ * @param[in]     ndev   网络设备
+ * @param[in,out] skb    当前接收缓冲，复制成功时被替换为新 skb
+ * @param[in]     bdp    接收描述符
+ * @param[in]     length 报文长度（不含 FCS）
+ * @param[in]     swap   是否需要交换字节序
+ *
+ * @return true 表示已复制并替换；false 表示未触发或内存不足
+ */
 static bool fec_enet_copybreak(struct net_device *ndev, struct sk_buff **skb, struct bufdesc *bdp, uint32_t length, bool swap)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -1670,10 +1992,21 @@ static bool fec_enet_copybreak(struct net_device *ndev, struct sk_buff **skb, st
     return true;
 }
 
-/* During a receive, the cur_rx points to the current incoming buffer.
- * When we update through the ring, if the next incoming buffer has
- * not been given to the system, we just set the empty indicator,
- * effectively tossing the packet.
+/**
+ * @brief 从一个接收队列收取报文
+ *
+ * 最多处理 budget 个描述符：统计长度、对齐、CRC、溢出与迟到冲突错误；小包走
+ * copybreak，其余换用新 skb 并重建映射；按需交换字节序后交给 napi_gro_receive()
+ * 上送。每处理完一项即清状态、重新置为空闲并触发 R_DES_ACTIVE。
+ *
+ * @param[in] ndev     网络设备
+ * @param[in] budget   本次允许处理的最大报文数
+ * @param[in] queue_id 队列号
+ *
+ * @return 实际处理的报文数
+ *
+ * @note VLAN 剥离、协议解析、校验和与接收时间戳处理整段被 `#if 0` 关闭，
+ *       skb->protocol 未在本函数内设置；属代码现状，本批仅登记不改。
  */
 static int fec_enet_rx_queue(struct net_device *ndev, int budget, uint16_t queue_id)
 {
@@ -1903,6 +2236,16 @@ static int fec_enet_rx_queue(struct net_device *ndev, int budget, uint16_t queue
     return pkt_received;
 }
 
+/**
+ * @brief 收取所有待处理的接收队列
+ *
+ * 遍历 work_rx 位图，共享同一预算；每处理一个队列即清除其标志。
+ *
+ * @param[in] ndev   网络设备
+ * @param[in] budget 总预算
+ *
+ * @return 实际收取的报文总数
+ */
 static int fec_enet_rx(struct net_device *ndev, int budget)
 {
     int                      pkt_received = 0;
@@ -1917,6 +2260,16 @@ static int fec_enet_rx(struct net_device *ndev, int budget)
     return pkt_received;
 }
 
+/**
+ * @brief 把中断事件位翻译为待处理的队列位图
+ *
+ * FEC_ENET_RXF/TXF 对应 2 号队列，RXF_1/TXF_1 对应 0 号，RXF_2/TXF_2 对应 1 号。
+ *
+ * @param[in,out] fep        网卡私有数据，work_rx/work_tx 被置位
+ * @param[in]     int_events 中断事件寄存器值
+ *
+ * @return 事件非 0 返回 true，否则返回 false
+ */
 static bool fec_enet_collect_events(struct fec_enet_private *fep, uint int_events)
 {
     if (int_events == 0) {
@@ -1950,6 +2303,17 @@ static bool fec_enet_collect_events(struct fec_enet_private *fep, uint int_event
     return true;
 }
 
+/**
+ * @brief FEC 中断处理入口
+ *
+ * 读取并清除中断事件，收集队列位图；出现收/发事件时屏蔽 NAPI 中断并调度 NAPI，
+ * 出现 MII 事件时完成 mdio_done 等待。
+ *
+ * @param[in] irq    中断号（未使用）
+ * @param[in] dev_id 网络设备
+ *
+ * @return 处理过已知事件返回 IRQ_HANDLED，否则返回 IRQ_NONE
+ */
 static irqreturn_t fec_enet_interrupt(int irq, void *dev_id)
 {
     struct net_device       *ndev      = dev_id;
@@ -1985,6 +2349,17 @@ static irqreturn_t fec_enet_interrupt(int irq, void *dev_id)
     return ret;
 }
 
+/**
+ * @brief NAPI 轮询回调
+ *
+ * 先清除挂起的收发事件以避免与硬件竞争，再收包并回收发送描述符；配额未用完时
+ * 结束本次轮询并恢复默认中断掩码。
+ *
+ * @param[in] napi   NAPI 实例
+ * @param[in] budget 本次轮询预算
+ *
+ * @return 实际收取的报文数
+ */
 static int fec_enet_rx_napi(struct napi_struct *napi, int budget)
 {
     struct net_device       *ndev = napi->dev;
@@ -2009,7 +2384,15 @@ static int fec_enet_rx_napi(struct napi_struct *napi, int budget)
     return pkts;
 }
 
-/* ------------------------------------------------------------------------- */
+/**
+ * @brief 确定并设置网卡的 MAC 地址
+ *
+ * 按优先级依次尝试：模块参数 macaddr、设备树属性、（已关闭的）平台数据、
+ * 引导程序写入的 MAC 寄存器；仍无效时生成随机地址。使用模块参数时按 dev_id
+ * 微调末字节以区分多个实例。
+ *
+ * @param[in,out] ndev 网络设备，结果写入 dev_addr
+ */
 static void fec_get_mac(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -2096,8 +2479,13 @@ static void fec_get_mac(struct net_device *ndev)
 
 /* ------------------------------------------------------------------------- */
 
-/*
- * Phy section
+/**
+ * @brief PHY 链路状态变化回调
+ *
+ * 设备未运行或不在位时只把本地链路状态记为断开；链路建立且双工或速率变化时
+ * 重启 FEC；链路丢失时停止 FEC。每次实际变化后打印 PHY 状态。
+ *
+ * @param[in] ndev 网络设备
  */
 static void fec_enet_adjust_link(struct net_device *ndev)
 {
@@ -2160,6 +2548,17 @@ static void fec_enet_adjust_link(struct net_device *ndev)
     }
 }
 
+/**
+ * @brief 通过 MDIO 读取 PHY 寄存器
+ *
+ * 发起读操作后等待 mdio_done 完成量，超时则置 mii_timeout 并报错。
+ *
+ * @param[in] bus     MDIO 总线
+ * @param[in] mii_id  PHY 地址
+ * @param[in] regnum  寄存器号
+ *
+ * @return 读到的寄存器值；超时返回 -ETIMEDOUT
+ */
 static int fec_enet_mdio_read(struct mii_bus *bus, int mii_id, int regnum)
 {
     struct fec_enet_private *fep = bus->private;
@@ -2184,6 +2583,18 @@ static int fec_enet_mdio_read(struct mii_bus *bus, int mii_id, int regnum)
     return FEC_MMFR_DATA(readl(fep->hwp + FEC_MII_DATA));
 }
 
+/**
+ * @brief 通过 MDIO 写入 PHY 寄存器
+ *
+ * 发起写操作后等待 mdio_done 完成量，超时则置 mii_timeout 并报错。
+ *
+ * @param[in] bus     MDIO 总线
+ * @param[in] mii_id  PHY 地址
+ * @param[in] regnum  寄存器号
+ * @param[in] value   待写入的值
+ *
+ * @return 0 表示成功；超时返回 -ETIMEDOUT
+ */
 static int fec_enet_mdio_write(struct mii_bus *bus, int mii_id, int regnum, uint16_t value)
 {
     struct fec_enet_private *fep = bus->private;
@@ -2207,6 +2618,20 @@ static int fec_enet_mdio_write(struct mii_bus *bus, int mii_id, int regnum, uint
     return 0;
 }
 
+/**
+ * @brief 启用或关闭 FEC 使用的时钟
+ *
+ * 启用时依次打开 ahb、ipg 以及可选的 enet_out、ptp、ref 时钟，任一失败按相反
+ * 顺序回退；关闭时按相反顺序逐个关闭并清除 ptp 状态。
+ *
+ * @param[in] ndev   网络设备
+ * @param[in] enable true 表示启用，false 表示关闭
+ *
+ * @return 0 表示成功；启用过程中失败返回对应错误码
+ *
+ * @note 回退路径中 failed_clock_ptp 只关闭 enet_out，未关闭已成功启用的 ptp
+ *       时钟，会留下未释放的时钟引用；属代码现状，本批仅登记不改。
+ */
 static int fec_enet_clock_enable(struct net_device *ndev, bool enable)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -2296,6 +2721,17 @@ failed_clock_ipg:
     return ret;
 }
 
+/**
+ * @brief 连接 PHY 并按芯片能力裁剪链路特性
+ *
+ * 优先用设备树的 phy_node 直接连接；否则扫描 MDIO 总线，跳过被屏蔽、无效以及
+ * 编号为 0 的 PHY，取第 dev_id 个可用项；找不到时按直连交换机处理并使用
+ * "fixed-0" 名称连接。连接成功后按是否支持千兆裁剪 supported 与 advertising。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @return 0 表示成功；连接失败返回 PHY 连接的错误码
+ */
 static int fec_enet_mii_probe(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -2388,6 +2824,21 @@ static int fec_enet_mii_probe(struct net_device *ndev)
 #if 0
 static int fec_enet_mii_init(struct platform_device *pdev)
 #else  /* 0 */
+
+/**
+ * @brief 初始化 MDIO 总线
+ *
+ * enet-mac 变体的第二个接口复用第一个接口的总线；否则按 IPG 时钟计算 MII
+ * 分频并写入寄存器，分配 mii_bus 与中断数组，存在 mdio 子节点时按设备树注册，
+ * 否则按平台总线注册。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 表示成功；内存不足或注册失败返回对应错误码
+ *
+ * @note 静态保存的 fec0_mii_bus 在总线注销后未清零，驱动重新加载时可能复用
+ *       已释放的指针；属代码现状，本批仅登记不改。
+ */
 static int fec_enet_mii_init(struct device *dev)
 #endif /* 0 */
 {
@@ -2521,6 +2972,13 @@ err_out:
     return err;
 }
 
+/**
+ * @brief 注销并释放 MDIO 总线
+ *
+ * 递减全局计数，归零时注销总线、释放中断数组与总线结构。
+ *
+ * @param[in] fep 网卡私有数据
+ */
 static void fec_enet_mii_remove(struct fec_enet_private *fep)
 {
     if (--mii_cnt == 0) {
@@ -2531,6 +2989,17 @@ static void fec_enet_mii_remove(struct fec_enet_private *fep)
 }
 
 #if 0
+
+/**
+ * @brief 读取 PHY 链路设置
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译，直接转发到 phy_ethtool_gset()。
+ *
+ * @param[in]  ndev 网络设备
+ * @param[out] cmd  输出的链路设置
+ *
+ * @return 0 表示成功，-ENODEV 表示 PHY 不存在
+ */
 static int fec_enet_get_settings(struct net_device *ndev,
                                  struct ethtool_cmd *cmd)
 {
@@ -2543,6 +3012,16 @@ static int fec_enet_get_settings(struct net_device *ndev,
     return phy_ethtool_gset(phydev, cmd);
 }
 
+/**
+ * @brief 设置 PHY 链路参数
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译，直接转发到 phy_ethtool_sset()。
+ *
+ * @param[in] ndev 网络设备
+ * @param[in] cmd  待设置的链路参数
+ *
+ * @return 0 表示成功，-ENODEV 表示 PHY 不存在
+ */
 static int fec_enet_set_settings(struct net_device *ndev,
                                  struct ethtool_cmd *cmd)
 {
@@ -2555,6 +3034,17 @@ static int fec_enet_set_settings(struct net_device *ndev,
     return phy_ethtool_sset(phydev, cmd);
 }
 
+/**
+ * @brief 填充驱动信息
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。写入驱动名、固定版本串与总线信息。
+ *
+ * @param[in]  ndev 网络设备
+ * @param[out] info 输出的驱动信息
+ *
+ * @note 直接解引用 `fep->pdev->dev.driver->name`，未做判空；属代码现状，
+ *       本批仅登记不改。
+ */
 static void fec_enet_get_drvinfo(struct net_device *ndev,
                                  struct ethtool_drvinfo *info)
 {
@@ -2566,6 +3056,17 @@ static void fec_enet_get_drvinfo(struct net_device *ndev,
     strlcpy(info->bus_info, dev_name(&ndev->dev), sizeof(info->bus_info));
 }
 
+/**
+ * @brief 报告设备的时间戳能力
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。支持扩展描述符时报告软硬件收发时间戳、
+ * PHC 索引以及收发过滤类型，否则退回通用实现。
+ *
+ * @param[in]  ndev 网络设备
+ * @param[out] info 输出的时间戳信息
+ *
+ * @return 0 表示成功
+ */
 static int fec_enet_get_ts_info(struct net_device *ndev,
                                 struct ethtool_ts_info *info)
 {
@@ -2598,6 +3099,15 @@ static int fec_enet_get_ts_info(struct net_device *ndev,
 
 #if !defined(CONFIG_M5272)
 
+/**
+ * @brief 读取流控参数
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。自协商与收发流控都来源于 pause_flag，
+ * 且收发流控始终相同。
+ *
+ * @param[in]  ndev  网络设备
+ * @param[out] pause 输出的流控参数
+ */
 static void fec_enet_get_pauseparam(struct net_device *ndev,
                                     struct ethtool_pauseparam *pause)
 {
@@ -2608,6 +3118,18 @@ static void fec_enet_get_pauseparam(struct net_device *ndev,
     pause->rx_pause = pause->tx_pause;
 }
 
+/**
+ * @brief 设置流控参数
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。硬件只支持收发同时开启，二者不一致时
+ * 返回 -EINVAL；随后更新 pause_flag 与 PHY 的 Pause 通告，必要时重启自协商与
+ * FEC。
+ *
+ * @param[in] ndev  网络设备
+ * @param[in] pause 目标流控参数
+ *
+ * @return 0 表示成功，-ENODEV 表示 PHY 不存在，-EINVAL 表示收发设置不一致
+ */
 static int fec_enet_set_pauseparam(struct net_device *ndev,
                                    struct ethtool_pauseparam *pause)
 {
@@ -2724,6 +3246,13 @@ static const struct fec_stat {
     {"IEEE_rx_octets_ok", IEEE_R_OCTETS_OK  },
 };
 
+/**
+ * @brief 打印 MIB 统计寄存器
+ *
+ * 仅在定义 FEC_DEBUG 时编译。按 fec_stats 表逐项读取并输出计数器。
+ *
+ * @param[in] dev 网络设备
+ */
 static void fec_dump_stats(struct net_device *dev)
 {
     struct fec_enet_private *fep = netdev_private(dev);
@@ -2737,6 +3266,16 @@ static void fec_dump_stats(struct net_device *dev)
 
 #if 0
 #if !defined(CONFIG_M5272)
+
+/**
+ * @brief 导出 MIB 统计计数
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。按 fec_stats 表把寄存器值填入输出数组。
+ *
+ * @param[in]  dev   网络设备
+ * @param[in]  stats 统计描述（未使用）
+ * @param[out] data  输出数组，长度须不小于统计项数量
+ */
 static void fec_enet_get_ethtool_stats(struct net_device *dev,
                                        struct ethtool_stats *stats, uint64_t *data)
 {
@@ -2747,6 +3286,16 @@ static void fec_enet_get_ethtool_stats(struct net_device *dev,
         data[i] = readl(fep->hwp + fec_stats[i].offset);
 }
 
+/**
+ * @brief 导出统计项名称
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。仅支持 ETH_SS_STATS，按固定长度复制
+ * fec_stats 中的名称。
+ *
+ * @param[in]  netdev    网络设备（未使用）
+ * @param[in]  stringset 字符串集类型
+ * @param[out] data      输出缓冲区
+ */
 static void fec_enet_get_strings(struct net_device *netdev,
                                  uint32_t stringset, uint8_t *data)
 {
@@ -2759,9 +3308,21 @@ static void fec_enet_get_strings(struct net_device *netdev,
                    fec_stats[i].name, ETH_GSTRING_LEN);
 
         break;
-    }
+    default:
+break;
+}
 }
 
+/**
+ * @brief 返回统计项数量
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。
+ *
+ * @param[in] dev 网络设备（未使用）
+ * @param[in] sset 字符串集类型
+ *
+ * @return ETH_SS_STATS 时返回统计项数量，其余返回 -EOPNOTSUPP
+ */
 static int fec_enet_get_sset_count(struct net_device *dev, int sset)
 {
     switch (sset) {
@@ -2774,6 +3335,15 @@ static int fec_enet_get_sset_count(struct net_device *dev, int sset)
 }
 #endif /* !defined(CONFIG_M5272) */
 
+/**
+ * @brief 重启 PHY 自协商
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 0 表示成功，-ENODEV 表示 PHY 不存在
+ */
 static int fec_enet_nway_reset(struct net_device *dev)
 {
     struct fec_enet_private *fep = netdev_private(dev);
@@ -2786,9 +3356,16 @@ static int fec_enet_nway_reset(struct net_device *dev)
 }
 #endif /* 0 */
 
-/* ITR clock source is enet system clock (clock_ahb).
- * TCTT unit is cycle_ns * 64 cycle
- * So, the ICTT value = X us / (cycle_ns * 64)
+/**
+ * @brief 把微秒换算为中断合并计时器的计数值
+ *
+ * 计时器时钟源为 enet 系统时钟，计数单位为 cycle_ns * 64，因此换算关系为
+ * `us / (cycle_ns * 64)`，实现中化为 `us * (itr_clock_rate / 64000) / 1000`。
+ *
+ * @param[in] ndev 网络设备
+ * @param[in] us   微秒数
+ *
+ * @return 对应的计数值
  */
 static int fec_enet_us_to_itr_clock(struct net_device *ndev, int us)
 {
@@ -2797,7 +3374,14 @@ static int fec_enet_us_to_itr_clock(struct net_device *ndev, int us)
     return us * (fep->itr_clock_rate / 64000) / 1000;
 }
 
-/* Set threshold for interrupt coalescing */
+/**
+ * @brief 把中断合并参数写入硬件
+ *
+ * 仅对支持 AVB 且四个参数（收发的时间与包数）都非零的芯片生效：为三个队列分别
+ * 组合时钟源、包数阈值与时间阈值，并使能收发中断合并。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_enet_itr_coal_set(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -2842,6 +3426,17 @@ static void fec_enet_itr_coal_set(struct net_device *ndev)
 }
 
 #if 0
+
+/**
+ * @brief 读取中断合并参数
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。
+ *
+ * @param[in]  ndev 网络设备
+ * @param[out] ec   输出的合并参数
+ *
+ * @return 0 表示成功，-EOPNOTSUPP 表示芯片不支持 AVB
+ */
 static int
 fec_enet_get_coalesce(struct net_device *ndev, struct ethtool_coalesce *ec)
 {
@@ -2862,6 +3457,20 @@ fec_enet_get_coalesce(struct net_device *ndev, struct ethtool_coalesce *ec)
 }
 #endif /* 0 */
 
+/**
+ * @brief 设置中断合并参数
+ *
+ * 校验芯片是否支持 AVB、收发包数是否超过 255、换算后的计时值是否超过 16 位，
+ * 通过后保存参数并写回硬件。
+ *
+ * @param[in] ndev 网络设备
+ * @param[in] ec   目标合并参数
+ *
+ * @return 0 表示成功；不支持返回 -EOPNOTSUPP，超限返回 -EINVAL
+ *
+ * @note 时间上限校验使用的是 fep 中保存的旧值而非传入的 ec->*_coalesce_usecs，
+ *       新设定值的时间上限实际未被校验；属代码现状，本批仅登记不改。
+ */
 static int fec_enet_set_coalesce(struct net_device *ndev, struct ethtool_coalesce *ec)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -2912,6 +3521,11 @@ static int fec_enet_set_coalesce(struct net_device *ndev, struct ethtool_coalesc
     return 0;
 }
 
+/**
+ * @brief 用默认值初始化中断合并参数
+ *
+ * @param[in] ndev 网络设备
+ */
 static void fec_enet_itr_coal_init(struct net_device *ndev)
 {
     struct ethtool_coalesce ec;
@@ -2926,6 +3540,18 @@ static void fec_enet_itr_coal_init(struct net_device *ndev)
 }
 
 #if 0
+
+/**
+ * @brief 读取可调参数
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。目前仅支持 ETHTOOL_RX_COPYBREAK。
+ *
+ * @param[in]  netdev 网络设备
+ * @param[in]  tuna   参数描述
+ * @param[out] data   输出缓冲区
+ *
+ * @return 0 表示成功，-EINVAL 表示不支持的参数
+ */
 static int fec_enet_get_tunable(struct net_device *netdev,
                                 const struct ethtool_tunable *tuna,
                                 void *data)
@@ -2946,6 +3572,17 @@ static int fec_enet_get_tunable(struct net_device *netdev,
     return ret;
 }
 
+/**
+ * @brief 设置可调参数
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。目前仅支持 ETHTOOL_RX_COPYBREAK。
+ *
+ * @param[in] netdev 网络设备
+ * @param[in] tuna   参数描述
+ * @param[in] data   输入缓冲区
+ *
+ * @return 0 表示成功，-EINVAL 表示不支持的参数
+ */
 static int fec_enet_set_tunable(struct net_device *netdev,
                                 const struct ethtool_tunable *tuna,
                                 const void *data)
@@ -2988,6 +3625,19 @@ static const struct ethtool_ops fec_enet_ethtool_ops = {
 #endif /* 0 */
 
 #if 0
+
+/**
+ * @brief 网络设备 ioctl 处理
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。设备未运行或无 PHY 时报错；支持扩展
+ * 描述符时把时间戳相关命令交给 PTP 处理，其余转交 PHY 的 MII ioctl。
+ *
+ * @param[in] ndev 网络设备
+ * @param[in] rq   请求结构
+ * @param[in] cmd  命令号
+ *
+ * @return 0 或负错误码
+ */
 static int fec_enet_ioctl(struct net_device *ndev, struct ifreq *rq, int cmd)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -3011,6 +3661,16 @@ static int fec_enet_ioctl(struct net_device *ndev, struct ifreq *rq, int cmd)
 }
 #endif /* 0 */
 
+/**
+ * @brief 释放所有队列占用的缓冲
+ *
+ * 接收侧逐项解除 DMA 映射并释放 skb；发送侧释放 bounce 缓冲与残留 skb。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @note 发送循环中取出的 bdp 既未使用也未推进，发送缓冲的 DMA 映射依赖回收
+ *       路径解除；属代码现状，本批仅登记不改。
+ */
 static void fec_enet_free_buffers(struct net_device *ndev)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -3059,6 +3719,14 @@ static void fec_enet_free_buffers(struct net_device *ndev)
     }
 }
 
+/**
+ * @brief 释放队列结构与 TSO 首部缓冲
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @note dma_free_coherent() 的设备参数传入 NULL，与分配时一致；属代码现状，
+ *       本批仅登记不改。
+ */
 static void fec_enet_free_queue(struct net_device *ndev)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -3085,6 +3753,16 @@ static void fec_enet_free_queue(struct net_device *ndev)
     }
 }
 
+/**
+ * @brief 分配发送与接收队列结构
+ *
+ * 为每个队列分配结构体并设置环长、累计总环长；发送队列同时设定停止与唤醒阈值。
+ * 任一分配失败时释放已分配部分。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @return 0 表示成功，-ENOMEM 表示内存不足
+ */
 static int fec_enet_alloc_queue(struct net_device *ndev)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -3146,6 +3824,16 @@ alloc_failed:
     return ret;
 }
 
+/**
+ * @brief 为一个接收队列分配缓冲
+ *
+ * 逐项分配 skb、建立 DMA 映射并置为空闲；末项置 WRAP 标志。失败时释放全部缓冲。
+ *
+ * @param[in] ndev  网络设备
+ * @param[in] queue 队列号
+ *
+ * @return 0 表示成功，-ENOMEM 表示内存不足
+ */
 static int fec_enet_alloc_rxq_buffers(struct net_device *ndev, uint32_t queue)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -3194,6 +3882,16 @@ err_alloc:
     return -ENOMEM;
 }
 
+/**
+ * @brief 为一个发送队列分配 bounce 缓冲
+ *
+ * 逐项分配 bounce 缓冲并清空描述符，末项置 WRAP 标志。失败时释放全部缓冲。
+ *
+ * @param[in] ndev  网络设备
+ * @param[in] queue 队列号
+ *
+ * @return 0 表示成功，-ENOMEM 表示内存不足
+ */
 static int fec_enet_alloc_txq_buffers(struct net_device *ndev, uint32_t queue)
 {
     struct fec_enet_private   *fep = netdev_private(ndev);
@@ -3233,6 +3931,15 @@ err_alloc:
     return -ENOMEM;
 }
 
+/**
+ * @brief 分配所有队列的缓冲
+ *
+ * 先接收后发送，逐个队列调用对应的分配函数。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @return 0 表示成功，-ENOMEM 表示任一队列分配失败
+ */
 static int fec_enet_alloc_buffers(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -3253,6 +3960,16 @@ static int fec_enet_alloc_buffers(struct net_device *ndev)
     return 0;
 }
 
+/**
+ * @brief 打开网络设备
+ *
+ * 选择默认引脚状态、使能时钟、分配缓冲、探测并连接 PHY，随后重启 FEC、启用
+ * NAPI、启动 PHY 自协商并启动所有发送队列。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @return 0 表示成功；时钟、缓冲或 PHY 初始化失败返回对应错误码，并回退已做步骤
+ */
 static int fec_enet_open(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -3305,6 +4022,16 @@ err_enet_alloc:
     return ret;
 }
 
+/**
+ * @brief 关闭网络设备
+ *
+ * 停止 PHY、NAPI 与发送队列，停止 FEC，断开 PHY，关闭时钟，切换到休眠引脚
+ * 状态并释放缓冲。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @return 恒为 0
+ */
 static int fec_enet_close(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -3345,6 +4072,16 @@ static int fec_enet_close(struct net_device *ndev)
 #define CRC32_POLY 0xEDB88320
 
 #if 0
+
+/**
+ * @brief 配置接收地址过滤
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。混杂模式直接置位接收控制寄存器；
+ * 全多播模式把组播哈希表全置 1；否则清空哈希表，并按每个多播地址的 CRC32
+ * 高 6 位设置对应哈希位。
+ *
+ * @param[in] ndev 网络设备
+ */
 static void set_multicast_list(struct net_device *ndev)
 {
     struct fec_enet_private *fep = netdev_private(ndev);
@@ -3408,7 +4145,17 @@ static void set_multicast_list(struct net_device *ndev)
     }
 }
 
-/* Set a MAC change in hardware. */
+/**
+ * @brief 把新的 MAC 地址写入硬件
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。传入地址有效时先更新 dev_addr，再按
+ * 控制器要求的字节序写入高低两个地址寄存器。
+ *
+ * @param[in] ndev 网络设备
+ * @param[in] p    sockaddr，可为 NULL 表示仅重写硬件
+ *
+ * @return 0 表示成功，-EADDRNOTAVAIL 表示地址非法
+ */
 static int
 fec_set_mac_address(struct net_device *ndev, void *p)
 {
@@ -3433,11 +4180,11 @@ fec_set_mac_address(struct net_device *ndev, void *p)
 
 #ifdef CONFIG_NET_POLL_CONTROLLER
 /**
- * fec_poll_controller - FEC Poll controller function
- * @dev: The FEC network adapter
+ * @brief 轮询模式下驱动中断处理
  *
- * Polled functionality used by netconsole and others in non interrupt mode
+ * 供 netconsole 等无中断场景使用：逐个关闭、调用、再打开每个已申请的中断。
  *
+ * @param[in] dev 网络设备
  */
 static void fec_poll_controller(struct net_device *dev)
 {
@@ -3456,6 +4203,15 @@ static void fec_poll_controller(struct net_device *dev)
 
 #if 0
 #define FEATURES_NEED_QUIESCE NETIF_F_RXCSUM
+
+/**
+ * @brief 把接收校验和特性同步到驱动标志
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。
+ *
+ * @param[in] netdev   网络设备
+ * @param[in] features 目标特性集合
+ */
 static inline void fec_enet_set_netdev_features(struct net_device *netdev,
         netdev_features_t features)
 {
@@ -3473,6 +4229,17 @@ static inline void fec_enet_set_netdev_features(struct net_device *netdev,
     }
 }
 
+/**
+ * @brief 处理网络设备特性变更
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。设备运行中且变更涉及接收校验和时，
+ * 需要先停止 FEC、更新特性再重启；否则只更新软件标志。
+ *
+ * @param[in] netdev   网络设备
+ * @param[in] features 目标特性集合
+ *
+ * @return 恒为 0
+ */
 static int fec_set_features(struct net_device *netdev,
                             netdev_features_t features)
 {
@@ -3514,9 +4281,19 @@ static const struct net_device_ops fec_netdev_ops = {
 #endif /* 0 */
 };
 
-/*
- * XXX:  We need to clean up on failure exits here.
+/**
+ * @brief 初始化网络设备的私有数据与描述符内存
  *
+ * 设置收发对齐要求，分配队列结构与描述符内存，读取 MAC 地址，按队列把描述符
+ * 内存划分为收发环，安装 netdev_ops，配置中断掩码并注册 NAPI，按 AVB 变体
+ * 调整对齐，最后重启 FEC。
+ *
+ * @param[in] ndev 网络设备
+ *
+ * @return 0 表示成功；描述符内存分配失败返回 -ENOMEM
+ *
+ * @note fec_enet_alloc_queue() 的返回值被忽略，队列分配失败后仍会继续执行，
+ *       可能在下标访问时崩溃；属代码现状，本批仅登记不改。
  */
 static int fec_enet_init(struct net_device *ndev)
 {
@@ -3646,6 +4423,18 @@ static int fec_enet_init(struct net_device *ndev)
 #if 0
 static void fec_reset_phy(struct platform_device *pdev)
 #else
+
+/**
+ * @brief 通过 GPIO 复位 PHY
+ *
+ * 读取 phy-reset-duration 与 phy-reset-gpios；时长超过 1 秒时回退为 1 毫秒。
+ * 申请 GPIO 后先输出低电平并延时，再拉高完成复位。
+ *
+ * @param[in] dev 设备，用于取得设备树节点
+ *
+ * @note 使用非托管接口 gpio_request_one() 申请 GPIO，函数结束未释放；属代码现状，
+ *       本批仅登记不改。
+ */
 static void fec_reset_phy(struct device *dev)
 #endif /* 0 */
 {
@@ -3692,6 +4481,14 @@ static void fec_reset_phy(struct device *dev)
     gpio_set_value(phy_reset, 1);
 }
 #else  /* CONFIG_OF */
+
+/**
+ * @brief 平台模式下的 PHY 复位空实现
+ *
+ * 平台模式由板级代码完成复位，故此处不做任何操作。
+ *
+ * @param[in] pdev 平台设备（未使用）
+ */
 static void fec_reset_phy(struct platform_device *pdev)
 {
     /*
@@ -3702,9 +4499,29 @@ static void fec_reset_phy(struct platform_device *pdev)
 #endif /* CONFIG_OF */
 
 #if 0
+
+/**
+ * @brief 从设备树读取收发队列数量（平台版本）
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。缺省均为 1，越界时回退为 1。
+ *
+ * @param[in]  pdev   平台设备
+ * @param[out] num_tx 发送队列数
+ * @param[out] num_rx 接收队列数
+ */
 static void
 fec_enet_get_queue_num(struct platform_device *pdev, int *num_tx, int *num_rx)
 #else  /* 0 */
+
+/**
+ * @brief 从设备树读取收发队列数量
+ *
+ * 缺省均为 1；节点不可用或属性缺失时保持 1，超出芯片支持范围时回退为 1 并告警。
+ *
+ * @param[in]  dev    设备
+ * @param[out] num_tx 发送队列数
+ * @param[out] num_rx 接收队列数
+ */
 static void fec_enet_get_queue_num(vmm_device_t *dev, uint32_t *num_tx, uint32_t *num_rx)
 #endif /* 0 */
 {
@@ -3758,7 +4575,15 @@ static void fec_enet_get_queue_num(vmm_device_t *dev, uint32_t *num_tx, uint32_t
 }
 
 #if 0
-/** Original function, cannot be adapted without a lot of "#if 0" */
+/**
+ * @brief 平台驱动探测（原始实现）
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译，保留 Linux 平台驱动的完整流程供对照。
+ *
+ * @param[in] pdev 平台设备
+ *
+ * @return 0 表示成功，负值表示错误码
+ */
 static int
 fec_probe(struct platform_device *pdev)
 {
@@ -3982,6 +4807,22 @@ failed_ioremap:
 }
 
 #else /* 0 */
+
+/**
+ * @brief 探测并注册 FEC 网络设备
+ *
+ * 匹配设备树节点，按队列数分配网络设备，映射寄存器，解析 PHY 节点、PHY 接口、
+ * 时钟与调压器并复位 PHY，初始化描述符内存，申请中断，建立 MDIO 总线，最后
+ * 注册网络设备。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 表示成功；节点不匹配返回 -ENODEV，内存不足返回 -ENOMEM，其余为
+ *         各初始化步骤的错误码
+ *
+ * @note 第一个中断映射失败时未给 ret 赋值就跳转 failed_irq，返回的是先前调用的
+ *       成功值 0，调用者会把失败当成成功；属代码现状，本批仅登记不改。
+ */
 static int fec_probe(vmm_device_t *dev)
 {
     struct fec_enet_private             *fep;
@@ -4222,9 +5063,30 @@ failed_ioremap:
 #endif /* 0 */
 
 #if 0
+
+/**
+ * @brief 平台驱动移除（原始实现）
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。
+ *
+ * @param[in] pdev 平台设备
+ *
+ * @return 恒为 0
+ */
 static int
 fec_drv_remove(struct platform_device *pdev)
 #else  /* 0 */
+
+/**
+ * @brief 注销 FEC 网络设备
+ *
+ * 取消延时工作与超时工作，注销网络设备与 MDIO 总线，关闭调压器与时钟，
+ * 释放 PHY 节点引用与网络设备内存。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 恒为 0
+ */
 static int fec_drv_remove(struct device *dev)
 #endif /* 0 */
 {
@@ -4258,6 +5120,18 @@ static int fec_drv_remove(struct device *dev)
 }
 
 #if 0
+
+/**
+ * @brief 设备挂起
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。持 rtnl 锁，设备运行中时依次停止 PHY、
+ * NAPI 与发送，分离设备，停止 FEC，关闭时钟并切换休眠引脚状态；随后关闭
+ * PHY 调压器。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 恒为 0
+ */
 static int __maybe_unused fec_suspend(struct device *dev)
 {
     struct net_device *ndev = dev_get_drvdata(dev);
@@ -4284,6 +5158,16 @@ static int __maybe_unused fec_suspend(struct device *dev)
     return 0;
 }
 
+/**
+ * @brief 设备恢复
+ *
+ * 该实现位于 `#if 0` 分支，不参与编译。先使能 PHY 调压器，再持 rtnl 锁恢复
+ * 引脚与时钟、重启 FEC、附加设备并启用 NAPI 与 PHY。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 表示成功，否则为调压器或时钟使能的错误码
+ */
 static int __maybe_unused fec_resume(struct device *dev)
 {
     struct net_device *ndev = dev_get_drvdata(dev);
@@ -4359,11 +5243,23 @@ static vmm_driver_t fec_driver = {
     .remove      = fec_drv_remove,
 };
 
+/**
+ * @brief 驱动模块初始化
+ *
+ * 向 VMM 设备驱动框架注册 FEC 驱动。
+ *
+ * @return 注册结果，0 表示成功
+ */
 static int __init fec_driver_init(void)
 {
     return vmm_device_driver_register_driver(&fec_driver);
 }
 
+/**
+ * @brief 驱动模块退出
+ *
+ * 从 VMM 设备驱动框架注销 FEC 驱动。
+ */
 static void __exit fec_driver_exit(void)
 {
     vmm_device_driver_unregister_driver(&fec_driver);

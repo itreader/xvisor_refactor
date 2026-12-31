@@ -58,7 +58,7 @@
  * @brief DOS分区状态结构，记录分区的有效性标志
  */
 enum dos_partition_status {
-    DOS_MBR_PARTITON_NONBOOTABLE = 0x00, /**< 0x00成员 */
+    DOS_MBR_PARTITON_NONBOOTABLE = 0x00,
     DOS_MBR_PARTITION_BOOTABLE   = 0x80
 };
 
@@ -67,48 +67,48 @@ enum dos_partition_status {
  * @brief DOS分区类型表，映射分区类型ID到名称
  */
 enum dos_partition_types {
-    DOS_MBR_PARTITION_EMPTY               = 0x00, /**< 0x00成员 */
-    DOS_MBR_PARTITION_FAT12               = 0x01, /**< 0x01成员 */
-    DOS_MBR_PARTITION_XENIX_ROOT          = 0x02, /**< 0x02成员 */
-    DOS_MBR_PARTITION_XENIX_USR           = 0x03, /**< 0x03成员 */
-    DOS_MBR_PARTITION_FAT16_32M           = 0x04, /**< 0x04成员 */
-    DOS_MBR_PARTITION_EXTENDED            = 0x05, /**< 0x05成员 */
-    DOS_MBR_PARTITION_FAT16               = 0x06, /**< 0x06成员 */
-    DOS_MBR_PARTITION_NTFS                = 0x07, /**< 0x07成员 */
-    DOS_MBR_PARTITION_AIX                 = 0x08, /**< 0x08成员 */
-    DOS_MBR_PARTITION_AIX_BOOTABLE        = 0x09, /**< 0x09成员 */
-    DOS_MBR_PARTITION_OS2_BOOT_MANAGER    = 0x0A, /**< 0x0A成员 */
-    DOS_MBR_PARTITION_FAT32               = 0x0B, /**< 0x0B成员 */
-    DOS_MBR_PARTITION_FAT32_LBA           = 0x0C, /**< 0x0C成员 */
-    DOS_MBR_PARTITION_FAT16_LBA           = 0x0E, /**< 0x0E成员 */
-    DOS_MBR_PARTITION_FAT16_EXTENDED      = 0x0F, /**< 0x0F成员 */
-    DOS_MBR_PARTITION_OPUS                = 0x10, /**< 0x10成员 */
-    DOS_MBR_PARTITION_FAT12_HIDDEN        = 0x11, /**< 0x11成员 */
-    DOS_MBR_PARTITION_COMPAQ_DIAG         = 0x12, /**< 0x12成员 */
-    DOS_MBR_PARTITION_FAT16_HIDDEN        = 0x14, /**< 0x14成员 */
-    DOS_MBR_PARTITION_NTFS_HIDDEN         = 0x17, /**< 0x17成员 */
-    DOS_MBR_PARTITION_FAT32_HIDDEN        = 0x1B, /**< 0x1B成员 */
-    DOS_MBR_PARTITION_FAT32_HIDDEN_LBA    = 0x1C, /**< 0x1C成员 */
-    DOS_MBR_PARTITION_FAT16_HIDDEN_LBA    = 0x1D, /**< 0x1D成员 */
-    DOS_MBR_PARTITION_XOSL_FS             = 0x78, /**< 0x78成员 */
-    DOS_MBR_PARTITION_LINUX_SWAP          = 0x82, /**< 0x82成员 */
-    DOS_MBR_PARTITION_LINUX_NATIVE        = 0x83, /**< 0x83成员 */
-    DOS_MBR_PARTITION_GNU_LINUX_EXTENDED  = 0x85, /**< 0x85成员 */
-    DOS_MBR_PARTITION_LEGACY_FT_FAT16     = 0x86, /**< 0x86成员 */
-    DOS_MBR_PARTITION_LEGACY_FT_NTFS      = 0x87, /**< 0x87成员 */
-    DOS_MBR_PARTITION_GNU_LINUX_PLAINTEXT = 0x88, /**< 0x88成员 */
-    DOS_MBR_PARTITION_GNU_LINUX_LVM       = 0x89, /**< 0x89成员 */
-    DOS_MBR_PARTITION_LEGACY_FT_FAT32     = 0x8B, /**< 0x8B成员 */
-    DOS_MBR_PARTITION_LEGACY_FT_FAT32_LBA = 0x8C, /**< 0x8C成员 */
-    DOS_MBR_PARTITION_UNKNOWN_LINUX_LVM   = 0x8E, /**< 0x8E成员 */
-    DOS_MBR_PARTITION_BSD_SLICE           = 0xA5, /**< 0xA5成员 */
-    DOS_MBR_PARTITION_RAW                 = 0xDA, /**< 0xDA成员 */
-    DOS_MBR_PARTITION_BOOTIT              = 0xDF, /**< 0xDF成员 */
-    DOS_MBR_PARTITION_BFS                 = 0xEB, /**< 0xEB成员 */
-    DOS_MBR_PARTITION_EFI_GPT             = 0xEE, /**< 0xEE成员 */
-    DOS_MBR_PARTITION_INTEL_EFI           = 0xEF, /**< 0xEF成员 */
-    DOS_MBR_PARTITION_VMFS                = 0xFB, /**< 0xFB成员 */
-    DOS_MBR_PARTITION_VMKCORE             = 0xFC, /**< 0xFC成员 */
+    DOS_MBR_PARTITION_EMPTY               = 0x00,
+    DOS_MBR_PARTITION_FAT12               = 0x01,
+    DOS_MBR_PARTITION_XENIX_ROOT          = 0x02,
+    DOS_MBR_PARTITION_XENIX_USR           = 0x03,
+    DOS_MBR_PARTITION_FAT16_32M           = 0x04,
+    DOS_MBR_PARTITION_EXTENDED            = 0x05,
+    DOS_MBR_PARTITION_FAT16               = 0x06,
+    DOS_MBR_PARTITION_NTFS                = 0x07,
+    DOS_MBR_PARTITION_AIX                 = 0x08,
+    DOS_MBR_PARTITION_AIX_BOOTABLE        = 0x09,
+    DOS_MBR_PARTITION_OS2_BOOT_MANAGER    = 0x0A,
+    DOS_MBR_PARTITION_FAT32               = 0x0B,
+    DOS_MBR_PARTITION_FAT32_LBA           = 0x0C,
+    DOS_MBR_PARTITION_FAT16_LBA           = 0x0E,
+    DOS_MBR_PARTITION_FAT16_EXTENDED      = 0x0F,
+    DOS_MBR_PARTITION_OPUS                = 0x10,
+    DOS_MBR_PARTITION_FAT12_HIDDEN        = 0x11,
+    DOS_MBR_PARTITION_COMPAQ_DIAG         = 0x12,
+    DOS_MBR_PARTITION_FAT16_HIDDEN        = 0x14,
+    DOS_MBR_PARTITION_NTFS_HIDDEN         = 0x17,
+    DOS_MBR_PARTITION_FAT32_HIDDEN        = 0x1B,
+    DOS_MBR_PARTITION_FAT32_HIDDEN_LBA    = 0x1C,
+    DOS_MBR_PARTITION_FAT16_HIDDEN_LBA    = 0x1D,
+    DOS_MBR_PARTITION_XOSL_FS             = 0x78,
+    DOS_MBR_PARTITION_LINUX_SWAP          = 0x82,
+    DOS_MBR_PARTITION_LINUX_NATIVE        = 0x83,
+    DOS_MBR_PARTITION_GNU_LINUX_EXTENDED  = 0x85,
+    DOS_MBR_PARTITION_LEGACY_FT_FAT16     = 0x86,
+    DOS_MBR_PARTITION_LEGACY_FT_NTFS      = 0x87,
+    DOS_MBR_PARTITION_GNU_LINUX_PLAINTEXT = 0x88,
+    DOS_MBR_PARTITION_GNU_LINUX_LVM       = 0x89,
+    DOS_MBR_PARTITION_LEGACY_FT_FAT32     = 0x8B,
+    DOS_MBR_PARTITION_LEGACY_FT_FAT32_LBA = 0x8C,
+    DOS_MBR_PARTITION_UNKNOWN_LINUX_LVM   = 0x8E,
+    DOS_MBR_PARTITION_BSD_SLICE           = 0xA5,
+    DOS_MBR_PARTITION_RAW                 = 0xDA,
+    DOS_MBR_PARTITION_BOOTIT              = 0xDF,
+    DOS_MBR_PARTITION_BFS                 = 0xEB,
+    DOS_MBR_PARTITION_EFI_GPT             = 0xEE,
+    DOS_MBR_PARTITION_INTEL_EFI           = 0xEF,
+    DOS_MBR_PARTITION_VMFS                = 0xFB,
+    DOS_MBR_PARTITION_VMKCORE             = 0xFC,
     DOS_MBR_PARTITION_LINUX_RAID          = 0xFD
 };
 
@@ -118,11 +118,11 @@ enum dos_partition_types {
  */
 struct dos_partition {
     uint8_t  status; /**< 状态 */
-    uint8_t  chs_first[3]; /**< chs_first成员 */
-    uint8_t  type; /**< 类型 */
-    uint8_t  chs_last[3]; /**< chs_last成员 */
-    uint32_t lba_start; /**< lba_start成员 */
-    uint32_t sector_count; /**< sector_count成员 */
+    uint8_t  chs_first[3];
+    uint8_t  type;   /**< 类型 */
+    uint8_t  chs_last[3];
+    uint32_t lba_start;
+    uint32_t sector_count;
 } __packed;
 
 /**
@@ -133,37 +133,37 @@ struct dos_partition {
 static void dos_process_extended_part(vmm_block_device_t *block_device, struct dos_partition *parent)
 {
     int                  rc;
-    uint16_t i;
-    uint16_t sign;
-    uint64_t read;
-    uint64_t addr;
-    uint64_t rel = 0;
+    uint16_t             i;
+    uint16_t             sign;
+    uint64_t             read;
+    uint64_t             addr;
+    uint64_t             rel = 0;
     struct dos_partition part[2];
 
-    while (1) {
+    for (;;) {
         /* Print debug info */
-        debug("%s: extended partition\n", block_device->name); /**< block_device->name)成员 */
-        debug("%s: status=0x%02x type=0x%02x\n", block_device->name, part->status, part->type); /**< part->type)成员 */
-        debug("%s: lba_start=0x%08x sector_count=0x%08x\n", block_device->name, part->lba_start, part->sector_count); /**< part->sector_count)成员 */
+        debug("%s: extended partition\n", block_device->name);
+        debug("%s: status=0x%02x type=0x%02x\n", block_device->name, part->status, part->type);
+        debug("%s: lba_start=0x%08x sector_count=0x%08x\n", block_device->name, part->lba_start, part->sector_count);
 
         /* Check for DOS MBR signature */
-        addr = (parent->lba_start + rel) * block_device->block_size; /**< block_device->block_size成员 */
-        addr += DOS_MBR_SIGN_OFFSET; /**< DOS_MBR_SIGN_OFFSET成员 */
-        read = vmm_block_device_read(block_device, (uint8_t *)&sign, addr, sizeof(uint16_t)); /**< sizeof(uint16_t))成员 */
+        addr = (parent->lba_start + rel) * block_device->block_size;
+        addr += DOS_MBR_SIGN_OFFSET;
+        read = vmm_block_device_read(block_device, (uint8_t *)&sign, addr, sizeof(uint16_t));
 
         if (read != sizeof(uint16_t)) {
             break;
         }
 
-        sign = vmm_le16_to_cpu(sign); /**< vmm_le16_to_cpu(sign)成员 */
+        sign = vmm_le16_to_cpu(sign);
 
         if (sign != DOS_MBR_SIGN_VALUE) {
             break;
         }
 
         /* Retreive MBR partition table */
-        addr = (parent->lba_start + rel) * block_device->block_size; /**< block_device->block_size成员 */
-        addr += DOS_MBR_PARTTBL_OFFSET; /**< DOS_MBR_PARTTBL_OFFSET成员 */
+        addr = (parent->lba_start + rel) * block_device->block_size;
+        addr += DOS_MBR_PARTTBL_OFFSET;
         read = vmm_block_device_read(block_device, (uint8_t *)&part[0], addr, sizeof(part)); /**< 分区 */
 
         if (read != sizeof(part)) {
@@ -171,7 +171,7 @@ static void dos_process_extended_part(vmm_block_device_t *block_device, struct d
         }
 
         for (i = 0; i < 2; i++) {
-            part[i].lba_start    = vmm_le32_to_cpu(part[i].lba_start); /**< 分区 */
+            part[i].lba_start    = vmm_le32_to_cpu(part[i].lba_start);    /**< 分区 */
             part[i].sector_count = vmm_le32_to_cpu(part[i].sector_count); /**< 分区 */
         }
 
@@ -193,14 +193,14 @@ static void dos_process_extended_part(vmm_block_device_t *block_device, struct d
         }
 
         /* Process first entry */
-        addr = parent->lba_start + rel + part[0].lba_start; /**< 分区 */
+        addr = parent->lba_start + rel + part[0].lba_start;                          /**< 分区 */
         rc   = vmm_block_device_add_child(block_device, addr, part[0].sector_count); /**< 分区 */
 
-        if (rc) {
+        if (rc != 0) {
             vmm_printf(
                 "%s: failed to add extended partition "
-                "(error %d)\n", /**< %d)\n"成员 */
-                block_device->name, rc); /**< rc)成员 */
+                "(error %d)\n",
+                block_device->name, rc);
             return;
         }
 
@@ -231,7 +231,7 @@ static void dos_process_primary_part(vmm_block_device_t *block_device, struct do
     /* Add primary partition as child block device */
     rc = vmm_block_device_add_child(block_device, part->lba_start, part->sector_count);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("%s: failed to add primary partition (error %d)\n", block_device->name, rc);
     }
 }
@@ -244,9 +244,9 @@ static void dos_process_primary_part(vmm_block_device_t *block_device, struct do
 static int dos_parse_part(vmm_block_device_t *block_device)
 {
     uint64_t             read;
-    uint16_t i;
-    uint16_t sign;
-    uint16_t process_count;
+    uint16_t             i;
+    uint16_t             sign;
+    uint16_t             process_count;
     struct dos_partition part[4];
 
     /* Check for DOS MBR signature */

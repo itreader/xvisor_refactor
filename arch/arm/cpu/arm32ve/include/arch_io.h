@@ -122,6 +122,13 @@
 #define arch_inw_p(p)     arch_inw((p))
 #define arch_inl_p(p)     arch_inl((p))
 
+/**
+ * @brief 从 I/O 端口连续读取若干个 8 位数据
+ *
+ * @param p I/O 端口地址
+ * @param b 接收缓冲区
+ * @param c 要读取的字节数（c 为 0 时不执行任何操作）
+ */
 static inline void arch_insb(uint64_t p, void *b, int c)
 {
     if (c) {
@@ -134,6 +141,13 @@ static inline void arch_insb(uint64_t p, void *b, int c)
     }
 }
 
+/**
+ * @brief 从 I/O 端口连续读取若干个 16 位数据
+ *
+ * @param p I/O 端口地址
+ * @param b 接收缓冲区
+ * @param c 要读取的 16 位单元个数（c 为 0 时不执行任何操作）
+ */
 static inline void arch_insw(uint64_t p, void *b, int c)
 {
     if (c) {
@@ -146,6 +160,13 @@ static inline void arch_insw(uint64_t p, void *b, int c)
     }
 }
 
+/**
+ * @brief 从 I/O 端口连续读取若干个 32 位数据
+ *
+ * @param p I/O 端口地址
+ * @param b 接收缓冲区
+ * @param c 要读取的 32 位单元个数（c 为 0 时不执行任何操作）
+ */
 static inline void arch_insl(uint64_t p, void *b, int c)
 {
     if (c) {
@@ -158,6 +179,13 @@ static inline void arch_insl(uint64_t p, void *b, int c)
     }
 }
 
+/**
+ * @brief 向 I/O 端口连续写出若干个 8 位数据
+ *
+ * @param p I/O 端口地址
+ * @param b 发送缓冲区
+ * @param c 要写出的字节数（c 为 0 时不执行任何操作）
+ */
 static inline void arch_outsb(uint64_t p, const void *b, int c)
 {
     if (c) {
@@ -169,6 +197,13 @@ static inline void arch_outsb(uint64_t p, const void *b, int c)
     }
 }
 
+/**
+ * @brief 向 I/O 端口连续写出若干个 16 位数据
+ *
+ * @param p I/O 端口地址
+ * @param b 发送缓冲区
+ * @param c 要写出的 16 位单元个数（c 为 0 时不执行任何操作）
+ */
 static inline void arch_outsw(uint64_t p, const void *b, int c)
 {
     if (c) {
@@ -180,6 +215,13 @@ static inline void arch_outsw(uint64_t p, const void *b, int c)
     }
 }
 
+/**
+ * @brief 向 I/O 端口连续写出若干个 32 位数据
+ *
+ * @param p I/O 端口地址
+ * @param b 发送缓冲区
+ * @param c 要写出的 32 位单元个数（c 为 0 时不执行任何操作）
+ */
 static inline void arch_outsl(uint64_t p, const void *b, int c)
 {
     if (c) {

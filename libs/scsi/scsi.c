@@ -18,7 +18,7 @@
  *
  * @file scsi.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief SCSI generic library
+ * @brief SCSI 通用命令库
  *
  * This file is partly adapted from u-boot sources:
  * <u-boot>/common/usb_storage.c
@@ -59,6 +59,21 @@ const unsigned char scsi_direction[256 / 8] = {0x28, 0x81, 0x14, 0x14, 0x20, 0x0
                                                0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 VMM_ERR_XPORT_SYMBOL(scsi_direction);
 
+/**
+ * @brief 发送 INQUIRY 命令读取标准查询数据
+ *
+ * @details 要求 srb->data 非空且 datalen 不少于 36 字节，然后最多重试 5 次
+ *          发送 12 字节 CDB，仅请求 36 字节标准查询数据；无论成败都会把
+ *          srb->datalen 恢复为调用前的值。
+ *
+ * @param[in,out] srb SCSI 请求块，命令字段与数据长度会被临时改写
+ * @param[in] tr SCSI 传输层操作集合
+ * @param[in] private 传给传输层的私有参数
+ *
+ * @return VMM_OK 表示成功；参数非法返回 VMM_ERR_INVALID；重试耗尽返回
+ *         VMM_ERR_FAIL；其余为传输层错误码
+ */
+
 int scsi_inquiry(struct scsi_request *srb, struct scsi_transport *tr, void *private)
 {
     int      retry, rc = VMM_OK;
@@ -98,6 +113,20 @@ int scsi_inquiry(struct scsi_request *srb, struct scsi_transport *tr, void *priv
 
 VMM_ERR_XPORT_SYMBOL(scsi_inquiry);
 
+/**
+ * @brief 发送 REQUEST SENSE 命令获取上次命令的感知数据
+ *
+ * @details 使用按缓存行对齐的临时缓冲区承载感知数据，避免非对齐访问；
+ *          命令完成后恢复 srb 原有的 data/datalen，并把感知数据拷贝回
+ *          srb->sense_buf。
+ *
+ * @param[in,out] srb SCSI 请求块，临时改写命令、数据指针与长度
+ * @param[in] tr SCSI 传输层操作集合
+ * @param[in] private 传给传输层的私有参数
+ *
+ * @return 传输层返回的错误码，VMM_OK 表示成功
+ */
+
 int scsi_request_sense(struct scsi_request *srb, struct scsi_transport *tr, void *private)
 {
     int                               rc;
@@ -129,6 +158,25 @@ int scsi_request_sense(struct scsi_request *srb, struct scsi_transport *tr, void
 }
 
 VMM_ERR_XPORT_SYMBOL(scsi_request_sense);
+
+/**
+ * @brief 轮询 TEST UNIT READY 直到设备就绪
+ *
+ * @details 发送不带数据的 TEST UNIT READY，失败时再发送 REQUEST SENSE；
+ *          若感知键为 0x02 且 ASC 为 0x3a（介质不存在）立即返回
+ *          VMM_ERR_NODEV，否则延时 100ms 后继续重试。退出时恢复 srb 的
+ *          data/datalen。
+ *
+ * @param[in,out] srb SCSI 请求块，临时改写命令与数据字段
+ * @param[in] tr SCSI 传输层操作集合
+ * @param[in] private 传给传输层的私有参数
+ *
+ * @return VMM_OK 表示设备就绪；VMM_ERR_INVALID 表示参数非法；
+ *         VMM_ERR_NODEV 表示介质不存在；其余为传输层或感知命令错误码
+ *
+ * @note 重试计数采用 do...while(retries--) 的后置自减，初值 10 时实际最多
+ *       执行 11 次尝试，与通常理解的“重试 10 次”存在一次偏差。属代码现状，本批仅登记不改。
+ */
 
 int scsi_test_unit_ready(struct scsi_request *srb, struct scsi_transport *tr, void *private)
 {
@@ -186,6 +234,20 @@ int scsi_test_unit_ready(struct scsi_request *srb, struct scsi_transport *tr, vo
 
 VMM_ERR_XPORT_SYMBOL(scsi_test_unit_ready);
 
+/**
+ * @brief 发送 READ CAPACITY(10) 命令读取设备容量
+ *
+ * @details 要求 srb->data 非空且 datalen 至少 8 字节；循环使用初值为 3 的
+ *          重试计数，成功后提前退出，退出时恢复 srb->datalen。
+ *
+ * @param[in,out] srb SCSI 请求块，临时改写命令与数据长度
+ * @param[in] tr SCSI 传输层操作集合
+ * @param[in] private 传给传输层的私有参数
+ *
+ * @return VMM_OK 表示成功；参数非法返回 VMM_ERR_INVALID；重试耗尽返回
+ *         VMM_ERR_FAIL；其余为传输层错误码
+ */
+
 int scsi_read_capacity(struct scsi_request *srb, struct scsi_transport *tr, void *private)
 {
     int      rc = VMM_ERR_FAIL, retry = 3;
@@ -219,6 +281,21 @@ int scsi_read_capacity(struct scsi_request *srb, struct scsi_transport *tr, void
 
 VMM_ERR_XPORT_SYMBOL(scsi_read_capacity);
 
+/**
+ * @brief 构造并发送 READ(10) 命令
+ *
+ * @details 填充 12 字节 CDB 中的 LUN、起始 LBA（4 字节大端）和块数，
+ *          数据缓冲区与传输长度沿用 srb 中已设置的值。
+ *
+ * @param[in,out] srb SCSI 请求块，命令字段会被改写
+ * @param[in] start 起始逻辑块地址
+ * @param[in] blocks 本次传输的块数
+ * @param[in] tr SCSI 传输层操作集合
+ * @param[in] private 传给传输层的私有参数
+ *
+ * @return VMM_OK 表示成功；参数非法返回 VMM_ERR_INVALID；其余为传输层错误码
+ */
+
 int scsi_read10(struct scsi_request *srb, uint64_t start, unsigned short blocks, struct scsi_transport *tr, void *private)
 {
     if (!srb || !tr || !tr->transport) {
@@ -241,6 +318,21 @@ int scsi_read10(struct scsi_request *srb, uint64_t start, unsigned short blocks,
 }
 
 VMM_ERR_XPORT_SYMBOL(scsi_read10);
+
+/**
+ * @brief 构造并发送 WRITE(10) 命令
+ *
+ * @details 填充 12 字节 CDB 中的 LUN、起始 LBA（4 字节大端）和块数，
+ *          数据缓冲区与传输长度沿用 srb 中已设置的值。
+ *
+ * @param[in,out] srb SCSI 请求块，命令字段会被改写
+ * @param[in] start 起始逻辑块地址
+ * @param[in] blocks 本次传输的块数
+ * @param[in] tr SCSI 传输层操作集合
+ * @param[in] private 传给传输层的私有参数
+ *
+ * @return VMM_OK 表示成功；参数非法返回 VMM_ERR_INVALID；其余为传输层错误码
+ */
 
 int scsi_write10(struct scsi_request *srb, uint64_t start, unsigned short blocks, struct scsi_transport *tr, void *private)
 {
@@ -265,6 +357,16 @@ int scsi_write10(struct scsi_request *srb, uint64_t start, unsigned short blocks
 
 VMM_ERR_XPORT_SYMBOL(scsi_write10);
 
+/**
+ * @brief 复位 SCSI 传输层
+ *
+ * @param[in] tr SCSI 传输层操作集合，必须提供 reset 回调
+ * @param[in] private 传给复位回调的私有参数
+ *
+ * @return VMM_OK 表示成功；tr 为空或未提供 reset 回调时返回
+ *         VMM_ERR_INVALID；其余为复位回调的返回值
+ */
+
 int scsi_reset(struct scsi_transport *tr, void *private)
 {
     if (!tr || !tr->reset) {
@@ -275,6 +377,22 @@ int scsi_reset(struct scsi_transport *tr, void *private)
 }
 
 VMM_ERR_XPORT_SYMBOL(scsi_reset);
+
+/**
+ * @brief 查询 SCSI 设备信息并填充 scsi_info
+ *
+ * @details 依次执行 INQUIRY、TEST UNIT READY 和 READ CAPACITY，解析
+ *          厂商/产品/版本字符串、容量（块数为最后 LBA 加一）与块大小；
+ *          默认只读，外设类型为 0x00/0x0C/0x0E/0x0F 时置为可读写，
+ *          最后在提供时调用 info_fixup 回调修正信息。
+ *
+ * @param[out] info 输出的设备信息，进入时会被清零
+ * @param[in] lun 逻辑单元号
+ * @param[in] tr SCSI 传输层操作集合
+ * @param[in] private 传给传输层的私有参数
+ *
+ * @return VMM_OK 表示成功；参数非法返回 VMM_ERR_INVALID；其余为各子命令的错误码
+ */
 
 int scsi_get_info(struct scsi_info *info, uint32_t lun, struct scsi_transport *tr, void *private)
 {

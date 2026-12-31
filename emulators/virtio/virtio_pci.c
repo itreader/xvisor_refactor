@@ -18,7 +18,7 @@
  *
  * @file virtio_pci.c
  * @author Himanshu Chauhan <hschauhan@nulltrace.org>
- * @brief Virtio PCI Transport Layer Emulator
+ * @brief VirtIO PCI传输层模拟器
  */
 
 #include <emu/pci/pci_emu_core.h>
@@ -30,14 +30,20 @@
 #include <vmm_modules.h>
 #include <vmm_stdio.h>
 
+/** @brief VirtIO最大设备ID */
 #define VIRTIO_MAX_DEVICE_ID          10
+/** @brief VirtIO最小设备ID */
 #define VIRTIO_MIN_DEVICE_ID          1
 
+/** @brief VirtIO PCI厂商ID */
 #define VIRTIO_PCI_VENDOR_ID          0x1af4
+/** @brief VirtIO PCI设备ID基址 */
 #define VIRTIO_PCI_DEVICE_ID_BASE     0x1000
 
+/** @brief 根据设备ID计算VirtIO PCI设备ID */
 #define GET_VIRTIO_PCI_DEVICE_ID(did) (VIRTIO_PCI_DEVICE_ID_BASE + did)
 
+/** @brief VirtIO PCI模拟器优先级 */
 #define VIRTIO_PCI_EMU_IPRIORITY      (PCI_EMU_CORE_IPRIORITY + VMM_VIRTIO_IPRIORITY + 1)
 
 #define MODULE_DESC                   "Virtio PCI Transport Layer"
@@ -47,13 +53,24 @@
 #define MODULE_INIT                   virtio_pci_emulator_init
 #define MODULE_EXIT                   virtio_pci_emulator_exit
 
+/**
+ * @brief VirtIO PCI设备结构体
+ *
+ * 包含客户机指针、VirtIO设备、PCI配置空间和中断号。
+ */
 struct virtio_pci_dev {
-    struct vmm_guest            *guest;
-    struct vmm_virtio_device     dev;
-    struct vmm_virtio_pci_config config;
-    uint32_t                     irq;
+    struct vmm_guest            *guest;  /**<  所属客户机 */
+    struct vmm_virtio_device     dev;    /**<  VirtIO设备实例 */
+    struct vmm_virtio_pci_config config; /**<  VirtIO PCI配置空间 */
+    uint32_t                     irq;    /**<  中断号 */
 };
 
+/**
+ * @brief VirtIO PCI虚拟队列通知回调
+ * @param dev VirtIO设备指针
+ * @param vq 虚拟队列编号
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_notify(struct vmm_virtio_device *dev, uint32_t vq)
 {
     struct virtio_pci_dev *m = dev->tra_data;
@@ -65,6 +82,14 @@ static int virtio_pci_notify(struct vmm_virtio_device *dev, uint32_t vq)
     return VMM_OK;
 }
 
+/**
+ * @brief 读取VirtIO PCI配置空间寄存器
+ * @param m VirtIO PCI设备指针
+ * @param offset 寄存器偏移
+ * @param dst 输出缓冲区
+ * @param dst_len 读取长度
+ * @return VMM_OK 成功，VMM_ERR_INVALID 无效偏移
+ */
 int virtio_pci_config_read(struct virtio_pci_dev *m, uint32_t offset, void *dst, uint32_t dst_len)
 {
     int rc = VMM_OK;
@@ -102,6 +127,17 @@ int virtio_pci_config_read(struct virtio_pci_dev *m, uint32_t offset, void *dst,
     return rc;
 }
 
+/**
+ * @brief 读取VirtIO PCI I/O空间
+ * @param m VirtIO PCI设备指针
+ * @param offset I/O偏移
+ * @param dst 输出值
+ * @param dst_len 读取长度
+ * @return VMM_OK 成功，其他值表示失败
+ *
+ * 如果偏移在配置空间范围内，则转发给VirtIO配置读取；
+ * 否则读取标准VirtIO PCI寄存器。
+ */
 static int virtio_pci_read(struct virtio_pci_dev *m, uint32_t offset, uint32_t *dst, uint32_t dst_len)
 {
     /* Device specific config write */
@@ -113,6 +149,14 @@ static int virtio_pci_read(struct virtio_pci_dev *m, uint32_t offset, uint32_t *
     return virtio_pci_config_read(m, offset, dst, dst_len);
 }
 
+/**
+ * @brief 写入VirtIO PCI配置空间寄存器
+ * @param m VirtIO PCI设备指针
+ * @param offset 寄存器偏移
+ * @param src 输入数据
+ * @param src_len 写入长度
+ * @return VMM_OK 成功，VMM_ERR_INVALID 无效偏移
+ */
 static int virtio_pci_config_write(struct virtio_pci_dev *m, uint32_t offset, void *src, uint32_t src_len)
 {
     int      rc  = VMM_OK;
@@ -158,6 +202,15 @@ static int virtio_pci_config_write(struct virtio_pci_dev *m, uint32_t offset, vo
     return rc;
 }
 
+/**
+ * @brief 写入VirtIO PCI I/O空间
+ * @param m VirtIO PCI设备指针
+ * @param offset I/O偏移
+ * @param src_mask 写入掩码
+ * @param src 写入数据
+ * @param src_len 写入长度
+ * @return VMM_OK 成功，其他值表示失败
+ */
 static int virtio_pci_write(struct virtio_pci_dev *m, uint32_t offset, uint32_t src_mask, uint32_t src, uint32_t src_len)
 {
     src = src & ~src_mask;
@@ -171,16 +224,31 @@ static int virtio_pci_write(struct virtio_pci_dev *m, uint32_t offset, uint32_t 
     return virtio_pci_config_write(m, offset, &src, src_len);
 }
 
+/** @brief VirtIO PCI传输层操作集 */
 static struct vmm_virtio_transport pci_tra = {
     .name   = "virtio_pci",
     .notify = virtio_pci_notify,
 };
 
+/**
+ * @brief VirtIO PCI设备复位
+ * @param pdev PCI设备指针
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_emulator_reset(struct pci_device *pdev)
 {
     return VMM_OK;
 }
 
+/**
+ * @brief VirtIO PCI设备探测
+ * @param pdev PCI设备指针
+ * @param guest 客户机指针
+ * @param eid 设备树匹配节点ID
+ * @return VMM_OK 成功，VMM_ERR_FAIL 设备ID无效
+ *
+ * 设置VirtIO设备的厂商ID和设备ID。
+ */
 static int virtio_pci_emulator_probe(struct pci_device *pdev, struct vmm_guest *guest, const struct vmm_device_tree_nodeid *eid)
 {
     struct pci_class *class = PCI_DEVICE_TO_CLASS(pdev);
@@ -200,11 +268,23 @@ static int virtio_pci_emulator_probe(struct pci_device *pdev, struct vmm_guest *
     return VMM_OK;
 }
 
+/**
+ * @brief VirtIO PCI设备移除
+ * @param pdev PCI设备指针
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_emulator_remove(struct pci_device *pdev)
 {
     return VMM_OK;
 }
 
+/**
+ * @brief VirtIO PCI BAR 8位读取
+ * @param edev 模拟设备指针
+ * @param offset BAR内偏移
+ * @param dst 输出值
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_bar_read8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t *dst)
 {
     int      rc;
@@ -219,6 +299,13 @@ static int virtio_pci_bar_read8(vmm_emulate_device_t *edev, physical_addr_t offs
     return rc;
 }
 
+/**
+ * @brief VirtIO PCI BAR 16位读取
+ * @param edev 模拟设备指针
+ * @param offset BAR内偏移
+ * @param dst 输出值
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_bar_read16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t *dst)
 {
     int      rc;
@@ -233,26 +320,61 @@ static int virtio_pci_bar_read16(vmm_emulate_device_t *edev, physical_addr_t off
     return rc;
 }
 
+/**
+ * @brief VirtIO PCI BAR 32位读取
+ * @param edev 模拟设备指针
+ * @param offset BAR内偏移
+ * @param dst 输出值
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_bar_read32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t *dst)
 {
     return virtio_pci_read(edev->private, offset, dst, 4);
 }
 
+/**
+ * @brief VirtIO PCI BAR 8位写入
+ * @param edev 模拟设备指针
+ * @param offset BAR内偏移
+ * @param src 写入值
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_bar_write8(vmm_emulate_device_t *edev, physical_addr_t offset, uint8_t src)
 {
     return virtio_pci_write(edev->private, offset, 0xFFFFFF00, src, 1);
 }
 
+/**
+ * @brief VirtIO PCI BAR 16位写入
+ * @param edev 模拟设备指针
+ * @param offset BAR内偏移
+ * @param src 写入值
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_bar_write16(vmm_emulate_device_t *edev, physical_addr_t offset, uint16_t src)
 {
     return virtio_pci_write(edev->private, offset, 0xFFFF0000, src, 2);
 }
 
+/**
+ * @brief VirtIO PCI BAR 32位写入
+ * @param edev 模拟设备指针
+ * @param offset BAR内偏移
+ * @param src 写入值
+ * @return VMM_OK 成功
+ */
 static int virtio_pci_bar_write32(vmm_emulate_device_t *edev, physical_addr_t offset, uint32_t src)
 {
     return virtio_pci_write(edev->private, offset, 0x00000000, src, 4);
 }
 
+/**
+ * @brief VirtIO PCI BAR复位
+ * @param edev 模拟设备指针
+ * @return VMM_OK 成功
+ *
+ * 重置VirtIO PCI配置空间和中断状态。
+ */
 static int virtio_pci_bar_reset(vmm_emulate_device_t *edev)
 {
     struct virtio_pci_dev *m  = edev->private;
@@ -265,6 +387,13 @@ static int virtio_pci_bar_reset(vmm_emulate_device_t *edev)
     return vmm_virtio_reset(&m->dev);
 }
 
+/**
+ * @brief VirtIO PCI BAR移除
+ * @param edev 模拟设备指针
+ * @return VMM_OK 成功
+ *
+ * 注销VirtIO设备并释放内存。
+ */
 static int virtio_pci_bar_remove(vmm_emulate_device_t *edev)
 {
     struct virtio_pci_dev *vdev = edev->private;
@@ -278,6 +407,16 @@ static int virtio_pci_bar_remove(vmm_emulate_device_t *edev)
     return VMM_OK;
 }
 
+/**
+ * @brief VirtIO PCI BAR设备探测
+ * @param guest 客户机指针
+ * @param edev 模拟设备指针
+ * @param eid 设备树匹配节点ID
+ * @return VMM_OK 成功，其他值表示失败
+ *
+ * 分配VirtIO PCI设备结构体，读取设备树配置，
+ * 并注册VirtIO设备。
+ */
 static int virtio_pci_bar_probe(struct vmm_guest *guest, vmm_emulate_device_t *edev, const struct vmm_device_tree_nodeid *eid)
 {
     int                    rc = VMM_OK;
@@ -328,6 +467,7 @@ virtio_pci_probe_done:
     return rc;
 }
 
+/** @brief VirtIO PCI模拟器设备树匹配表 */
 static struct vmm_device_tree_nodeid virtio_pci_emuid_table[] = {
     {
      .type       = "virtio",
@@ -336,6 +476,7 @@ static struct vmm_device_tree_nodeid virtio_pci_emuid_table[] = {
     {/* end of list */                     },
 };
 
+/** @brief VirtIO PCI设备模拟器实例 */
 static struct pci_dev_emulator virtio_pci_emulator = {
     .name        = "virtio-pci",
     .match_table = virtio_pci_emuid_table,
@@ -344,6 +485,7 @@ static struct pci_dev_emulator virtio_pci_emulator = {
     .remove      = virtio_pci_emulator_remove,
 };
 
+/** @brief VirtIO PCI BAR模拟器设备树匹配表 */
 static struct vmm_device_tree_nodeid virtio_pci_bar_emulator_emuid_table[] = {
     {
      .type       = "virtio",
@@ -352,6 +494,7 @@ static struct vmm_device_tree_nodeid virtio_pci_bar_emulator_emuid_table[] = {
     {/* end of list */                     },
 };
 
+/** @brief VirtIO PCI BAR模拟器实例 */
 static vmm_emulator_t virtio_bar_emulator = {
     .name        = "virtio-pci-bar",
     .match_table = virtio_pci_bar_emulator_emuid_table,
@@ -367,6 +510,12 @@ static vmm_emulator_t virtio_bar_emulator = {
     .remove      = virtio_pci_bar_remove,
 };
 
+/**
+ * @brief VirtIO PCI模拟器模块初始化
+ * @return VMM_OK 成功，其他值表示失败
+ *
+ * 注册VirtIO PCI设备模拟器和BAR模拟器。
+ */
 static int __init virtio_pci_emulator_init(void)
 {
     int rc;
@@ -378,6 +527,11 @@ static int __init virtio_pci_emulator_init(void)
     return vmm_device_emulate_register_emulator(&virtio_bar_emulator);
 }
 
+/**
+ * @brief VirtIO PCI模拟器模块退出
+ *
+ * 注销VirtIO PCI设备模拟器和BAR模拟器。
+ */
 static void __exit virtio_pci_emulator_exit(void)
 {
     pci_emu_unregister_device(&virtio_pci_emulator);

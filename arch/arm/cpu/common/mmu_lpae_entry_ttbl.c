@@ -46,6 +46,24 @@ extern uint8_t default_terminal_early_base[];
 #define PAGE_TABLE_SIZE_SHIFT  ARCH_MMU_STAGE1_NONROOT_SIZE_ORDER
 #define PAGE_TABLE_ENTCNT      (PAGE_TABLE_SIZE / sizeof(arch_pte_t))
 
+/**
+ * @brief 在早期启动阶段建立一段虚拟地址到物理地址的页表映射
+ *
+ * @details 把 map_start/map_end/pa_start 按 4KB 页对齐后逐页填写 LPAE 三级页表：
+ *          L1 项有效时复用已有 L2 表，否则从非根页表池取一张清零后挂上；L2 到 L3
+ *          同理；L3 项已有效则保持原映射不覆盖，否则按 aindex 属性、可写标志、
+ *          内层可共享与 Non-secure 标志生成表项。页表池用尽（达到
+ *          PAGE_TABLE_COUNT）时原地死循环。
+ *
+ * @param[in,out] lpae_entry 页表控制块，记录根表基址、下一张空闲表与已用表数
+ * @param[in] map_start 映射虚拟地址区间起点（含）
+ * @param[in] map_end 映射虚拟地址区间终点（不含）
+ * @param[in] pa_start 区间起点对应的物理地址
+ * @param[in] aindex 页表项内存属性索引（如 AINDEX_NORMAL_WB、AINDEX_DEVICE_nGnRE）
+ * @param[in] writeable TRUE 表示映射为可读写，FALSE 表示只读
+ *
+ * @note 页表池耗尽时以空循环挂死且无任何输出，属代码现状，本批仅登记不改。
+ */
 void __attribute__((section(".entry"))) __setup_initial_ttbl(
     struct mmu_lpae_entry_ctrl *lpae_entry, virtual_addr_t map_start, virtual_addr_t map_end, virtual_addr_t pa_start, uint32_t aindex,
     bool writeable)
@@ -71,8 +89,9 @@ void __attribute__((section(".entry"))) __setup_initial_ttbl(
         } else {
             /* Allocate new level2 table */
             if (lpae_entry->ttable_count == PAGE_TABLE_COUNT) {
-                while (1)
-                    ; /* No initial table available */
+                for (;;) {
+                    /* No initial table available */
+                }
             }
 
             for (i = 0; i < PAGE_TABLE_ENTCNT; i++) {
@@ -95,8 +114,9 @@ void __attribute__((section(".entry"))) __setup_initial_ttbl(
         } else {
             /* Allocate new level3 table */
             if (lpae_entry->ttable_count == PAGE_TABLE_COUNT) {
-                while (1)
-                    ; /* No initial table available */
+                for (;;) {
+                    /* No initial table available */
+                }
             }
 
             for (i = 0; i < PAGE_TABLE_ENTCNT; i++) {
@@ -172,18 +192,49 @@ DECLARE_SECTION(rodata);
         &(ENTRY), to_exec_va(SECTION_ADDR_START(SECTION)), to_exec_va(SECTION_ADDR_END(SECTION)), to_load_pa(SECTION_ADDR_START(SECTION)),           \
         AINDEX_NORMAL_WB, FALSE)
 
+/**
+ * @brief 读取设备树 Blob 的总长度
+ *
+ * @details 先检查首字的 FDT magic，不匹配时原地死循环（此时尚无可用控制台）；
+ *          校验通过后返回头部第二个 32 位字段（totalsize）。
+ *
+ * @param[in] dtb_start 设备树 Blob 的物理起始地址
+ *
+ * @return 设备树 Blob 的总字节数
+ *
+ * @note magic 校验失败即以空循环挂死，属代码现状，本批仅登记不改。
+ */
 virtual_size_t __attribute__((section(".entry"))) _fdt_size(virtual_addr_t dtb_start)
 {
     uint32_t *src = (uint32_t *)dtb_start;
 
     if (rev32(src[0]) != FDT_MAGIC) {
-        while (1)
-            ; /* Hang !!! */
+        for (;;) {
+            /* Hang !!! */
+        }
     }
 
     return rev32(src[1]);
 }
 
+/**
+ * @brief 复位时建立最初的恒等/重定位页表并保存设备树地址
+ *
+ * @details 以物理地址访问根页表与页表池：先失效对应 cache 范围并清零根表；随后
+ *          按需映射早期调试串口（CONFIG_ARCH_GENERIC_DEFTERM_EARLY）、text、
+ *          init_text、cpuinit、spinlock、rodata 等只读段，再映射镜像其余部分，
+ *          最后定位 DTB：由 exec_start 减去 FDT 总长度算出设备树虚拟基址，把
+ *          device_tree_phys_base、device_tree_virt_base、device_tree_virt_size、
+ *          device_tree_virt 写入全局变量（以物理地址访问），并为 DTB 建立映射。
+ *
+ * @param[in] load_start 镜像加载（物理）地址起点
+ * @param[in] load_end 镜像加载（物理）地址终点
+ * @param[in] exec_start 镜像执行的虚拟地址起点
+ * @param[in] dtb_start 设备树 Blob 的物理起始地址
+ *
+ * @note 必须在 MMU 关闭时由主 CPU 调用，且实现中不能依赖普通全局变量与函数，
+ *       属代码现状，本批仅登记不改。
+ */
 void __attribute__((section(".entry"))) _setup_initial_ttbl(
     virtual_addr_t load_start, virtual_addr_t load_end, virtual_addr_t exec_start, virtual_addr_t dtb_start)
 {

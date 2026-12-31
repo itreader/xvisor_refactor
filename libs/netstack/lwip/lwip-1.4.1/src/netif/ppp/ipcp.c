@@ -1,4 +1,8 @@
-/** In contrast to pppd 2.3.1, DNS support has been added, proxy-ARP and
+/**
+ * @file ipcp.c
+ * @brief IPCP（IP 控制协议）实现：协商本端/对端 IP 地址、DNS 与 VJ 压缩参数。
+ *
+ * In contrast to pppd 2.3.1, DNS support has been added, proxy-ARP and
     dial-on-demand has been stripped. */
 /*****************************************************************************
  * ipcp.c - Network PPP IP Control Protocol program file.
@@ -163,8 +167,15 @@ static void ipcp_clear_addrs(int);
 
 #define CODENAME(x)    ((x) == CONFACK ? "ACK" : (x) == CONFNAK ? "NAK" : "REJ")
 
-/*
- * ipcp_init - Initialize IPCP.
+/**
+ * @brief 初始化 IPCP 单元。
+ *
+ * @details 绑定 FSM 的单元号、协议号和回调表并调用 fsm_init()；清空
+ *          want/allow 选项后，默认启用地址协商，按 VJ_SUPPORT 决定是否
+ *          启用 VJ 压缩（协议 IPCP_VJ_COMP、maxslotindex 为 MAX_SLOTS-1），
+ *          本端 cflag 为 0、允许对端 cflag 为 1，双方都请求默认路由。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ipcp_init(int unit)
 {
@@ -203,58 +214,90 @@ static void ipcp_init(int unit)
     ao->default_route = 1;
 }
 
-/*
- * ipcp_open - IPCP is allowed to come up.
+/**
+ * @brief 允许 IPCP 启动。
+ *
+ * @details 直接调用 fsm_open() 驱动 IPCP 状态机。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ipcp_open(int unit)
 {
     fsm_open(&ipcp_fsm[unit]);
 }
 
-/*
- * ipcp_close - Take IPCP down.
+/**
+ * @brief 关闭 IPCP。
+ *
+ * @details 调用 fsm_close() 进入关闭流程，并携带终止原因。
+ *
+ * @param[in] unit   PPP 单元号。
+ * @param[in] reason 终止原因字符串，可为 NULL。
  */
 static void ipcp_close(int unit, char *reason)
 {
     fsm_close(&ipcp_fsm[unit], reason);
 }
 
-/*
- * ipcp_lowerup - The lower layer is up.
+/**
+ * @brief 通知 IPCP 底层链路已就绪。
+ *
+ * @details 调用 fsm_lowerup() 推进状态机。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ipcp_lowerup(int unit)
 {
     fsm_lowerup(&ipcp_fsm[unit]);
 }
 
-/*
- * ipcp_lowerdown - The lower layer is down.
+/**
+ * @brief 通知 IPCP 底层链路已关闭。
+ *
+ * @details 调用 fsm_lowerdown() 推进状态机。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ipcp_lowerdown(int unit)
 {
     fsm_lowerdown(&ipcp_fsm[unit]);
 }
 
-/*
- * ipcp_input - Input IPCP packet.
+/**
+ * @brief 处理收到的 IPCP 报文。
+ *
+ * @details 把报文交给 fsm_input() 做头部校验和 code 分派。
+ *
+ * @param[in] unit PPP 单元号。
+ * @param[in] p    报文起始地址。
+ * @param[in] len  报文长度。
  */
 static void ipcp_input(int unit, uint8_t *p, int len)
 {
     fsm_input(&ipcp_fsm[unit], p, len);
 }
 
-/*
- * ipcp_protrej - A Protocol-Reject was received for IPCP.
+/**
+ * @brief 收到针对 IPCP 的 Protocol-Reject。
  *
- * Pretend the lower layer went down, so we shut up.
+ * @details 调用 fsm_lowerdown() 假装底层已关闭，从而停止 IPCP 协商。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ipcp_protrej(int unit)
 {
     fsm_lowerdown(&ipcp_fsm[unit]);
 }
 
-/*
- * ipcp_resetci - Reset our CI.
+/**
+ * @brief 重置本端待协商的配置信息。
+ *
+ * @details 根据本端与对端是否允许地址协商设置 req_addr；ouraddr/hisaddr
+ *          为 0 时分别置位 accept_local/accept_remote；按 usepeerdns 决定
+ *          是否请求主/次 DNS；最后把 want 选项复制到 got 选项并清零
+ *          cis_received 计数。
+ *
+ * @param[in,out] f IPCP 的 FSM 实例。
  */
 static void ipcp_resetci(fsm *f)
 {
@@ -277,8 +320,16 @@ static void ipcp_resetci(fsm *f)
     cis_received[f->unit]    = 0;
 }
 
-/*
- * ipcp_cilen - Return length of our CI.
+/**
+ * @brief 计算本端要发送的配置选项总长度。
+ *
+ * @details 若曾收到对端的旧格式地址/VJ 选项，则把本端选项退化为旧格式；
+ *          随后按 neg_addr、neg_vj、req_dns1、req_dns2 累加对应的
+ *          CILEN_ADDR/CILEN_ADDRS、CILEN_VJ/CILEN_COMPRESS、CILEN_ADDR。
+ *
+ * @param[in] f IPCP 的 FSM 实例。
+ *
+ * @return 配置选项的字节数。
  */
 static int ipcp_cilen(fsm *f)
 {
@@ -318,8 +369,16 @@ static int ipcp_cilen(fsm *f)
     return (LENCIADDR(go->neg_addr, go->old_addrs) + LENCIVJ(go->neg_vj, go->old_vj) + LENCIDNS(go->req_dns1) + LENCIDNS(go->req_dns2));
 }
 
-/*
- * ipcp_addci - Add our desired CIs to a packet.
+/**
+ * @brief 把本端配置选项写入报文缓冲区。
+ *
+ * @details 依次尝试写入地址、VJ 压缩、主/次 DNS 选项；缓冲区剩余长度
+ *          不足时关闭对应选项的 neg 标志并跳过；最后用实际写入的字节数
+ *          更新 *lenp。
+ *
+ * @param[in]     f    IPCP 的 FSM 实例。
+ * @param[in,out] ucp  输出缓冲区指针。
+ * @param[in,out] lenp 输入为缓冲区剩余长度，输出为已写入长度。
  */
 static void ipcp_addci(fsm *f, uint8_t *ucp, int *lenp)
 {
@@ -387,12 +446,17 @@ static void ipcp_addci(fsm *f, uint8_t *ucp, int *lenp)
     *lenp -= len;
 }
 
-/*
- * ipcp_ackci - Ack our CIs.
+/**
+ * @brief 校验对端 Configure-Ack 是否与已发送的选项一致。
  *
- * Returns:
- *  0 - Ack was bad.
- *  1 - Ack was good.
+ * @details 按发送顺序逐项检查选项类型、长度和取值，任何偏差都判为坏
+ *          Ack；全部消费完后要求 len 恰好为 0。
+ *
+ * @param[in] f   IPCP 的 FSM 实例。
+ * @param[in] p   Ack 中的选项数据。
+ * @param[in] len 选项数据长度。
+ *
+ * @return 1 表示 Ack 合法，0 表示非法。
  */
 static int ipcp_ackci(fsm *f, uint8_t *p, int len)
 {
@@ -500,14 +564,21 @@ bad:
     return (0);
 }
 
-/*
- * ipcp_nakci - Peer has sent a NAK for some of our CIs.
- * This should not modify any state if the Nak is bad
- * or if IPCP is in the LS_OPENED state.
+/**
+ * @brief 处理对端 Configure-Nak。
  *
- * Returns:
- *  0 - Nak was bad.
- *  1 - Nak was good.
+ * @details 按顺序解析被 Nak 的地址、VJ 压缩和 DNS 选项：在
+ *          accept_local/accept_remote 允许时采纳对端给出的地址；按对端建议
+ *          调小 maxslotindex、关闭 cflag 或退化为旧式 VJ；DNS 则直接采纳
+ *          对端值。对端额外提出而本端未发送的选项按规则接受地址、拒绝
+ *          压缩。只有 FSM 不处于 LS_OPENED 时才把临时选项写回 got；格式
+ *          不符则返回失败。
+ *
+ * @param[in,out] f   IPCP 的 FSM 实例。
+ * @param[in]     p   Nak 中的选项数据。
+ * @param[in]     len 选项数据长度。
+ *
+ * @return 1 表示 Nak 合法，0 表示非法。
  */
 static int ipcp_nakci(fsm *f, uint8_t *p, int len)
 {
@@ -687,6 +758,8 @@ static int ipcp_nakci(fsm *f, uint8_t *p, int len)
 
                 no.neg_addr = 1;
                 break;
+            default:
+                break;
         }
 
         p = next;
@@ -712,8 +785,18 @@ bad:
     return 0;
 }
 
-/*
- * ipcp_rejci - Reject some of our CIs.
+/**
+ * @brief 处理对端 Configure-Reject。
+ *
+ * @details 按发送顺序核对被拒绝选项的类型、长度和值，匹配后清除临时
+ *          选项中对应的 neg 标志；只有 FSM 不处于 LS_OPENED 时才写回 got；
+ *          存在无法匹配的选项或剩余数据时返回失败。
+ *
+ * @param[in,out] f   IPCP 的 FSM 实例。
+ * @param[in]     p   Reject 中的选项数据。
+ * @param[in]     len 选项数据长度。
+ *
+ * @return 1 表示 Reject 合法，0 表示非法。
  */
 static int ipcp_rejci(fsm *f, uint8_t *p, int len)
 {
@@ -819,12 +902,21 @@ bad:
     return 0;
 }
 
-/*
- * ipcp_reqci - Check the peer's requested CIs and send appropriate response.
+/**
+ * @brief 检查对端 Configure-Request 并生成应答。
  *
- * Returns: CONFACK, CONFNAK or CONFREJ and input packet modified
- * appropriately.  If reject_if_disagree is non-zero, doesn't return
- * CONFNAK; returns CONFREJ if it can't return CONFACK.
+ * @details 逐项解析地址、主/次 DNS、主/次 WINS 和 VJ 压缩选项，依据
+ *          allow 选项判断 ACK/NAK/REJ；需要 NAK 时就地改写选项值为本端
+ *          建议值，并把输出压缩为“已 ACK 前缀 + 首个失败项”。若未拒绝
+ *          整个报文、对端未提供地址而本端仍希望协商，则在末尾追加
+ *          CI_ADDR 并返回 NAK。函数通过 *len 返回实际输出长度。
+ *
+ * @param[in,out] f                  IPCP 的 FSM 实例。
+ * @param[in,out] inp                请求选项缓冲区，可能被就地改写。
+ * @param[in,out] len                输入为请求长度，输出为应答长度。
+ * @param[in]     reject_if_disagree 非 0 时不再发送 NAK，直接返回 REJ。
+ *
+ * @return CONFACK、CONFNAK 或 CONFREJ。
  */
 static int ipcp_reqci(fsm *f, uint8_t *inp /* Requested CIs */, int *len /* Length of requested CIs */, int reject_if_disagree)
 {
@@ -1191,10 +1283,17 @@ ip_check_options(uint64_t localAddr)
 }
 #endif
 
-/*
- * ipcp_up - IPCP has come UP.
+/**
+ * @brief IPCP 进入 LS_OPENED 后的接口配置。
  *
- * Configure the IP network interface appropriately and bring it up.
+ * @details 先调用 np_up()；补全缺省地址（对端未协商地址时使用
+ *          wo->hisaddr），要求本端与对端地址都非 0，否则关闭 IPCP；按需
+ *          上报 DNS；用 auth_ip_addr() 检查对端地址是否获授权；随后
+ *          sifvjcomp() 配置 VJ、GetMask() 计算掩码、sifaddr() 设置地址、
+ *          sifup() 启用接口、sifnpmode() 放行 IP，并按 default_route
+ *          安装默认路由（记录 default_route_set）；最后打印地址和 DNS。
+ *
+ * @param[in] f IPCP 的 FSM 实例。
  */
 static void ipcp_up(fsm *f)
 {
@@ -1280,11 +1379,13 @@ static void ipcp_up(fsm *f)
     }
 }
 
-/*
- * ipcp_down - IPCP has gone DOWN.
+/**
+ * @brief IPCP 离开 LS_OPENED 后的清理。
  *
- * Take the IP network interface down, clear its addresses
- * and delete routes through it.
+ * @details 调用 np_down()、关闭 VJ 压缩、sifdown() 关闭接口，并由
+ *          ipcp_clear_addrs() 撤销地址和默认路由。
+ *
+ * @param[in] f IPCP 的 FSM 实例。
  */
 static void ipcp_down(fsm *f)
 {
@@ -1296,8 +1397,13 @@ static void ipcp_down(fsm *f)
     ipcp_clear_addrs(f->unit);
 }
 
-/*
- * ipcp_clear_addrs() - clear the interface addresses, routes, etc.
+/**
+ * @brief 清理 IPCP 配置过的接口地址与路由。
+ *
+ * @details 若本单元安装过默认路由，则调用 cifdefaultroute() 删除并清除
+ *          标志；随后调用 cifaddr() 撤销本端/对端地址。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void ipcp_clear_addrs(int unit)
 {
@@ -1314,8 +1420,12 @@ static void ipcp_clear_addrs(int unit)
     cifaddr(unit, ouraddr, hisaddr);
 }
 
-/*
- * ipcp_finished - possibly shut down the lower layers.
+/**
+ * @brief IPCP 协商结束时的通知。
+ *
+ * @details 调用 np_finished() 告知认证/阶段管理模块该网络协议已结束。
+ *
+ * @param[in] f IPCP 的 FSM 实例。
  */
 static void ipcp_finished(fsm *f)
 {
@@ -1323,6 +1433,19 @@ static void ipcp_finished(fsm *f)
 }
 
 #if PPP_ADDITIONAL_CALLBACKS
+
+/**
+ * @brief 打印 IPCP 报文内容（调试回调）。
+ *
+ * @details 当前实现为空，仅把参数标记为未使用并返回 0。
+ *
+ * @param[in] p       报文起始地址。
+ * @param[in] plen    报文长度。
+ * @param[in] printer 输出回调。
+ * @param[in] arg     传给输出回调的上下文。
+ *
+ * @return 恒为 0。
+ */
 static int ipcp_printpkt(uint8_t *p, int plen, void (*printer)(void *, char *, ...), void *arg)
 {
     LWIP_UNUSED_ARG(p);
@@ -1355,6 +1478,17 @@ static int ipcp_printpkt(uint8_t *p, int plen, void (*printer)(void *, char *, .
 #define get_tcpoff(x)   (((unsigned char *)(x))[12] >> 4)
 #define get_tcpflags(x) (((unsigned char *)(x))[13])
 
+/**
+ * @brief 判断一个 IP 报文是否值得唤醒链路。
+ *
+ * @details 跳过 PPP 头后：IP 分片返回 0；非 TCP 返回 1；TCP 的 FIN 包
+ *          且不带数据时返回 0；其余返回 1。
+ *
+ * @param[in] pkt 含 PPP 头的报文起始地址。
+ * @param[in] len 报文长度。
+ *
+ * @return 1 表示应唤醒链路，0 表示可忽略。
+ */
 static int ip_active_pkt(uint8_t *pkt, int len)
 {
     uint8_t *tcp;

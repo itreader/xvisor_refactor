@@ -107,8 +107,8 @@
  * @brief mbuf内存池控制结构，管理网络缓冲区的分配
  */
 struct vmm_mbufpool_ctrl {
-    struct mempool *mpool; /**< mpool成员 */
-    struct mempool *epool_slabs[EPOOL_SLAB_COUNT]; /**< epool_slabs成员 */
+    struct mempool *mpool;
+    struct mempool *epool_slabs[EPOOL_SLAB_COUNT];
 };
 
 static struct vmm_mbufpool_ctrl mbpctrl;
@@ -239,13 +239,13 @@ void __exit vmm_mbufpool_exit(void)
     uint32_t slab;
 
     /* Destroy mbuf pool */
-    if (mbpctrl.mpool) {
+    if (mbpctrl.mpool != NULL) {
         mempool_destroy(mbpctrl.mpool);
     }
 
     /* Destroy ext slab pools */
     for (slab = 0; slab < EPOOL_SLAB_COUNT; slab++) {
-        if (mbpctrl.epool_slabs[slab]) {
+        if (mbpctrl.epool_slabs[slab] != NULL) {
             mempool_destroy(mbpctrl.epool_slabs[slab]);
         }
     }
@@ -315,48 +315,51 @@ static void mbuf_pool_free(struct vmm_mbuf *m)
 
 /**
  * @brief 释放消息缓冲区到堆中
- * @param m 掩码或数据指针
+ *
+ * @param m 待释放的 mbuf
  */
 static void mbuf_heap_free(struct vmm_mbuf *m)
 {
     vmm_free(m);
 }
 
-/*
- * Space allocation routines.
- * These are also available as macros
- * for critical paths.
+/**
+ * @brief 从 mbuf 内存池分配一个 mbuf（当前不支持非阻塞语义）
+ *
+ * @param nowait 是否非阻塞（当前未使用）
+ * @param flags 分配标志
+ * @return mbuf 指针，分配失败返回 NULL
  */
 struct vmm_mbuf *m_get(int nowait, int flags)
 {
-    struct vmm_mbuf *m; /**< m */
+    struct vmm_mbuf *m;
 
     /* TODO: implement non-blocking variant */
 
-    m = mempool_zalloc(mbpctrl.mpool); /**< mempool_zalloc(mbpctrl.mpool)成员 */
+    m = mempool_zalloc(mbpctrl.mpool);
 
-    if (m) {
-        m->m_freefn = mbuf_pool_free; /**< mbuf_pool_free成员 */
+    if (m != NULL) {
+        m->m_freefn = mbuf_pool_free;
     } else if (NULL != (m = vmm_zalloc(sizeof(struct vmm_mbuf)))) {
-        m->m_freefn = mbuf_heap_free; /**< mbuf_heap_free成员 */
+        m->m_freefn = mbuf_heap_free;
     } else {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_LIST_HEAD(&m->m_list);
-    m->m_list_private = NULL; /**< NULL成员 */
-    m->m_next         = NULL; /**< NULL成员 */
-    m->m_data         = NULL; /**< NULL成员 */
-    m->m_len          = 0; /**< 0 */
+    m->m_list_private = NULL;
+    m->m_next         = NULL;
+    m->m_data         = NULL;
+    m->m_len          = 0;
     m->m_flags        = flags; /**< 标志位 */
 
-    if (flags & M_PKTHDR) {
-        m->m_pktlen = 0; /**< 0 */
+    if ((flags & M_PKTHDR) != 0) {
+        m->m_pktlen = 0;
     }
 
-    m->m_ref = 1; /**< 1 */
+    m->m_ref = 1;
 
-    return m; /**< m */
+    return m;
 }
 
 VMM_ERR_XPORT_SYMBOL(m_get);
@@ -413,14 +416,14 @@ void *m_ext_get(struct vmm_mbuf *m, uint32_t size, enum vmm_mbuf_alloc_types how
     struct mempool *mp = NULL;
 
     if (VMM_MBUF_ALLOC_DMA == how) {
-        buf = vmm_dma_malloc(size); /**< vmm_dma_malloc(size)成员 */
+        buf = vmm_dma_malloc(size);
 
         if (!buf) {
-            return NULL; /**< NULL成员 */
+            return NULL;
         }
 
-        m->m_flags |= M_EXT_DMA; /**< M_EXT_DMA成员 */
-        MEXTADD(m, buf, size, ext_dma_free, NULL); /**< NULL)成员 */
+        m->m_flags |= M_EXT_DMA;
+        MEXTADD(m, buf, size, ext_dma_free, NULL);
     } else {
         for (slab = 0; slab < EPOOL_SLAB_COUNT; slab++) {
             if (size <= epool_slab_buf_size(slab)) {
@@ -457,14 +460,14 @@ void m_ext_dma_ensure(struct vmm_mbuf *m)
 {
     char *buf = NULL;
 
-    if (vmm_is__dma(m->m_extbuf)) {
+    if (vmm_is__dma(m->m_extbuf) != 0) {
         return;
     }
 
     buf = vmm_dma_malloc(m->m_len);
     memcpy(buf, m->m_extbuf, m->m_len);
 
-    if (m->m_extfree) {
+    if (m->m_extfree != NULL) {
         m->m_extfree(m, m->m_extbuf, m->m_extlen, m->m_extarg);
     } else {
         vmm_free(m->m_extbuf);
@@ -486,7 +489,7 @@ void m_ext_free(struct vmm_mbuf *m)
 {
     if (!(--(m->m_extref)) && !(m->m_flags & M_EXT_DONTFREE)) {
         /* dropping the last reference */
-        if (m->m_extfree) {
+        if (m->m_extfree != NULL) {
             (*m->m_extfree)(m, m->m_extbuf, m->m_extlen, m->m_extarg);
         } else {
             BUG_ON(1);
@@ -494,7 +497,7 @@ void m_ext_free(struct vmm_mbuf *m)
     }
 
     if (!(--(m->m_ref))) {
-        if (m->m_freefn) {
+        if (m->m_freefn != NULL) {
             m->m_freefn(m);
         } else {
             BUG_ON(1);
@@ -504,12 +507,18 @@ void m_ext_free(struct vmm_mbuf *m)
 
 VMM_ERR_XPORT_SYMBOL(m_ext_free);
 
+/**
+ * @brief 释放 mbuf 并返回链中的下一个 mbuf
+ *
+ * @param m 待释放的 mbuf
+ * @return 链中下一个 mbuf，链尾返回 NULL
+ */
 struct vmm_mbuf *m_free(struct vmm_mbuf *m)
 {
-    struct vmm_mbuf *n; /**< n */
+    struct vmm_mbuf *n;
 
-    MFREE(m, n); /**< n) */
-    return (n); /**< (n)成员 */
+    MFREE(m, n);
+    return (n);
 }
 
 VMM_ERR_XPORT_SYMBOL(m_free);
@@ -529,7 +538,7 @@ void m_freem(struct vmm_mbuf *m)
     do {
         MFREE(m, n);
         m = n;
-    } while (m);
+    } while (m != NULL);
 }
 
 VMM_ERR_XPORT_SYMBOL(m_freem);

@@ -34,6 +34,15 @@
 /* If security extension is not implemented hypervisor can write to cntfrq */
 #define generic_timer_freq_writeable() (!cpu_supports_securex())
 
+/**
+ * @brief 写 32 位通用定时器寄存器
+ *
+ * @param reg 寄存器编号（GENERIC_TIMER_REG_* 之一）
+ * @param val 要写入的值
+ *
+ * @details 按编号分发写入 CNTFRQ/CNTHCTL/CNTKCTL/物理、虚拟及 Hyp 定时器的
+ *          控制与 TVAL 寄存器，完成后执行 isb()；编号非法时触发 panic。
+ */
 static inline void generic_timer_reg_write(int reg, uint32_t val)
 {
     switch (reg) {
@@ -80,6 +89,12 @@ static inline void generic_timer_reg_write(int reg, uint32_t val)
     isb();
 }
 
+/**
+ * @brief 读 32 位通用定时器寄存器
+ *
+ * @param reg 寄存器编号（GENERIC_TIMER_REG_* 之一）
+ * @return 指定寄存器的当前值（编号非法时触发 panic，不会返回）
+ */
 static inline uint32_t generic_timer_reg_read(int reg)
 {
     uint32_t val;
@@ -128,6 +143,15 @@ static inline uint32_t generic_timer_reg_read(int reg)
     return val;
 }
 
+/**
+ * @brief 写 64 位通用定时器寄存器
+ *
+ * @param reg 寄存器编号（HYP_CVAL/PHYS_CVAL/VIRT_CVAL/VIRT_OFF 之一）
+ * @param val 要写入的值
+ *
+ * @details 按编号分发写入 Hyp/物理/虚拟定时器的比较值 CNT*_CVAL 或虚拟
+ *          计数器偏移 CNTVOFF，完成后执行 isb()；编号非法时触发 panic。
+ */
 static inline void generic_timer_reg_write64(int reg, uint64_t val)
 {
     switch (reg) {
@@ -154,6 +178,15 @@ static inline void generic_timer_reg_write64(int reg, uint64_t val)
     isb();
 }
 
+/**
+ * @brief 读 64 位通用定时器寄存器
+ *
+ * @param reg 寄存器编号（HYP_CVAL/PHYS_CVAL/VIRT_CVAL/VIRT_OFF 之一）
+ * @return 指定寄存器的当前值（编号非法时触发 panic，不会返回）
+ *
+ * @note 疑点：PHYS_CVAL 分支当前读取的是物理定时器 TVAL（read_cntp_tval）
+ *       而非比较值 CVAL，与写路径 generic_timer_reg_write64 不对称。
+ */
 static inline uint64_t generic_timer_reg_read64(int reg)
 {
     uint64_t val;
@@ -184,10 +217,27 @@ static inline uint64_t generic_timer_reg_read64(int reg)
 
 #define HAVE_GENERIC_TIMER_REGS_SAVE
 
+/**
+ * @brief 将通用定时器硬件寄存器保存到上下文（汇编实现）
+ *
+ * @param cntx 通用定时器上下文（struct generic_timer_context）指针
+ *
+ * @details 保存 CNTpCTL、CNTvCTL、CNTKCTL 及物理/虚拟比较值 CNTpCVAL、
+ *          CNTvCVAL，随后置位物理与虚拟定时器控制的 IT_MASK 屏蔽硬件
+ *          定时器中断。
+ */
 void generic_timer_regs_save(void *cntx);
 
 #define HAVE_GENERIC_TIMER_REGS_RESTORE
 
+/**
+ * @brief 从上下文恢复通用定时器硬件寄存器（汇编实现）
+ *
+ * @param cntx 通用定时器上下文（struct generic_timer_context）指针
+ *
+ * @details 依次恢复 CNTVOFF、物理/虚拟比较值 CNTpCVAL/CNTvCVAL、CNTKCTL
+ *          以及控制寄存器 CNTpCTL、CNTvCTL。
+ */
 void generic_timer_regs_restore(void *cntx);
 
 #endif /* __CPU_GENERIC_TIMER_H__ */

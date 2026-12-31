@@ -81,6 +81,20 @@ struct aw_clocksource {
     vmm_clocksource_t clock_src;
 };
 
+/**
+ * @brief 读取 Allwinner 64 位定时器计数
+ *
+ * @details 实现要点：
+ *          - 关中断保证读序列原子；
+ *          - 置 CNT64_CTL_LATCH 触发锁存，并轮询等待硬件清除该位；
+ *          - 依次读取低、高 32 位并拼成 64 位计数；
+ *          - 恢复中断状态。
+ *
+ * @param[in] cs 时钟源描述符，private 指向 struct aw_clocksource
+ *
+ * @return 64 位自由运行计数值
+ */
+
 static uint64_t aw_clock_src_read(vmm_clocksource_t *cs)
 {
     uint32_t               lower, upper, tmp;
@@ -95,8 +109,8 @@ static uint64_t aw_clock_src_read(vmm_clocksource_t *cs)
     tmp |= CNT64_CTL_LATCH;
     writel(tmp, acs->base + AW_TMR_REG_CNT64_CTL);
 
-    while (readl(acs->base + AW_TMR_REG_CNT64_CTL) & CNT64_CTL_LATCH)
-        ;
+    while (readl(acs->base + AW_TMR_REG_CNT64_CTL) & CNT64_CTL_LATCH) {
+    }
 
     /* Read 64-bit counter */
     lower = readl(acs->base + AW_TMR_REG_CNT64_LO);
@@ -107,6 +121,21 @@ static uint64_t aw_clock_src_read(vmm_clocksource_t *cs)
 
     return (((uint64_t)upper) << 32) | ((uint64_t)lower);
 }
+
+/**
+ * @brief 初始化 Allwinner 64 位计数器时钟源
+ *
+ * @details 实现要点：
+ *          - 获取并使能定时器时钟，以时钟频率作为计数频率；
+ *          - 分配结构并映射第 0 个寄存器区域；
+ *          - 清空 CNT64 控制寄存器、选择 24MHz 时钟源（清 PLL6 位）并清除计数器；
+ *          - 组装 64 位、rating 350、shift 10 的时钟源并注册；
+ *          - 失败时解除映射并释放内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "allwinner,sun4i-timer"）
+ *
+ * @return VMM_OK 表示成功，否则为内存、映射或注册失败的错误码
+ */
 
 static int __init aw_timer_clocksource_init(vmm_device_tree_node_t *node)
 {
@@ -187,6 +216,19 @@ struct aw_clock_chip {
     vmm_clock_chip_t clock_chip;
 };
 
+/**
+ * @brief Allwinner 定时器时钟事件中断处理
+ *
+ * @details 向中断状态寄存器写入 (1 << num) 清除本定时器中断，
+ *          然后调用 clockchip 的 event_handler 上报事件。
+ *          本处理函数不做中断来源判断，始终返回 VMM_IRQ_HANDLED。
+ *
+ * @param[in] irq_no 中断号（未使用）
+ * @param[in] dev 注册时传入的 struct aw_clock_chip 指针
+ *
+ * @return 始终返回 VMM_IRQ_HANDLED
+ */
+
 static vmm_irq_return_t aw_clock_chip_irq_handler(int irq_no, void *dev)
 {
     struct aw_clock_chip *acc = dev;
@@ -198,6 +240,22 @@ static vmm_irq_return_t aw_clock_chip_irq_handler(int irq_no, void *dev)
 
     return VMM_IRQ_HANDLED;
 }
+
+/**
+ * @brief 设置 Allwinner 定时器工作模式
+ *
+ * @details 先读出控制寄存器并清除使能位以停止定时器，然后：
+ *          - 周期模式：清单次位、置使能位，并把间隔寄存器写 0；
+ *          - 单次模式：置单次位，等待 set_next_event 启动；
+ *          - 空闲/关闭及其他模式：保持停止不变。
+ *          最后回写控制寄存器。
+ *
+ * @param[in] mode 目标时钟芯片模式
+ * @param[in] cc 时钟芯片描述符，private 指向 struct aw_clock_chip
+ *
+ * @note 属代码现状，本批仅登记不改：周期模式把间隔寄存器写成 0
+ *       （源码中的 FIXME），周期中断的实际周期取决于硬件对 0 的解释。
+ */
 
 static void aw_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t *cc)
 {
@@ -236,6 +294,18 @@ static void aw_clock_chip_set_mode(vmm_clock_chip_mode_e mode, vmm_clock_chip_t 
     writel(ctrl, acc->base + AW_TMR_REG_CTL(acc->off));
 }
 
+/**
+ * @brief 设置 Allwinner 定时器下一次事件
+ *
+ * @details 先清除控制寄存器的使能位停止计数，把相对延迟 next 写入间隔寄存器，
+ *          再置使能与自动重装位启动定时器。
+ *
+ * @param[in] next 距当前时刻的延迟（定时器计数单位）
+ * @param[in] cc 时钟芯片描述符，private 指向 struct aw_clock_chip
+ *
+ * @return 始终返回 VMM_OK
+ */
+
 static int aw_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 {
     uint32_t              ctrl;
@@ -257,6 +327,25 @@ static int aw_clock_chip_set_next_event(uint64_t next, vmm_clock_chip_t *cc)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化 Allwinner 定时器 clockchip
+ *
+ * @details 实现要点：
+ *          - 获取并使能定时器时钟，频率作为事件计数频率；
+ *          - 读取 "timer_num" 属性确定使用哪个定时器，寄存器偏移为 0x10 + 0x10*num；
+ *          - 解析第 0 个中断映射并映射第 0 个寄存器区域；
+ *          - 清零控制与间隔寄存器，选择 24MHz 时钟源、置自动重装并清分频位，
+ *            在中断使能寄存器中打开对应位；
+ *          - 组装 clockchip：rating 350、全 CPU 掩码、周期与单次能力，
+ *            shift 32，最小延迟额外加 100000ns，最大延迟取 0x80000000 对应值；
+ *          - 注册中断与 clockchip，失败时依次注销中断、解除映射并释放内存。
+ *
+ * @param[in] node 设备树节点（compatible 为 "allwinner,sun4i-timer"）
+ *
+ * @return VMM_OK 表示成功，否则为 VMM_ERR_NOTAVAIL、VMM_ERR_NODEV、VMM_ERR_NOMEM
+ *         或映射/注册失败的错误码
+ */
 
 static int __init aw_timer_clock_chip_init(vmm_device_tree_node_t *node)
 {

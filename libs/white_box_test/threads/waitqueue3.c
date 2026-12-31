@@ -18,7 +18,7 @@
  *
  * @file waitqueue3.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief waitqueue3 test implementation
+ * @brief 等待队列按优先级唤醒顺序测试（waitqueue3）
  *
  * This test verifies waitqueue sleep(), wakefirst(), wakeall() APIs
  * by creating four worker threads sleeping on separate waitqueues
@@ -54,12 +54,21 @@ static DECLARE_WAITQUEUE(wq0, NULL);
 static volatile int wake_count;
 static volatile int wake_order[NUM_THREADS];
 
+/**
+ * @brief waitqueue3 工作线程入口
+ *
+ * @details 在共享等待队列 wq0 上循环睡眠；每次被唤醒后把本线程编号写入 wake_order[wake_count] 并递增 wake_count。所有线程同优先级，wakefirst 应按排队顺序唤醒。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return 不可达，线程在无限循环中运行
+ */
 static int waitqueue3_worker_thread_main(void *data)
 {
     /* Pull out thread ID */
     int thread_id = (int)(uint64_t)data;
 
-    while (1) {
+    for (;;) {
         /* Sleep on waitqueue */
         vmm_waitqueue_sleep(&wq0);
 
@@ -70,6 +79,15 @@ static int waitqueue3_worker_thread_main(void *data)
     return 0;
 }
 
+/**
+ * @brief 执行 waitqueue3 测试主体
+ *
+ * @details 逐个启动 4 个工作线程并等待其入睡；重复 10 轮，每轮先清零 wake_count 与 wake_order，再连续 4 次调用 vmm_waitqueue_wakefirst()，每次等待若干时间片，最后校验唤醒顺序必须为 0、1、2、3。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 所有检查项通过返回 VMM_OK；存在失败项返回 VMM_ERR_FAIL
+ */
 static int waitqueue3_do_test(vmm_char_device_t *cdev)
 {
     int i, w, failures = 0;
@@ -109,6 +127,17 @@ static int waitqueue3_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 waitqueue3 测试
+ *
+ * @details 以当前优先级创建 4 个工作线程，执行测试后销毁。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 测试通过返回 VMM_OK；线程创建、绑定或测试失败时返回相应错误码
+ */
 static int waitqueue3_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int     i, ret = VMM_OK;
@@ -150,11 +179,23 @@ static struct white_box_test waitqueue3 = {
     .run  = waitqueue3_run,
 };
 
+/**
+ * @brief 注册 waitqueue3 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init waitqueue3_init(void)
 {
     return wboxtest_register("threads", &waitqueue3);
 }
 
+/**
+ * @brief 注销 waitqueue3 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit waitqueue3_exit(void)
 {
     wboxtest_unregister(&waitqueue3);

@@ -16,7 +16,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * @file uart.c
+ * @file omap-uart.c
  * @author Sukanto Ghosh (sukantoghosh@gmail.com)
  * @brief source file for OMAP UART serial port driver.
  */
@@ -58,6 +58,17 @@ struct omap_uart_port {
 #define omap_serial_in(reg)       (vmm_in_8((uint8_t *)REG_##reg(base, 1 << reg_shift)))
 #define omap_serial_out(reg, val) vmm_out_8((uint8_t *)REG_##reg(base, 1 << reg_shift), (val))
 
+/**
+ * @brief 查询 OMAP UART 接收 FIFO 是否有数据
+ *
+ * @details 读线路状态寄存器 LSR，检查 DR（数据就绪）位。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] reg_shift 寄存器间距的对数（访问步长为 1 << reg_shift）
+ *
+ * @return 有数据返回 TRUE，否则 FALSE
+ */
+
 bool omap_uart_lowlevel_can_getc(virtual_addr_t base, uint32_t reg_shift)
 {
     if (omap_serial_in(UART_LSR) & UART_LSR_DR) {
@@ -67,15 +78,38 @@ bool omap_uart_lowlevel_can_getc(virtual_addr_t base, uint32_t reg_shift)
     return FALSE;
 }
 
+/**
+ * @brief 阻塞地从 OMAP UART 读取一个字节
+ *
+ * @details 自旋等待接收数据就绪，然后读 RBR 寄存器。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] reg_shift 寄存器间距的对数
+ *
+ * @return 读到的字节
+ */
+
 uint8_t omap_uart_lowlevel_getc(virtual_addr_t base, uint32_t reg_shift)
 {
-    while (!omap_uart_lowlevel_can_getc(base, reg_shift))
-        ;
+    while (!omap_uart_lowlevel_can_getc(base, reg_shift)) {
+    }
 
     return (omap_serial_in(UART_RBR));
 }
 
 #define BOTH_EMPTY (UART_LSR_TEMT | UART_LSR_THRE)
+
+/**
+ * @brief 查询 OMAP UART 发送通路是否可写
+ *
+ * @details 读 LSR，要求 TEMT（发送器空）与 THRE（发送保持寄存器空）
+ *          两位同时置位才认为可写。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] reg_shift 寄存器间距的对数
+ *
+ * @return 两位均置位返回 TRUE，否则 FALSE
+ */
 
 bool omap_uart_lowlevel_can_putc(virtual_addr_t base, uint32_t reg_shift)
 {
@@ -86,13 +120,42 @@ bool omap_uart_lowlevel_can_putc(virtual_addr_t base, uint32_t reg_shift)
     return FALSE;
 }
 
+/**
+ * @brief 阻塞地向 OMAP UART 写入一个字节
+ *
+ * @details 自旋等待发送通路可写，然后把 ch 写入 THR 寄存器。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] reg_shift 寄存器间距的对数
+ * @param[in] ch 待发送字节
+ */
+
 void omap_uart_lowlevel_putc(virtual_addr_t base, uint32_t reg_shift, uint8_t ch)
 {
-    while (!omap_uart_lowlevel_can_putc(base, reg_shift))
-        ;
+    while (!omap_uart_lowlevel_can_putc(base, reg_shift)) {
+    }
 
     omap_serial_out(UART_THR, ch);
 }
+
+/**
+ * @brief 初始化 OMAP UART 控制器
+ *
+ * @details 实现要点：
+ *          1. 按 bdiv = input_clock / (16 * baudrate) 预计算分频值；
+ *          2. 清 IER，把 MDR1 设为禁用模式后进入配置模式 A，清 DLL/DLM，
+ *             再恢复 LCR 为 0；
+ *          3. 清 MCR，写 FCR 使能 FIFO 并清空收发 FIFO；
+ *          4. 进入配置模式 B，skip_baudrate_config 为 FALSE 时写入
+ *             DLL/DLM 分频值；
+ *          5. LCR 设为 8 位字长，最后把 MDR1 设为 16x 模式。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] reg_shift 寄存器间距的对数
+ * @param[in] skip_baudrate_config 是否跳过波特率分频配置
+ * @param[in] baudrate 目标波特率
+ * @param[in] input_clock 输入时钟频率
+ */
 
 void omap_uart_lowlevel_init(virtual_addr_t base, uint32_t reg_shift, bool skip_baudrate_config, uint32_t baudrate, uint32_t input_clock)
 {
@@ -133,6 +196,18 @@ void omap_uart_lowlevel_init(virtual_addr_t base, uint32_t reg_shift, bool skip_
 #undef omap_serial_out
 #define omap_serial_in(port, reg)       (vmm_in_8((uint8_t *)REG_##reg(port->base, 1 << port->reg_shift)))
 #define omap_serial_out(port, reg, val) vmm_out_8((uint8_t *)REG_##reg(port->base, 1 << port->reg_shift), (val))
+
+/**
+ * @brief 配置 OMAP UART 的软件流控字符
+ *
+ * @details 在配置模式 B 下读 EFR，清除 ECB 位后写入 XON1 = 0x11、
+ *          XOFF1 = 0x13；随后把 EFR 的软件流控位按 OMAP_UART_SW_CLR 清零
+ *          （启用 IXON/IXOFF 的代码被 \#if 0 注释掉，因此当前仅清除而不
+ *          开启），置 SCD 位启用特殊字符功能；期间通过 MCR 的 TCRTLR
+ *          位配合 LCR 切换寄存器页，最后恢复原始 LCR。
+ *
+ * @param[in,out] port 端口私有结构，lcr/efr/mcr 字段被读写
+ */
 
 void uart_configure_xonxoff(struct omap_uart_port *port)
 {
@@ -184,6 +259,20 @@ void uart_configure_xonxoff(struct omap_uart_port *port)
     omap_serial_out(port, UART_MCR, port->mcr & ~UART_MCR_TCRTLR);
     omap_serial_out(port, UART_LCR, port->lcr);
 }
+
+/**
+ * @brief 对 OMAP UART 做完整的启动配置
+ *
+ * @details 依次完成：清空并关闭 FIFO、读取 LSR/RBR/IIR/MSR 清除残留中断
+ *          状态、设置 8 位字长、使能 RLSI/RDI 中断并打开模块级唤醒、
+ *          配置 FIFO 触发级别、在配置模式下把 DLL/DLM 置 0 并保存/恢复
+ *          EFR 与 MCR，skip_baudrate_config 为 FALSE 时重新写分频值，
+ *          最后把 MDR1 切到 16x 模式并调用 uart_configure_xonxoff。
+ *
+ * @param[in,out] port 端口私有结构，ier/fcr/efr/mcr 被更新
+ *
+ * @return 恒为 VMM_OK
+ */
 
 static int omap_uart_startup_configure(struct omap_uart_port *port)
 {
@@ -291,6 +380,23 @@ static int omap_uart_startup_configure(struct omap_uart_port *port)
     return VMM_OK;
 }
 
+/**
+ * @brief OMAP UART 中断处理程序
+ *
+ * @details 读 IIR：若为 NO_INT 直接返回 VMM_IRQ_NONE。随后读 LSR，
+ *          当 IIR 指示接收相关中断（RLSI/RTO/RDI）且 DR 置位时，循环读
+ *          RBR 并通过 serial_rx 投递，直到无数据且无溢出；最后重写 IER
+ *          并返回 VMM_IRQ_HANDLED。
+ *
+ * @param[in] irq_no 中断号（本实现未使用）
+ * @param[in] dev 指向 struct omap_uart_port
+ *
+ * @return VMM_IRQ_HANDLED 或 VMM_IRQ_NONE
+ *
+ * @note 当 LSR 报告 OE/PE/BI/FE 等错误位但 DR 未置位时，错误分支是一个
+ *       空的 for(;;) 死循环，会令 CPU 卡死在该中断中。
+ */
+
 static vmm_irq_return_t omap_uart_irq_handler(int irq_no, void *dev)
 {
     uint16_t               iir, lsr;
@@ -312,8 +418,8 @@ static vmm_irq_return_t omap_uart_irq_handler(int irq_no, void *dev)
                 serial_rx(port->p, &ch, 1);
             } while (omap_serial_in(port, UART_LSR) & (UART_LSR_DR | UART_LSR_OE));
         } else if (lsr & (UART_LSR_OE | UART_LSR_PE | UART_LSR_BI | UART_LSR_FE)) {
-            while (1)
-                ;
+            for (;;) {
+            }
         }
     }
 
@@ -321,6 +427,19 @@ static vmm_irq_return_t omap_uart_irq_handler(int irq_no, void *dev)
 
     return VMM_IRQ_HANDLED;
 }
+
+/**
+ * @brief OMAP UART 发送回调，供串口框架写出数据
+ *
+ * @details 逐字节检查发送通路是否可写，可写则写入；不可写时提前退出，
+ *          返回值可能小于 len。
+ *
+ * @param[in] p 串口实例，用于取出 tx private（struct omap_uart_port）
+ * @param[in] src 待发送数据
+ * @param[in] len 待发送字节数
+ *
+ * @return 实际写出的字节数
+ */
 
 static uint32_t omap_uart_tx(struct serial *p, uint8_t *src, size_t len)
 {
@@ -337,6 +456,23 @@ static uint32_t omap_uart_tx(struct serial *p, uint8_t *src, size_t len)
 
     return i;
 }
+
+/**
+ * @brief OMAP UART 驱动 probe
+ *
+ * @details 实现要点：
+ *          1. 分配端口结构并申请寄存器映射；
+ *          2. 读取 "reg-shift"（默认 0）与 "baudrate"（默认 115200）；
+ *             读取输入时钟失败时置 skip_baudrate_config；
+ *          3. 调用 omap_uart_startup_configure 完成寄存器级启动配置；
+ *          4. 解析并注册中断，以 256 字节接收 FIFO 创建串口实例；
+ *          5. 保存 dev->private 并使能 RDI/RLSI 接收中断。
+ *          失败路径按 free_irq / free_reg / free_port 逆序回收资源。
+ *
+ * @param[in] dev 设备模型中的 OMAP UART 设备
+ *
+ * @return VMM_OK 表示成功，否则为负错误码
+ */
 
 static int omap_uart_driver_probe(vmm_device_t *dev)
 {
@@ -412,6 +548,17 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief OMAP UART 驱动 remove
+ *
+ * @details 先清除 IER 中的 RDI/RLSI 位屏蔽接收中断，再依次销毁串口实例、
+ *          注销中断、释放寄存器映射与端口结构，并把 dev->private 置空。
+ *
+ * @param[in] dev 设备模型中的 OMAP UART 设备
+ *
+ * @return 恒为 VMM_OK；dev->private 为空时直接返回
+ */
+
 static int omap_uart_driver_remove(vmm_device_t *dev)
 {
     struct omap_uart_port *port = dev->private;
@@ -446,10 +593,22 @@ static vmm_driver_t omap_uart_driver = {
     .remove      = omap_uart_driver_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 OMAP UART 设备驱动
+ *
+ * @details 以 compatible = "st16654" 匹配表注册 vmm_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init omap_uart_driver_init(void)
 {
     return vmm_device_driver_register_driver(&omap_uart_driver);
 }
+
+/**
+ * @brief 模块退出：注销 OMAP UART 设备驱动
+ */
 
 static void __exit omap_uart_driver_exit(void)
 {

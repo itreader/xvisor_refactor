@@ -23,6 +23,41 @@
 #ifndef _ARCH_TYPES_H__
 #define _ARCH_TYPES_H__
 
+typedef char           int8_t;
+typedef short          int16_t;
+typedef int            int32_t;
+typedef unsigned char  uint8_t;
+typedef unsigned short uint16_t;
+typedef unsigned int   uint32_t;
+#ifndef CONFIG_64BIT
+typedef long long          int64_t;
+typedef unsigned long long uint64_t;
+#else
+typedef long          int64_t;
+typedef unsigned long uint64_t;
+#endif
+
+typedef uint32_t bool;
+/*
+ * Most 32 bit architectures use "uint32_t" size_t,
+ * and all 64 bit architectures use "uint64_t" size_t.
+ */
+#ifndef CONFIG_64BIT
+typedef int        size_t;
+typedef signed int ssize_t;
+#else
+typedef long        size_t;
+typedef signed long ssize_t;
+#endif
+typedef signed int       off_t;
+typedef signed long long loff_t;
+
+typedef int64_t  time64_t;
+typedef uint64_t timeu64_t;
+
+/* unsigned long of architecture word size (XLEN) */
+typedef unsigned long ulong;
+
 /** cpu specific types */
 typedef uint64_t irq_flags_t;
 typedef uint64_t virtual_addr_t; /* 64-bit virtual addresses */

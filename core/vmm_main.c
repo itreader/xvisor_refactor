@@ -65,8 +65,8 @@
  */
 void __noreturn vmm_hang(void)
 {
-    while (1)
-        ;
+    for (;;) {
+    }
 }
 
 static vmm_work_t sys_init;
@@ -94,13 +94,13 @@ static void console_param_process(const char *str)
     }
 
     /* Set chosen console device as stdio device */
-    if (cdev) {
+    if (cdev != NULL) {
         vmm_init_printf("change stdio device to %s\n", cdev->name);
         vmm_stdio_change_device(cdev);
     }
 
     /* Free-up early param */
-    if (console_param) {
+    if (console_param != NULL) {
         vmm_free(console_param);
         console_param     = NULL;
         console_param_len = 0;
@@ -141,7 +141,7 @@ static void rtcdev_sync_wall_clock(struct rtc_device *rdev)
 
     ret = rtc_device_sync_wall_clock(rdev);
 
-    if (ret) {
+    if (ret != 0) {
         vmm_init_printf(
             "syncup wall_clock using %s "
             "(error %d)\n",
@@ -202,20 +202,20 @@ static void rtcdev_param_process(const char *str)
     /* Find rtc device based on rtc_device attribute */
     if (!(rdev = rtc_device_find(str))) {
         if ((node = vmm_device_tree_getnode(str))) {
-            rdev = rtc_device_find(node->name); /**< rtc_device_find(node->name)成员 */
+            rdev = rtc_device_find(node->name);
             vmm_device_tree_dref_node(node);
         }
     }
 
     /* Syncup wall_clock time with chosen rtc device */
-    if (rdev) {
+    if (rdev != NULL) {
         rtcdev_sync_wall_clock(rdev);
     }
 
 #endif
 
     /* Free-up early param */
-    if (rtcdev_param) {
+    if (rtcdev_param != NULL) {
         vmm_free(rtcdev_param);
         rtcdev_param     = NULL;
         rtcdev_param_len = 0;
@@ -257,7 +257,7 @@ static void bootcmd_param_process(const char *str, size_t str_len)
     char bcmd[BOOTCMD_WIDTH];
 
     /* For each boot command */
-    while (str_len) {
+    while (str_len != 0U) {
         /* Print boot command */
         vmm_init_printf("%s: %s\n", VMM_DEVICE_TREE_BOOTCMD_ATTR_NAME, str);
         /* Execute boot command */
@@ -269,7 +269,7 @@ static void bootcmd_param_process(const char *str, size_t str_len)
     }
 
     /* Free-up early param */
-    if (bootcmd_param) {
+    if (bootcmd_param != NULL) {
         vmm_free(bootcmd_param);
         bootcmd_param     = NULL;
         bootcmd_param_len = 0;
@@ -322,15 +322,17 @@ bool vmm_init_done(void)
 static void system_postinit_work(vmm_work_t *work)
 {
     const char             *str;
-    uint32_t c;
-    uint32_t freed;
-    vmm_device_tree_node_t *node = NULL;
+    const char             *str1;
+    uint32_t                c;
+    uint32_t                freed;
+    vmm_device_tree_node_t *node  = NULL;
     vmm_device_tree_node_t *node1 = NULL;
+    vmm_device_tree_node_t *node2 = NULL;
 
     /* Print status of present host CPUs */
     for_each_present_cpu(c)
     {
-        if (vmm_cpu_online(c)) {
+        if (vmm_cpu_online(c) != 0) {
             vmm_init_printf("CPU%d online\n", c);
         } else {
             vmm_init_printf("CPU%d possible\n", c);
@@ -348,7 +350,7 @@ static void system_postinit_work(vmm_work_t *work)
     /* Process console device */
     str  = NULL;
 
-    if (console_param) {
+    if (console_param != NULL) {
         /* Process console device passed via bootargs */
         console_param_process(console_param);
     } else if (node && vmm_device_tree_read_string(node, VMM_DEVICE_TREE_CONSOLE_ATTR_NAME, &str) == VMM_OK) {
@@ -358,16 +360,32 @@ static void system_postinit_work(vmm_work_t *work)
         /* Process console device passed via stdout-path DT property */
         node1 = vmm_device_tree_getnode(str);
 
-        if (node1) {
+        if (node1 != NULL) {
             console_param_process(node1->name);
             vmm_device_tree_dref_node(node1);
+        } else {
+            node1 = vmm_device_tree_getnode(VMM_DEVICE_TREE_PATH_SEPARATOR_STRING VMM_DEVICE_TREE_ALIASES_NODE_NAME);
+
+            if (node1 != NULL) {
+                if (vmm_device_tree_read_string(node1, str, &str1) == VMM_OK) {
+                    node2 = vmm_device_tree_getnode(str1);
+
+                    if (node2 != NULL) {
+                        console_param_process(node2->name);
+                        vmm_device_tree_dref_node(node2);
+                    }
+                }
+
+                vmm_device_tree_dref_node(node1);
+            }
         }
+    } else {
     }
 
     /* Process rtc device */
     str = NULL;
 
-    if (rtcdev_param) {
+    if (rtcdev_param != NULL) {
         /* Process rtc device passed via bootargs */
         rtcdev_param_process(rtcdev_param);
     } else if (node && vmm_device_tree_read_string(node, VMM_DEVICE_TREE_RTCDEV_ATTR_NAME, &str) == VMM_OK) {
@@ -380,16 +398,17 @@ static void system_postinit_work(vmm_work_t *work)
 
     str = NULL;
 
-    if (bootcmd_param) {
+    if (bootcmd_param != NULL) {
         /* Process boot commands passed via bootargs */
         bootcmd_param_process(bootcmd_param, bootcmd_param_len);
     } else if (node && vmm_device_tree_read_string(node, VMM_DEVICE_TREE_BOOTCMD_ATTR_NAME, &str) == VMM_OK) {
         /* Process boot commands passed via bootcmd DT property */
         bootcmd_param_process(str, vmm_device_tree_attrlen(node, VMM_DEVICE_TREE_BOOTCMD_ATTR_NAME));
+    } else {
     }
 
     /* De-reference chosen node */
-    if (node) {
+    if (node != NULL) {
         vmm_device_tree_dref_node(node);
     }
 
@@ -412,7 +431,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("wall_clock subsystem\n");
     ret = vmm_wall_clock_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -427,7 +446,7 @@ static void system_init_work(vmm_work_t *work)
 
         ret = arch_smp_start_cpu(c);
 
-        if (ret) {
+        if (ret != 0) {
             vmm_init_printf("failed to start CPU%d (error %d)\n", c, ret);
         }
     }
@@ -448,7 +467,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("command manager\n");
     ret = vmm_command_manager_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -456,7 +475,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("device driver framework\n");
     ret = vmm_device_driver_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -464,7 +483,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("device emulation framework\n");
     ret = vmm_device_emulate_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -472,7 +491,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("character device framework\n");
     ret = vmm_char_device_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -485,7 +504,7 @@ static void system_init_work(vmm_work_t *work)
      */
     ret = 1000;
 
-    while (ret--) {
+    while (ret-- != 0) {
         int all_cpu_online = 1;
 
         for_each_present_cpu(c)
@@ -495,7 +514,7 @@ static void system_init_work(vmm_work_t *work)
             }
         }
 
-        if (all_cpu_online) {
+        if (all_cpu_online != 0) {
             break;
         }
 
@@ -508,7 +527,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("iommu framework\n");
     ret = vmm_iommu_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -516,7 +535,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("hypervisor modules\n");
     ret = vmm_modules_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -524,7 +543,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("CPU final\n");
     ret = arch_cpu_final_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -532,7 +551,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("board final\n");
     ret = arch_board_final_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -540,7 +559,7 @@ static void system_init_work(vmm_work_t *work)
     vmm_init_printf("final functions\n");
     ret = vmm_initfn_final();
 
-    if (ret) {
+    if (ret != 0) {
         goto fail;
     }
 
@@ -581,7 +600,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("host address space\n");
     ret = vmm_host_address_space_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -589,7 +608,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("heap management\n");
     ret = vmm_heap_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -597,7 +616,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("device tree\n");
     ret = vmm_device_tree_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -605,7 +624,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("device tree reserved-memory\n");
     ret = vmm_device_tree_reserved_memory_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -613,7 +632,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("DMA heap management\n");
     ret = vmm_dma_heap_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -621,7 +640,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("CPU nascent\n");
     ret = arch_cpu_nascent_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -629,7 +648,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("board nascent\n");
     ret = arch_board_nascent_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -637,14 +656,14 @@ static void __init init_bootcpu(void)
     vmm_init_printf("nascent funtions\n");
     ret = vmm_initfn_nascent();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
     vmm_init_printf("page pool\n");
     ret = vmm_page_pool_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -652,7 +671,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("exception table\n");
     ret = vmm_exception_table_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -661,14 +680,14 @@ static void __init init_bootcpu(void)
     vmm_init_printf("discover secondary CPUs\n");
     ret = arch_smp_init_cpus();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
     /* Prepare secondary CPUs */
     ret = arch_smp_prepare_cpus(vmm_num_possible_cpus());
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -678,7 +697,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("per-CPU areas\n");
     ret = vmm_per_cpu_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -686,14 +705,14 @@ static void __init init_bootcpu(void)
     vmm_init_printf("CPU hotplug\n");
     ret = vmm_cpu_hotplug_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
     /* Set CPU hotplug to online state */
     ret = vmm_cpu_hotplug_set_state(VMM_CPU_HOTPLUG_STATE_ONLINE);
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -718,7 +737,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("host irq subsystem\n");
     ret = vmm_host_irq_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -726,7 +745,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("CPU early\n");
     ret = arch_cpu_early_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -734,7 +753,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("board early\n");
     ret = arch_board_early_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -742,7 +761,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("early funtions\n");
     ret = vmm_initfn_early();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -750,7 +769,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("standard I/O\n");
     ret = vmm_stdio_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -758,7 +777,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("clocksource manager\n");
     ret = vmm_clocksource_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -766,7 +785,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("clockchip manager\n");
     ret = vmm_clock_chip_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -774,7 +793,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("hypervisor timer\n");
     ret = vmm_timer_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -782,7 +801,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("hypervisor soft delay\n");
     ret = vmm_delay_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -790,7 +809,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("hypervisor shared memory\n");
     ret = vmm_share_memory_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -798,7 +817,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("hypervisor manager\n");
     ret = vmm_manager_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -807,7 +826,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("synchronus inter-processor interrupts\n");
     ret = vmm_smp_sync_ipi_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -817,7 +836,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("hypervisor scheduler\n");
     ret = vmm_scheduler_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -826,7 +845,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("asynchronus inter-processor interrupts\n");
     ret = vmm_smp_async_ipi_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -836,7 +855,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("hypervisor threads\n");
     ret = vmm_threads_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -855,7 +874,7 @@ static void __init init_bootcpu(void)
     vmm_init_printf("workqueue framework\n");
     ret = vmm_workqueue_init();
 
-    if (ret) {
+    if (ret != 0) {
         goto init_bootcpu_fail;
     }
 
@@ -891,14 +910,14 @@ static void __cpuinit init_secondary(void)
     /* Initialize host virtual address space */
     ret = vmm_host_address_space_init();
 
-    if (ret) {
+    if (ret != 0) {
         vmm_hang();
     }
 
     /* Set CPU hotplug to online state */
     ret = vmm_cpu_hotplug_set_state(VMM_CPU_HOTPLUG_STATE_ONLINE);
 
-    if (ret) {
+    if (ret != 0) {
         vmm_hang();
     }
 

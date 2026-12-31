@@ -18,18 +18,27 @@
  *
  * @file arch_delay.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief arch specific delay routines
+ * @brief 体系结构相关的延时例程
  */
 #ifndef _ARCH_DELAY_H__
 #define _ARCH_DELAY_H__
 
 #include <vmm_types.h>
 
-/** Low-level delay loop */
+/**
+ * @brief 执行指定次数的底层延时循环
+ *
+ * @param count 延时循环的迭代次数
+ */
 void arch_delay_loop(uint64_t count);
 
-/** Estimated cycles for given loop count
- *  Note: This can be processor specific
+/**
+ * @brief 估算给定循环次数所对应的处理器周期数
+ *
+ * @param count 延时循环的迭代次数
+ * @return 估算得到的周期数
+ *
+ * @note 该估算值可能与具体处理器实现相关。
  */
 uint64_t arch_delay_loop_cycles(uint64_t count);
 

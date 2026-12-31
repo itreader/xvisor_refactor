@@ -30,11 +30,25 @@
 #include <vmm_stdio.h>
 #include <vmm_vcpu_irq.h>
 
+/**
+ * @brief 获取架构支持的虚拟中断总数
+ *
+ * @param vcpu 目标虚拟 CPU（当前未使用）
+ * @return 虚拟中断个数，恒为 CPU_IRQ_NR
+ */
 uint32_t arch_vcpu_irq_count(vmm_vcpu_t *vcpu)
 {
     return CPU_IRQ_NR;
 }
 
+/**
+ * @brief 获取指定虚拟中断的执行优先级
+ *
+ * @param vcpu 目标虚拟 CPU（当前未使用）
+ * @param irq_no 虚拟中断编号
+ * @return 优先级数值，越小越优先：复位中断为 0，未定义指令中断为 1，
+ *         软中断/取指异常/数据异常/Hyp 陷入/外部 IRQ/FIQ 为 2，其余为 3
+ */
 uint32_t arch_vcpu_irq_priority(vmm_vcpu_t *vcpu, uint32_t irq_no)
 {
     uint32_t ret = 3;
@@ -79,6 +93,18 @@ uint32_t arch_vcpu_irq_priority(vmm_vcpu_t *vcpu, uint32_t irq_no)
     return ret;
 }
 
+/**
+ * @brief 置起（assert）指定虚拟中断
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param irq_no 虚拟中断编号，仅外部 IRQ/FIQ 会被处理
+ * @param reason 中断原因附加信息（当前未使用）
+ * @return 恒返回 VMM_OK
+ *
+ * @details VGIC 可用时外部 IRQ/FIQ 直接跳过；否则在 HCR 锁保护下对
+ *          外部 IRQ 置 VI 位、对外部 FIQ 置 VF 位，并在 vcpu 正运行于
+ *          当前物理 CPU 时同步写入 HCR_EL2。VI/VF 位在去置起时清除。
+ */
 int arch_vcpu_irq_assert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
 {
     uint64_t    hcr;
@@ -125,11 +151,32 @@ int arch_vcpu_irq_assert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
     return VMM_OK;
 }
 
+/**
+ * @brief 查询是否支持一次执行多个虚拟中断
+ *
+ * @param vcpu 目标虚拟 CPU（当前未使用）
+ * @param regs 客户机寄存器上下文（当前未使用）
+ * @return 恒为 FALSE，ARM64 架构一次只执行一个挂起的中断
+ */
 bool arch_vcpu_irq_can_execute_multiple(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
     return FALSE;
 }
 
+/**
+ * @brief 向客户机注入并执行指定虚拟中断
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param regs 注入异常时使用的客户机寄存器上下文
+ * @param irq_no 虚拟中断编号
+ * @param reason 中断原因附加信息（数据异常时作为访客侧异常地址传入）
+ * @return 成功返回 VMM_OK；注入例程失败时返回其错误码；
+ *         VGIC 可用且为外部 IRQ/FIQ 时直接返回 VMM_OK
+ *
+ * @details 未定义指令、取指异常与数据异常只能在普通上下文中仿真：
+ *          分别调用 cpu_vcpu_inject_undef/pabt/dabt。随后在 HCR 锁保护
+ *          下将 vcpu 的 HCR 值写回 HCR_EL2。
+ */
 int arch_vcpu_irq_execute(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t irq_no, uint64_t reason)
 {
     int         rc;
@@ -171,12 +218,34 @@ int arch_vcpu_irq_execute(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t irq_no, 
     return rc;
 }
 
+/**
+ * @brief 清除指定虚拟中断的挂起状态
+ *
+ * @param vcpu 目标虚拟 CPU（未使用）
+ * @param irq_no 虚拟中断编号（未使用）
+ * @param reason 中断原因附加信息（未使用）
+ * @return 恒返回 VMM_OK
+ *
+ * @details ARM64 未实现该操作，直接返回成功。
+ */
 int arch_vcpu_irq_clear(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
 {
     /* We don't implement this. */
     return VMM_OK;
 }
 
+/**
+ * @brief 去置起（deassert）指定虚拟中断
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param irq_no 虚拟中断编号，仅外部 IRQ/FIQ 会被处理
+ * @param reason 中断原因附加信息（当前未使用）
+ * @return 恒返回 VMM_OK
+ *
+ * @details VGIC 可用时外部 IRQ/FIQ 直接跳过；否则在 HCR 锁保护下对
+ *          外部 IRQ 清除 VI 位、对外部 FIQ 清除 VF 位，并在 vcpu 正
+ *          运行于当前物理 CPU 时同步写入 HCR_EL2。
+ */
 int arch_vcpu_irq_deassert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
 {
     uint64_t    hcr;
@@ -221,6 +290,12 @@ int arch_vcpu_irq_deassert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
     return VMM_OK;
 }
 
+/**
+ * @brief 查询虚拟 CPU 是否仍有挂起的中断
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @return VGIC 中存在挂起中断时返回 TRUE，否则返回 FALSE
+ */
 bool arch_vcpu_irq_pending(vmm_vcpu_t *vcpu)
 {
     return arm_vgic_irq_pending(vcpu);

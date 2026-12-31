@@ -14,6 +14,14 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rv1108.c
+ * @brief Rockchip RV1108 时钟控制器（CRU）的时钟表与初始化。
+ *
+ * 包含 PLL 速率表、CPU 频率表、各路分支时钟描述符与 MMC 相位时钟，并在
+ * rv1108_clock_init 中注册 PLL、分支时钟、ARMCLK、软复位与重启通知。
+ */
+
 #include <dt-bindings/clock/rv1108-cru.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
@@ -25,12 +33,25 @@
 #define RV1108_I2S_FRAC_MAX_RATE  600000000
 #define RV1108_UART_FRAC_MAX_RATE 600000000
 
+/**
+ * @enum rv1108_plls
+ * @brief RV1108 各路 PLL 在 rv1108_pll_clocks 数组中的下标。
+ *
+ * - apll：应用处理器 PLL，ARMCLK 主源。
+ * - dpll：DDR PLL，速率表为空。
+ * - gpll：通用 PLL，总线与外设主源。
+ */
 enum rv1108_plls {
     apll,
     dpll,
     gpll,
 };
 
+/*
+ * RV1108 的 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。每项由
+ * RK3036_PLL_RATE 展开为 rate、refdiv、fbdiv、postdiv1、postdiv2、dsmpd 与
+ * frac：输出频率等于 24MHz 乘 fbdiv，再除以 refdiv 与两级后分频之积。
+ */
 static struct rockchip_pll_rate_table rv1108_pll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(1608000000, 1, 67, 1, 1, 1, 0),
@@ -78,14 +99,26 @@ static struct rockchip_pll_rate_table rv1108_pll_rates[] = {
     {/* sentinel */},
 };
 
+/*
+ * CLKSEL_CON(1) 的核心分频位段：位于第 7 到 4 位，掩码 0xf；写入时需配合
+ * 高 16 位写使能掩码。
+ */
 #define RV1108_DIV_CORE_MASK  0xf
 #define RV1108_DIV_CORE_SHIFT 4
 
+/*
+ * 构造 CPU 频率表的一条分频设置：reg 指向 CLKSEL_CON(1)，只覆盖第 7 到
+ * 4 位的核心分频位段。
+ */
 #define RV1108_CLKSEL0(_core_peri_div)                                                                                                               \
     {                                                                                                                                                \
         .reg = RV1108_CLKSEL_CON(1), .val = HIWORD_UPDATE(_core_peri_div, RV1108_DIV_CORE_MASK, RV1108_DIV_CORE_SHIFT)                               \
     }
 
+/*
+ * 构造 CPU 频率表条目：prate 为目标主频，divs 数组保存该频率下要同步写入的
+ * 分频寄存器与值，RV1108 只有一项。
+ */
 #define RV1108_CPUCLK_RATE(_prate, _core_peri_div)                                                                                                   \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -94,6 +127,10 @@ static struct rockchip_pll_rate_table rv1108_pll_rates[] = {
         },                                                                                                                                          \
     }
 
+/*
+ * RV1108 的 CPU 频率与配套分频表，按频率降序排列；切换主频时按 prate 查表并
+ * 写入对应分频值，使各总线分频随主频同步调整。
+ */
 static struct rockchip_cpuclock_rate_table rv1108_cpuclock_rates[] __initdata = {
     RV1108_CPUCLK_RATE(1608000000, 7), RV1108_CPUCLK_RATE(1512000000, 7), RV1108_CPUCLK_RATE(1488000000, 5), RV1108_CPUCLK_RATE(1416000000, 5),
     RV1108_CPUCLK_RATE(1392000000, 5), RV1108_CPUCLK_RATE(1296000000, 5), RV1108_CPUCLK_RATE(1200000000, 5), RV1108_CPUCLK_RATE(1104000000, 5),
@@ -102,6 +139,10 @@ static struct rockchip_cpuclock_rate_table rv1108_cpuclock_rates[] __initdata = 
     RV1108_CPUCLK_RATE(216000000, 1),  RV1108_CPUCLK_RATE(96000000, 1),
 };
 
+/*
+ * ARMCLK 的寄存器布局：core_reg 指向 CLKSEL_CON(0)；核心分频在第 0 位起、
+ * 掩码 0x1f；复用器在第 8 位起取 2 位，0 选择 apll_core，1 选择 gpll_core。
+ */
 static const struct rockchip_cpuclock_reg_data rv1108_cpuclock_data = {
     .core_reg       = RV1108_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -112,6 +153,10 @@ static const struct rockchip_cpuclock_reg_data rv1108_cpuclock_data = {
     .mux_core_mask  = 0x3,
 };
 
+/*
+ * 各时钟的父时钟名数组，数组下标就是复用器寄存器中的取值；PNAME 宏把它定义
+ * 为 init 段中的静态常量字符指针数组，供分支描述符按下标引用。
+ */
 PNAME(mux_pll_p)                                                = {"xin24m", "xin24m"};
 PNAME(mux_ddrphy_p)                                             = {"dpll_ddr", "gpll_ddr", "apll_ddr"};
 PNAME(mux_armclock_p)                                           = {"apll_core", "gpll_core", "dpll_core"};
@@ -147,17 +192,34 @@ PNAME(mux_dclock_vop_p)                                         = {"dclock_hdmip
 PNAME(mux_hdmi_cec_src_p)                                       = {"dpll", "gpll", "xin24m"};
 PNAME(mux_cvbs_src_p)                                           = {"apll", "io_cvbs_clockin", "hdmiphy", "gpll"};
 
+/*
+ * 三路 PLL 描述符，类型 pll_rk3399；PLL_CON 偏移按 0x10 递增，模式寄存器取
+ * 对应 PLL_CON 加 3 的寄存器、模式位固定在第 8 位，锁定状态位从第 0 位起
+ * 递增；DPLL 速率表为空。
+ */
 static struct rockchip_pll_clock rv1108_pll_clocks[] __initdata = {
     [apll] = PLL(pll_rk3399, PLL_APLL, "apll", mux_pll_p, 0, RV1108_PLL_CON(0), RV1108_PLL_CON(3), 8, 0, 0, rv1108_pll_rates),
     [dpll] = PLL(pll_rk3399, PLL_DPLL, "dpll", mux_pll_p, 0, RV1108_PLL_CON(8), RV1108_PLL_CON(11), 8, 1, 0, NULL),
     [gpll] = PLL(pll_rk3399, PLL_GPLL, "gpll", mux_pll_p, 0, RV1108_PLL_CON(16), RV1108_PLL_CON(19), 8, 2, 0, rv1108_pll_rates),
 };
 
+/*
+ * 分支时钟通用标志：
+ * - MFLAGS 为复用器高位掩码写。
+ * - DFLAGS 为分频器高位掩码写。
+ * - GFLAGS 为门控高位掩码写加“写 1 关闭门控”极性。
+ * - IFLAGS 为反相器高位掩码写。
+ */
 #define MFLAGS CLK_MUX_HIWORD_MASK
 #define DFLAGS CLK_DIVIDER_HIWORD_MASK
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 #define IFLAGS ROCKCHIP_INVERTER_HIWORD_MASK
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在源
+ * 时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT 允许向上游传播
+ * 改频请求。
+ */
 static struct rockchip_clock_branch rv1108_uart0_fracmux __initdata =
     MUX(SCLK_UART0, "sclock_uart0", mux_uart0_p, CLK_SET_RATE_PARENT, RV1108_CLKSEL_CON(13), 8, 2, MFLAGS);
 
@@ -176,6 +238,15 @@ static struct rockchip_clock_branch rv1108_i2s1_fracmux __initdata =
 static struct rockchip_clock_branch rv1108_i2s2_fracmux __initdata =
     MUX(0, "i2s2_pre", mux_i2s2_p, CLK_SET_RATE_PARENT, RV1108_CLKSEL_CON(7), 12, 2, MFLAGS);
 
+/*
+ * RV1108 的分支时钟表，按芯片时钟架构图分组：
+ * - GATE 在 CLKGATE_CON 的指定偏移与位号建门控。
+ * - COMPOSITE 在同一 CLKSEL_CON 内组合复用器、分频器与门控。
+ * - COMPOSITE_NOMUX、COMPOSITE_NODIV 与 COMPOSITE_NOGATE 为简化组合。
+ * - COMPOSITE_FRACMUX 为小数分频器加输出复用器，末尾给出父时钟最大频率。
+ * - DIV、FACTOR、FACTOR_GATE、MMC 与 INVERTER 对应纯分频、固定比例、
+ *   带门控比例、MMC 相位与反相时钟。
+ */
 static struct rockchip_clock_branch rv1108_clock_branches[] __initdata = {
     MUX(0, "hdmiphy", mux_hdmiphy_phy_p, CLK_SET_RATE_PARENT, RV1108_MISC_CON, 13, 1, MFLAGS),
     MUX(0, "usb480m", mux_usb480m_pre_p, CLK_SET_RATE_PARENT, RV1108_MISC_CON, 15, 1, MFLAGS),
@@ -521,11 +592,25 @@ static struct rockchip_clock_branch rv1108_clock_branches[] __initdata = {
     MMC(SCLK_EMMC_SAMPLE, "emmc_sample", "sclock_emmc", RV1108_EMMC_CON1, 1),
 };
 
+/*
+ * 关键时钟名单：包含总线、外设与 DDR 相关时钟。注册后统一提升引用计数并
+ * 禁止关闭，避免时钟框架在晚期初始化时误关这些常开时钟。
+ */
 static const char *const rv1108_critical_clocks[] __initconst = {
     "aclock_core",   "aclock_bus",      "hclock_bus",    "pclock_bus",       "aclock_periph", "hclock_periph",
     "pclock_periph", "nclock_ddrupctl", "pclock_ddrmon", "pclock_acodecphy", "pclock_pmu",
 };
 
+/**
+ * @brief 初始化 RV1108 时钟控制器并注册全部时钟。
+ *
+ * 映射 CRU 寄存器区，失败时打印错误返回；建立提供者上下文，失败时打印
+ * 错误、解除映射并返回。随后注册 PLL 表（GRF 状态偏移 0x480）、分支表与
+ * 关键时钟，按 mux_armclock_p 与 CPU 频率表注册 ARMCLK，再注册 13 组软
+ * 复位（基址偏移 0x180）与 0x1c0 的重启通知，最后登记时钟提供者。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rv1108_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

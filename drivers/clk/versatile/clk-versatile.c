@@ -34,6 +34,9 @@
  * Implementation of the ARM Versatile clock trees.
  */
 
+/*
+ * Versatile OSC4 的 ICST307 参数表，参考频率 24MHz。
+ */
 static const struct icst_params versatile_oscvco_params = {
     .ref     = 24000000,
     .vco_max = ICST307_VCO_MAX,
@@ -46,14 +49,25 @@ static const struct icst_params versatile_oscvco_params = {
     .idx2s   = icst307_idx2s,
 };
 
+/*
+ * OSC4 描述：参数表与 OSC4/LOCK 寄存器偏移。
+ */
 static const struct clock_icst_desc __initdata versatile_osc4_desc = {
     .params      = &versatile_oscvco_params,
     .vco_offset  = VERSATILE_SYS_OSC4_OFFSET,
     .lock_offset = VERSATILE_SYS_LOCK_OFFSET,
 };
 
-/*
- * versatile_clock_init() - set up the Versatile clock tree
+/**
+ * @brief 建立 Versatile 开发板的时钟树
+ *
+ * @details 用 OSC4 寄存器偏移注册 ICST VCO 时钟，并为 CLCD 控制器登记
+ *          一个同名别名。
+ *
+ * @param[in] sysbase 系统控制器寄存器基址
+ *
+ * @note icst_clock_register 的返回值未检查，注册失败时会把错误指针交给
+ *       clock_register_clockdev。属代码现状，本批仅登记不改。
  */
 void __init versatile_clock_init(void *sysbase)
 {

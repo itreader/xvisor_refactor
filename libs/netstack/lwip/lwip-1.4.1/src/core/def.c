@@ -1,6 +1,6 @@
 /**
- * @file
- * Common functions used throughout the stack.
+ * @file def.c
+ * @brief 协议栈通用辅助函数（可移植的 16/32 位字节序转换参考实现）。
  *
  */
 
@@ -40,25 +40,22 @@
 #include "lwip/opt.h"
 
 /**
- * These are reference implementations of the byte swapping functions.
- * Again with the aim of being simple, correct and fully portable.
- * Byte swapping is the second thing you would want to optimize. You will
- * need to port it to your architecture and in your cc.h:
+ * 以下为字节交换函数的参考实现，目标是简单、正确且完全可移植。
+ * 字节交换是应当针对具体架构优化的环节：移植时可在 cc.h 中将
+ * LWIP_PLATFORM_BYTESWAP 置为 1，并把 LWIP_PLATFORM_HTONS 与
+ * LWIP_PLATFORM_HTONL 宏指向架构相关的实现。
  *
- * #define LWIP_PLATFORM_BYTESWAP 1
- * #define LWIP_PLATFORM_HTONS(x) <your_htons>
- * #define LWIP_PLATFORM_HTONL(x) <your_htonl>
- *
- * Note ntohs() and ntohl() are merely references to the htonx counterparts.
+ * 注意 ntohs() 与 ntohl() 仅是对应 htons()/htonl() 的引用。
  */
 
 #if (LWIP_PLATFORM_BYTESWAP == 0) && (BYTE_ORDER == LITTLE_ENDIAN)
 
 /**
- * Convert an u16_t from host- to network byte order.
+ * @brief 将 16 位整数由主机字节序转换为网络字节序
  *
- * @param n u16_t in host byte order
- * @return n in network byte order
+ * @param[in] n 主机字节序的 16 位整数
+ *
+ * @return 网络字节序（大端）的 16 位整数
  */
 u16_t lwip_htons(u16_t n)
 {
@@ -66,10 +63,11 @@ u16_t lwip_htons(u16_t n)
 }
 
 /**
- * Convert an u16_t from network- to host byte order.
+ * @brief 将 16 位整数由网络字节序转换为主机字节序
  *
- * @param n u16_t in network byte order
- * @return n in host byte order
+ * @param[in] n 网络字节序的 16 位整数
+ *
+ * @return 主机字节序的 16 位整数
  */
 u16_t lwip_ntohs(u16_t n)
 {
@@ -77,10 +75,11 @@ u16_t lwip_ntohs(u16_t n)
 }
 
 /**
- * Convert an u32_t from host- to network byte order.
+ * @brief 将 32 位整数由主机字节序转换为网络字节序
  *
- * @param n u32_t in host byte order
- * @return n in network byte order
+ * @param[in] n 主机字节序的 32 位整数
+ *
+ * @return 网络字节序（大端）的 32 位整数
  */
 u32_t lwip_htonl(u32_t n)
 {
@@ -88,10 +87,11 @@ u32_t lwip_htonl(u32_t n)
 }
 
 /**
- * Convert an u32_t from network- to host byte order.
+ * @brief 将 32 位整数由网络字节序转换为主机字节序
  *
- * @param n u32_t in network byte order
- * @return n in host byte order
+ * @param[in] n 网络字节序的 32 位整数
+ *
+ * @return 主机字节序的 32 位整数
  */
 u32_t lwip_ntohl(u32_t n)
 {

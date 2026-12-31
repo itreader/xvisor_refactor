@@ -17,7 +17,7 @@
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  * @file frame_buffer.h
- * @author Anup Patel (anup@brainfault.org)
+ * @author Anup Patel (anupbrainfault.org)
  * @brief Frame buffer framework header
  *
  * The source has been largely adapted from Linux 3.x or higher:
@@ -794,6 +794,15 @@ struct frame_buffer_info {
     } *apertures;
 };
 
+/**
+ * @brief 分配可容纳指定条目数的孔径表
+ *
+ * 柔性数组 `ranges[]` 的空间随头部一并申请，条目数写入 `count`，
+ * 内容全零。释放走通用 free，不使用设备托管资源。
+ *
+ * @param[in] max_num 预留的孔径条目数
+ * @return 成功返回零初始化的孔径表，内存不足返回 NULL
+ */
 static inline struct apertures_struct *alloc_apertures(uint32_t max_num)
 {
     struct apertures_struct *a = vmm_zalloc(sizeof(struct apertures_struct) + max_num * sizeof(struct aperture));
@@ -885,8 +894,8 @@ int fb_get_color_depth(struct frame_buffer_var_screeninfo *var, struct frame_buf
 
 /**
  *  Low level driver signals suspend
- *  @info: framebuffer affected
- *  @state: 0 = resuming, !=0 = suspending
+ *  - info：framebuffer affected
+ *  - state：0 = resuming, !=0 = suspending
  *
  *  This is meant to be used by low level drivers to
  *  signal suspend/resume to the core & clients.
@@ -894,6 +903,16 @@ int fb_get_color_depth(struct frame_buffer_var_screeninfo *var, struct frame_buf
  */
 void fb_set_suspend(struct frame_buffer_info *info, int state);
 
+/**
+ * @brief 判断帧缓冲绘图原语应按大端语义处理
+ *
+ * 启用 `CONFIG_FB_FOREIGN_ENDIAN` 时按所选策略返回：两端兼容时读取
+ * `FBINFO_BE_MATH` 标志，固定大端恒真、固定小端恒假；未启用该配置时
+ * 直接跟随宿主 CPU 的字节序（`CONFIG_CPU_BE`）。
+ *
+ * @param[in] info 帧缓冲设备信息
+ * @return 需要按大端计算返回真
+ */
 static inline bool fb_be_math(struct frame_buffer_info *info)
 {
 #ifdef CONFIG_FB_FOREIGN_ENDIAN

@@ -30,12 +30,39 @@
 
 #define MTD_IOCTL_CMD_ERASE 0x1
 
+/**
+ * @brief MTD 擦除完成回调，唤醒在 ioctl 中等待的调用者
+ *
+ * @details erase_info 的 private 字段存放调用者栈上的完成量指针，回调中将其
+ *          转换为 vmm_completion_t 并执行 complete。
+ *
+ * @param[in] info 擦除请求描述，其中 private 必须指向有效的完成量
+ */
+
 static void mtd_char_device_erase_cb(__maybe_unused struct erase_info *info)
 {
     vmm_completion_t *compl = (vmm_completion_t *)info->private;
 
     complete(compl );
 }
+
+/**
+ * @brief MTD 字符设备的 ioctl 处理，当前仅支持擦除一个擦除块
+ *
+ * @details 对 MTD_IOCTL_CMD_ERASE：把 arg 低 32 位当作擦除地址，擦除长度固定为
+ *          一个 mtd->erase_size，回调设为 mtd_char_device_erase_cb，并同步等待
+ *          完成量最多 100000 纳秒。其它命令打印错误并返回失败。
+ *
+ * @param[in] cdev 字符设备，private 指向对应的 struct mtd_info
+ * @param[in] cmd ioctl 命令号，仅 MTD_IOCTL_CMD_ERASE 有效
+ * @param[in] arg 擦除命令时为擦除起始地址
+ *
+ * @return VMM_OK 表示擦除请求已提交并等待完成；VMM_ERR_FAIL 表示命令未知或
+ *         mtd_erase 提交失败
+ *
+ * @note 属代码现状，本批仅登记不改：地址经 32 位截断传入；失败日志打印的 off
+ *       恒为 0 而非实际地址；等待完成量的返回值未被检查，超时也会返回 VMM_OK。
+ */
 
 int mtd_char_device_ioctl(vmm_char_device_t *cdev, int cmd, void *arg)
 {
@@ -70,6 +97,25 @@ int mtd_char_device_ioctl(vmm_char_device_t *cdev, int cmd, void *arg)
     return VMM_OK;
 }
 
+/**
+ * @brief 从 MTD 设备当前偏移处读取数据
+ *
+ * @details 调用 mtd_read 读取最多 len 字节到 dest，成功后将 *off 前移实际读到的
+ *          字节数 retlen。失败时打印错误日志（文案沿用写路径的 "Writing"）并
+ *          返回 VMM_ERR_FAIL。
+ *
+ * @param[in] cdev 字符设备，private 指向对应的 struct mtd_info
+ * @param[out] dest 接收缓冲区，至少 len 字节
+ * @param[in] len 请求读取的字节数
+ * @param[in,out] off 读写偏移，成功时按实际读取长度前移
+ * @param[in] sleep 未被使用，仅为满足字符设备回调原型
+ *
+ * @return VMM_OK 表示成功；VMM_ERR_FAIL 表示 mtd_read 失败
+ *
+ * @note 属代码现状，本批仅登记不改：返回值语义与 vmm_char_device_doread 期望的
+ *       "本次读取字节数" 不一致，成功时返回 0，阻塞读循环会因此无法推进。
+ */
+
 uint32_t mtd_char_device_read(vmm_char_device_t *cdev, uint8_t *dest, size_t len, off_t *off, bool sleep)
 {
     struct mtd_info *mtd    = cdev->private;
@@ -84,6 +130,25 @@ uint32_t mtd_char_device_read(vmm_char_device_t *cdev, uint8_t *dest, size_t len
 
     return VMM_OK;
 }
+
+/**
+ * @brief 向 MTD 设备当前偏移处写入数据
+ *
+ * @details 先按 erase_size_mask 向下取整算出 *off 所在擦除块，用 mtd_block_isbad
+ *          检查坏块，坏块则直接失败；否则调用 mtd_write 写入 len 字节，成功后
+ *          *off 前移实际写入的 retlen。
+ *
+ * @param[in] cdev 字符设备，private 指向对应的 struct mtd_info
+ * @param[in] src 待写入数据缓冲区
+ * @param[in] len 请求写入的字节数
+ * @param[in,out] off 读写偏移，成功时按实际写入长度前移
+ * @param[in] sleep 未被使用，仅为满足字符设备回调原型
+ *
+ * @return VMM_OK 表示成功；VMM_ERR_FAIL 表示所在块为坏块或 mtd_write 失败
+ *
+ * @note 属代码现状，本批仅登记不改：成功时返回 0 而非实际写入字节数，
+ *       与 vmm_char_device_dowrite 的累加语义不匹配。
+ */
 
 uint32_t mtd_char_device_write(vmm_char_device_t *cdev, uint8_t *src, size_t len, off_t *off, bool sleep)
 {
@@ -108,6 +173,18 @@ uint32_t mtd_char_device_write(vmm_char_device_t *cdev, uint8_t *src, size_t len
     return VMM_OK;
 }
 
+/**
+ * @brief 为新增的 MTD 设备创建并注册对应的字符设备
+ *
+ * @details 分配 struct vmm_char_device，沿用 mtd->name 作为设备名，挂接 ioctl、
+ *          read、write 回调并把 private 指向该 mtd，然后注册到字符设备框架；
+ *          分配或注册失败时打印错误并释放已分配内存。
+ *
+ * @param[in] mtd 新加入的 MTD 设备
+ *
+ * @note 本函数由 MTD notifier 在 mtd_table_mutex 持有期间调用。
+ */
+
 void mtdchar_add(struct mtd_info *mtd)
 {
     vmm_char_device_t *cdev = NULL;
@@ -131,6 +208,18 @@ void mtdchar_add(struct mtd_info *mtd)
     }
 }
 
+/**
+ * @brief 注销已移除 MTD 设备对应的字符设备
+ *
+ * @details 按 mtd->name 查找字符设备，找不到则直接返回；找到后调用
+ *          vmm_char_device_unregister 注销。
+ *
+ * @param[in] mtd 即将移除的 MTD 设备
+ *
+ * @note 属代码现状，本批仅登记不改：mtdchar_add 中 vmm_zalloc 出来的
+ *       struct vmm_char_device 在此处未被释放，设备反复增删会泄漏内存。
+ */
+
 void mtdchar_remove(struct mtd_info *mtd)
 {
     vmm_char_device_t *cdev = NULL;
@@ -147,12 +236,28 @@ static struct mtd_notifier mtdchar_notify = {
     .remove = mtdchar_remove,
 };
 
+/**
+ * @brief MTD 字符设备模块初始化
+ *
+ * @details 注册 mtdchar_notify 通知器；注册过程中会对系统中已存在的每个 MTD
+ *          设备立即回调 mtdchar_add，从而补建字符设备。
+ *
+ * @return 恒为 VMM_OK
+ */
+
 int __init init_mtdchar(void)
 {
     register_mtd_user(&mtdchar_notify);
 
     return VMM_OK;
 }
+
+/**
+ * @brief MTD 字符设备模块退出清理
+ *
+ * @details 注销 mtdchar_notify 通知器，注销过程中会对每个现存 MTD 设备回调
+ *          mtdchar_remove 以删除对应字符设备。
+ */
 
 void __exit cleanup_mtdchar(void)
 {

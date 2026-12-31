@@ -40,6 +40,17 @@
 #define MODULE_INIT      samsung_driver_init
 #define MODULE_EXIT      samsung_driver_exit
 
+/**
+ * @brief 查询 Samsung UART 接收 FIFO 是否有数据
+ *
+ * @details 读取 UFSTAT，只要 RXFULL 置位或接收计数字段 RXMASK 非零，
+ *          就认为 FIFO 中有可读数据。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 有数据返回 TRUE，否则 FALSE
+ */
+
 bool samsung_lowlevel_can_getc(virtual_addr_t base)
 {
     uint32_t ufstat = vmm_in_le32((void *)(base + S3C2410_UFSTAT));
@@ -51,18 +62,39 @@ bool samsung_lowlevel_can_getc(virtual_addr_t base)
     }
 }
 
+/**
+ * @brief 阻塞地从 Samsung UART 读取一个字节
+ *
+ * @details 自旋等待接收 FIFO 非空，然后读取 URXH 寄存器。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 读到的字节
+ */
+
 uint8_t samsung_lowlevel_getc(virtual_addr_t base)
 {
     uint8_t data;
 
     /* Wait until there is data in the FIFO */
-    while (!samsung_lowlevel_can_getc(base))
-        ;
+    while (!samsung_lowlevel_can_getc(base)) {
+    }
 
     data = vmm_in_8((void *)(base + S3C2410_URXH));
 
     return data;
 }
+
+/**
+ * @brief 查询 Samsung UART 发送通路是否可写
+ *
+ * @details 若 UFCON 使能了 FIFO 模式，则检查 UFSTAT 的 TXFULL 位；
+ *          否则检查 UTRSTAT 的 TXE（发送缓冲空）位。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ *
+ * @return 可写返回 TRUE，否则 FALSE
+ */
 
 bool samsung_lowlevel_can_putc(virtual_addr_t base)
 {
@@ -79,15 +111,42 @@ bool samsung_lowlevel_can_putc(virtual_addr_t base)
     }
 }
 
+/**
+ * @brief 阻塞地向 Samsung UART 写入一个字节
+ *
+ * @details 自旋等待发送通路可写，然后把 ch 写入 UTXH 寄存器。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] ch 待发送字节
+ */
+
 void samsung_lowlevel_putc(virtual_addr_t base, uint8_t ch)
 {
     /* Wait until there is space in the FIFO */
-    while (!samsung_lowlevel_can_putc(base))
-        ;
+    while (!samsung_lowlevel_can_putc(base)) {
+    }
 
     /* Send the character */
     vmm_out_8((void *)(base + S3C2410_UTXH), ch);
 }
+
+/**
+ * @brief 初始化 Samsung UART 控制器
+ *
+ * @details 实现要点：
+ *          1. 先清零 UCON 关闭 UART；
+ *          2. skip_baudrate_config 为 FALSE 时按
+ *             UBRDIV = (clk / baud) / 16 - 1、DIVSLOT = (clk / baud) mod 16
+ *             计算并写入 UBRDIV 与 DIVSLOT 寄存器；
+ *          3. ULCON 配置为 8 数据位、无校验；
+ *          4. UFCON 写入默认值以打开 FIFO 并设置收发触发级别；
+ *          5. UCON 写入默认值使能 UART。
+ *
+ * @param[in] base UART 寄存器基址（虚拟地址）
+ * @param[in] skip_baudrate_config 是否跳过波特率寄存器配置
+ * @param[in] baudrate 目标波特率
+ * @param[in] input_clock 输入时钟频率
+ */
 
 void samsung_lowlevel_init(virtual_addr_t base, bool skip_baudrate_config, uint32_t baudrate, uint32_t input_clock)
 {
@@ -133,6 +192,19 @@ struct samsung_port {
     uint16_t       mask;
 };
 
+/**
+ * @brief Samsung UART 中断处理程序
+ *
+ * @details 读取待处理中断寄存器 UINTP；若接收数据中断置位，则循环从
+ *          RX FIFO 取字节并通过 serial_rx 投递给串口框架；最后把读到的
+ *          状态位写回 UINTP 清除中断。
+ *
+ * @param[in] irq_no 中断号（本实现未使用）
+ * @param[in] dev 指向 struct samsung_port
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
+ */
+
 static vmm_irq_return_t samsung_irq_handler(int irq_no, void *dev)
 {
     uint16_t             data;
@@ -156,6 +228,19 @@ static vmm_irq_return_t samsung_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief Samsung UART 发送回调，供串口框架写出数据
+ *
+ * @details 逐字节检查发送通路是否可写，可写则写入；不可写时提前退出，
+ *          返回值可能小于 len。
+ *
+ * @param[in] p 串口实例，用于取出 tx private（struct samsung_port）
+ * @param[in] src 待发送数据
+ * @param[in] len 待发送字节数
+ *
+ * @return 实际写出的字节数
+ */
+
 static uint32_t samsung_tx(struct serial *p, uint8_t *src, size_t len)
 {
     uint32_t             i;
@@ -171,6 +256,24 @@ static uint32_t samsung_tx(struct serial *p, uint8_t *src, size_t len)
 
     return i;
 }
+
+/**
+ * @brief Samsung UART 驱动 probe
+ *
+ * @details 实现要点：
+ *          1. 分配端口结构并申请寄存器映射；
+ *          2. 向 UINTM 写入掩码，使 RX 之外的中断保持屏蔽；
+ *          3. 读取 "baudrate" 属性，缺失时默认 115200；读取输入时钟，
+ *             失败时置 skip_baudrate_config 跳过波特率配置；
+ *          4. 解析并注册中断，调用底层初始化；
+ *          5. 以 256 字节接收 FIFO 创建串口实例并保存到 dev->private；
+ *          6. 在 UCON 中置 RXIRQMODE，打开接收中断。
+ *          失败路径按 free_irq / free_reg / free_port 逆序回收资源。
+ *
+ * @param[in] dev 设备模型中的 Samsung UART 设备
+ *
+ * @return VMM_OK 表示成功，否则为负错误码
+ */
 
 static int samsung_driver_probe(vmm_device_t *dev)
 {
@@ -251,6 +354,18 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief Samsung UART 驱动 remove
+ *
+ * @details 依次销毁串口实例、注销中断、释放寄存器映射与端口结构，
+ *          并把 dev->private 置空。注意本函数未显式关闭 UCON 中的接收
+ *          中断使能位。
+ *
+ * @param[in] dev 设备模型中的 Samsung UART 设备
+ *
+ * @return 恒为 VMM_OK；dev->private 为空时直接返回
+ */
+
 static int samsung_driver_remove(vmm_device_t *dev)
 {
     struct samsung_port *port = dev->private;
@@ -280,10 +395,22 @@ static vmm_driver_t samsung_driver = {
     .remove      = samsung_driver_remove,
 };
 
+/**
+ * @brief 模块初始化：注册 Samsung UART 设备驱动
+ *
+ * @details 以 compatible = "samsung,exynos4210-uart" 匹配表注册 vmm_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init samsung_driver_init(void)
 {
     return vmm_device_driver_register_driver(&samsung_driver);
 }
+
+/**
+ * @brief 模块退出：注销 Samsung UART 设备驱动
+ */
 
 static void __exit samsung_driver_exit(void)
 {

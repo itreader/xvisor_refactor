@@ -18,7 +18,7 @@
  *
  * @file vmm_exception_table.c
  * @author Himanshu Chauhan (hchauhan@xvisor-x86.org)
- * @brief 异常表实现
+ * @brief 内核异常表（Exception Table）实现
  */
 
 #include <arch_config.h>
@@ -41,12 +41,14 @@
  */
 
 /**
- * \brief 比较两个异常表条目
- * \param a 第一个条目指针
- * \param b 第二个条目指针
- * \return 如果a > b返回1, a < b返回-1, 相等返回0
+ * @brief          比较两个异常表条目（按指令地址 insn 排序）
+ *
+ * @param[in]      a 第一个条目指针
+ * @param[in]      b 第二个条目指针
+ *
+ * @return         a 大于 b 返回 1；a 小于 b 返回 -1；相等返回 0
  */
-static int cmp_ex(const void *a, const void *b)
+static int compare_ex(const void *a, const void *b)
 {
     const struct vmm_exception_table_entry *x = a;
     const struct vmm_exception_table_entry *y = b;
@@ -64,13 +66,16 @@ static int cmp_ex(const void *a, const void *b)
 }
 
 /**
- * \brief 对异常表进行排序
- * \param start 异常表起始地址
- * \param finish 异常表结束地址
+ * @brief          对异常表区间按指令地址升序排序
+ *
+ * @param[in]      start  异常表起始条目地址
+ * @param[in]      finish 异常表结束条目地址（不含）
+ *
+ * @note           用于初始化时排序内核内置异常表，保证二分查找的正确性
  */
 static void sort_exception_table(struct vmm_exception_table_entry *start, struct vmm_exception_table_entry *finish)
 {
-    simple_sort(start, finish - start, sizeof(struct vmm_exception_table_entry), cmp_ex, NULL);
+    simple_sort(start, finish - start, sizeof(struct vmm_exception_table_entry), compare_ex, NULL);
 }
 
 /*
@@ -82,11 +87,13 @@ static void sort_exception_table(struct vmm_exception_table_entry *start, struct
  */
 
 /**
- * \brief 在异常表中搜索对应指令地址的条目
- * \param first 异常表起始条目
- * \param last 异常表结束条目
- * \param value 要搜索的指令地址
- * \return 找到的条目指针或NULL
+ * @brief          在已排序的异常表中二分搜索指定指令地址的条目
+ *
+ * @param[in]      first 异常表起始条目
+ * @param[in]      last  异常表结束条目
+ * @param[in]      value 要搜索的指令地址
+ *
+ * @return         找到的条目指针；未找到返回 NULL
  */
 static const struct vmm_exception_table_entry *search_exception_table(
     const struct vmm_exception_table_entry *first, const struct vmm_exception_table_entry *last, uint64_t value)
@@ -113,9 +120,13 @@ static const struct vmm_exception_table_entry *search_exception_table(
 }
 
 /**
- * \brief 搜索异常表中的条目
- * \param addr 指令地址
- * \return 找到的异常表条目或NULL
+ * @brief          在内核异常表中搜索指令地址对应的条目
+ *
+ * @param[in]      addr 指令地址
+ *
+ * @return         找到的异常表条目指针；未找到返回 NULL
+ *
+ * @note           依赖异常表已通过 vmm_exception_table_init() 完成排序
  */
 const struct vmm_exception_table_entry *vmm_exception_table_search(uint64_t addr)
 {
@@ -129,8 +140,9 @@ const struct vmm_exception_table_entry *vmm_exception_table_search(uint64_t addr
 }
 
 /**
- * \brief 初始化异常表
- * \return 初始化结果，成功返回VMM_OK
+ * @brief          初始化内核异常表（排序内置异常表）
+ *
+ * @return         始终返回 VMM_OK
  */
 int __init vmm_exception_table_init(void)
 {
@@ -146,9 +158,13 @@ int __init vmm_exception_table_init(void)
 #else
 
 /**
- * \brief 搜索异常表中的条目
- * \param addr 指令地址
- * \return 找到的异常表条目或NULL
+ * @brief          在内核异常表中搜索指令地址对应的条目
+ *
+ * @param[in]      addr 指令地址
+ *
+ * @return         始终返回 NULL
+ *
+ * @note           未使能 ARCH_HAS_EXCEPTION_TABLE 时的空实现
  */
 const struct vmm_exception_table_entry *vmm_exception_table_search(uint64_t addr)
 {
@@ -156,8 +172,11 @@ const struct vmm_exception_table_entry *vmm_exception_table_search(uint64_t addr
 }
 
 /**
- * \brief 初始化异常表
- * \return 初始化结果，成功返回VMM_OK
+ * @brief          初始化内核异常表（空实现）
+ *
+ * @return         始终返回 VMM_OK
+ *
+ * @note           未使能 ARCH_HAS_EXCEPTION_TABLE 时无需处理
  */
 int __init vmm_exception_table_init(void)
 {

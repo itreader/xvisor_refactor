@@ -18,7 +18,7 @@
  *
  * @file vmm_platform.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 平台总线实现
+ * @brief 平台总线（Platform Bus）实现
  */
 
 #include <vmm_device_driver.h>
@@ -29,34 +29,47 @@
 #include <vmm_platform.h>
 
 /**
- * @brief 绑定设备的引脚控制（弱函数，可被覆盖）
- * @param dev 设备指针
- * @return VMM_OK 表示成功
+ * @brief          绑定设备的引脚控制（弱定义，可被架构/pinctrl 框架覆盖）
+ *
+ * @param[in]      dev 设备指针（未使用）
+ *
+ * @return         恒为 VMM_OK
+ *
+ * @note           默认实现不做任何处理，实际实现由 pinctrl 框架提供
  */
 int __weak vmm_platform_pinctrl_bind(vmm_device_t *dev)
 {
-    /* Nothing to do here. */
-    /* The pinctrl framework will provide actual implementation */
+    /* 此处不做任何处理 */
+    /* 实际实现由 pinctrl 框架提供 */
     return VMM_OK;
 }
 
 /**
- * @brief 初始化设备的引脚控制（弱函数，可被覆盖）
- * @param dev 设备指针
- * @return VMM_OK 表示成功
+ * @brief          初始化设备的引脚控制（弱定义，可被架构/pinctrl 框架覆盖）
+ *
+ * @param[in]      dev 设备指针（未使用）
+ *
+ * @return         恒为 VMM_OK
+ *
+ * @note           默认实现不做任何处理，实际实现由 pinctrl 框架提供
  */
 int __weak vmm_platform_pinctrl_init(vmm_device_t *dev)
 {
-    /* Nothing to do here. */
-    /* The pinctrl framework will provide actual implementation */
+    /* 此处不做任何处理 */
+    /* 实际实现由 pinctrl 框架提供 */
     return VMM_OK;
 }
 
 /**
- * @brief 获取设备的MSI域
- * @param dev 设备指针
- * @param np 设备树节点指针
- * @return MSI域指针，如果失败则返回NULL
+ * @brief          查找设备的平台 MSI 域
+ *
+ * @param[in]      dev 设备指针
+ * @param[in]      np  设备树节点指针
+ *
+ * @return         MSI 域指针；未找到返回 NULL
+ *
+ * @note           先尝试简单的 "msi-parent" 属性（单个 phandle），
+ *                 再逐个尝试带参数的 msi-parent 列表
  */
 static vmm_msi_domain_t *platform_get_msi_domain(vmm_device_t *dev, vmm_device_tree_node_t *np)
 {
@@ -66,27 +79,30 @@ static vmm_msi_domain_t *platform_get_msi_domain(vmm_device_t *dev, vmm_device_t
     struct vmm_device_tree_phandle_args args;
 
     if (!dev) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    /* Check for a single msi-parent property */
+    /* 尝试单个 msi-parent 属性的形式 */
     msi_np = vmm_device_tree_parse_phandle(np, "msi-parent", 0);
 
-    if (msi_np) {
+    if (msi_np != NULL) {
         if (!vmm_device_tree_getattr(msi_np, "#msi-cells")) {
             d = vmm_msi_find_domain(msi_np, VMM_MSI_DOMAIN_PLATFORM);
         }
 
         vmm_device_tree_dref_node(msi_np);
-        return d;
+
+        if (d != NULL) {
+            return d;
+        }
     }
 
-    /* Check for the complex msi-parent version */
+    /* 尝试带参数的复杂 msi-parent 形式 */
     while (!vmm_device_tree_parse_phandle_with_args(np, "msi-parent", "#msi-cells", index, &args)) {
         d = vmm_msi_find_domain(args.np, VMM_MSI_DOMAIN_PLATFORM);
         vmm_device_tree_dref_node(args.np);
 
-        if (d) {
+        if (d != NULL) {
             return d;
         }
 
@@ -97,8 +113,11 @@ static vmm_msi_domain_t *platform_get_msi_domain(vmm_device_t *dev, vmm_device_t
 }
 
 /**
- * @brief 配置设备的MSI
- * @param dev 设备指针
+ * @brief          根据设备树配置设备的 MSI 域
+ *
+ * @param[in]      dev 设备指针
+ *
+ * @note           设备树未提供 MSI 域时将设备 MSI 域置为 NULL
  */
 static void platform_msi_configure(vmm_device_t *dev)
 {
@@ -106,10 +125,14 @@ static void platform_msi_configure(vmm_device_t *dev)
 }
 
 /**
- * @brief 匹配平台总线上的设备和驱动
- * @param dev 设备指针
- * @param drv 驱动指针
- * @return 1表示匹配成功，0表示失败
+ * @brief          匹配平台总线上的设备与驱动
+ *
+ * @param[in]      dev 设备指针
+ * @param[in]      drv 驱动指针
+ *
+ * @return         1 表示匹配成功，0 表示不匹配
+ *
+ * @note           设备树节点不可用或与父设备共用节点时视为不匹配
  */
 static int platform_bus_match(vmm_device_t *dev, vmm_driver_t *drv)
 {
@@ -137,9 +160,15 @@ static int platform_bus_match(vmm_device_t *dev, vmm_driver_t *drv)
 }
 
 /**
- * @brief 探测平台总线上的设备
- * @param dev 设备指针
- * @return VMM_OK表示成功，否则返回错误码
+ * @brief          探测平台总线上的设备
+ *
+ * @param[in]      dev 设备指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数无效；
+ *                 其它为驱动 probe 回调的错误码
+ *
+ * @note           先执行引脚控制绑定；若返回 VMM_ERR_PROBE_DEFER
+ *                 则延迟探测，不调用驱动 probe 回调
  */
 static int platform_bus_probe(vmm_device_t *dev)
 {
@@ -170,9 +199,12 @@ static int platform_bus_probe(vmm_device_t *dev)
 }
 
 /**
- * @brief 移除平台总线上的设备
- * @param dev 设备指针
- * @return VMM_OK表示成功，否则返回错误码
+ * @brief          移除平台总线上的设备
+ *
+ * @param[in]      dev 设备指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数无效；
+ *                 其它为驱动 remove 回调的错误码
  */
 static int platform_bus_remove(vmm_device_t *dev)
 {
@@ -188,8 +220,11 @@ static int platform_bus_remove(vmm_device_t *dev)
 }
 
 /**
- * @brief 释放平台设备资源
- * @param dev 设备指针
+ * @brief          释放平台设备资源
+ *
+ * @param[in]      dev 待释放的设备指针
+ *
+ * @note           释放设备树节点引用并归还设备内存
  */
 static void platform_device_release(vmm_device_t *dev)
 {
@@ -199,40 +234,49 @@ static void platform_device_release(vmm_device_t *dev)
 }
 
 /**
- * @brief 平台探测顺序表，定义设备类型的探测优先级
+ * @brief 平台设备探测顺序枚举，定义各类型设备的探测优先级
  */
 enum platform_probe_order {
-    PLATFORM_PROBE_ORDER_IRQCHIP = 0, /**< 0 */
-    PLATFORM_PROBE_ORDER_MISC,
-    PLATFORM_PROBE_ORDER_MAX
+    PLATFORM_PROBE_ORDER_IRQCHIP = 0, /**< 中断控制器类设备，最先探测 */
+    PLATFORM_PROBE_ORDER_MISC,        /**< 其它杂类设备 */
+    PLATFORM_PROBE_ORDER_MAX          /**< 枚举上界（非实际顺序） */
 };
 
 /**
- * @brief 获取设备树节点的探测顺序
- * @param node 设备树节点指针
- * @return 探测顺序枚举值
+ * @brief          获取设备树节点的探测顺序
+ *
+ * @param[in]      node 设备树节点指针
+ *
+ * @return         探测顺序枚举值
+ *
+ * @note           含 "interrupt-controller" 属性的节点最先探测，其余按杂类处理
  */
 static enum platform_probe_order platform_get_probe_order(vmm_device_tree_node_t *node)
 {
     enum platform_probe_order ret = PLATFORM_PROBE_ORDER_MISC;
 
-    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_INTERRUPT_CNTRL_ATTR_NAME)) {
-        ret = PLATFORM_PROBE_ORDER_IRQCHIP; /**< PLATFORM_PROBE_ORDER_IRQCHIP成员 */
+    if (vmm_device_tree_getattr(node, VMM_DEVICE_TREE_INTERRUPT_CNTRL_ATTR_NAME) != NULL) {
+        ret = PLATFORM_PROBE_ORDER_IRQCHIP;
     }
 
     return ret;
 }
 
 /**
- * @brief 探测设备树节点并创建平台设备
- * @param node 设备树节点指针
- * @param parent 父设备指针
- * @return VMM_OK表示成功，否则返回错误码
+ * @brief          探测设备树节点并创建平台设备
+ *
+ * @param[in]      node   设备树节点指针
+ * @param[in]      parent 父设备指针（可为 NULL）
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示节点为空；
+ *                 VMM_ERR_NOMEM 表示内存分配失败；VMM_ERR_OVERFLOW 表示名字过长
+ *
+ * @note           按探测顺序（先中断控制器后杂类设备）递归探测子节点
  */
 static int platform_probe(vmm_device_tree_node_t *node, vmm_device_t *parent)
 {
-    int rc;
-    int order;
+    int                     rc;
+    int                     order;
     vmm_device_t           *dev;
     vmm_device_tree_node_t *child;
 
@@ -264,7 +308,7 @@ static int platform_probe(vmm_device_tree_node_t *node, vmm_device_t *parent)
 
     rc = vmm_device_driver_register_device(dev);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_free(dev);
         return rc;
     }
@@ -283,6 +327,7 @@ static int platform_probe(vmm_device_tree_node_t *node, vmm_device_t *parent)
     return VMM_OK;
 }
 
+/** @brief 平台总线实例 */
 vmm_bus_t platform_bus = {
     .name   = "platform",
     .match  = platform_bus_match,
@@ -291,9 +336,11 @@ vmm_bus_t platform_bus = {
 };
 
 /**
- * @brief 匹配平台设备的节点ID
- * @param dev 设备指针
- * @return 匹配的设备树节点ID，如果失败则返回NULL
+ * @brief          获取平台设备匹配的设备树节点 ID
+ *
+ * @param[in]      dev 设备指针
+ *
+ * @return         匹配的节点 ID 指针；不匹配或非平台设备时返回 NULL
  */
 const struct vmm_device_tree_nodeid *vmm_platform_match_nodeid(vmm_device_t *dev)
 {
@@ -305,9 +352,11 @@ const struct vmm_device_tree_nodeid *vmm_platform_match_nodeid(vmm_device_t *dev
 }
 
 /**
- * @brief 根据设备树节点查找平台设备
- * @param np 设备树节点指针
- * @return 设备指针，如果未找到则返回NULL
+ * @brief          在平台总线上按设备树节点查找设备
+ *
+ * @param[in]      np 设备树节点指针
+ *
+ * @return         设备指针；未找到返回 NULL
  */
 vmm_device_t *vmm_platform_find_device_by_node(vmm_device_tree_node_t *np)
 {
@@ -315,9 +364,11 @@ vmm_device_t *vmm_platform_find_device_by_node(vmm_device_tree_node_t *np)
 }
 
 /**
- * @brief 探测设备树节点作为平台设备
- * @param node 设备树节点指针
- * @return VMM_OK表示成功，否则返回错误码
+ * @brief          以平台设备形式探测指定设备树节点（含子节点）
+ *
+ * @param[in]      node 设备树节点指针
+ *
+ * @return         VMM_OK 表示成功；否则返回错误码
  */
 int vmm_platform_probe(vmm_device_tree_node_t *node)
 {

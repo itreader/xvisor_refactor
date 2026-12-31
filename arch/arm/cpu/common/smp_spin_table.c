@@ -42,11 +42,27 @@
 static physical_addr_t clear_addr[CONFIG_CPU_COUNT];
 static physical_addr_t release_addr[CONFIG_CPU_COUNT];
 
+/**
+ * @brief spin-table 启动方式的 SMP 操作集初始化
+ *
+ * @details 当前为空实现：spin-table 的 release/clear 地址在 CPU 初始化阶段
+ *          按设备树逐个解析，无需全局预初始化。
+ */
 static void __init smp_spin_table_ops_init(void)
 {
     /* For now nothing to do here. */
 }
 
+/**
+ * @brief 从设备树读取 spin-table 所需的 release/clear 地址
+ *
+ * @param node 待启动 CPU 的设备树节点
+ * @param cpu 该 CPU 的逻辑编号，用于索引 clear_addr[] 与 release_addr[]
+ * @return 总是返回 VMM_OK（属性读取失败不会作为错误返回）
+ *
+ * @details 依次解析 "cpu-release-addr" 与 "cpu-clear-addr" 属性；属性缺失或
+ *          读取失败时把对应地址记为 0，后续启动步骤会跳过对它的写操作。
+ */
 static int __init smp_spin_table_cpu_init(vmm_device_tree_node_t *node, uint32_t cpu)
 {
     int             rc;
@@ -75,6 +91,17 @@ static int __init smp_spin_table_cpu_init(vmm_device_tree_node_t *node, uint32_t
 
 extern uint8_t _start_secondary;
 
+/**
+ * @brief 启动前一次性准备：写入二级 CPU 的入口地址并唤醒它
+ *
+ * @param cpu 待启动 CPU 的逻辑编号
+ * @return 二级启动代码物理地址转换失败时返回该错误码，否则返回 VMM_OK
+ *
+ * @details 先取 _start_secondary 的物理地址；若 clear_addr[cpu] 非 0 则先写
+ *          全 1 以抢占该地址（避免其它启动器同时操作），再向
+ *          release_addr[cpu] 写入入口物理地址。ARM64 用 sev 指令唤醒自旋等待
+ *          的从 CPU；AArch32 则通过向目标 CPU 发送 IPI 使其退出 wfe/wfi。
+ */
 static int __init smp_spin_table_cpu_prepare(uint32_t cpu)
 {
     int rc;
@@ -120,6 +147,16 @@ static int __init smp_spin_table_cpu_prepare(uint32_t cpu)
     return VMM_OK;
 }
 
+/**
+ * @brief 通过 pen_release 标志把 CPU 引导进入运行状态
+ *
+ * @param cpu 待启动 CPU 的逻辑编号，经 smp_logical_map() 换取其硬件 ID
+ * @return 启动成功返回 VMM_OK；从 CPU 未在超时前把 pen_release 置回
+ *         MPIDR_INVALID 时返回 VMM_ERR_NOSYS
+ *
+ * @details 写入 pen_release 后执行 sev 唤醒从 CPU，再延时 100ms 等待其认领；
+ *          pen_release 由从 CPU 在 cpu_postboot 中清除，因此非空即表示启动失败。
+ */
 static int __init smp_spin_table_cpu_boot(uint32_t cpu)
 {
     /* Update the pen release flag. */
@@ -139,6 +176,12 @@ static int __init smp_spin_table_cpu_boot(uint32_t cpu)
     return VMM_OK;
 }
 
+/**
+ * @brief 从 CPU 启动后的 spin-table 收尾处理
+ *
+ * @details 把 pen_release 写为 MPIDR_INVALID，告知主 CPU 本 CPU 已离开
+ *          pen（启动等待点），主 CPU 据此判定启动成功。
+ */
 static void __cpuinit smp_spin_table_cpu_postboot(void)
 {
     /* Let the primary processor know we're out of the pen. */

@@ -46,24 +46,23 @@
 #define DPRINTF(msg...)
 #endif
 
-/** Control structure for manager */
 /**
- * @brief 客户机管理器控制结构，维护客户机和VCPU的全局状态
+ * @brief 客户机管理器控制结构，维护客户机和 VCPU 的全局状态
  */
 struct vmm_manager_ctrl {
     /* Guest & VCPU management */
-    vmm_mutex_t       lock;                /**< 管理器锁 */
-    uint32_t          vcpu_count;          /**< VCPU计数 */
-    uint32_t          guest_count;         /**< Guest计数 */
-    vmm_cpumask_t    *vcpu_affinity_mask;   /**< VCPU亲和性掩码 */
-    vmm_vcpu_t       *vcpu_array;          /**< VCPU数组 */
-    bool             *vcpu_avail_array;    /**< VCPU可用标志数组 */
-    struct vmm_guest *guest_array;         /**< Guest数组 */
-    bool             *guest_avail_array;   /**< Guest可用标志数组 */
-    double_list_t     orphan_vcpu_list;    /**< 孤儿VCPU链表 */
-    double_list_t     guest_list;          /**< Guest链表 */
+    vmm_mutex_t       lock;               /**< 管理器锁 */
+    uint32_t          vcpu_count;         /**< VCPU计数 */
+    uint32_t          guest_count;        /**< Guest计数 */
+    vmm_cpumask_t    *vcpu_affinity_mask; /**< VCPU亲和性掩码 */
+    vmm_vcpu_t       *vcpu_array;         /**< VCPU数组 */
+    bool             *vcpu_avail_array;   /**< VCPU可用标志数组 */
+    struct vmm_guest *guest_array;        /**< Guest数组 */
+    bool             *guest_avail_array;  /**< Guest可用标志数组 */
+    double_list_t     orphan_vcpu_list;   /**< 孤儿VCPU链表 */
+    double_list_t     guest_list;         /**< Guest链表 */
     /* Work structs to process guest request */
-    vmm_work_t       *guest_work_array;    /**< Guest工作数组 */
+    vmm_work_t       *guest_work_array; /**< Guest工作数组 */
 };
 
 static struct vmm_manager_ctrl m_vmm_manager;
@@ -149,8 +148,8 @@ static void manager_vcpu_ipi_reset(void *vcpu_ptr, void *dummy1, void *dummy2)
  */
 int vmm_manager_vcpu_iterate(int (*iter)(vmm_vcpu_t *, void *), void *private)
 {
-    int rc;
-    int v;
+    int         rc;
+    int         v;
     vmm_vcpu_t *vcpu;
 
     /* If no iteration callback then return */
@@ -173,7 +172,7 @@ int vmm_manager_vcpu_iterate(int (*iter)(vmm_vcpu_t *, void *), void *private)
 
         rc   = iter(vcpu, private);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -355,11 +354,15 @@ static void manager_vcpu_hcpu_func(void *fptr, void *vptr, void *data)
 }
 
 /**
- * @brief 获取VCPU当前所在的硬件CPU编号
- * @param vcpu 指向VCPU结构体的指针
- * @param state_mask 状态值
- * @param (*func 指针参数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 在 VCPU 当前所在的宿主 CPU 上调用指定函数
+ * @param vcpu 指向 VCPU 结构体的指针
+ * @param state_mask 状态掩码，VCPU 当前状态与之有交集时才发起调用
+ * @param func 要在宿主 CPU 上调用的函数，入参为 VCPU 和 data
+ * @param data 传递给 func 的私有数据指针
+ * @param use_async TRUE 表示异步 IPI 调用，FALSE 表示同步等待调用完成
+ * @return 成功返回 VMM_OK；vcpu 或 func 为空返回 VMM_ERR_INVALID
+ *
+ * @note VCPU 状态未命中 state_mask 时不发起调用，直接返回 VMM_OK
  */
 int vmm_manager_vcpu_hcpu_func(vmm_vcpu_t *vcpu, uint32_t state_mask, void (*func)(vmm_vcpu_t *, void *), void *data, bool use_async)
 {
@@ -378,7 +381,7 @@ int vmm_manager_vcpu_hcpu_func(vmm_vcpu_t *vcpu, uint32_t state_mask, void (*fun
 
     vmm_read_unlock_irq_restore_lite(&vcpu->sched_lock, flags);
 
-    if (cpu_mask) {
+    if (cpu_mask != NULL) {
         if (use_async) {
             vmm_smp_ipi_async_call(cpu_mask, manager_vcpu_hcpu_func, func, vcpu, data);
         } else {
@@ -467,7 +470,7 @@ int vmm_manager_vcpu_set_affinity(vmm_vcpu_t *vcpu, const vmm_cpumask_t *cpu_mas
         }
 
         /* If set_hcpu failed then return failure */
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
 
@@ -547,7 +550,7 @@ static void vmm_manager_vcpu_resource_flush(vmm_vcpu_t *vcpu)
 
         vmm_spin_unlock_irq_restore_lite(&vcpu->res_lock, flags);
 
-        if (res->cleanup) {
+        if (res->cleanup != NULL) {
             res->cleanup(vcpu, res);
         }
 
@@ -558,16 +561,27 @@ static void vmm_manager_vcpu_resource_flush(vmm_vcpu_t *vcpu)
 }
 
 /**
- * @brief 创建孤立VCPU管理器
- * @return 成功返回新创建的节点指针，失败返回NULL
+ * @brief 创建孤儿 VCPU（不属于任何客户机的虚拟 CPU）
+ * @param name VCPU 名称，不能为 NULL
+ * @param start_pc 启动 PC 地址，不能为 0
+ * @param stack_size 栈大小（字节）
+ * @param priority 调度优先级，须介于 VMM_VCPU_MIN_PRIORITY 与 VMM_VCPU_MAX_PRIORITY 之间
+ * @param time_slice_nsecs 时间片（纳秒），不能为 0
+ * @param deadline 截止时间（纳秒），小于时间片时被提升为时间片
+ * @param periodicity 调度周期（纳秒），小于截止时间时被提升为截止时间
+ * @param affinity CPU 亲和性掩码，为 NULL 时使用 cpu_online_mask
+ * @return 成功返回新建的孤儿 VCPU 指针，失败返回 NULL
+ *
+ * @note 创建成功后 VCPU 加入孤儿链表并被置为 RESET 状态；
+ *       定时器子系统尚未启动时（启动阶段）不加管理器锁
  */
 vmm_vcpu_t *vmm_manager_vcpu_orphan_create(
     const char *name, virtual_addr_t start_pc, virtual_size_t stack_size, uint8_t priority, uint64_t time_slice_nsecs, uint64_t deadline,
     uint64_t periodicity, const vmm_cpumask_t *affinity)
 {
     bool                 locked;
-    uint32_t vnum;
-    uint32_t host_cpu;
+    uint32_t             vnum;
+    uint32_t             host_cpu;
     vmm_vcpu_t          *vcpu = NULL;
     const vmm_cpumask_t *aff  = (affinity) ? affinity : cpu_online_mask;
 
@@ -613,7 +627,7 @@ vmm_vcpu_t *vmm_manager_vcpu_orphan_create(
         /* Update host CPU and affinity */
         vcpu->host_cpu = host_cpu;
         memcpy(&m_vmm_manager.vcpu_affinity_mask[vcpu->id], aff, sizeof(*aff));
-        vcpu->cpu_affinity              = &m_vmm_manager.vcpu_affinity_mask[vcpu->id];
+        vcpu->cpu_affinity                       = &m_vmm_manager.vcpu_affinity_mask[vcpu->id];
 
         m_vmm_manager.vcpu_avail_array[vcpu->id] = FALSE;
         break;
@@ -690,7 +704,7 @@ vmm_vcpu_t *vmm_manager_vcpu_orphan_create(
     /* Initialize architecture specific context */
     vcpu->arch_private = NULL;
 
-    if (arch_vcpu_init(vcpu)) {
+    if (arch_vcpu_init(vcpu) != 0) {
         goto fail_free_stack;
     }
 
@@ -705,7 +719,7 @@ vmm_vcpu_t *vmm_manager_vcpu_orphan_create(
     vcpu->wait_queue_cleanup = NULL;
 
     /* Notify scheduler about new VCPU */
-    if (vmm_manager_vcpu_set_state(vcpu, VMM_VCPU_STATE_RESET)) {
+    if (vmm_manager_vcpu_set_state(vcpu, VMM_VCPU_STATE_RESET) != 0) {
         goto fail_vcpu_deinit;
     }
 
@@ -779,7 +793,7 @@ int vmm_manager_vcpu_orphan_destroy(vmm_vcpu_t *vcpu)
     }
 
     /* Free stack pages */
-    if (vcpu->stack_virtual_address) {
+    if (vcpu->stack_virtual_address != 0U) {
         vmm_free((void *)vcpu->stack_virtual_address);
     }
 
@@ -825,9 +839,15 @@ uint32_t vmm_manager_guest_count(void)
     return ret;
 }
 
+/**
+ * @brief 根据客户机 ID 获取客户机实例
+ *
+ * @param guest_id 客户机 ID
+ * @return 客户机指针，不存在返回 NULL
+ */
 struct vmm_guest *vmm_manager_guest(uint32_t guest_id)
 {
-    struct vmm_guest *ret = NULL; /**< NULL成员 */
+    struct vmm_guest *ret = NULL;
 
     if (guest_id < CONFIG_MAX_GUEST_COUNT) {
         vmm_manager_lock();
@@ -842,20 +862,26 @@ struct vmm_guest *vmm_manager_guest(uint32_t guest_id)
     return ret; /**< 返回值 */
 }
 
+/**
+ * @brief 按名称查找客户机实例
+ *
+ * @param guest_name 客户机名称
+ * @return 客户机指针，未找到返回 NULL
+ */
 struct vmm_guest *vmm_manager_guest_find(const char *guest_name)
 {
-    uint32_t          g; /**< g */
+    uint32_t          g;
     struct vmm_guest *ret; /**< 返回值 */
 
     if (!guest_name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     /* Acquire manager lock */
     vmm_manager_lock();
 
     /* Iterate over each used VCPU instance */
-    ret = NULL; /**< NULL成员 */
+    ret = NULL;
 
     for (g = 0; g < CONFIG_MAX_GUEST_COUNT; g++) {
         if (!m_vmm_manager.guest_avail_array[g]) {
@@ -873,19 +899,22 @@ struct vmm_guest *vmm_manager_guest_find(const char *guest_name)
 }
 
 /**
- * @brief 管理器 客户机 遍历
- * @param (*iter 指针参数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 遍历每个已占用的客户机并调用迭代回调
+ * @param iter 迭代回调，入参为当前客户机和 private
+ * @param private 传递给回调的私有数据指针
+ * @return iter 为空返回 VMM_ERR_INVALID；否则返回最后一个回调的返回值
+ *
+ * @note 遍历期间持有管理器锁，回调返回非 0 时提前结束遍历
  */
 int vmm_manager_guest_iterate(int (*iter)(struct vmm_guest *, void *), void *private)
 {
-    int rc;
-    int g;
+    int               rc;
+    int               g;
     struct vmm_guest *guest;
 
     /* If no iteration callback then return */
     if (!iter) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     /* Acquire manager lock */
@@ -903,7 +932,7 @@ int vmm_manager_guest_iterate(int (*iter)(struct vmm_guest *, void *), void *pri
 
         rc    = iter(guest, private);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -976,7 +1005,7 @@ vmm_vcpu_t *vmm_manager_guest_next_vcpu(const struct vmm_guest *guest, vmm_vcpu_
     struct vmm_guest *g   = (struct vmm_guest *)guest;
 
     if (!g) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     vmm_read_lock_irq_save_lite(&g->vcpu_lock, flags);
@@ -987,6 +1016,7 @@ vmm_vcpu_t *vmm_manager_guest_next_vcpu(const struct vmm_guest *guest, vmm_vcpu_
         }
     } else if (!list_is_last(&current->head, &g->vcpu_list)) {
         ret = list_first_entry(&current->head, vmm_vcpu_t, head);
+    } else {
     }
 
     vmm_read_unlock_irq_restore_lite(&g->vcpu_lock, flags);
@@ -995,10 +1025,13 @@ vmm_vcpu_t *vmm_manager_guest_next_vcpu(const struct vmm_guest *guest, vmm_vcpu_
 }
 
 /**
- * @brief 管理器 客户机 虚拟CPU 遍历
+ * @brief 遍历指定客户机的每个虚拟 CPU（vcpu）并调用迭代回调
  * @param guest 指向客户机结构体的指针
- * @param (*iter 指针参数
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param iter 迭代回调，入参为当前 VCPU 和 private
+ * @param private 传递给回调的私有数据指针
+ * @return guest 或 iter 为空返回 VMM_ERR_FAIL；否则返回最后一个回调的返回值
+ *
+ * @note 遍历期间持有客户机 VCPU 链表读锁，回调返回非 0 时提前结束遍历
  */
 int vmm_manager_guest_vcpu_iterate(struct vmm_guest *guest, int (*iter)(vmm_vcpu_t *, void *), void *private)
 {
@@ -1016,7 +1049,7 @@ int vmm_manager_guest_vcpu_iterate(struct vmm_guest *guest, int (*iter)(vmm_vcpu
     {
         rc = iter(vcpu, private);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -1055,7 +1088,7 @@ int vmm_manager_guest_reset(struct vmm_guest *guest)
 
     rc                     = vmm_manager_guest_vcpu_iterate(guest, manager_guest_reset_iter, NULL);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -1217,7 +1250,7 @@ static struct vmm_guest_request *manager_dequeue_req(struct vmm_guest *guest)
     vmm_spin_lock_irq_save_lite(&guest->request_lock, flags);
 
     if (!list_empty(&guest->operation_request_list)) {
-        req = list_entry(list_pop(&guest->operation_request_list), struct vmm_guest_request, head); /**< head)成员 */
+        req = list_entry(list_pop(&guest->operation_request_list), struct vmm_guest_request, head);
     }
 
     vmm_spin_unlock_irq_restore_lite(&guest->request_lock, flags);
@@ -1237,7 +1270,7 @@ static void manager_flush_req(struct vmm_guest *guest)
     vmm_spin_lock_irq_save_lite(&guest->request_lock, flags);
 
     while (!list_empty(&guest->operation_request_list)) {
-        req = list_entry(list_pop(&guest->operation_request_list), struct vmm_guest_request, head); /**< head)成员 */
+        req = list_entry(list_pop(&guest->operation_request_list), struct vmm_guest_request, head);
         vmm_free(req);
     }
 
@@ -1251,9 +1284,9 @@ static void manager_flush_req(struct vmm_guest *guest)
 static void manager_req_work(vmm_work_t *work)
 {
     uint32_t                  id;
-    void *start = NULL;
-    void *end = NULL;
-    void *ptr = NULL;
+    void                     *start = NULL;
+    void                     *end   = NULL;
+    void                     *ptr   = NULL;
     struct vmm_guest         *guest;
     struct vmm_guest_request *req;
 
@@ -1293,13 +1326,13 @@ static void manager_req_work(vmm_work_t *work)
  * @param req_func 请求处理函数
  * @param req_data 请求数据
  * @return 如果成功返回VMM_OK，否则返回错误码
- */ 
+ */
 int vmm_manager_guest_operation_request(struct vmm_guest *guest, void (*req_func)(struct vmm_guest *, void *), void *req_data)
 {
     struct vmm_guest_request *req;
 
     if (!guest || !req_func) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     req = vmm_zalloc(sizeof(*req));
@@ -1390,27 +1423,35 @@ int vmm_manager_guest_shutdown_request(struct vmm_guest *guest)
     return vmm_manager_guest_operation_request(guest, manager_shutdown_request, NULL);
 }
 
+/**
+ * @brief 根据设备树节点创建客户机及其全部 VCPU
+ *
+ * @param gnode 客户机设备树节点
+ * @return 新建的客户机指针，失败返回 NULL
+ */
 struct vmm_guest *vmm_manager_guest_create(vmm_device_tree_node_t *gnode)
 {
-    uint32_t                val, vnum, gnum; /**< gnum成员 */
-    const char             *str; /**< str成员 */
+    uint32_t                val;
+    uint32_t                vnum;
+    uint32_t                gnum;
+    const char             *str;
     irq_flags_t             flags; /**< 标志位 */
-    vmm_device_tree_node_t *vsnode; /**< vsnode成员 */
-    vmm_device_tree_node_t *vnode; /**< vnode成员 */
-    struct vmm_guest       *guest = NULL; /**< NULL成员 */
-    vmm_vcpu_t             *vcpu  = NULL; /**< NULL成员 */
+    vmm_device_tree_node_t *vsnode;
+    vmm_device_tree_node_t *vnode;
+    struct vmm_guest       *guest = NULL;
+    vmm_vcpu_t             *vcpu  = NULL;
 
     /* Sanity checks */
     if (!gnode) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    if (vmm_device_tree_read_string(gnode, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, &str)) {
-        return NULL; /**< NULL成员 */
+    if (vmm_device_tree_read_string(gnode, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, &str) != 0) {
+        return NULL;
     }
 
     if (strcmp(str, VMM_DEVICE_TREE_DEVICE_TYPE_VAL_GUEST) != 0) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     /* Acquire manager lock */
@@ -1421,130 +1462,131 @@ struct vmm_guest *vmm_manager_guest_create(vmm_device_tree_node_t *gnode)
     {
         if ((guest->node == gnode) || (strcmp(guest->name, gnode->name) == 0)) {
             vmm_manager_unlock();
-            vmm_printf("%s: Duplicate Guest %s detected\n", __func__, gnode->name); /**< gnode->name)成员 */
-            return NULL; /**< NULL成员 */
+            vmm_printf("%s: Duplicate Guest %s detected\n", __func__, gnode->name);
+            return NULL;
         }
     }
 
     /* Find next available guest instance */
     for (gnum = 0; gnum < CONFIG_MAX_GUEST_COUNT; gnum++) {
         if (m_vmm_manager.guest_avail_array[gnum]) {
-            guest                             = &m_vmm_manager.guest_array[gnum]; /**< 客户机数组 */
-            m_vmm_manager.guest_avail_array[guest->id] = FALSE; /**< 客户机可用标志数组 */
+            guest                                      = &m_vmm_manager.guest_array[gnum]; /**< 客户机数组 */
+            m_vmm_manager.guest_avail_array[guest->id] = FALSE;                            /**< 客户机可用标志数组 */
             break;
         }
     }
 
     if (!guest) {
         vmm_manager_unlock();
-        vmm_printf("%s: No available Guest instance found\n", __func__); /**< __func__)成员 */
-        return NULL; /**< NULL成员 */
+        vmm_printf("%s: No available Guest instance found\n", __func__);
+        return NULL;
     }
 
     /* Add guest instance to guest list */
-    list_add_tail(&guest->head, &m_vmm_manager.guest_list); /**< &m_vmm_manager.guest_list)成员 */
+    list_add_tail(&guest->head, &m_vmm_manager.guest_list);
 
     /* Increment guest count */
     m_vmm_manager.guest_count++;
 
     /* Initialize guest instance */
-    strlcpy(guest->name, gnode->name, sizeof(guest->name)); /**< sizeof(guest->name))成员 */
+    strlcpy(guest->name, gnode->name, sizeof(guest->name));
     vmm_device_tree_ref_node(gnode);
-    guest->node = gnode; /**< gnode成员 */
+    guest->node = gnode;
 #ifdef CONFIG_CPU_BE
-    guest->is_big_endian = TRUE; /**< TRUE成员 */
+    guest->is_big_endian = TRUE;
 #else
-    guest->is_big_endian = FALSE; /**< FALSE成员 */
+    guest->is_big_endian = FALSE;
 #endif
-    guest->reset_count     = 0; /**< 0 */
-    guest->reset_timestamp = vmm_timer_timestamp(); /**< vmm_timer_timestamp()成员 */
+    guest->reset_count     = 0;
+    guest->reset_timestamp = vmm_timer_timestamp();
     INIT_SPIN_LOCK(&guest->request_lock);
     INIT_LIST_HEAD(&guest->operation_request_list);
     INIT_RW_LOCK(&guest->vcpu_lock);
-    guest->vcpu_count = 0; /**< 0 */
+    guest->vcpu_count = 0;
     INIT_LIST_HEAD(&guest->vcpu_list);
-    memset(&guest->addr_space, 0, sizeof(guest->addr_space)); /**< sizeof(guest->addr_space))成员 */
-    guest->addr_space.initialized = FALSE; /**< FALSE成员 */
+    memset(&guest->addr_space, 0, sizeof(guest->addr_space));
+    guest->addr_space.initialized = FALSE;
     INIT_RW_LOCK(&guest->addr_space.reg_iotree_lock);
     INIT_LIST_HEAD(&guest->addr_space.reg_ioprobe_list);
-    guest->addr_space.reg_iotree = RB_ROOT; /**< RB_ROOT成员 */
+    guest->addr_space.reg_iotree = RB_ROOT;
     INIT_RW_LOCK(&guest->addr_space.reg_memory_tree_lock);
     INIT_LIST_HEAD(&guest->addr_space.reg_memprobe_list);
-    guest->addr_space.reg_memtree = RB_ROOT; /**< RB_ROOT成员 */
-    guest->arch_private       = NULL; /**< NULL成员 */
+    guest->addr_space.reg_memtree = RB_ROOT;
+    guest->arch_private           = NULL;
 
     /* Determine guest endianness from guest node */
     if (vmm_device_tree_read_string(gnode, VMM_DEVICE_TREE_ENDIANNESS_ATTR_NAME, &str) == VMM_OK) {
         if (!strcmp(str, VMM_DEVICE_TREE_ENDIANNESS_VAL_LITTLE)) {
-            guest->is_big_endian = FALSE; /**< FALSE成员 */
+            guest->is_big_endian = FALSE;
         } else if (!strcmp(str, VMM_DEVICE_TREE_ENDIANNESS_VAL_BIG)) {
-            guest->is_big_endian = TRUE; /**< TRUE成员 */
+            guest->is_big_endian = TRUE;
+        } else {
         }
     }
 
     /* Release manager lock */
     vmm_manager_unlock();
 
-    vsnode = vmm_device_tree_getchild(gnode, VMM_DEVICE_TREE_VCPUS_NODE_NAME); /**< VMM_DEVICE_TREE_VCPUS_NODE_NAME)成员 */
+    vsnode = vmm_device_tree_getchild(gnode, VMM_DEVICE_TREE_VCPUS_NODE_NAME);
 
     if (!vsnode) {
-        vmm_printf("%s: vcpus node not found for Guest %s\n", __func__, gnode->name); /**< gnode->name)成员 */
-        goto fail_destroy_guest; /**< fail_destroy_guest成员 */
+        vmm_printf("%s: vcpus node not found for Guest %s\n", __func__, gnode->name);
+        goto fail_destroy_guest;
     }
 
     vmm_device_tree_for_each_child(vnode, vsnode)
     {
         int           index; /**< 索引 */
-        uint32_t      cpu; /**< CPU编号 */
-        vmm_cpumask_t mask; /**< 掩码 */
+        uint32_t      cpu;   /**< CPU编号 */
+        vmm_cpumask_t mask;  /**< 掩码 */
 
         /* Sanity checks */
         if (CONFIG_MAX_VCPU_COUNT <= m_vmm_manager.vcpu_count) {
             vmm_printf(
                 "%s: No more free VCPUs\n"
-                "for Guest %s VCPU %s\n", /**< %s\n"成员 */
-                __func__, gnode->name, vnode->name); /**< vnode->name)成员 */
+                "for Guest %s VCPU %s\n",
+                __func__, gnode->name, vnode->name);
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
-        if (vmm_device_tree_read_string(vnode, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, &str)) {
+        if (vmm_device_tree_read_string(vnode, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, &str) != 0) {
             vmm_printf(
                 "%s: No device_type attribute\n"
-                "for Guest %s VCPU %s\n", /**< %s\n"成员 */
-                __func__, gnode->name, vnode->name); /**< vnode->name)成员 */
+                "for Guest %s VCPU %s\n",
+                __func__, gnode->name, vnode->name);
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
         if (strcmp(str, VMM_DEVICE_TREE_DEVICE_TYPE_VAL_VCPU) != 0) {
             vmm_printf(
                 "%s: Invalid device_type attribute\n"
-                "for Guest %s VCPU %s\n", /**< %s\n"成员 */
-                __func__, gnode->name, vnode->name); /**< vnode->name)成员 */
+                "for Guest %s VCPU %s\n",
+                __func__, gnode->name, vnode->name);
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
         /* Setup VCPU affinity mask */
-        if (vmm_device_tree_getattr(vnode, VMM_DEVICE_TREE_VCPU_AFFINITY_ATTR_NAME)) {
+        if (vmm_device_tree_getattr(vnode, VMM_DEVICE_TREE_VCPU_AFFINITY_ATTR_NAME) != NULL) {
             /* Start with empty affinity mask */
-            mask  = VMM_CPU_MASK_NONE; /**< VMM_CPU_MASK_NONE成员 */
+            mask  = VMM_CPU_MASK_NONE;
 
             /* Set all assigned CPU in the mask */
-            index = 0; /**< 0 */
+            index = 0;
 
             while (vmm_device_tree_read_u32_atindex(vnode, VMM_DEVICE_TREE_VCPU_AFFINITY_ATTR_NAME, &cpu, index) == VMM_OK) {
                 if ((cpu < CONFIG_CPU_COUNT) && vmm_cpu_online(cpu)) {
-                    vmm_cpumask_set_cpu(cpu, &mask); /**< &mask)成员 */
+                    vmm_cpumask_set_cpu(cpu, &mask);
                 } else {
                     vmm_printf(
                         "%s: CPU%d is out of bound"
                         " (%d <) or not online for"
-                        " Guest %s VCPU %s\n", /**< %s\n"成员 */
-                        __func__, cpu, CONFIG_CPU_COUNT, gnode->name, vnode->name); /**< vnode->name)成员 */
+                        " Guest %s VCPU %s\n",
+                        __func__, cpu, CONFIG_CPU_COUNT, gnode->name, vnode->name);
                     vmm_device_tree_dref_node(vnode);
-                    goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+                    goto fail_dref_vsnode;
                 }
 
                 index++;
@@ -1554,20 +1596,20 @@ struct vmm_guest *vmm_manager_guest_create(vmm_device_tree_node_t *gnode)
             if (vmm_cpumask_weight(&mask) < 1) {
                 vmm_printf(
                     "%s: Empty affinity mask\n"
-                    "for Guest %s VCPU %s\n", /**< %s\n"成员 */
-                    __func__, gnode->name, vnode->name); /**< vnode->name)成员 */
+                    "for Guest %s VCPU %s\n",
+                    __func__, gnode->name, vnode->name);
                 vmm_device_tree_dref_node(vnode);
-                goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+                goto fail_dref_vsnode;
             }
         } else {
-            memcpy(&mask, cpu_online_mask, sizeof(mask)); /**< sizeof(mask))成员 */
+            memcpy(&mask, cpu_online_mask, sizeof(mask));
         }
 
         /* Acquire manager lock */
         vmm_manager_lock();
 
         /* Find next available VCPU instance */
-        vcpu = NULL; /**< NULL成员 */
+        vcpu = NULL;
 
         for (vnum = 0; vnum < CONFIG_MAX_VCPU_COUNT; vnum++) {
             if (!m_vmm_manager.vcpu_avail_array[vnum]) {
@@ -1577,61 +1619,61 @@ struct vmm_guest *vmm_manager_guest_create(vmm_device_tree_node_t *gnode)
             vcpu = &m_vmm_manager.vcpu_array[vnum]; /**< VCPU数组 */
 
             /* Update priority */
-            if (vmm_device_tree_read_u32(vnode, VMM_DEVICE_TREE_PRIORITY_ATTR_NAME, &val)) {
-                vcpu->priority = VMM_VCPU_DEF_PRIORITY; /**< VMM_VCPU_DEF_PRIORITY成员 */
+            if (vmm_device_tree_read_u32(vnode, VMM_DEVICE_TREE_PRIORITY_ATTR_NAME, &val) != 0) {
+                vcpu->priority = VMM_VCPU_DEF_PRIORITY;
             } else {
                 vcpu->priority = val; /**< 值 */
             }
 
             if (VMM_VCPU_MAX_PRIORITY < vcpu->priority) {
-                vcpu->priority = VMM_VCPU_MAX_PRIORITY; /**< VMM_VCPU_MAX_PRIORITY成员 */
+                vcpu->priority = VMM_VCPU_MAX_PRIORITY;
             }
 
             if (vcpu->priority < VMM_VCPU_MIN_PRIORITY) {
-                vcpu->priority = VMM_VCPU_MIN_PRIORITY; /**< VMM_VCPU_MIN_PRIORITY成员 */
+                vcpu->priority = VMM_VCPU_MIN_PRIORITY;
             }
 
             /* Update host CPU and affinity */
-            memcpy(&m_vmm_manager.vcpu_affinity_mask[vcpu->id], &mask, sizeof(mask)); /**< VCPU亲和性掩码 */
-            vcpu->host_cpu                  = __vmm_manager_good_hcpu(vcpu->priority, &mask); /**< &mask)成员 */
-            vcpu->cpu_affinity              = &m_vmm_manager.vcpu_affinity_mask[vcpu->id]; /**< VCPU亲和性掩码 */
+            memcpy(&m_vmm_manager.vcpu_affinity_mask[vcpu->id], &mask, sizeof(mask));               /**< VCPU亲和性掩码 */
+            vcpu->host_cpu                           = __vmm_manager_good_hcpu(vcpu->priority, &mask);
+            vcpu->cpu_affinity                       = &m_vmm_manager.vcpu_affinity_mask[vcpu->id]; /**< VCPU亲和性掩码 */
 
-            m_vmm_manager.vcpu_avail_array[vcpu->id] = FALSE; /**< VCPU可用标志数组 */
+            m_vmm_manager.vcpu_avail_array[vcpu->id] = FALSE;                                       /**< VCPU可用标志数组 */
             break;
         }
 
         if (!vcpu) {
             vmm_printf(
                 "%s: No available VCPU instance found \n"
-                "for Guest %s VCPU %s\n", /**< %s\n"成员 */
-                __func__, gnode->name, vnode->name); /**< vnode->name)成员 */
+                "for Guest %s VCPU %s\n",
+                __func__, gnode->name, vnode->name);
             vmm_manager_unlock();
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
         /* Update general info and state */
-        vcpu->subid = guest->vcpu_count; /**< guest->vcpu_count成员 */
-        strlcpy(vcpu->name, gnode->name, sizeof(vcpu->name)); /**< sizeof(vcpu->name))成员 */
-        strlcat(vcpu->name, VMM_DEVICE_TREE_PATH_SEPARATOR_STRING, sizeof(vcpu->name)); /**< sizeof(vcpu->name))成员 */
+        vcpu->subid = guest->vcpu_count;
+        strlcpy(vcpu->name, gnode->name, sizeof(vcpu->name));
+        strlcat(vcpu->name, VMM_DEVICE_TREE_PATH_SEPARATOR_STRING, sizeof(vcpu->name));
 
         if (strlcat(vcpu->name, vnode->name, sizeof(vcpu->name)) >= sizeof(vcpu->name)) {
             vmm_printf(
                 "%s: name concatination failed "
-                "for Guest %s VCPU %s\n", /**< %s\n"成员 */
-                __func__, gnode->name, vnode->name); /**< vnode->name)成员 */
+                "for Guest %s VCPU %s\n",
+                __func__, gnode->name, vnode->name);
             m_vmm_manager.vcpu_avail_array[vcpu->id] = TRUE; /**< VCPU可用标志数组 */
             vmm_manager_unlock();
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
         vmm_device_tree_ref_node(vnode);
-        vcpu->node        = vnode; /**< vnode成员 */
-        vcpu->is_normal   = TRUE; /**< TRUE成员 */
-        vcpu->is_poweroff = FALSE; /**< FALSE成员 */
+        vcpu->node        = vnode;
+        vcpu->is_normal   = TRUE;
+        vcpu->is_poweroff = FALSE;
         vcpu->guest       = guest; /**< 客户机 */
-        arch_atomic_write(&vcpu->state, VMM_VCPU_STATE_UNKNOWN); /**< VMM_VCPU_STATE_UNKNOWN)成员 */
+        arch_atomic_write(&vcpu->state, VMM_VCPU_STATE_UNKNOWN);
 
         /* Increment VCPU count */
         m_vmm_manager.vcpu_count++;
@@ -1640,100 +1682,100 @@ struct vmm_guest *vmm_manager_guest_create(vmm_device_tree_node_t *gnode)
         vmm_manager_unlock();
 
         /* Setup start program counter and stack */
-        vmm_device_tree_read_virtaddr(vnode, VMM_DEVICE_TREE_START_PC_ATTR_NAME, &vcpu->start_pc); /**< &vcpu->start_pc)成员 */
-        vcpu->stack_virtual_address = (virtual_addr_t)vmm_malloc(CONFIG_IRQ_STACK_SIZE); /**< (virtual_addr_t)vmm_malloc(CONFIG_IRQ_STACK_SIZE)成员 */
+        vmm_device_tree_read_virtaddr(vnode, VMM_DEVICE_TREE_START_PC_ATTR_NAME, &vcpu->start_pc);
+        vcpu->stack_virtual_address = (virtual_addr_t)vmm_malloc(CONFIG_IRQ_STACK_SIZE);
 
         if (!vcpu->stack_virtual_address) {
             vmm_printf(
                 "%s: stack alloc failed "
-                "for VCPU %s\n", /**< %s\n"成员 */
-                __func__, vcpu->name); /**< vcpu->name)成员 */
+                "for VCPU %s\n",
+                __func__, vcpu->name);
             vmm_device_tree_dref_node(vcpu->node);
-            vcpu->node = NULL; /**< NULL成员 */
+            vcpu->node = NULL;
             vmm_manager_lock();
             m_vmm_manager.vcpu_count--;
             m_vmm_manager.vcpu_avail_array[vcpu->id] = TRUE; /**< VCPU可用标志数组 */
             vmm_manager_unlock();
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
-        vcpu->stack_size = CONFIG_IRQ_STACK_SIZE; /**< CONFIG_IRQ_STACK_SIZE成员 */
+        vcpu->stack_size = CONFIG_IRQ_STACK_SIZE;
 
         /* Initialize dynamic scheduling context */
         INIT_RW_LOCK(&vcpu->sched_lock);
-        vcpu->state_tstamp        = vmm_timer_timestamp(); /**< vmm_timer_timestamp()成员 */
-        vcpu->state_ready_nsecs   = 0; /**< 0 */
-        vcpu->state_running_nsecs = 0; /**< 0 */
-        vcpu->state_paused_nsecs  = 0; /**< 0 */
-        vcpu->state_halted_nsecs  = 0; /**< 0 */
-        vcpu->system_nsecs        = 0; /**< 0 */
-        vcpu->reset_count         = 0; /**< 0 */
-        vcpu->reset_timestamp     = 0; /**< 0 */
-        vcpu->preempt_count       = 0; /**< 0 */
-        vcpu->resumed             = FALSE; /**< FALSE成员 */
-        vcpu->sched_private       = NULL; /**< NULL成员 */
+        vcpu->state_tstamp        = vmm_timer_timestamp();
+        vcpu->state_ready_nsecs   = 0;
+        vcpu->state_running_nsecs = 0;
+        vcpu->state_paused_nsecs  = 0;
+        vcpu->state_halted_nsecs  = 0;
+        vcpu->system_nsecs        = 0;
+        vcpu->reset_count         = 0;
+        vcpu->reset_timestamp     = 0;
+        vcpu->preempt_count       = 0;
+        vcpu->resumed             = FALSE;
+        vcpu->sched_private       = NULL;
 
         /* Initialize static scheduling context */
-        if (vmm_device_tree_read_u64(vnode, VMM_DEVICE_TREE_TIME_SLICE_ATTR_NAME, &vcpu->time_slice)) {
-            vcpu->time_slice = VMM_VCPU_DEF_TIME_SLICE; /**< VMM_VCPU_DEF_TIME_SLICE成员 */
+        if (vmm_device_tree_read_u64(vnode, VMM_DEVICE_TREE_TIME_SLICE_ATTR_NAME, &vcpu->time_slice) != 0) {
+            vcpu->time_slice = VMM_VCPU_DEF_TIME_SLICE;
         }
 
         if (vcpu->time_slice == 0) {
-            vcpu->time_slice = VMM_VCPU_DEF_TIME_SLICE; /**< VMM_VCPU_DEF_TIME_SLICE成员 */
+            vcpu->time_slice = VMM_VCPU_DEF_TIME_SLICE;
         }
 
-        if (vmm_device_tree_read_u64(vnode, VMM_DEVICE_TREE_DEADLINE_ATTR_NAME, &vcpu->deadline)) {
-            vcpu->deadline = VMM_VCPU_DEF_DEADLINE; /**< VMM_VCPU_DEF_DEADLINE成员 */
+        if (vmm_device_tree_read_u64(vnode, VMM_DEVICE_TREE_DEADLINE_ATTR_NAME, &vcpu->deadline) != 0) {
+            vcpu->deadline = VMM_VCPU_DEF_DEADLINE;
         }
 
         if (vcpu->deadline < vcpu->time_slice) {
-            vcpu->deadline = vcpu->time_slice; /**< vcpu->time_slice成员 */
+            vcpu->deadline = vcpu->time_slice;
         }
 
-        if (vmm_device_tree_read_u64(vnode, VMM_DEVICE_TREE_PERIODICITY_ATTR_NAME, &vcpu->periodicity)) {
-            vcpu->periodicity = VMM_VCPU_DEF_PERIODICITY; /**< VMM_VCPU_DEF_PERIODICITY成员 */
+        if (vmm_device_tree_read_u64(vnode, VMM_DEVICE_TREE_PERIODICITY_ATTR_NAME, &vcpu->periodicity) != 0) {
+            vcpu->periodicity = VMM_VCPU_DEF_PERIODICITY;
         }
 
         if (vcpu->periodicity < vcpu->deadline) {
-            vcpu->periodicity = vcpu->deadline; /**< vcpu->deadline成员 */
+            vcpu->periodicity = vcpu->deadline;
         }
 
         /* Initialize architecture specific context */
-        vcpu->arch_private = NULL; /**< NULL成员 */
+        vcpu->arch_private = NULL;
 
-        if (arch_vcpu_init(vcpu)) {
-            vmm_free((void *)vcpu->stack_virtual_address); /**< )vcpu->stack_virtual_address)成员 */
+        if (arch_vcpu_init(vcpu) != 0) {
+            vmm_free((void *)vcpu->stack_virtual_address);
             vmm_printf(
                 "%s: arch_vcpu_init() failed "
-                "for VCPU %s\n", /**< %s\n"成员 */
-                __func__, vcpu->name); /**< vcpu->name)成员 */
+                "for VCPU %s\n",
+                __func__, vcpu->name);
             vmm_device_tree_dref_node(vcpu->node);
-            vcpu->node = NULL; /**< NULL成员 */
+            vcpu->node = NULL;
             vmm_manager_lock();
             m_vmm_manager.vcpu_count--;
             m_vmm_manager.vcpu_avail_array[vcpu->id] = TRUE; /**< VCPU可用标志数组 */
             vmm_manager_unlock();
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
         /* Initialize virtual IRQ context */
-        if (vmm_vcpu_irq_init(vcpu)) {
+        if (vmm_vcpu_irq_init(vcpu) != 0) {
             arch_vcpu_deinit(vcpu);
-            vmm_free((void *)vcpu->stack_virtual_address); /**< )vcpu->stack_virtual_address)成员 */
+            vmm_free((void *)vcpu->stack_virtual_address);
             vmm_printf(
                 "%s: vmm_vcpu_irq_init() failed "
-                "for VCPU %s\n", /**< %s\n"成员 */
-                __func__, vcpu->name); /**< vcpu->name)成员 */
+                "for VCPU %s\n",
+                __func__, vcpu->name);
             vmm_device_tree_dref_node(vcpu->node);
-            vcpu->node = NULL; /**< NULL成员 */
+            vcpu->node = NULL;
             vmm_manager_lock();
             m_vmm_manager.vcpu_count--;
             m_vmm_manager.vcpu_avail_array[vcpu->id] = TRUE; /**< VCPU可用标志数组 */
             vmm_manager_unlock();
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
         /* Initialize resource list */
@@ -1742,67 +1784,67 @@ struct vmm_guest *vmm_manager_guest_create(vmm_device_tree_node_t *gnode)
 
         /* Initialize waitqueue context and cleanup callback */
         INIT_LIST_HEAD(&vcpu->wait_queue_head);
-        vcpu->wait_queue_lock    = NULL; /**< NULL成员 */
-        vcpu->wait_queue_private = NULL; /**< NULL成员 */
-        vcpu->wait_queue_cleanup = NULL; /**< NULL成员 */
+        vcpu->wait_queue_lock    = NULL;
+        vcpu->wait_queue_private = NULL;
+        vcpu->wait_queue_cleanup = NULL;
 
         /* Notify scheduler about new VCPU */
-        if (vmm_manager_vcpu_set_state(vcpu, VMM_VCPU_STATE_RESET)) {
+        if (vmm_manager_vcpu_set_state(vcpu, VMM_VCPU_STATE_RESET) != 0) {
             vmm_vcpu_irq_deinit(vcpu);
             arch_vcpu_deinit(vcpu);
-            vmm_free((void *)vcpu->stack_virtual_address); /**< )vcpu->stack_virtual_address)成员 */
+            vmm_free((void *)vcpu->stack_virtual_address);
             vmm_printf(
                 "%s: Setting RESET state failed "
-                "for VCPU %s\n", /**< %s\n"成员 */
-                __func__, vcpu->name); /**< vcpu->name)成员 */
+                "for VCPU %s\n",
+                __func__, vcpu->name);
             vmm_device_tree_dref_node(vcpu->node);
-            vcpu->node = NULL; /**< NULL成员 */
+            vcpu->node = NULL;
             vmm_manager_lock();
             m_vmm_manager.vcpu_count--;
             m_vmm_manager.vcpu_avail_array[vcpu->id] = TRUE; /**< VCPU可用标志数组 */
             vmm_manager_unlock();
             vmm_device_tree_dref_node(vnode);
-            goto fail_dref_vsnode; /**< fail_dref_vsnode成员 */
+            goto fail_dref_vsnode;
         }
 
         /* Get poweroff flag from device tree */
-        if (vmm_device_tree_getattr(vnode, VMM_DEVICE_TREE_VCPU_POWEROFF_ATTR_NAME)) {
-            vcpu->is_poweroff = TRUE; /**< TRUE成员 */
+        if (vmm_device_tree_getattr(vnode, VMM_DEVICE_TREE_VCPU_POWEROFF_ATTR_NAME) != NULL) {
+            vcpu->is_poweroff = TRUE;
         }
 
         /* Add VCPU to Guest child list */
-        vmm_write_lock_irq_save_lite(&guest->vcpu_lock, flags); /**< flags)成员 */
-        list_add_tail(&vcpu->head, &guest->vcpu_list); /**< &guest->vcpu_list)成员 */
+        vmm_write_lock_irq_save_lite(&guest->vcpu_lock, flags);
+        list_add_tail(&vcpu->head, &guest->vcpu_list);
         guest->vcpu_count++;
-        vmm_write_unlock_irq_restore_lite(&guest->vcpu_lock, flags); /**< flags)成员 */
+        vmm_write_unlock_irq_restore_lite(&guest->vcpu_lock, flags);
     }
 
     /* Release vcpus node */
     vmm_device_tree_dref_node(vsnode);
 
     /* Fail if no VCPU is associated to the guest */
-    vmm_read_lock_irq_save_lite(&guest->vcpu_lock, flags); /**< flags)成员 */
+    vmm_read_lock_irq_save_lite(&guest->vcpu_lock, flags);
 
-    if (list_empty(&guest->vcpu_list)) {
-        vmm_read_unlock_irq_restore_lite(&guest->vcpu_lock, flags); /**< flags)成员 */
-        goto fail_destroy_guest; /**< fail_destroy_guest成员 */
+    if (list_empty(&guest->vcpu_list) != 0) {
+        vmm_read_unlock_irq_restore_lite(&guest->vcpu_lock, flags);
+        goto fail_destroy_guest;
     }
 
-    vmm_read_unlock_irq_restore_lite(&guest->vcpu_lock, flags); /**< flags)成员 */
+    vmm_read_unlock_irq_restore_lite(&guest->vcpu_lock, flags);
 
     /* Initialize arch guest context */
-    if (arch_guest_init(guest)) {
-        goto fail_destroy_guest; /**< fail_destroy_guest成员 */
+    if (arch_guest_init(guest) != 0) {
+        goto fail_destroy_guest;
     }
 
     /* Initialize guest address space */
-    if (vmm_guest_address_space_init(guest)) {
-        goto fail_destroy_guest; /**< fail_destroy_guest成员 */
+    if (vmm_guest_address_space_init(guest) != 0) {
+        goto fail_destroy_guest;
     }
 
     /* Reset guest address space */
-    if (vmm_guest_address_space_reset(guest)) {
-        goto fail_destroy_guest; /**< fail_destroy_guest成员 */
+    if (vmm_guest_address_space_reset(guest) != 0) {
+        goto fail_destroy_guest;
     }
 
     return guest; /**< 客户机 */
@@ -1811,7 +1853,7 @@ fail_dref_vsnode:
     vmm_device_tree_dref_node(vsnode);
 fail_destroy_guest:
     vmm_manager_guest_destroy(guest);
-    return NULL; /**< NULL成员 */
+    return NULL;
 }
 
 /**
@@ -1883,7 +1925,7 @@ int vmm_manager_guest_destroy(struct vmm_guest *guest)
         }
 
         /* Free stack pages */
-        if (vcpu->stack_virtual_address) {
+        if (vcpu->stack_virtual_address != 0U) {
             vmm_free((void *)vcpu->stack_virtual_address);
         }
 

@@ -18,7 +18,7 @@
  *
  * @file vmm_vcpu_irq.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief VCPU中断处理源代码
+ * @brief VCPU 中断（IRQ）处理实现
  */
 
 #include <arch_vcpu.h>
@@ -38,22 +38,25 @@
 #define WFI_YIELD_THRESHOLD 100
 
 /**
- * @brief 处理单个虚拟CPU中断
- * @param vcpu 指向VCPU结构体的指针
- * @param regs 寄存器上下文指针
- * @return 中断处理结果
+ * @brief          尝试处理 VCPU 的一个待处理中断
+ *
+ * @param[in]      vcpu VCPU 结构体指针
+ * @param[in]      regs VCPU 寄存器上下文指针
+ *
+ * @return         TRUE 表示消费了一次中断执行机会（可能实际
+ *                 执行或回退）；FALSE 表示没有待处理的中断执行
  */
 static bool vcpu_irq_process_one(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
-    /* Proceed only if we have pending execute */
+    /* 仅当有待执行的中断时才继续 */
     if (arch_atomic_dec_if_positive(&vcpu->irqs.execute_pending) >= 0) {
         int      irq_no = -1;
         uint32_t i;
         uint32_t tmp_prio;
         uint32_t irq_count = vcpu->irqs.irq_count;
-        uint32_t irq_prio = 0;
+        uint32_t irq_prio  = 0;
 
-        /* Find the irq number to process */
+        /* 查找需要处理的中断号 */
         for (i = 0; i < irq_count; i++) {
             if (arch_atomic_read(&vcpu->irqs.irq[i].assert) == ASSERTED) {
                 tmp_prio = arch_vcpu_irq_priority(vcpu, i);
@@ -69,16 +72,15 @@ static bool vcpu_irq_process_one(vmm_vcpu_t *vcpu, arch_regs_t *regs)
             return FALSE;
         }
 
-        /* If irq number found then execute it */
+        /* 找到中断号后执行该中断 */
         if (arch_atomic_cmpxchg(&vcpu->irqs.irq[irq_no].assert, ASSERTED, PENDING) == ASSERTED) {
             if (arch_vcpu_irq_execute(vcpu, regs, irq_no, vcpu->irqs.irq[irq_no].reason) == VMM_OK) {
                 arch_atomic_write(&vcpu->irqs.irq[irq_no].assert, DEASSERTED);
                 arch_atomic64_inc(&vcpu->irqs.execute_count);
             } else {
-                /* arch_vcpu_irq_execute failed may be
-                 * because VCPU was already processing
-                 * a VCPU irq hence increment execute
-                 * pending count to try next time.
+                /* arch_vcpu_irq_execute 失败可能是因为
+                 * VCPU 正在处理其他中断，因此增加待执行
+                 * 计数以便下次重试
                  */
                 arch_atomic_inc(&vcpu->irqs.execute_pending);
                 arch_atomic_write(&vcpu->irqs.irq[irq_no].assert, ASSERTED);
@@ -92,23 +94,27 @@ static bool vcpu_irq_process_one(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 }
 
 /**
- * @brief 虚拟CPU 中断 处理
- * @param vcpu 指向VCPU结构体的指针
- * @param regs 寄存器上下文指针
+ * @brief          处理 VCPU 的待处理中断
+ *
+ * @param[in]      vcpu VCPU 结构体指针
+ * @param[in]      regs VCPU 寄存器上下文指针
+ *
+ * @note           仅对处于可中断状态的普通 VCPU 有效；若架构支持
+ *                 一次执行多个中断则循环处理直到无待处理中断
  */
 void vmm_vcpu_irq_process(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 {
-    /* For non-normal vcpu dont do anything */
+    /* 非普通 VCPU 不做任何处理 */
     if (!vcpu || !vcpu->is_normal) {
         return;
     }
 
-    /* If vcpu is not in interruptible state then dont do anything */
+    /* VCPU 不在可中断状态时不做任何处理 */
     if (!(vmm_manager_vcpu_get_state(vcpu) & VMM_VCPU_STATE_INTERRUPTIBLE)) {
         return;
     }
 
-    /* Process VCPU interrupts */
+    /* 处理 VCPU 中断 */
     if (arch_vcpu_irq_can_execute_multiple(vcpu, regs)) {
         while (vcpu_irq_process_one(vcpu, regs))
             ;
@@ -118,46 +124,51 @@ void vmm_vcpu_irq_process(vmm_vcpu_t *vcpu, arch_regs_t *regs)
 }
 
 /**
- * @brief 虚拟CPU 中断 等待中断 恢复
- * @param vcpu 指向VCPU结构体的指针
- * @param data 用户自定义数据指针
+ * @brief          VCPU WFI 等待的恢复回调
+ *
+ * @param[in]      vcpu VCPU 结构体指针
+ * @param[in]      data 触发源数据；为 NULL 表示由唤醒事件触发，
+ *                      非 NULL 表示由 WFI 超时事件触发
+ *
+ * @note           由 vmm_manager_vcpu_hcpu_func 在目标 CPU 上调用；
+ *                 若 VCPU 正处于 WFI 状态则停止超时事件并将其
+ *                 恢复为可运行状态
  */
 static void vcpu_irq_wfi_resume(vmm_vcpu_t *vcpu, void *data)
 {
     irq_flags_t flags;
     bool        try_vcpu_resume = FALSE;
 
-    /* Lock VCPU WFI */
+    /* 加锁 VCPU WFI */
     vmm_spin_lock_irq_save_lite(&vcpu->irqs.wfi.lock, flags);
 
     /*
-     * If this function is called with data == NULL then
-     * it means wake-up event happened so we should clear
-     * the yield_count.
+     * data == NULL 表示本次调用由唤醒事件触发，
+     * 需要清零 yield_count
      */
     if (!data) {
         vcpu->irqs.wfi.yield_count = 0;
     }
 
-    /* If VCPU was in wfi state then update state. */
+    /* VCPU 处于 WFI 状态时更新状态 */
     if (vcpu->irqs.wfi.state) {
         try_vcpu_resume      = TRUE;
 
-        /* Clear wait for irq state */
+        /* 清除等待中断状态 */
         vcpu->irqs.wfi.state = FALSE;
 
-        /* Stop wait for irq timeout event */
+        /* 停止等待中断的超时事件 */
         vmm_timer_event_stop(vcpu->irqs.wfi.private);
     }
 
-    /* Unlock VCPU WFI */
+    /* 解锁 VCPU WFI */
     vmm_spin_unlock_irq_restore_lite(&vcpu->irqs.wfi.lock, flags);
 
-    /* Case 1: try_vcpu_resume == TRUE
-     *   We directly resume vcpu using vmm_manager_vcpu_resume().
-     *   This can fail if vcpu is in READY or RUNNING state.
-     * Case 2: try_vcpu_resume == FALSE
-     *   We do nothing.
+    /* 情形 1：try_vcpu_resume == TRUE
+     *   直接通过 vmm_manager_vcpu_resume() 恢复 VCPU；
+     *   若 VCPU 处于 READY 或 RUNNING 状态则可能失败。
+     * 情形 2：try_vcpu_resume == FALSE
+     *   不做任何处理。
      */
     if (try_vcpu_resume) {
         vmm_manager_vcpu_resume(vcpu);
@@ -165,8 +176,12 @@ static void vcpu_irq_wfi_resume(vmm_vcpu_t *vcpu, void *data)
 }
 
 /**
- * @brief VCPU等待中断并设置超时
- * @param ev 定时器事件
+ * @brief          VCPU WFI 超时事件处理函数
+ *
+ * @param[in]      ev 定时器事件指针
+ *
+ * @note           在 VCPU 所在 CPU 上调用恢复回调，data 非 NULL
+ *                 表示由超时触发
  */
 static void vcpu_irq_wfi_timeout(vmm_timer_event_t *ev)
 {
@@ -174,31 +189,36 @@ static void vcpu_irq_wfi_timeout(vmm_timer_event_t *ev)
 }
 
 /**
- * @brief 虚拟CPU 中断 断言
- * @param vcpu 指向VCPU结构体的指针
- * @param irq_no 中断号
- * @param reason 原因标识
+ * @brief          断言（触发）VCPU 的指定中断
+ *
+ * @param[in]      vcpu   VCPU 结构体指针
+ * @param[in]      irq_no 中断号
+ * @param[in]      reason 中断触发原因，供 VCPU 读取
+ *
+ * @note           仅对可中断状态的普通 VCPU 生效；断言状态从
+ *                 DEASSERTED 原子转换为 ASSERTED 成功后增加
+ *                 待执行计数并唤醒处于 WFI 中的 VCPU
  */
 void vmm_vcpu_irq_assert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
 {
     bool asserted = FALSE;
 
-    /* For non-normal VCPU dont do anything */
+    /* 非普通 VCPU 不做任何处理 */
     if (!vcpu || !vcpu->is_normal) {
         return;
     }
 
-    /* If VCPU is not in interruptible state then dont do anything */
+    /* VCPU 不在可中断状态时不做任何处理 */
     if (!(vmm_manager_vcpu_get_state(vcpu) & VMM_VCPU_STATE_INTERRUPTIBLE)) {
         return;
     }
 
-    /* Check irq number */
+    /* 检查中断号 */
     if (irq_no > vcpu->irqs.irq_count) {
         return;
     }
 
-    /* Assert the irq */
+    /* 断言该中断 */
     if (arch_atomic_cmpxchg(&vcpu->irqs.irq[irq_no].assert, DEASSERTED, ASSERTED) == DEASSERTED) {
         if (arch_vcpu_irq_assert(vcpu, irq_no, reason) == VMM_OK) {
             vcpu->irqs.irq[irq_no].reason = reason;
@@ -210,117 +230,135 @@ void vmm_vcpu_irq_assert(vmm_vcpu_t *vcpu, uint32_t irq_no, uint64_t reason)
         }
     }
 
-    /* Resume VCPU from wfi */
+    /* 将 VCPU 从 WFI 中唤醒 */
     if (asserted) {
         vmm_manager_vcpu_hcpu_func(vcpu, VMM_VCPU_STATE_INTERRUPTIBLE, vcpu_irq_wfi_resume, NULL, FALSE);
     }
 }
 
 /**
- * @brief 虚拟CPU 中断 清除
- * @param vcpu 指向VCPU结构体的指针
- * @param irq_no 中断号
+ * @brief          清除 VCPU 的指定中断
+ *
+ * @param[in]      vcpu   VCPU 结构体指针
+ * @param[in]      irq_no 中断号
+ *
+ * @note           必须在当前 VCPU 上下文中调用；携带当前记录的
+ *                 原因调用架构清除接口，随后把断言状态与原因清零
  */
 void vmm_vcpu_irq_clear(vmm_vcpu_t *vcpu, uint32_t irq_no)
 {
-    /* For non-normal vcpu dont do anything */
+    /* 非普通 VCPU 不做任何处理 */
     if (!vcpu || !vcpu->is_normal) {
         return;
     }
 
-    /* Check irq number */
+    /* 检查中断号 */
     if (irq_no > vcpu->irqs.irq_count) {
         return;
     }
 
-    /* Ensure given VCPU is current VCPU */
+    /* 确保给定 VCPU 为当前 VCPU */
     BUG_ON(vmm_scheduler_current_vcpu() != vcpu);
 
-    /* Call arch specific deassert */
+    /* 调用架构相关的清除接口 */
     if (arch_vcpu_irq_clear(vcpu, irq_no, vcpu->irqs.irq[irq_no].reason) == VMM_OK) {
         arch_atomic64_inc(&vcpu->irqs.clear_count);
     }
 
-    /* Reset VCPU irq assert state */
+    /* 重置 VCPU 中断断言状态 */
     arch_atomic_write(&vcpu->irqs.irq[irq_no].assert, DEASSERTED);
 
-    /* Ensure irq reason is zeroed */
+    /* 确保中断 reason 被清零 */
     vcpu->irqs.irq[irq_no].reason = 0x0;
 }
 
 /**
- * @brief 虚拟CPU 中断 去断言
- * @param vcpu 指向VCPU结构体的指针
- * @param irq_no 中断号
+ * @brief          去断言 VCPU 的指定中断
+ *
+ * @param[in]      vcpu   VCPU 结构体指针
+ * @param[in]      irq_no 中断号
+ *
+ * @note           与 vmm_vcpu_irq_clear() 不同，调用后不会把中断
+ *                 转入待执行状态，仅解除断言并清零原因
  */
 void vmm_vcpu_irq_deassert(vmm_vcpu_t *vcpu, uint32_t irq_no)
 {
-    /* For non-normal vcpu dont do anything */
+    /* 非普通 VCPU 不做任何处理 */
     if (!vcpu || !vcpu->is_normal) {
         return;
     }
 
-    /* Check irq number */
+    /* 检查中断号 */
     if (irq_no > vcpu->irqs.irq_count) {
         return;
     }
 
-    /* Call arch specific deassert */
+    /* 调用架构相关的去断言接口 */
     if (arch_vcpu_irq_deassert(vcpu, irq_no, vcpu->irqs.irq[irq_no].reason) == VMM_OK) {
         arch_atomic64_inc(&vcpu->irqs.deassert_count);
     }
 
-    /* Reset VCPU irq assert state */
+    /* 重置 VCPU 中断断言状态 */
     arch_atomic_write(&vcpu->irqs.irq[irq_no].assert, DEASSERTED);
 
-    /* Ensure irq reason is zeroed */
+    /* 确保中断 reason 被清零 */
     vcpu->irqs.irq[irq_no].reason = 0x0;
 }
 
 /**
- * @brief 恢复VCPU中断等待状态
- * @param vcpu 指向VCPU结构体的指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          唤醒处于中断等待（WFI）状态的 VCPU
+ *
+ * @param[in]      vcpu VCPU 结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数非法；
+ *                 否则返回状态转换回调的错误码
  */
 int vmm_vcpu_irq_wait_resume(vmm_vcpu_t *vcpu)
 {
-    /* Sanity Checks */
+    /* 合法性检查 */
     if (!vcpu || !vcpu->is_normal) {
         return VMM_ERR_FAIL;
     }
 
-    /* Resume VCPU from wfi */
+    /* 从 WFI 中唤醒 VCPU */
     return vmm_manager_vcpu_hcpu_func(vcpu, VMM_VCPU_STATE_INTERRUPTIBLE, vcpu_irq_wfi_resume, NULL, FALSE);
 }
 
 /**
- * @brief VCPU等待中断超时处理
- * @param vcpu 指向VCPU结构体的指针
- * @param nsecs 时间值（纳秒）
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          VCPU 进入中断等待（WFI）状态并启动超时
+ *
+ * @param[in]      vcpu  VCPU 结构体指针（必须为当前 VCPU）
+ * @param[in]      nsecs 等待超时时间（纳秒）；为 0 时使用默认值
+ *                       CONFIG_WFI_TIMEOUT_MSECS
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数非法
+ *
+ * @note           有中断待处理时清零让步计数；让步次数未达
+ *                 WFI_YIELD_THRESHOLD 时先让步调度；随后进入
+ *                 WFI 等待状态，超时事件到期后自动恢复
  */
 int vmm_vcpu_irq_wait_timeout(vmm_vcpu_t *vcpu, uint64_t nsecs)
 {
     irq_flags_t flags;
-    bool have_irq;
-    bool try_vcpu_yield = FALSE;
-    bool try_vcpu_pause = FALSE;
+    bool        have_irq;
+    bool        try_vcpu_yield = FALSE;
+    bool        try_vcpu_pause = FALSE;
 
-    /* Sanity Checks */
+    /* 合法性检查 */
     if (!vcpu || !vcpu->is_normal) {
         return VMM_ERR_FAIL;
     }
 
-    /* Ensure given VCPU is current VCPU */
+    /* 确保给定 VCPU 为当前 VCPU */
     BUG_ON(vmm_scheduler_current_vcpu() != vcpu);
 
-    /* Check for pending interrupts */
+    /* 检查是否有待处理中断 */
     have_irq = arch_atomic_read(&vcpu->irqs.execute_pending) || arch_vcpu_irq_pending(vcpu);
 
-    /* Lock VCPU WFI */
+    /* 加锁 VCPU WFI */
     vmm_spin_lock_irq_save_lite(&vcpu->irqs.wfi.lock, flags);
 
-    /* Try to yield few times */
+    /* 先尝试让步几次 */
     if (have_irq) {
         vcpu->irqs.wfi.yield_count = 0;
         goto done;
@@ -328,15 +366,16 @@ int vmm_vcpu_irq_wait_timeout(vmm_vcpu_t *vcpu, uint64_t nsecs)
         vcpu->irqs.wfi.yield_count++;
         try_vcpu_yield = TRUE;
         goto done;
+    } else {
     }
 
     if (!vcpu->irqs.wfi.state) {
         try_vcpu_pause       = TRUE;
 
-        /* Set wait for irq state */
+        /* 设置等待中断状态 */
         vcpu->irqs.wfi.state = TRUE;
 
-        /* Start wait for irq timeout event */
+        /* 启动等待中断的超时事件 */
         if (!nsecs) {
             nsecs = CONFIG_WFI_TIMEOUT_MSECS * 1000000ULL;
         }
@@ -345,32 +384,32 @@ int vmm_vcpu_irq_wait_timeout(vmm_vcpu_t *vcpu, uint64_t nsecs)
     }
 
 done:
-    /* Unlock VCPU WFI */
+    /* 解锁 VCPU WFI */
     vmm_spin_unlock_irq_restore_lite(&vcpu->irqs.wfi.lock, flags);
 
-    /* Try to yield the VCPU */
+    /* 尝试让步 VCPU */
     if (try_vcpu_yield) {
         vmm_scheduler_yield();
     }
 
-    /* Try to pause the VCPU */
+    /* 尝试暂停 VCPU */
     if (try_vcpu_pause) {
-        /* Again check for pending interrupts */
+        /* 再次检查是否有待处理中断 */
         have_irq = arch_atomic_read(&vcpu->irqs.execute_pending) || arch_vcpu_irq_pending(vcpu);
 
         if (!have_irq) {
-            /* Pause VCPU on WFI */
+            /* 因 WFI 暂停 VCPU */
             vmm_manager_vcpu_pause(vcpu);
         } else {
             vmm_spin_lock_irq_save_lite(&vcpu->irqs.wfi.lock, flags);
 
-            /* Clear WFI yield count */
+            /* 清零 WFI 让步计数 */
             vcpu->irqs.wfi.yield_count = 0;
 
-            /* Clear wait for irq state */
+            /* 清除等待中断状态 */
             vcpu->irqs.wfi.state       = FALSE;
 
-            /* Stop wait for irq timeout event */
+            /* 停止等待中断的超时事件 */
             vmm_timer_event_stop(vcpu->irqs.wfi.private);
 
             vmm_spin_unlock_irq_restore_lite(&vcpu->irqs.wfi.lock, flags);
@@ -381,70 +420,80 @@ done:
 }
 
 /**
- * @brief 检查虚拟CPU中断是否处于等待状态
- * @param vcpu 指向VCPU结构体的指针
- * @return 条件满足返回TRUE，否则返回FALSE
+ * @brief          查询 VCPU 是否处于中断等待（WFI）状态
+ *
+ * @param[in]      vcpu VCPU 结构体指针
+ *
+ * @return         TRUE 表示 VCPU 正在等待中断；参数非法时返回
+ *                 FALSE
  */
 bool vmm_vcpu_irq_wait_state(vmm_vcpu_t *vcpu)
 {
     bool        ret = FALSE;
     irq_flags_t flags;
 
-    /* Sanity Checks */
+    /* 合法性检查 */
     if (!vcpu || !vcpu->is_normal) {
         return VMM_ERR_FAIL;
     }
 
-    /* Lock VCPU WFI */
+    /* 加锁 VCPU WFI */
     vmm_spin_lock_irq_save_lite(&vcpu->irqs.wfi.lock, flags);
 
-    /* Read VCPU WFI state */
+    /* 读取 VCPU WFI 状态 */
     ret = vcpu->irqs.wfi.state;
 
-    /* Unlock VCPU WFI */
+    /* 解锁 VCPU WFI */
     vmm_spin_unlock_irq_restore_lite(&vcpu->irqs.wfi.lock, flags);
 
     return ret;
 }
 
 /**
- * @brief 初始化VCPU中断
- * @param vcpu 指向VCPU结构体的指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化 VCPU 的中断子系统
+ *
+ * @param[in]      vcpu VCPU 结构体指针
+ *
+ * @return         VMM_OK 表示成功（孤儿 VCPU 直接成功）；
+ *                 VMM_ERR_FAIL 表示 vcpu 为空；VMM_ERR_NOMEM 表示
+ *                 内存分配失败；否则返回超时事件停止的错误码
+ *
+ * @note           仅有普通 VCPU 需要初始化；首次初始化时分配中断
+ *                 描述数组和 WFI 超时事件，重复初始化仅重置状态
  */
 int vmm_vcpu_irq_init(vmm_vcpu_t *vcpu)
 {
     int                rc;
-    uint32_t ite;
-    uint32_t irq_count;
+    uint32_t           ite;
+    uint32_t           irq_count;
     vmm_timer_event_t *ev;
 
-    /* Sanity Checks */
+    /* 合法性检查 */
     if (!vcpu) {
         return VMM_ERR_FAIL;
     }
 
-    /* For Orphan VCPU just return */
+    /* 孤儿 VCPU 直接返回 */
     if (!vcpu->is_normal) {
         return VMM_OK;
     }
 
-    /* Get irq count */
+    /* 获取中断数量 */
     irq_count = arch_vcpu_irq_count(vcpu);
 
-    /* Only first time */
+    /* 仅首次初始化 */
     if (!vcpu->reset_count) {
-        /* Clear the memory of irq */
+        /* 清空中断相关内存 */
         memset(&vcpu->irqs, 0, sizeof(struct vmm_vcpu_irqs));
 
-        /* Allocate memory for flags */
+        /* 为中断描述数组分配内存 */
         vcpu->irqs.irq = vmm_zalloc(sizeof(struct vmm_vcpu_irq) * irq_count);
 
         if (!vcpu->irqs.irq) {
             return VMM_ERR_NOMEM;
         }
 
-        /* Create wfi_timeout event */
+        /* 创建 WFI 超时事件 */
         ev = vmm_zalloc(sizeof(vmm_timer_event_t));
 
         if (!ev) {
@@ -455,32 +504,32 @@ int vmm_vcpu_irq_init(vmm_vcpu_t *vcpu)
 
         vcpu->irqs.wfi.private = ev;
 
-        /* Initialize wfi lock */
+        /* 初始化 WFI 锁 */
         INIT_SPIN_LOCK(&vcpu->irqs.wfi.lock);
 
-        /* Initialize wfi timeout event */
+        /* 初始化 WFI 超时事件 */
         INIT_TIMER_EVENT(ev, vcpu_irq_wfi_timeout, vcpu);
     }
 
-    /* Save irq count */
+    /* 保存中断数量 */
     vcpu->irqs.irq_count = irq_count;
 
-    /* Set execute pending to zero */
+    /* 清零待执行计数 */
     arch_atomic_write(&vcpu->irqs.execute_pending, 0);
 
-    /* Set default assert & deassert counts */
+    /* 重置断言与去断言计数 */
     arch_atomic64_write(&vcpu->irqs.assert_count, 0);
     arch_atomic64_write(&vcpu->irqs.execute_count, 0);
     arch_atomic64_write(&vcpu->irqs.clear_count, 0);
     arch_atomic64_write(&vcpu->irqs.deassert_count, 0);
 
-    /* Reset irq processing data structures for VCPU */
+    /* 重置 VCPU 的中断处理数据结构 */
     for (ite = 0; ite < irq_count; ite++) {
         vcpu->irqs.irq[ite].reason = 0;
         arch_atomic_write(&vcpu->irqs.irq[ite].assert, DEASSERTED);
     }
 
-    /* Setup wait for irq context */
+    /* 设置等待中断上下文 */
     vcpu->irqs.wfi.yield_count = 0;
     vcpu->irqs.wfi.state       = FALSE;
     rc                         = vmm_timer_event_stop(vcpu->irqs.wfi.private);
@@ -496,30 +545,35 @@ int vmm_vcpu_irq_init(vmm_vcpu_t *vcpu)
 }
 
 /**
- * @brief VCPU中断子系统反初始化
- * @param vcpu 指向VCPU结构体的指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          反初始化 VCPU 的中断子系统
+ *
+ * @param[in]      vcpu VCPU 结构体指针
+ *
+ * @return         VMM_OK 表示成功（孤儿 VCPU 直接成功）；
+ *                 VMM_ERR_FAIL 表示 vcpu 为空
+ *
+ * @note           停止并释放 WFI 超时事件以及中断描述数组
  */
 int vmm_vcpu_irq_deinit(vmm_vcpu_t *vcpu)
 {
-    /* Sanity Checks */
+    /* 合法性检查 */
     if (!vcpu) {
         return VMM_ERR_FAIL;
     }
 
-    /* For Orphan VCPU just return */
+    /* 孤儿 VCPU 直接返回 */
     if (!vcpu->is_normal) {
         return VMM_OK;
     }
 
-    /* Stop wfi_timeout event */
+    /* 停止 WFI 超时事件 */
     vmm_timer_event_stop(vcpu->irqs.wfi.private);
 
-    /* Free wfi_timeout event */
+    /* 释放 WFI 超时事件 */
     vmm_free(vcpu->irqs.wfi.private);
     vcpu->irqs.wfi.private = NULL;
 
-    /* Free flags */
+    /* 释放中断描述数组 */
     vmm_free(vcpu->irqs.irq);
     vcpu->irqs.irq = NULL;
 

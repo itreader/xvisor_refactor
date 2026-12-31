@@ -53,6 +53,19 @@
 static LIST_HEAD(mbox_cons);
 static DEFINE_MUTEX(con_mutex);
 
+/**
+ * @brief 把待发消息放入通道的环形缓冲区
+ *
+ * @details 在自旋锁保护下检查 msg_count 是否已达 MBOX_TX_QUEUE_LEN；未满时
+ *          把消息存到 msg_free 指向的空位，递增已用计数并前移写指针（到尾部
+ *          回绕到 0）。
+ *
+ * @param[in] chan 目标邮箱通道
+ * @param[in] mssg 客户端消息指针，由调用者保证在发送完成前有效
+ *
+ * @return 成功返回消息所在的缓冲区下标（非负）；队列已满返回 VMM_ERR_NOSPC
+ */
+
 static int add_to_rbuf(struct mbox_chan *chan, void *mssg)
 {
     int         idx;
@@ -82,6 +95,18 @@ static int add_to_rbuf(struct mbox_chan *chan, void *mssg)
 }
 
 static void txdone_hrtimer(vmm_timer_event_t *hrtimer);
+
+/**
+ * @brief 尝试把环形缓冲区中最老的一条消息交给控制器发送
+ *
+ * @details 在自旋锁保护下，若队列为空或已有在途请求则直接返回；否则由
+ *          msg_free 与 msg_count 反推出最老消息的下标，先调用客户端的
+ *          tx_prepare（若有），再调用控制器的 send_data。发送成功后把消息记为
+ *          active_req 并减少待发计数。解锁后若发送成功且通道使用轮询方式判断
+ *          完成，则立即停表并直接调用一次 txdone_hrtimer() 以尽早开始轮询。
+ *
+ * @param[in] chan 目标邮箱通道
+ */
 
 static void msg_submit(struct mbox_chan *chan)
 {
@@ -129,6 +154,17 @@ exit:
     }
 }
 
+/**
+ * @brief 推进一次发送状态机
+ *
+ * @details 在自旋锁保护下取出并清空 active_req，然后提交下一条消息；若之前
+ *          确有在途消息且客户端注册了 tx_done，则以状态 r 通知客户端；阻塞
+ *          模式下还要触发 tx_complete 唤醒等待者。
+ *
+ * @param[in] chan 邮箱通道
+ * @param[in] r 上一次发送的结果，0 表示成功，负数表示错误
+ */
+
 static void tx_tick(struct mbox_chan *chan, int r)
 {
     irq_flags_t flags;
@@ -151,6 +187,16 @@ static void tx_tick(struct mbox_chan *chan, int r)
         vmm_completion_complete(&chan->tx_complete);
     }
 }
+
+/**
+ * @brief 轮询式发送完成检测的定时器回调
+ *
+ * @details 遍历控制器的所有通道，对存在在途请求且已绑定客户端的通道调用
+ *          last_tx_done：已完成则调用 tx_tick() 推进状态机，未完成则记下需要
+ *          重排；只要有一个通道未完成，就按 txpoll_period 毫秒重新启动定时器。
+ *
+ * @param[in] hrtimer 控制器的 poll_hrt 定时器事件，用于反查 mbox_controller
+ */
 
 static void txdone_hrtimer(vmm_timer_event_t *hrtimer)
 {
@@ -178,14 +224,16 @@ static void txdone_hrtimer(vmm_timer_event_t *hrtimer)
 }
 
 /**
- * mbox_chan_received_data - A way for controller driver to push data
- *              received from remote to the upper layer.
- * @chan: Pointer to the mailbox channel on which RX happened.
- * @mssg: Client specific message typecasted as void *
+ * @brief 控制器向框架上报收到的数据
  *
- * After startup and before shutdown any data received on the chan
- * is passed on to the API via atomic mbox_chan_received_data().
- * The controller should ACK the RX only after this call returns.
+ * @details 框架不做接收缓冲，直接把消息转交给客户端注册的 rx_callback（若
+ *          有）；控制器应在该调用返回后才对硬件应答接收。
+ *
+ * @param[in] chan 收到数据的邮箱通道，必须已绑定客户端
+ * @param[in] mssg 控制器给出的消息指针
+ *
+ * @note 只能在通道 startup 之后、shutdown 之前调用，实现未检查 chan->cl
+ *       是否为空。
  */
 void mbox_chan_received_data(struct mbox_chan *chan, void *mssg)
 {
@@ -198,14 +246,13 @@ void mbox_chan_received_data(struct mbox_chan *chan, void *mssg)
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_chan_received_data);
 
 /**
- * mbox_chan_txdone - A way for controller driver to notify the
- *          framework that the last TX has completed.
- * @chan: Pointer to the mailbox chan on which TX happened.
- * @r: Status of last TX - OK or ERROR
+ * @brief 控制器上报发送完成
  *
- * The controller that has IRQ for TX ACK calls this atomic API
- * to tick the TX state machine. It works only if txdone_irq
- * is set by the controller.
+ * @details 仅当通道的完成方式包含 TXDONE_BY_IRQ 时才调用 tx_tick() 推进状态
+ *          机，否则打印错误并返回。
+ *
+ * @param[in] chan 完成发送的邮箱通道
+ * @param[in] r 发送结果，0 表示成功，负数表示错误
  */
 void mbox_chan_txdone(struct mbox_chan *chan, int r)
 {
@@ -220,13 +267,13 @@ void mbox_chan_txdone(struct mbox_chan *chan, int r)
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_chan_txdone);
 
 /**
- * mbox_client_txdone - The way for a client to run the TX state machine.
- * @chan: Mailbox channel assigned to this client.
- * @r: Success status of last transmission.
+ * @brief 客户端上报发送完成
  *
- * The client/protocol had received some 'ACK' packet and it notifies
- * the API that the last packet was sent successfully. This only works
- * if the controller can't sense TX-Done.
+ * @details 供无法感知 TX-Done 的控制器使用：仅当通道的完成方式包含
+ *          TXDONE_BY_ACK 时才调用 tx_tick() 推进状态机，否则打印错误并返回。
+ *
+ * @param[in] chan 客户端使用的邮箱通道
+ * @param[in] r 发送结果，0 表示成功，负数表示错误
  */
 void mbox_client_txdone(struct mbox_chan *chan, int r)
 {
@@ -241,19 +288,15 @@ void mbox_client_txdone(struct mbox_chan *chan, int r)
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_client_txdone);
 
 /**
- * mbox_client_peek_data - A way for client driver to pull data
- *          received from remote by the controller.
- * @chan: Mailbox channel assigned to this client.
+ * @brief 客户端主动探测控制器是否还有待上报数据
  *
- * A poke to controller driver for any received data.
- * The data is actually passed onto client via the
- * mbox_chan_received_data()
- * The call can be made from atomic context, so the controller's
- * implementation of peek_data() must not sleep.
+ * @details 若控制器实现了 peek_data 操作则调用它；数据仍通过
+ *          mbox_chan_received_data() 交付。该函数可能在原子上下文调用。
  *
- * Return: True, if controller has, and is going to push after this,
- *          some data.
- *         False, if controller doesn't have any data to be read.
+ * @param[in] chan 客户端使用的邮箱通道
+ *
+ * @return true 表示控制器还有数据将随后推送；false 表示无数据或控制器未实现
+ *         该操作
  */
 bool mbox_client_peek_data(struct mbox_chan *chan)
 {
@@ -267,28 +310,22 @@ bool mbox_client_peek_data(struct mbox_chan *chan)
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_client_peek_data);
 
 /**
- * mbox_send_message -  For client to submit a message to be
- *              sent to the remote.
- * @chan: Mailbox channel assigned to this client.
- * @mssg: Client specific message typecasted.
+ * @brief 客户端提交一条待发送消息
  *
- * For client to submit data to the controller destined for a remote
- * processor. If the client had set 'tx_block', the call will return
- * either when the remote receives the data or when 'tx_tout' millisecs
- * run out.
- *  In non-blocking mode, the requests are buffered by the API and a
- * non-negative token is returned for each queued request. If the request
- * is not queued, a negative token is returned. Upon failure or successful
- * TX, the API calls 'tx_done' from atomic context, from which the client
- * could submit yet another request.
- * The pointer to message should be preserved until it is sent
- * over the chan, i.e, tx_done() is made.
- * This function could be called from atomic context as it simply
- * queues the data and returns a token against the request.
+ * @details 校验通道与客户端后把消息放入环形缓冲区并尝试立即发送。若客户端
+ *          处于阻塞模式且已有在途请求，则等待 tx_complete：tx_tout 非 0 时按其
+ *          毫秒数等待，为 0 时按约 1 小时等待。
  *
- * Return: Non-negative integer for successful submission (non-blocking mode)
- *  or transmission over chan (blocking mode).
- *  Negative value denotes failure.
+ * @param[in] chan 客户端已申请的邮箱通道
+ * @param[in] mssg 消息指针，必须在 tx_done 回调前保持有效
+ *
+ * @return 非阻塞模式下返回消息入队得到的令牌（缓冲区下标，非负）；参数非法
+ *         返回 VMM_ERR_INVALID；队列满返回 VMM_ERR_NOSPC
+ *
+ * @note 等待结果判断写反了：vmm_completion_wait_timeout() 成功时返回 VMM_OK
+ *       （0），超时返回 VMM_ERR_TIMEDOUT，而代码在返回 0 时把结果置为
+ *       VMM_ERR_IO 并额外调用一次 tx_tick()，导致阻塞发送成功也报错、超时反而
+ *       返回成功；属代码现状，本批仅登记不改。
  */
 int mbox_send_message(struct mbox_chan *chan, void *mssg)
 {
@@ -331,21 +368,20 @@ int mbox_send_message(struct mbox_chan *chan, void *mssg)
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_send_message);
 
 /**
- * mbox_request_channel - Request a mailbox channel.
- * @cl: Identity of the client requesting the channel.
- * @index: Index of mailbox specifier in 'mboxes' property.
+ * @brief 客户端申请一条邮箱通道
  *
- * The Client specifies its requirements and capabilities while asking for
- * a mailbox channel. It can't be called from atomic context.
- * The channel is exclusively allocated and can't be used by another
- * client before the owner calls mbox_free_channel.
- * After assignment, any packet received on this channel will be
- * handed over to the client via the 'rx_callback'.
- * The framework holds reference to the client, so the mbox_client
- * structure shouldn't be modified until the mbox_free_channel returns.
+ * @details 解析 mboxes 属性的第 index 项，按节点匹配已注册控制器并调用其
+ *          of_xlate 取得通道；释放节点引用后检查通道是否已被占用，随后在自旋
+ *          锁保护下复位通道的发送队列状态、绑定客户端并初始化完成量；若客户端
+ *          声明自己会上报 TX-Done，则给轮询方式补充 ACK 方式；最后调用控制器
+ *          startup，失败时释放通道并返回错误。
  *
- * Return: Pointer to the channel assigned to the client if successful.
- *      ERR_PTR for request failure.
+ * @param[in] cl 申请通道的客户端
+ * @param[in] index mboxes 属性中的条目下标
+ *
+ * @return 成功返回独占使用的通道指针；失败返回 ERR_PTR（VMM_ERR_NODEV 表示
+ *         无设备节点或解析失败，VMM_ERR_PROBE_DEFER 表示控制器未就绪，
+ *         VMM_ERR_BUSY 表示通道已被占用，其他为 startup 的错误码）
  */
 struct mbox_chan *mbox_request_channel(struct mbox_client *cl, int index)
 {
@@ -417,6 +453,20 @@ struct mbox_chan *mbox_request_channel(struct mbox_client *cl, int index)
 
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_request_channel);
 
+/**
+ * @brief 客户端按名称申请邮箱通道
+ *
+ * @details 要求设备节点存在 mbox-names 属性，遍历其中字符串，用 name 做前缀
+ *          比较得到下标后转调 mbox_request_channel()；名称不存在时下标会越过
+ *          末尾，由解析失败路径返回错误。
+ *
+ * @param[in] cl 申请通道的客户端
+ * @param[in] name mbox-names 中的通道名
+ *
+ * @return 成功返回通道指针；失败返回 ERR_PTR（含义同 mbox_request_channel，
+ *         缺少设备节点或 mbox-names 时返回 VMM_ERR_INVALID）
+ */
+
 struct mbox_chan *mbox_request_channel_byname(struct mbox_client *cl, const char *name)
 {
     vmm_device_tree_node_t      *np = cl->dev->of_node;
@@ -449,9 +499,13 @@ struct mbox_chan *mbox_request_channel_byname(struct mbox_client *cl, const char
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_request_channel_byname);
 
 /**
- * mbox_free_channel - The client relinquishes control of a mailbox
- *          channel by this call.
- * @chan: The mailbox channel to be freed.
+ * @brief 客户端释放邮箱通道
+ *
+ * @details 调用控制器 shutdown 关闭通道，然后在自旋锁保护下清空客户端绑定与
+ *          在途请求；若完成方式因 knows_txdone 被扩展为 POLL|ACK，则回退为
+ *          仅 POLL。已排队但未发送的请求被直接丢弃，不回调客户端。
+ *
+ * @param[in] chan 待释放的通道；为 NULL 或未绑定客户端时直接返回
  */
 void mbox_free_channel(struct mbox_chan *chan)
 {
@@ -477,6 +531,17 @@ void mbox_free_channel(struct mbox_chan *chan)
 
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_free_channel);
 
+/**
+ * @brief 默认的设备树通道译码
+ *
+ * @details 直接把 phandle 的第 0 个参数当作通道下标，越界时返回错误。
+ *
+ * @param[in] mbox 邮箱控制器
+ * @param[in] sp 设备树中解析出的 phandle 参数
+ *
+ * @return 成功返回对应通道指针；下标不小于通道数时返回 ERR_PTR(VMM_ERR_INVALID)
+ */
+
 static struct mbox_chan *of_mbox_index_xlate(struct mbox_controller *mbox, const struct vmm_device_tree_phandle_args *sp)
 {
     int ind = sp->args[0];
@@ -489,10 +554,17 @@ static struct mbox_chan *of_mbox_index_xlate(struct mbox_controller *mbox, const
 }
 
 /**
- * mbox_controller_register - Register the mailbox controller
- * @mbox:   Pointer to the mailbox controller.
+ * @brief 注册邮箱控制器
  *
- * The controller driver registers its communication channels
+ * @details 校验控制器、设备、操作集与通道数；按 txdone_irq、txdone_poll 的
+ *          优先级确定通道的发送完成方式，轮询方式下初始化 poll_hrt 定时器；
+ *          逐个初始化通道的绑定、所属控制器、完成方式与自旋锁；未提供
+ *          of_xlate 时使用默认的 of_mbox_index_xlate；最后在互斥锁保护下把
+ *          控制器加入全局链表。
+ *
+ * @param[in] mbox 控制器，chans 数组须已分配
+ *
+ * @return 0 表示注册成功；VMM_ERR_INVALID 表示参数不完整
  */
 int mbox_controller_register(struct mbox_controller *mbox)
 {
@@ -538,8 +610,12 @@ int mbox_controller_register(struct mbox_controller *mbox)
 VMM_ERR_XPORT_SYMBOL_GPL(mbox_controller_register);
 
 /**
- * mbox_controller_unregister - Unregister the mailbox controller
- * @mbox:   Pointer to the mailbox controller.
+ * @brief 注销邮箱控制器
+ *
+ * @details 在互斥锁保护下把控制器从全局链表摘除，释放其所有通道，并在使用
+ *          轮询方式时停止 poll_hrt 定时器。
+ *
+ * @param[in] mbox 待注销的控制器，为 NULL 时直接返回
  */
 void mbox_controller_unregister(struct mbox_controller *mbox)
 {

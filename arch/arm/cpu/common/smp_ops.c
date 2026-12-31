@@ -64,13 +64,14 @@ physical_addr_t   __smp_logical_map[CONFIG_CPU_COUNT] = {[0 ... CONFIG_CPU_COUNT
 static LIST_HEAD(smp_ops_list);
 static const struct smp_operations *smp_cpu_ops[CONFIG_CPU_COUNT];
 
-/*
- * Write start_secondary_pen_release and start_secondary_smp_id in a way
- * that is guaranteed to be visible to all observers, irrespective of
- * whether they're taking part in coherency or not.  This is necessary
- * for the hotplug code to work reliably.
+/**
+ * @brief 写入 start_secondary_pen_release 并保证其全局可见
+ *
+ * 以刷缓存的方式写入，使所有观察者无论是否参与缓存一致性都能看到
+ * 该值，这是热插拔（hotplug）代码可靠工作所必需的。
+ *
+ * @param val 要写入的 pen release 值
  */
-
 void smp_write_pen_release(uint64_t val)
 {
     virtual_addr_t start        = (virtual_addr_t)&start_secondary_pen_release;
@@ -80,11 +81,23 @@ void smp_write_pen_release(uint64_t val)
     vmm_flush_dcache_range(start, start + size);
 }
 
+/**
+ * @brief 读取 start_secondary_pen_release 的当前值
+ *
+ * @return 返回 pen release 的当前值（初始为 MPIDR_INVALID）
+ */
 uint64_t smp_read_pen_release(void)
 {
     return start_secondary_pen_release;
 }
 
+/**
+ * @brief 写入 start_secondary_smp_id 并保证其全局可见
+ *
+ * 写入后刷新对应 DCache 范围，使不参与一致性的观察者也能读到新值。
+ *
+ * @param val 要写入的逻辑 CPU ID（secondary SMP id）值
+ */
 void smp_write_logical_id(uint64_t val)
 {
     virtual_addr_t start   = (virtual_addr_t)&start_secondary_smp_id;
@@ -94,11 +107,24 @@ void smp_write_logical_id(uint64_t val)
     vmm_flush_dcache_range(start, start + size);
 }
 
+/**
+ * @brief 读取 start_secondary_smp_id 的当前值
+ *
+ * @return 返回逻辑 CPU ID 的当前值（初始为 0）
+ */
 uint64_t smp_read_logical_id(void)
 {
     return start_secondary_smp_id;
 }
 
+/**
+ * @brief 按名称在设备树 nidtable 中查找 SMP 操作集
+ *
+ * 遍历所有子系统为 "smp_ops" 的注册项，逐一比较名称后返回匹配项。
+ *
+ * @param name 期望的 SMP 操作集名称（即 enable-method 字符串）
+ * @return 找到返回对应的 smp_operations 指针；未找到返回 NULL
+ */
 static const struct smp_operations *__init smp_get_ops(const char *name)
 {
     uint32_t                               i, count;
@@ -124,9 +150,16 @@ static const struct smp_operations *__init smp_get_ops(const char *name)
     return NULL;
 }
 
-/*
- * Read a cpu's enable method from the device tree and
- * record it in smp_cpu_ops.
+/**
+ * @brief 从设备树读取指定 CPU 的 enable-method 并记录到 smp_cpu_ops
+ *
+ * 启动 CPU（cpu 0）可能没有 enable-method（例如次级核使用 spin-table
+ * 唤醒），此时不做告警以免误导。
+ *
+ * @param dn 该 CPU 对应的设备树节点
+ * @param cpu 逻辑 CPU 编号
+ * @return 成功返回 0；读取属性失败返回相应错误码，
+ *         enable-method 无对应操作集时返回 VMM_ERR_NOTAVAIL
  */
 static int __init smp_read_ops(vmm_device_tree_node_t *dn, int cpu)
 {
@@ -157,7 +190,13 @@ static int __init smp_read_ops(vmm_device_tree_node_t *dn, int cpu)
     return 0;
 }
 
-/* Initialize all available SMP OPS */
+/**
+ * @brief 初始化所有已注册的 SMP 操作集
+ *
+ * @details 遍历设备树节点 ID 表，对 subsys 为 "smp_ops" 的条目取出其
+ *          struct smp_operations 并调用 ops_init()，完成各启动方式（如 PSCI、
+ *          spin-table）自身的初始化。
+ */
 static void __init smp_init_ops(void)
 {
     uint32_t                               i, count;
@@ -178,12 +217,30 @@ static void __init smp_init_ops(void)
     }
 }
 
+/**
+ * @brief 将逻辑 CPU 编号映射为硬件 ID（MPIDR 值）
+ *
+ * @param cpu 逻辑 CPU 编号
+ * @param hwid 输出参数，写入 smp_logical_map[cpu] 对应的硬件 ID
+ * @return 恒返回 VMM_OK
+ */
 int arch_smp_map_hwid(uint32_t cpu, uint64_t *hwid)
 {
     *hwid = smp_logical_map(cpu);
     return VMM_OK;
 }
 
+/**
+ * @brief 依据设备树初始化所有 CPU 的逻辑-硬件 ID 映射
+ *
+ * 初始化全部 SMP 操作集后扫描 cpus 节点：先定位启动 CPU 并建立其
+ * 映射，再为其余 CPU 校验 reg 属性（去重、掩码），读取 enable-method
+ * 并调用 cpu_init 回调填入 smp_logical_map，最后将有效 CPU 标记为
+ * possible。核心数超过 CONFIG_CPU_COUNT 时截断。
+ *
+ * @return 成功返回 VMM_OK；找不到 cpus 节点返回 VMM_ERR_NOTAVAIL；
+ *         找不到启动 CPU 或设备树缺少启动 CPU MPIDR 返回 VMM_ERR_NODEV
+ */
 int __init arch_smp_init_cpus(void)
 {
     int                     rc;
@@ -377,6 +434,16 @@ int __init arch_smp_init_cpus(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 准备次级 CPU（上线前的初始化）
+ *
+ * 对每个 possible CPU（跳过自身与无操作集者）调用 cpu_prepare 回调，
+ * 成功则标记为 present；最多上线 max_cpus - 1 个额外 CPU。
+ * max_cpus <= 1（等效单核）时直接返回。
+ *
+ * @param max_cpus 允许上线的最大 CPU 数（含启动 CPU）
+ * @return 恒返回 VMM_OK
+ */
 int __init arch_smp_prepare_cpus(uint32_t max_cpus)
 {
     int      err;
@@ -422,6 +489,15 @@ int __init arch_smp_prepare_cpus(uint32_t max_cpus)
     return VMM_OK;
 }
 
+/**
+ * @brief 启动指定的次级 CPU
+ *
+ * 先写入逻辑 CPU ID 供次级核读取，再调用其 cpu_boot 回调；
+ * 等待 10ms 后将逻辑 ID 恢复为无效值（CONFIG_CPU_COUNT）。
+ *
+ * @param cpu 待启动的逻辑 CPU 编号
+ * @return 返回 cpu_boot 回调的结果；操作集无 cpu_boot 回调时返回 VMM_ERR_NOSYS
+ */
 int __init arch_smp_start_cpu(uint32_t cpu)
 {
     int rc;
@@ -445,6 +521,12 @@ int __init arch_smp_start_cpu(uint32_t cpu)
     return rc;
 }
 
+/**
+ * @brief 当前 CPU 启动完成后的 SMP 收尾回调
+ *
+ * @details 取当前逻辑 CPU 编号，若其 SMP 操作集提供 cpu_postboot 回调则调用，
+ *          典型用途是清除 pen_release 等启动握手标志。
+ */
 void __cpuinit arch_smp_postboot(void)
 {
     uint32_t cpu = vmm_smp_processor_id();

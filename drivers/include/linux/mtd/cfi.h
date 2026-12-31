@@ -82,6 +82,11 @@
 
 #ifndef cfi_interleave
 #warning No CONFIG_MTD_CFI_Ix selected. No NOR chip support can work.
+/**
+ * @brief 未选中任何 CONFIG_MTD_CFI_Ix 交错配置时的兜底实现。
+ * @param[in] cfi 指向 cfi_private 的指针，此兜底版本不予使用
+ * @return 恒不返回：先调用 BUG 触发内核错误，后面的 return 0 仅为满足签名
+ */
 static inline int cfi_interleave(void *cfi)
 {
     BUG();
@@ -90,6 +95,14 @@ static inline int cfi_interleave(void *cfi)
 #endif
 #endif /* 0 */
 
+/**
+ * @brief 判断给定交错度是否为当前内核配置所支持。
+ * @param[in] i 待检查的交错度，取值为 1、2、4 或 8
+ * @return 对应的 CONFIG_MTD_CFI_Ix 已开启且等于 i 时返回 1，其余含 default 分支返回 0
+ *
+ * 用 switch 逐项匹配 1、2、4、8，每个 case 由各自的 CONFIG_MTD_CFI_Ix 宏保护，
+ * 未开启的分支在编译期被剔除。
+ */
 static inline int cfi_interleave_supported(int i)
 {
     switch (i) {
@@ -303,8 +316,16 @@ struct cfi_private {
     struct flchip chips[0];  /* per-chip data structure for each chip */
 };
 
-/*
- * Returns the command address according to the given geometry.
+/**
+ * @brief 依据器件宽度与交错度把 CFI 命令偏移换算成实际的命令物理地址。
+ * @param[in] cmd_ofs 命令的逻辑偏移（命令序列里与几何无关的地址，如 0x555、0x2aa）
+ * @param[in] map     目标映射，提供 bankwidth
+ * @param[in] cfi     CFI 私有数据，提供 device_type 与 interleave
+ * @return 换算后的物理命令地址
+ *
+ * 物理地址等于 (cmd_ofs * device_type) * interleave。当器件宽度乘交错度大于总线
+ * 宽度（宽器件挂在窄总线的兼容模式），且命令偏移低字节等于 0xaa 时，再按
+ * (device_type 右移一位) * interleave 置上对应字节通道的低位，使命令落到正确的字节。
  */
 static inline uint32_t cfi_build_cmd_addr(uint32_t cmd_ofs,
         struct map_info *map, struct cfi_private *cfi)
@@ -327,10 +348,17 @@ static inline uint32_t cfi_build_cmd_addr(uint32_t cmd_ofs,
     return  addr;
 }
 
-/*
- * Transforms the CFI command for the given geometry (bus width & interleave).
- * It looks too long to be inline, but in the common case it should almost all
- * get optimised away.
+/**
+ * @brief 按总线宽度与交错度把一个 CFI 命令复制填充到整个 map_word。
+ * @param[in] cmd  要下发的单器件命令值
+ * @param[in] map  目标映射，提供 bankwidth 及是否为大总线宽
+ * @param[in] cfi  CFI 私有数据，提供 interleave
+ * @return 每个 word 都已填好命令位模式的 map_word
+ *
+ * 先由 bankwidth 与 interleave 求出 chip_mode（单器件字节数）与 chips_per_word
+ * （一个 64 位里含几颗芯片）；用 chip_mode 经 cpu_to_cfi16 或 cpu_to_cfi32 定出
+ * 单器件的命令位模式，再按 chips_per_word 逐级左移把该模式复制填满，最后写入
+ * val 的每个 word。常见配置下这些分支基本被编译器优化掉。
  */
 static inline map_word cfi_build_cmd(uint64_t cmd, struct map_info *map, struct cfi_private *cfi)
 {
@@ -405,6 +433,17 @@ static inline map_word cfi_build_cmd(uint64_t cmd, struct map_info *map, struct 
 #define CMD(x) cfi_build_cmd((x), map, cfi)
 
 
+/**
+ * @brief 把一次总线读取的 map_word 状态值还原合并为单个 CPU 端整数。
+ * @param[in] val 从 map 读回的原始状态字
+ * @param[in] map 目标映射，决定总线宽度
+ * @param[in] cfi CFI 私有数据，决定交错度
+ * @return 合并并按设备宽度换序后的状态值
+ *
+ * 先按 chip_mode 与 chips_per_word 把各 word 或在一起，再逐级右移把复制到 64 位
+ * 里的位模式折叠回来，最后按 chip_mode 调 cfi16_to_cpu 或 cfi32_to_cpu 把 CFI
+ * 字节序转成主机字节序。
+ */
 static inline uint64_t cfi_merge_status(map_word val, struct map_info *map,
                                         struct cfi_private *cfi)
 {
@@ -479,12 +518,20 @@ static inline uint64_t cfi_merge_status(map_word val, struct map_info *map,
 #define MERGESTATUS(x) cfi_merge_status((x), map, cfi)
 
 
-/*
- * Sends a CFI command to a bank of flash for the given geometry.
+/**
+ * @brief 向某片 flash 的一个 bank 下发一条 CFI 命令。
+ * @param[in]  cmd      要下发的命令字节
+ * @param[in]  cmd_addr 命令的逻辑地址偏移（命令序列里与几何无关的地址）
+ * @param[in]  base     flash 在线性地址空间的基址
+ * @param[in]  map      目标映射
+ * @param[in]  cfi      CFI 私有数据
+ * @param[in]  type     器件类型，随命令下发使用
+ * @param[out] prev_val 非空时回填写命令之前该地址上的旧值，可为空指针
+ * @return 命令实际写入位置相对 base 的偏移，即 addr 减 base
  *
- * Returns the offset in flash where the command was written.
- * If prev_val is non-null, it will be set to the value at the command address,
- * before the command was written.
+ * 先用 cfi_build_cmd_addr 把 cmd_addr 换算成物理地址并加上 base，用 cfi_build_cmd
+ * 生成命令字 val；若 prev_val 非空则先 map_read 保存旧值，随后 map_write 写入命令，
+ * 读旧值在前、写命令在后不可颠倒。
  */
 static inline uint32_t cfi_send_gen_cmd(uint8_t cmd, uint32_t cmd_addr, uint32_t base,
                                         struct map_info *map, struct cfi_private *cfi,
@@ -502,6 +549,12 @@ static inline uint32_t cfi_send_gen_cmd(uint8_t cmd, uint32_t cmd_addr, uint32_t
     return addr - base;
 }
 
+/**
+ * @brief 从查询地址读取一个字节，即 CFI 查询命令序列的响应。
+ * @param[in] map  目标映射
+ * @param[in] addr 查询地址
+ * @return 读回的字节；16 位与更宽总线经相应换序后取其低字节
+ */
 static inline uint8_t cfi_read_query(struct map_info *map, uint32_t addr)
 {
     map_word val = map_read(map, addr);
@@ -518,6 +571,13 @@ static inline uint8_t cfi_read_query(struct map_info *map, uint32_t addr)
     }
 }
 
+/**
+ * @brief 从查询地址读取 16 位值，即 CFI 查询命令序列的响应。
+ * @param[in] map  目标映射
+ * @param[in] addr 查询地址
+ * @return 8 位总线仅返回低字节（对 val.x[0] 掩掉高 8 位）；16 位总线经 cfi16_to_cpu；
+ *         更宽总线经 cfi32_to_cpu
+ */
 static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
 {
     map_word val = map_read(map, addr);
@@ -534,6 +594,13 @@ static inline uint16_t cfi_read_query16(struct map_info *map, uint32_t addr)
     }
 }
 
+/**
+ * @brief 延时若干微秒，按量级选择睡眠或忙等。
+ * @param[in] us 需要延时的微秒数
+ *
+ * 当 us 大于等于 1000 时用 (us+999)/1000 向上取整换算成毫秒并调 msleep；
+ * 否则调 udelay 忙等再 cond_resched 让出 CPU。
+ */
 static inline void cfi_udelay(int us)
 {
     if (us >= 1000) {

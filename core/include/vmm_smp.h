@@ -18,7 +18,11 @@
  *
  * @file vmm_smp.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief 对称多处理器管理API
+ * @brief 对称多处理器（SMP）管理接口
+ *
+ * @details 提供处理器 ID 查询、硬件 ID 与 CPU 编号互转、引导 CPU 记录，
+ *          以及跨 CPU 的同步/异步 IPI 函数调用接口。未启用 CONFIG_SMP
+ *          时提供等价的单核实现。
  */
 
 #ifndef __VMM_SMP_H__
@@ -29,17 +33,23 @@
 #include <vmm_error.h>
 #include <vmm_types.h>
 
-/** Get SMP processor ID
- *  Note: To ease development, this function returns 0 on UP systems.
- */
 #if !defined(CONFIG_SMP)
+/** @brief 获取当前 SMP 处理器 ID（单核构建下恒为 0） */
 #define vmm_smp_processor_id() 0
 #else
+/** @brief 获取当前 SMP 处理器 ID（由架构 SMP 实现返回） */
 #define vmm_smp_processor_id() arch_smp_id()
 #endif
 
 /**
- * @brief 获取给定SMP处理器ID的硬件ID
+ * @brief 获取指定 CPU 编号对应的硬件 ID
+ *
+ * @param cpu CPU 编号
+ * @param hwid 输出硬件 ID 的位置
+ * @return VMM_OK 表示成功；hwid 为空或 cpu 不是可能 CPU 时返回
+ *         VMM_ERR_INVALID；其它为架构映射错误码
+ *
+ * @note 单核构建下不调用架构代码，直接将 *hwid 置为 0。
  */
 static inline int vmm_smp_map_hwid(uint32_t cpu, uint64_t *hwid)
 {
@@ -51,20 +61,18 @@ static inline int vmm_smp_map_hwid(uint32_t cpu, uint64_t *hwid)
     *hwid = 0;
     return VMM_OK;
 #else
-/**
- * @brief 将硬件CPU ID映射为逻辑CPU编号
- * @param cpu CPU编号
- * @param hwid 硬件ID值
- * @return 编号值
- */
     return arch_smp_map_hwid(cpu, hwid);
 #endif
 }
 
-/** Get SMP processor ID for given Hardware ID
- *  Note: To ease development, this function returns 0 on UP systems.
- */
 #if !defined(CONFIG_SMP)
+/**
+ * @brief 根据硬件 ID 获取 CPU 编号（单核实现）
+ *
+ * @param hwid 硬件 ID，单核实现中未使用
+ * @param cpu 输出 CPU 编号的位置，调用者必须保证非空
+ * @return 始终返回 VMM_OK，并将 *cpu 置为 0
+ */
 static inline int vmm_smp_map_cpuid(uint64_t hwid, uint32_t *cpu)
 {
     *cpu = 0;
@@ -72,83 +80,111 @@ static inline int vmm_smp_map_cpuid(uint64_t hwid, uint32_t *cpu)
 }
 #else
 /**
- * @brief 将CPU ID映射为多处理器表索引
- * @param hwid 硬件ID值
- * @param cpu CPU编号
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 根据硬件 ID 查找对应的 CPU 编号
+ *
+ * 遍历所有可能 CPU 的硬件 ID，返回首个匹配项。
+ *
+ * @param hwid 硬件 ID
+ * @param cpu 输出 CPU 编号的位置
+ * @return 成功返回 VMM_OK；cpu 为空返回 VMM_ERR_INVALID；
+ *         未找到匹配 CPU 返回 VMM_ERR_NOENT；其它为映射错误码
  */
 int vmm_smp_map_cpuid(uint64_t hwid, uint32_t *cpu);
 #endif
 
-/** Get SMP processor ID for Boot CPU
- *  Note: Boot CPU is the CPU on which we started booting.
- *  Note: To ease development, this function returns 0 on UP systems.
- */
 #if !defined(CONFIG_SMP)
+/** @brief 获取引导 CPU 的编号（单核构建下恒为 0） */
 #define vmm_smp_bootcpu_id() 0
 #else
 /**
- * @brief 获取引导CPU的硬件ID
- * @return 编号值，失败返回负数错误码
+ * @brief 获取引导 CPU 的编号
+ *
+ * @return 引导 CPU 编号；尚未设置引导 CPU 时返回 UINT_MAX
  */
 uint32_t vmm_smp_bootcpu_id(void);
 #endif
 
-/** Set current SMP processor as Boot CPU
- *  Note: Boot CPU is the CPU on which we started booting.
- *  Note: This will work for first CPU calling this function and for
- *  subsequent CPUs it is ignored.
- *  Note: To ease development, this function does nothing on UP systems.
- */
 #if !defined(CONFIG_SMP)
+/** @brief 将当前 CPU 记录为引导 CPU（单核构建下为空操作） */
 #define vmm_smp_set_bootcpu()
 #else
 /**
- * @brief 设置多处理器的bootcpu
+ * @brief 将当前 CPU 记录为引导 CPU
+ *
+ * @note 仅在尚未设置引导 CPU 且当前 CPU 编号小于 CONFIG_CPU_COUNT
+ *       时生效；后续调用不会改变已记录的值。
  */
 void vmm_smp_set_bootcpu(void);
 #endif
 
-/** Check if current SMP processor is our Boot CPU.
- *  Note: Boot CPU is the CPU on which we started booting.
- *  Note: To ease development, this function returns TRUE on UP systems.
- */
 #if !defined(CONFIG_SMP)
+/** @brief 判断当前 CPU 是否为引导 CPU（单核构建下恒为 TRUE） */
 #define vmm_smp_is_bootcpu() TRUE
 #else
 /**
- * @brief 判断指定CPU是否为引导CPU
- * @return 条件满足返回TRUE，否则返回FALSE
+ * @brief 判断当前 CPU 是否为引导 CPU
+ *
+ * @return TRUE 表示当前 CPU 是引导 CPU；未设置引导 CPU 或当前 CPU
+ *         不是引导 CPU 时返回 FALSE
  */
 bool vmm_smp_is_bootcpu(void);
 #endif
 
 /**
- * @brief 多处理器 处理器间中断 执行
+ * @brief 执行当前 CPU 上待处理的 IPI 调用
+ *
+ * @note 在中断上下文中调用：先同步执行全部同步 IPI 回调，再在存在
+ *       异步 IPI 时唤醒异步 IPI 处理 VCPU。
  */
 void vmm_smp_ipi_exec(void);
 
-/** Asynchronus call to function on multiple cores
- *  Note: To ease development, we have dummy implementation for UP systems.
- */
 #if !defined(CONFIG_SMP)
+/**
+ * @brief 在目标 CPU 上异步调用函数（单核实现）
+ *
+ * @param dest 目标 CPU 掩码，单核实现中未使用
+ * @param func 被调用的函数
+ * @param arg0 传给 func 的第一个参数
+ * @param arg1 传给 func 的第二个参数
+ * @param arg2 传给 func 的第三个参数
+ *
+ * @note 单核构建下直接在当前上下文调用 func，不经过 IPI。
+ */
 static inline void vmm_smp_ipi_async_call(const vmm_cpumask_t *dest, void (*func)(void *, void *, void *), void *arg0, void *arg1, void *arg2)
 {
     (func)(arg0, arg1, arg2);
 }
 #else
 /**
- * @brief 多处理器间异步调用
- * @param dest CPU亲和性掩码
- * @param (*func 指针参数
+ * @brief 向目标 CPU 集合异步发起函数调用
+ *
+ * @param dest 目标 CPU 掩码
+ * @param func 被调用的函数
+ * @param arg0 传给 func 的第一个参数
+ * @param arg1 传给 func 的第二个参数
+ * @param arg2 传给 func 的第三个参数
+ *
+ * @note dest 或 func 为空时直接返回；掩码包含当前 CPU 时就地同步
+ *       调用；离线 CPU 被跳过；其它目标在各自的异步 IPI 处理 VCPU
+ *       上下文中执行 func。
  */
 void vmm_smp_ipi_async_call(const vmm_cpumask_t *dest, void (*func)(void *, void *, void *), void *arg0, void *arg1, void *arg2);
 #endif
 
-/** Synchronus call to function on multiple cores
- *  Note: To ease development, we have dummy implementation for UP systems.
- */
 #if !defined(CONFIG_SMP)
+/**
+ * @brief 在目标 CPU 上同步调用函数（单核实现）
+ *
+ * @param dest 目标 CPU 掩码，单核实现中未使用
+ * @param timeout_msecs 超时时间，单核实现中未使用
+ * @param func 被调用的函数
+ * @param arg0 传给 func 的第一个参数
+ * @param arg1 传给 func 的第二个参数
+ * @param arg2 传给 func 的第三个参数
+ * @return 始终返回 VMM_OK
+ *
+ * @note 单核构建下直接在当前上下文调用 func。
+ */
 static inline int vmm_smp_ipi_sync_call(
     const vmm_cpumask_t *dest, uint32_t timeout_msecs, void (*func)(void *, void *, void *), void *arg0, void *arg1, void *arg2)
 {
@@ -156,19 +192,37 @@ static inline int vmm_smp_ipi_sync_call(
     return VMM_OK;
 }
 #else
+/**
+ * @brief 向目标 CPU 集合同步发起函数调用并等待完成
+ *
+ * @param dest 目标 CPU 掩码
+ * @param timeout_msecs 等待超时时间（毫秒）；为 0 时提交后立即返回
+ * @param func 被调用的函数
+ * @param arg0 传给 func 的第一个参数
+ * @param arg1 传给 func 的第二个参数
+ * @param arg2 传给 func 的第三个参数
+ * @return VMM_OK 表示全部目标 CPU 执行完成（timeout_msecs 为 0 且
+ *         存在远端目标时表示已提交、未等待）；VMM_ERR_TIMEDOUT 表示
+ *         等待超过 timeout_msecs；VMM_ERR_FAIL 表示 dest 或 func 为空
+ *
+ * @note 掩码包含当前 CPU 时就地同步调用；离线 CPU 被跳过；远端
+ *       回调在目标 CPU 的 IPI 上下文中执行。
+ */
 int vmm_smp_ipi_sync_call(
     const vmm_cpumask_t *dest, uint32_t timeout_msecs, void (*func)(void *, void *, void *), void *arg0, void *arg1, void *arg2);
 #endif
 
 /**
- * @brief 初始化同步IPI
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 初始化同步 IPI 子系统
+ *
+ * @return VMM_OK 表示成功；其它为 CPU 热插拔通知器注册错误码
  */
 int vmm_smp_sync_ipi_init(void);
 
 /**
- * @brief 初始化异步IPI
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief 初始化异步 IPI 子系统
+ *
+ * @return VMM_OK 表示成功；其它为 CPU 热插拔通知器注册错误码
  */
 int vmm_smp_async_ipi_init(void);
 

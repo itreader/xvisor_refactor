@@ -48,7 +48,7 @@ static inline long arch_atomic_dec_if_positive(atomic_t *atom)
     long c, old, dec;
     c = arch_atomic_read(atom);
 
-    while (1) {
+    for (;;) {
         dec = c - 1;
 
         if (unlikely(dec < 0)) {

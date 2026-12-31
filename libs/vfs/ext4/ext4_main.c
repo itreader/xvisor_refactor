@@ -18,13 +18,13 @@
  *
  * @file ext4_main.c
  * @author Anup Patel. (anup@brainfault.org)
- * @brief Ext4 filesystem driver
+ * @brief Ext4 文件系统驱动
  *
- * Ext2, Ext3, and Ext4 are widely used filesystems in all unix-like OSes
- * such as Linux, FreeBSD, NetBSD, etc.
+ * Ext2、Ext3 与 Ext4 是 Linux、FreeBSD、NetBSD 等类 Unix 系统中广泛使用
+ * 的文件系统。
  *
- * The Ext4 filesystem is backward compatible to Ext2 and Ext3. In fact,
- * Ext2 and Ext3 can be mounted directly as Ext4 with features disabled.
+ * Ext4 向下兼容 Ext2 与 Ext3；事实上，关闭相关特性后 Ext2 与 Ext3 可以
+ * 直接按 Ext4 挂载。
  */
 
 #include <libs/stringlib.h>
@@ -44,8 +44,19 @@
 #define MODULE_INIT      ext4fs_init
 #define MODULE_EXIT      ext4fs_exit
 
-/*
- * Mount point operations
+/**
+ * @brief 挂载 Ext4 文件系统
+ *
+ * @details 分配并初始化控制结构，初始化并加载根节点（inode 2）；随后由
+ *          inode 模式映射根 vnode 的类型、权限位、时间戳和大小，并把控制
+ *          结构保存到挂载点。
+ *
+ * @param[in] m 挂载点
+ * @param[in] dev 设备名（未使用）
+ * @param[in] flags 挂载标志（未使用）
+ *
+ * @return VMM_OK 表示成功；内存不足返回 VMM_ERR_NOMEM；其余为控制结构或
+ *         根节点初始化的错误码
  */
 
 int ext4fs_mount(struct mount *m, const char *dev, uint32_t flags)
@@ -164,6 +175,16 @@ fail:
     return rc;
 }
 
+/**
+ * @brief 卸载 Ext4 文件系统
+ *
+ * @details 释放控制结构的位图等资源并释放控制结构本身。
+ *
+ * @param[in] m 挂载点
+ *
+ * @return m_data 为空返回 VMM_ERR_FAIL；否则为控制结构退出的返回值
+ */
+
 static int ext4fs_unmount(struct mount *m)
 {
     int                    rc;
@@ -180,6 +201,14 @@ static int ext4fs_unmount(struct mount *m)
     return rc;
 }
 
+/**
+ * @brief 同步挂载点的 Ext4 元数据
+ *
+ * @param[in] m 挂载点
+ *
+ * @return m_data 为空返回 VMM_ERR_FAIL；否则为控制结构同步的错误码
+ */
+
 static int ext4fs_msync(struct mount *m)
 {
     struct ext4fs_control *ctrl = m->m_data;
@@ -190,6 +219,19 @@ static int ext4fs_msync(struct mount *m)
 
     return ext4fs_control_sync(ctrl);
 }
+
+/**
+ * @brief 为新 vnode 分配并初始化 Ext4 节点
+ *
+ * @details 分配节点内存并做基础初始化，然后把节点挂到 v->v_data 上；节点
+ *          的 inode 信息在后续 lookup 时加载。
+ *
+ * @param[in] m 挂载点（未使用）
+ * @param[in,out] v 目标 vnode
+ *
+ * @return VMM_OK 表示成功；内存不足返回 VMM_ERR_NOMEM；否则为节点初始化
+ *         的错误码
+ */
 
 static int ext4fs_vget(struct mount *m, struct vnode *v)
 {
@@ -209,6 +251,15 @@ static int ext4fs_vget(struct mount *m, struct vnode *v)
     return rc;
 }
 
+/**
+ * @brief 释放 vnode 关联的 Ext4 节点
+ *
+ * @param[in] m 挂载点（未使用）
+ * @param[in,out] v 目标 vnode
+ *
+ * @return v_data 为空返回 VMM_ERR_FAIL；否则为节点退出的返回值
+ */
+
 static int ext4fs_vput(struct mount *m, struct vnode *v)
 {
     int                 rc;
@@ -225,8 +276,17 @@ static int ext4fs_vput(struct mount *m, struct vnode *v)
     return rc;
 }
 
-/*
- * Vnode operations
+/**
+ * @brief 读取文件内容
+ *
+ * @details 按文件大小把读取范围截断到文件末尾，再委托节点读取。
+ *
+ * @param[in] v 文件 vnode
+ * @param[in] off 文件内偏移
+ * @param[out] buf 接收缓冲区
+ * @param[in] len 期望读取的字节数
+ *
+ * @return 实际读取的字节数；偏移超出文件末尾时返回 0
  */
 
 static size_t ext4fs_read(struct vnode *v, loff_t off, void *buf, size_t len)
@@ -245,6 +305,19 @@ static size_t ext4fs_read(struct vnode *v, loff_t off, void *buf, size_t len)
     return ext4fs_node_read(node, off, len, buf);
 }
 
+/**
+ * @brief 写入文件内容
+ *
+ * @details 委托节点写入，并根据 inode 刷新 vnode 的大小与修改时间。
+ *
+ * @param[in,out] v 文件 vnode
+ * @param[in] off 文件内偏移
+ * @param[in] buf 待写入数据
+ * @param[in] len 期望写入的字节数
+ *
+ * @return 实际写入的字节数
+ */
+
 static size_t ext4fs_write(struct vnode *v, loff_t off, void *buf, size_t len)
 {
     uint32_t            wlen;
@@ -258,6 +331,18 @@ static size_t ext4fs_write(struct vnode *v, loff_t off, void *buf, size_t len)
 
     return wlen;
 }
+
+/**
+ * @brief 截断文件到指定长度
+ *
+ * @details 仅允许把文件缩小到 off；完成后刷新 vnode 的大小与修改时间。
+ *
+ * @param[in,out] v 文件 vnode
+ * @param[in] off 保留的字节数，必须小于当前文件大小
+ *
+ * @return VMM_OK 表示成功；off 不小于当前大小时返回 VMM_ERR_FAIL；其余为
+ *         节点截断的错误码
+ */
 
 static int ext4fs_truncate(struct vnode *v, loff_t off)
 {
@@ -283,6 +368,14 @@ static int ext4fs_truncate(struct vnode *v, loff_t off)
     return VMM_OK;
 }
 
+/**
+ * @brief 同步 vnode 的 inode 与数据块
+ *
+ * @param[in,out] v 目标 vnode
+ *
+ * @return v_data 为空返回 VMM_ERR_FAIL；否则为节点同步的错误码
+ */
+
 static int ext4fs_sync(struct vnode *v)
 {
     struct ext4fs_node *node = v->v_data;
@@ -294,12 +387,35 @@ static int ext4fs_sync(struct vnode *v)
     return ext4fs_node_sync(node);
 }
 
+/**
+ * @brief 读取目录项
+ *
+ * @param[in,out] dv 目录 vnode
+ * @param[in] off 目录内偏移
+ * @param[out] d 输出的目录项
+ *
+ * @return VMM_OK 表示成功；其余为节点读取目录项的错误码
+ */
+
 static int ext4fs_readdir(struct vnode *dv, loff_t off, struct dirent *d)
 {
     struct ext4fs_node *dnode = dv->v_data;
 
     return ext4fs_node_read_dirent(dnode, off, d);
 }
+
+/**
+ * @brief 在目录中查找名称并加载子 vnode
+ *
+ * @details 在父目录中定位目录项，按目录项中的 inode 号加载子节点，再根据
+ *          inode 模式设置 vnode 的类型、权限位、创建/访问/修改时间与大小。
+ *
+ * @param[in,out] dv 目录 vnode
+ * @param[in] name 待查找的文件名
+ * @param[out] v 命中的子 vnode
+ *
+ * @return VMM_OK 表示成功；其余为目录项查找或 inode 加载的错误码
+ */
 
 static int ext4fs_lookup(struct vnode *dv, const char *name, struct vnode *v)
 {
@@ -395,6 +511,21 @@ static int ext4fs_lookup(struct vnode *dv, const char *name, struct vnode *v)
     return VMM_OK;
 }
 
+/**
+ * @brief 在目录中创建普通文件
+ *
+ * @details 先确认名称不存在，再从父 inode 所在块组分配 inode，构造普通
+ *          文件 inode（nlinks 为 1、权限取自 mode、时间戳取当前时间）并
+ *          写回，最后新增目录项；写 inode 或加目录项失败时释放该 inode。
+ *
+ * @param[in,out] dv 父目录 vnode
+ * @param[in] name 新文件名
+ * @param[in] mode 创建模式
+ *
+ * @return VMM_OK 表示成功；同名项已存在返回 VMM_ERR_EXIST；其余为 inode
+ *         分配、写回或目录项新增的错误码
+ */
+
 static int ext4fs_create(struct vnode *dv, const char *name, uint32_t mode)
 {
     int                 rc;
@@ -457,6 +588,20 @@ static int ext4fs_create(struct vnode *dv, const char *name, uint32_t mode)
     return VMM_OK;
 }
 
+/**
+ * @brief 删除普通文件
+ *
+ * @details 在父目录中定位目录项，校验 inode 号与 vnode 一致后删除目录项
+ *          并释放该 inode。
+ *
+ * @param[in,out] dv 父目录 vnode
+ * @param[in] v 待删除文件的 vnode
+ * @param[in] name 文件名
+ *
+ * @return VMM_OK 表示成功；inode 号不一致返回 VMM_ERR_INVALID；其余为
+ *         查找、删除目录项或释放 inode 的错误码
+ */
+
 static int ext4fs_remove(struct vnode *dv, struct vnode *v, const char *name)
 {
     int                 rc;
@@ -488,6 +633,25 @@ static int ext4fs_remove(struct vnode *dv, struct vnode *v, const char *name)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 重命名或移动文件
+ *
+ * @details 先确认目标名称不存在，再在源目录中定位并删除源目录项，最后把
+ *          同一 inode 写入目标目录。
+ *
+ * @param[in,out] sv 源目录 vnode
+ * @param[in] sname 源文件名
+ * @param[in] v 源文件 vnode（未使用）
+ * @param[in,out] dv 目标目录 vnode
+ * @param[in] dname 目标文件名
+ *
+ * @return VMM_OK 表示成功；目标已存在返回 VMM_ERR_EXIST；其余为查找、
+ *         删除或新增目录项的错误码
+ *
+ * @note 被重命名的对象可能是目录，但代码未更新其 “..” 目录项（源码中已有
+ *       FIXME），跨目录移动目录后父目录关系会出错。属代码现状，本批仅登记不改。
+ */
 
 static int ext4fs_rename(struct vnode *sv, const char *sname, struct vnode *v, struct vnode *dv, const char *dname)
 {
@@ -530,6 +694,21 @@ static int ext4fs_rename(struct vnode *sv, const char *sname, struct vnode *v, s
 
     return VMM_OK;
 }
+
+/**
+ * @brief 在目录中创建子目录
+ *
+ * @details 先确认名称不存在，再分配 inode 与一个数据块；把数据块清零后写入
+ *          “.” 和 “..” 目录项，设置 inode 的块指针、大小与块计数，最后写回
+ *          inode 并新增目录项；失败时释放已分配的块与 inode。
+ *
+ * @param[in,out] dv 父目录 vnode
+ * @param[in] name 新目录名
+ * @param[in] mode 创建模式
+ *
+ * @return VMM_OK 表示成功；同名项已存在返回 VMM_ERR_EXIST；其余为 inode/
+ *         块分配、写回或目录项新增的错误码
+ */
 
 static int ext4fs_mkdir(struct vnode *dv, const char *name, uint32_t mode)
 {
@@ -643,6 +822,20 @@ failed1:
     return rc;
 }
 
+/**
+ * @brief 删除子目录
+ *
+ * @details 在父目录中定位目录项，校验 inode 号一致后先释放子目录的数据块，
+ *          再删除目录项并释放 inode。
+ *
+ * @param[in,out] dv 父目录 vnode
+ * @param[in] v 待删除目录的 vnode
+ * @param[in] name 目录名
+ *
+ * @return VMM_OK 表示成功；inode 号不一致返回 VMM_ERR_INVALID；其余为
+ *         截断、删除目录项或释放 inode 的错误码
+ */
+
 static int ext4fs_rmdir(struct vnode *dv, struct vnode *v, const char *name)
 {
     int                 rc;
@@ -680,6 +873,19 @@ static int ext4fs_rmdir(struct vnode *dv, struct vnode *v, const char *name)
 
     return VMM_OK;
 }
+
+/**
+ * @brief 修改文件或目录的权限
+ *
+ * @details 按 vnode 类型生成 ext2 文件类型位，与 mode 的权限位组合后写入
+ *          inode.mode，同时更新访问时间并标记 inode 为脏，最后刷新 vnode
+ *          的权限位。
+ *
+ * @param[in,out] v 目标 vnode
+ * @param[in] mode 新的权限模式
+ *
+ * @return 始终返回 VMM_OK
+ */
 
 static int ext4fs_chmod(struct vnode *v, uint32_t mode)
 {
@@ -779,10 +985,22 @@ static struct filesystem ext4fs = {
     .chmod    = ext4fs_chmod,
 };
 
+/**
+ * @brief Ext4 文件系统驱动初始化
+ *
+ * @return 注册 Ext4 文件系统的返回值
+ */
+
 static int __init ext4fs_init(void)
 {
     return vfs_filesystem_register(&ext4fs);
 }
+
+/**
+ * @brief Ext4 文件系统驱动退出清理
+ *
+ * @details 注销 Ext4 文件系统。
+ */
 
 static void __exit ext4fs_exit(void)
 {

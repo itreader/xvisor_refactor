@@ -24,7 +24,15 @@
 
 /* helper functions */
 
-/** Get the numbers of segments on the ooseq list */
+/**
+ * @brief 统计 ooseq 队列上的段数
+ *
+ * @details 沿 pcb->ooseq 链表计数，不关心段内数据长度。
+ *
+ * @param[in] pcb 待检查的 TCP 控制块
+ *
+ * @return ooseq 队列中的段数
+ */
 static int tcp_oos_count(struct tcp_pcb *pcb)
 {
     int             num = 0;
@@ -38,7 +46,16 @@ static int tcp_oos_count(struct tcp_pcb *pcb)
     return num;
 }
 
-/** Get the numbers of pbufs on the ooseq list */
+/**
+ * @brief 统计 ooseq 队列上所有段包含的 pbuf 个数
+ *
+ * @details 对 pcb->ooseq 链表中的每个段调用 pbuf_clen() 累加其 pbuf 链长度，
+ *          与 tcp_oos_count() 的区别在于同一条段可能由多个 pbuf 组成。
+ *
+ * @param[in] pcb 待检查的 TCP 控制块
+ *
+ * @return ooseq 队列占用的 pbuf 总数
+ */
 static int tcp_oos_pbuf_count(struct tcp_pcb *pcb)
 {
     int             num = 0;
@@ -52,11 +69,17 @@ static int tcp_oos_pbuf_count(struct tcp_pcb *pcb)
     return num;
 }
 
-/** Get the seqno of a segment (by index) on the ooseq list
+/**
+ * @brief 取 ooseq 队列中指定下标段的序列号
  *
- * @param pcb the pcb to check for ooseq segments
- * @param seg_index index of the segment on the ooseq list
- * @return seqno of the segment
+ * @details 从队首开始计数到 seg_index 后返回该段 TCP 首部中的 seqno；
+ *          tcp_input() 会就地把它转成主机序，因此结果可直接与期望值比较。
+ *          下标越界时调用 fail() 使当前用例失败并返回 0。
+ *
+ * @param[in] pcb 待检查的 TCP 控制块
+ * @param[in] seg_index ooseq 队列中的段下标（从 0 开始）
+ *
+ * @return 该段的序列号；下标越界时返回 0
  */
 static u32_t tcp_oos_seg_seqno(struct tcp_pcb *pcb, int seg_index)
 {
@@ -77,11 +100,16 @@ static u32_t tcp_oos_seg_seqno(struct tcp_pcb *pcb, int seg_index)
     return 0;
 }
 
-/** Get the tcplen (datalen + SYN/FIN) of a segment (by index) on the ooseq list
+/**
+ * @brief 取 ooseq 队列中指定下标段的 TCP 长度
  *
- * @param pcb the pcb to check for ooseq segments
- * @param seg_index index of the segment on the ooseq list
- * @return tcplen of the segment
+ * @details TCP 长度由 TCP_TCPLEN() 计算，即数据长度加上 SYN/FIN 各占的
+ *          一个序号。下标越界时调用 fail() 使当前用例失败并返回 -1。
+ *
+ * @param[in] pcb 待检查的 TCP 控制块
+ * @param[in] seg_index ooseq 队列中的段下标（从 0 开始）
+ *
+ * @return 该段的 TCP 长度（含 SYN/FIN）；下标越界时返回 -1
  */
 static int tcp_oos_seg_tcplen(struct tcp_pcb *pcb, int seg_index)
 {
@@ -102,10 +130,15 @@ static int tcp_oos_seg_tcplen(struct tcp_pcb *pcb, int seg_index)
     return -1;
 }
 
-/** Get the tcplen (datalen + SYN/FIN) of all segments on the ooseq list
+/**
+ * @brief 统计 ooseq 队列上所有段的 TCP 长度之和
  *
- * @param pcb the pcb to check for ooseq segments
- * @return tcplen of all segment
+ * @details 沿 pcb->ooseq 链表累加每段的 TCP_TCPLEN()，用于校验乱序缓存
+ *          的数据总量是否符合接收窗口的限制。
+ *
+ * @param[in] pcb 待检查的 TCP 控制块
+ *
+ * @return ooseq 队列上全部段的 TCP 长度之和
  */
 static int tcp_oos_tcplen(struct tcp_pcb *pcb)
 {
@@ -121,13 +154,23 @@ static int tcp_oos_tcplen(struct tcp_pcb *pcb)
     return len;
 }
 
-/* Setup/teardown functions */
-
+/**
+ * @brief 用例前置钩子
+ *
+ * @details 调用 tcp_remove_all() 清空监听、活动与 Time-Wait 链表并断言
+ *          MEMP 统计归零，使每个用例都从没有 PCB 的状态开始。
+ */
 static void tcp_oos_setup(void)
 {
     tcp_remove_all();
 }
 
+/**
+ * @brief 用例后置钩子
+ *
+ * @details 与前置钩子相同，再次调用 tcp_remove_all() 回收用例遗留的 PCB
+ *          与 ooseq 段。
+ */
 static void tcp_oos_teardown(void)
 {
     tcp_remove_all();
@@ -135,9 +178,15 @@ static void tcp_oos_teardown(void)
 
 /* Test functions */
 
-/** create multiple segments and pass them to tcp_input in a wrong
- * order to see if ooseq-caching works correctly
- * FIN is received in out-of-sequence segments only */
+/**
+ * @brief 用例：乱序到达的段中携带 FIN
+ *
+ * @details 依次注入 seqno 8..16（带 FIN）、4..11、4..13（部分重叠）、
+ *          2..15（覆盖前面的部分内容）与独立的 FIN 段，最后才送入从
+ *          seqno 0 开始的 in-seq 段；每一步都校验 recv/close/err 回调计数
+ *          以及 ooseq 队列的段数、序列号与 TCP 长度，确认 FIN 只在乱序
+ *          段中出现时缓存与合并逻辑正确。
+ */
 START_TEST(test_tcp_recv_ooseq_FIN_OOSEQ)
 {
     struct test_tcp_counters counters;
@@ -272,9 +321,14 @@ START_TEST(test_tcp_recv_ooseq_FIN_OOSEQ)
 
 END_TEST
 
-/** create multiple segments and pass them to tcp_input in a wrong
- * order to see if ooseq-caching works correctly
- * FIN is received IN-SEQUENCE at the end */
+/**
+ * @brief 用例：FIN 最后按序到达
+ *
+ * @details 先注入若干相互重叠的乱序段（seqno 1..2、4..11、3..13、2..12），
+ *          再进行合并校验；随后送入 in-seq 段冲刷队列，再分别注入 seqno 15
+ *          的重复段与带 FIN 的 14..16 段，检查重复段被忽略、FIN 到达后
+ *          close 回调只触发一次且 ooseq 队列被清空。
+ */
 START_TEST(test_tcp_recv_ooseq_FIN_INSEQ)
 {
     struct test_tcp_counters counters;
@@ -445,8 +499,14 @@ END_TEST
 
 static char data_full_wnd[TCP_WND];
 
-/** create multiple segments and pass them to tcp_input with the first segment missing
- * to simulate overruning the rxwin with ooseq queueing enabled */
+/**
+ * @brief 用例：oseq 队列超出接收窗口时丢弃
+ *
+ * @details 在未配置 TCP_OOSEQ_MAX_BYTES/TCP_OOSEQ_MAX_PBUFS 时，按 MSS
+ *          逐个注入乱序段直至占满接收窗口，校验 ooseq 队列长度增长符合
+ *          预期；再额外注入一段越过接收窗口的数据，确认该段被丢弃、
+ *          队列长度不变，最后送入 in-seq 段清空队列。
+ */
 START_TEST(test_tcp_recv_ooseq_overrun_rxwin)
 {
 #if !TCP_OOSEQ_MAX_BYTES && !TCP_OOSEQ_MAX_PBUFS
@@ -539,6 +599,13 @@ START_TEST(test_tcp_recv_ooseq_overrun_rxwin)
 
 END_TEST
 
+/**
+ * @brief 用例：依据 TCP_OOSEQ_MAX_BYTES 限制乱序缓存
+ *
+ * @details 在配置了 TCP_OOSEQ_MAX_BYTES 且小于接收窗口时，故意不接收首个
+ *          字节，使后续按 MSS 到达的段全部进入 ooseq；当缓存字节数达到
+ *          上限后再注入一个越界段，校验该段未被接受、队列长度保持不变。
+ */
 START_TEST(test_tcp_recv_ooseq_max_bytes)
 {
 #if TCP_OOSEQ_MAX_BYTES && (TCP_OOSEQ_MAX_BYTES < (TCP_WND + 1)) &&                                                                                  \
@@ -620,6 +687,13 @@ START_TEST(test_tcp_recv_ooseq_max_bytes)
 
 END_TEST
 
+/**
+ * @brief 用例：依据 TCP_OOSEQ_MAX_PBUFS 限制乱序缓存
+ *
+ * @details 在配置了 TCP_OOSEQ_MAX_PBUFS 且小于窗口可容纳报文数时，逐字节
+ *          注入乱序段直到 pbuf 数量达到上限，再注入一个越界段，校验其被
+ *          丢弃且队列中的 pbuf 数与 TCP 长度均保持不变。
+ */
 START_TEST(test_tcp_recv_ooseq_max_pbufs)
 {
 #if TCP_OOSEQ_MAX_PBUFS && (TCP_OOSEQ_MAX_PBUFS < ((TCP_WND / TCP_MSS) + 1)) &&                                                                      \
@@ -701,6 +775,22 @@ START_TEST(test_tcp_recv_ooseq_max_pbufs)
 
 END_TEST
 
+/**
+ * @brief 断言接收回调计数与 ooseq 队列状态符合期望
+ *
+ * @details 一次性比较 close/recv/err 回调次数、累计接收字节数，以及
+ *          ooseq 队列上的段数与总 TCP 长度，供双 FIN 场景在每个报文
+ *          注入后统一校验。
+ *
+ * @param[in] pcb 待检查的 TCP 控制块
+ * @param[in] counters 回调累计的计数上下文
+ * @param[in] exp_close_calls 期望的 close 回调次数
+ * @param[in] exp_rx_calls 期望的 recv 回调次数
+ * @param[in] exp_rx_bytes 期望的累计接收字节数
+ * @param[in] exp_err_calls 期望的 err 回调次数
+ * @param[in] exp_oos_count 期望的 ooseq 段数
+ * @param[in] exp_oos_len 期望的 ooseq 总 TCP 长度
+ */
 static void check_rx_counters(
     struct tcp_pcb *pcb, struct test_tcp_counters *counters, u32_t exp_close_calls, u32_t exp_rx_calls, u32_t exp_rx_bytes, u32_t exp_err_calls,
     int exp_oos_count, int exp_oos_len)
@@ -716,13 +806,17 @@ static void check_rx_counters(
     EXPECT_OOSEQ(exp_oos_len == oos_len);
 }
 
-/* this test uses 4 packets:
- * - data (len=TCP_MSS)
- * - FIN
- * - data after FIN (len=1) (invalid)
- * - 2nd FIN (invalid)
+/**
+ * @brief 构造「数据 + FIN + FIN 后数据 + 第二个 FIN」的重叠场景
  *
- * the parameter 'delay_packet' is a bitmask that choses which on these packets is ooseq
+ * @details 一共使用 4 个报文：TCP_MSS 长度的数据、正常 FIN、FIN 之后的
+ *          1 字节数据（非法）与第二个 FIN（非法）。delay_packet 的
+ *          bit0~bit3 分别对应这 4 个报文，置位表示该报文先被延迟（不送入
+ *          协议栈），从而与后续报文形成 ooseq 队列；随后按顺序补送被延迟的
+ *          报文，每步都用 check_rx_counters() 校验回调计数与队列状态，
+ *          最后确认 ooseq 队列已被清空。
+ *
+ * @param[in] delay_packet 延迟位掩码，决定哪些报文先不发送
  */
 static void test_tcp_recv_ooseq_double_FINs(int delay_packet)
 {
@@ -904,8 +998,16 @@ static void test_tcp_recv_ooseq_double_FINs(int delay_packet)
     EXPECT(lwip_stats.memp[MEMP_TCP_PCB].used == 0);
 }
 
-/** create multiple segments and pass them to tcp_input with the first segment missing
- * to simulate overruning the rxwin with ooseq queueing enabled */
+/**
+ * @brief 生成一个「双 FIN」场景的测试用例
+ *
+ * @details 定义名为 name 的 check 用例，其内部以 num 作为 delay_packet 位掩码
+ *          调用 test_tcp_recv_ooseq_double_FINs()，由该掩码决定 4 个报文里
+ *          哪几个先被延迟（从而落入 ooseq 队列）。
+ *
+ * @param[in] name 生成的用例函数名
+ * @param[in] num 传给 test_tcp_recv_ooseq_double_FINs() 的延迟位掩码
+ */
 #define FIN_TEST(name, num)                                                                                                                          \
     START_TEST(name)                                                                                                                                 \
     {                                                                                                                                                \
@@ -930,7 +1032,16 @@ FIN_TEST(test_tcp_recv_ooseq_double_FIN_13, 13)
 FIN_TEST(test_tcp_recv_ooseq_double_FIN_14, 14)
 FIN_TEST(test_tcp_recv_ooseq_double_FIN_15, 15)
 
-/** Create the suite including all tests for this module */
+/**
+ * @brief 创建 TCP 乱序队列（OOS）模块的测试套件
+ *
+ * @details 套件名为 "TCP_OOS"，注册 FIN 乱序/按序、超出接收窗口、受
+ *          TCP_OOSEQ_MAX_BYTES/TCP_OOSEQ_MAX_PBUFS 限制的五类用例，以及
+ *          FIN_TEST 宏生成的 16 个双 FIN 组合用例；统一使用
+ *          tcp_oos_setup()/tcp_oos_teardown() 作为前置与后置钩子。
+ *
+ * @return 新建的测试套件指针
+ */
 Suite *tcp_oos_suite(void)
 {
     TFun tests[] = {test_tcp_recv_ooseq_FIN_OOSEQ,     test_tcp_recv_ooseq_FIN_INSEQ,     test_tcp_recv_ooseq_overrun_rxwin,

@@ -1,6 +1,6 @@
 /**
- * @file
- * Modules initialization
+ * @file init.c
+ * @brief lwIP 协议栈各模块的初始化入口。
  *
  */
 
@@ -291,7 +291,14 @@
 #endif /* !LWIP_DISABLE_TCP_SANITY_CHECKS */
 
 /**
- * Perform Sanity check of user-configurable values, and initialize all modules.
+ * @brief 初始化 lwIP 协议栈的全部模块
+ *
+ * @details 文件前置的大量编译期检查先验证配置项组合是否合法；本函数随后依次
+ *          初始化统计、系统抽象、堆内存、内存池、pbuf、网络接口、socket、IP、
+ *          ARP、RAW、UDP、TCP、SNMP、AUTOIP、IGMP、DNS 与超时机制，
+ *          未启用的模块由编译宏裁剪。
+ *
+ * @note 应在使用任何协议栈接口之前调用且只调用一次，否则 PCB 链表与内存池状态未就绪。
  */
 void lwip_init(void)
 {

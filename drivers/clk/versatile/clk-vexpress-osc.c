@@ -11,6 +11,14 @@
  * Copyright (C) 2012 ARM Limited
  */
 
+/**
+ * @file clk-vexpress-osc.c
+ * @brief Versatile Express 可配置振荡器时钟驱动
+ *
+ * 通过 vexpress-config 总线读写振荡器频率寄存器，并按 freq-range 属性
+ * 限制可用频率范围。
+ */
+
 #define pr_fmt(fmt) "vexpress-osc: " fmt
 
 #include <linux/clk-provider.h>
@@ -21,6 +29,15 @@
 #include <linux/slab.h>
 #include <linux/vexpress.h>
 
+/**
+ * @struct vexpress_osc
+ * @brief 一个可配置振荡器的上下文
+ *
+ * - func：vexpress-config 总线上的功能句柄
+ * - hw：通用时钟硬件描述
+ * - rate_min：允许的最小频率，0 表示不限制
+ * - rate_max：允许的最大频率，0 表示不限制
+ */
 struct vexpress_osc {
     struct vexpress_config_func *func;
     struct clock_hw              hw;
@@ -28,8 +45,21 @@ struct vexpress_osc {
     uint64_t                     rate_max;
 };
 
+/**
+ * @brief 由 clock_hw 成员地址反查 vexpress_osc 容器
+ */
 #define to_vexpress_osc(osc) container_of(osc, struct vexpress_osc, hw)
 
+/**
+ * @brief 从振荡器配置寄存器读回当前频率
+ *
+ * @details 以偏移 0 读取 32 位频率值；读取失败不会被检查，rate 保持
+ *          调用前的值。
+ *
+ * @param[in] hw          时钟硬件描述
+ * @param[in] parent_rate 父时钟频率，本实现未使用
+ * @return 读到的频率（Hz）
+ */
 static uint64_t vexpress_osc_recalc_rate(struct clock_hw *hw, uint64_t parent_rate)
 {
     struct vexpress_osc *osc = to_vexpress_osc(hw);
@@ -40,6 +70,17 @@ static uint64_t vexpress_osc_recalc_rate(struct clock_hw *hw, uint64_t parent_ra
     return rate;
 }
 
+/**
+ * @brief 把目标频率夹到振荡器允许的范围内
+ *
+ * @details rate_min/rate_max 非 0 时分别作为下、上界；越界会触发 WARN 并
+ *          改为边界值。
+ *
+ * @param[in] hw          时钟硬件描述
+ * @param[in] rate        目标频率
+ * @param[in] parent_rate 父时钟频率，本实现未使用
+ * @return 夹紧后的频率
+ */
 static long vexpress_osc_round_rate(struct clock_hw *hw, uint64_t rate, uint64_t *parent_rate)
 {
     struct vexpress_osc *osc = to_vexpress_osc(hw);
@@ -55,6 +96,14 @@ static long vexpress_osc_round_rate(struct clock_hw *hw, uint64_t rate, uint64_t
     return rate;
 }
 
+/**
+ * @brief 把新频率写入振荡器配置寄存器
+ *
+ * @param[in] hw          时钟硬件描述
+ * @param[in] rate        目标频率（Hz）
+ * @param[in] parent_rate 父时钟频率，本实现未使用
+ * @return 配置写入的返回值，0 表示成功
+ */
 static int vexpress_osc_set_rate(struct clock_hw *hw, uint64_t rate, uint64_t parent_rate)
 {
     struct vexpress_osc *osc = to_vexpress_osc(hw);
@@ -62,12 +111,27 @@ static int vexpress_osc_set_rate(struct clock_hw *hw, uint64_t rate, uint64_t pa
     return vexpress_config_write(osc->func, 0, rate);
 }
 
+/**
+ * @brief 可配置振荡器的操作集
+ */
 static struct clock_ops vexpress_osc_ops = {
     .recalc_rate = vexpress_osc_recalc_rate,
     .round_rate  = vexpress_osc_round_rate,
     .set_rate    = vexpress_osc_set_rate,
 };
 
+/**
+ * @brief 按平台设备创建并注册振荡器时钟
+ *
+ * @details 分配上下文并取得设备对应的 config 功能句柄，然后以设备名作为
+ *          时钟名注册为根时钟。名称在注册时被复制，设备对象无需常驻。
+ *
+ * @param[in] dev 平台设备
+ * @return 注册成功的时钟句柄；分配或取句柄失败时返回 NULL
+ *
+ * @note 时钟注册失败时没有释放 osc，也没有归还 config 功能句柄。
+ *       属代码现状，本批仅登记不改。
+ */
 struct clk *__init vexpress_osc_setup(struct device *dev)
 {
     struct clock_init_data init;
@@ -93,6 +157,19 @@ struct clk *__init vexpress_osc_setup(struct device *dev)
     return clock_register(NULL, &osc->hw);
 }
 
+/**
+ * @brief 按设备树节点创建并注册振荡器时钟
+ *
+ * @details 分配上下文，取 config 功能句柄，解析 freq-range 属性得到频率
+ *          上下界，用 clock-output-names 或节点名注册根时钟，最后把节点
+ *          登记为 onecell 时钟提供者。
+ *
+ * @param[in] node 振荡器设备树节点
+ *
+ * @note 上下文分配失败时直接跳转到错误处理，而错误处理会解引用 osc，
+ *       存在空指针访问；成功路径也没有归还 config 功能句柄。
+ *       属代码现状，本批仅登记不改。
+ */
 void __init vexpress_osc_of_setup(struct device_node *node)
 {
     struct clock_init_data init;

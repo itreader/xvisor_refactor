@@ -1,6 +1,6 @@
 /**
- * @file
- * lwIP Operating System abstraction
+ * @file sys.c
+ * @brief lwIP 操作系统抽象层中与实现无关的辅助函数。
  *
  */
 
@@ -47,9 +47,14 @@
 
 #ifndef sys_msleep
 /**
- * Sleep for some ms. Timeouts are NOT processed while sleeping.
+ * @brief 睡眠指定的毫秒数
  *
- * @param ms number of milliseconds to sleep
+ * @details 创建一个初值为 0 的信号量并等待给定超时，等待结束后释放信号量；
+ *          信号量创建失败时直接返回。
+ *
+ * @param[in] ms 睡眠的毫秒数，0 表示立即返回
+ *
+ * @note 睡眠期间不会处理协议栈超时，可能推迟定时器回调的执行。
  */
 void sys_msleep(u32_t ms)
 {

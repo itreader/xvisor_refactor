@@ -75,11 +75,32 @@ static char *exception_names[] = {
     "#Unknown31",    /* 31 */
 };
 
+/**
+ * @brief 判断客户机当前是否处于实模式
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ * @return 处于实模式返回 TRUE（非 0），已开启保护模式返回 FALSE（0）
+ *
+ * @details 通过检查 VMCB 中 CR0 的 PE 位判断：PE 位清零表示客户机
+ *          尚未进入保护模式，仍处于实模式。
+ */
 static inline int guest_in_realmode(struct vcpu_hw_context *context)
 {
     return (!(context->vmcb->cr0 & X86_CR0_PE));
 }
 
+/**
+ * @brief 从客户机虚拟地址读取指定长度的数据
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ * @param vaddr 待读取的客户机虚拟地址
+ * @param where 读取结果的宿主端存放缓冲区
+ * @param size 待读取的字节数
+ * @return 读取成功返回 VMM_OK，地址转换或内存读取失败返回 VMM_ERR_FAIL
+ *
+ * @details 先通过 gva_to_gpa() 将客户机虚拟地址转换为客户机物理地址，
+ *          再以可缓存方式调用 vmm_guest_memory_read() 读出数据。
+ */
 static int guest_read_gva(struct vcpu_hw_context *context, uint32_t vaddr, uint8_t *where, uint32_t size)
 {
     physical_addr_t gphys;
@@ -102,6 +123,16 @@ static int guest_read_gva(struct vcpu_hw_context *context, uint32_t vaddr, uint8
     return VMM_OK;
 }
 
+/**
+ * @brief 读取触发拦截的客户机指令字节
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ * @param g_ins 存放取出指令的缓冲区（x86_inst 类型）
+ * @return 读取成功返回 VMM_OK，地址转换或内存读取失败返回 VMM_ERR_FAIL
+ *
+ * @details 以 VMCB 中的 RIP（客户机虚拟地址）为起点转换为客户机物理
+ *          地址，再读取一条指令长度的字节，供后续指令解码与模拟使用。
+ */
 static int guest_read_fault_inst(struct vcpu_hw_context *context, x86_inst *g_ins)
 {
     physical_addr_t   rip_phys;
@@ -125,6 +156,14 @@ static int guest_read_fault_inst(struct vcpu_hw_context *context, x86_inst *g_in
     return VMM_OK;
 }
 
+/**
+ * @brief 打印引发异常的客户机指令机器码
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 调用 guest_read_fault_inst() 取出陷入指令后，逐字节输出
+ *          前 14 个字节的十六进制值，每 8 字节换行，便于调试分析。
+ */
 static inline void dump_guest_exception_insts(struct vcpu_hw_context *context)
 {
     x86_inst ins;
@@ -148,26 +187,28 @@ static inline void dump_guest_exception_insts(struct vcpu_hw_context *context)
     vmm_printf("\n");
 }
 
-/*
- * There can be 2 things here:
- * 1. Our shadow pagetable entry is stale
- *    This can be for 2 reasons:
- *       I. Linux has done lazy TLB where it has updated its page tables but
- *          didn't flush the TLB. There is no way for Xvisor to know that such
- *          thing has happened. We will handle it now.
- *       II. This is an actual fault that Linux wanted. The guest page in such
- *           case will be the same as ours. To handle this, a similar page fault
- *           with same reason should be injected in the guest. After this is
- *           done and the guest is resume it should update its page tables and
- *           it will resume from where it left. This will result in same page
- *           fault again because our shadow page table entries are still out of
- *           sync. But this time we will fall in reason III.
- *       III.
- *    a. Linux might have a different copy than ours.
- *       i. If so, update our page table entry and resume
- *          the guest.
- * 2. Our shadow pagetable entry is in sync with guest.
- *    a. Linux might have done a lazy TLB flush but
+/**
+ * @brief 处理保护模式下命中已驻留页面的客户机缺页拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 从 VMCB 的 exitinfo2 取得陷入地址，分别查询客户机页表与
+ *          影子页表的表项保护位：若两者一致，说明影子页表与客户机
+ *          同步，直接向客户机注入页故障异常并失效其 TLB 条目；若
+ *          不一致，说明影子页表项陈旧，逐级用客户机页表的保护位更新
+ *          影子页表后失效 TLB 并让客户机恢复执行。任一查询失败时
+ *          触发 vCPU 紧急关闭。
+ */
+/**
+ * @brief 处理客户机页已驻留时的影子页表缺页
+ *
+ * @details 以 exitinfo2 作为故障客户机物理地址，分别查客户机页表与影子页表的
+ *          PDE/PTE 保护位：两者完全一致说明影子页表过期（如客户机延迟刷新
+ *          TLB），此时向客户机注入缺页异常并失效该地址的 TLB；保护位不一致时
+ *          按客户机页表逐级更新影子页表的保护属性并失效 TLB，随后返回继续执行
+ *          客户机。任一查表或更新失败则走 guest_bad_fault，触发 vCPU 紧急关闭。
+ *
+ * @param[in] context 触发缺页的 vCPU 硬件上下文
  */
 static inline void handle_guest_resident_page_fault(struct vcpu_hw_context *context)
 {
@@ -246,6 +287,17 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief 处理实模式下的客户机缺页拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ * @param fault_gphys 引发缺页的客户机物理地址（实模式下即客户机虚拟地址）
+ * @param hphys_addr 对应的宿主物理地址
+ *
+ * @details 实模式无分页，直接以 PAGE_SIZE 大小和固定保护位 0x3 在
+ *          客户机影子页表中建立陷入地址到宿主物理地址的映射；建图
+ *          失败时触发 vCPU 紧急关闭。
+ */
 static inline void handle_guest_realmode_page_fault(struct vcpu_hw_context *context, physical_addr_t fault_gphys, physical_size_t hphys_addr)
 {
     if (create_guest_shadow_map(context, fault_gphys, hphys_addr, PAGE_SIZE, 0x3, 0x3) != VMM_OK) {
@@ -268,6 +320,19 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief 软件模拟涉及 MMIO 地址的客户机通用 MOV 指令
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ * @param dinst 已解码的客户机指令（使用其 gen_mov 字段）
+ *
+ * @details 先将指令源地址由客户机虚拟地址转换为客户机物理地址，随后
+ *          先按访问尺寸对陷入地址（exitinfo2）执行一次模拟读并写回
+ *          目的寄存器（仅支持寄存器为 AX 时同步更新 VMCB 的 RAX），
+ *          再根据源操作数类型（立即数或寄存器）取值并对陷入地址执行
+ *          一次模拟写，从而覆盖读写两个方向的 MMIO 访问。不支持
+ *          内存到内存的移动；任何失败均触发 vCPU 紧急关闭。
+ */
 static inline void emulate_guest_mmio_io(struct vcpu_hw_context *context, x86_decoded_inst_t *dinst)
 {
     uint64_t        guestrd;
@@ -335,6 +400,16 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief 处理客户机访问 MMIO 区域引发的缺页拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 取出并解码陷入指令，要求必须是 MOV 类指令且源操作数为
+ *          内存类型，随后交由 emulate_guest_mmio_io() 软件模拟；模拟
+ *          完成后将 VMCB 的 RIP 前移一条指令长度。读取、解码失败或
+ *          指令类型不符时触发 vCPU 紧急关闭。
+ */
 static inline void handle_guest_mmio_fault(struct vcpu_hw_context *context)
 {
     x86_inst           ins;
@@ -360,6 +435,8 @@ static inline void handle_guest_mmio_fault(struct vcpu_hw_context *context)
             switch (dinst.inst.gen_mov.src_type) {
                 case OP_TYPE_MEM:
                     emulate_guest_mmio_io(context, &dinst);
+                default:
+                    break;
             }
 
             break;
@@ -379,6 +456,19 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief 处理保护模式下客户机对受保护内存的读写缺页拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 若 exitinfo1 的 present 位表明页面已驻留，转交
+ *          handle_guest_resident_page_fault()；否则查询客户机页表：
+ *          无表项时向客户机注入页故障异常。表项存在且只读时校验
+ *          CR0.WP，随后通过 vmm_guest_physical_map() 查找宿主映射：
+ *          RAM 后备区域用客户机页表保护位建立影子页表映射，
+ *          否则转由 handle_guest_mmio_fault() 模拟设备访问。
+ *          否则转由 handle_guest_mmio_fault() 模拟设备访问。
+ */
 static inline void handle_guest_protected_mem_rw(struct vcpu_hw_context *context)
 {
     int               rc;
@@ -467,6 +557,15 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief 处理客户机写 GDTR 的拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 以 RBX 中的值为 GDT 基址，通过 guest_read_gva() 读取前两条
+ *          8 字节 GDT 表项并打印，随后触发 vCPU 紧急关闭（当前未做
+ *          完整模拟，仅作调试转储）。
+ */
 void __handle_vm_gdt_write(struct vcpu_hw_context *context)
 {
     uint64_t gdt_entry;
@@ -486,6 +585,13 @@ void __handle_vm_gdt_write(struct vcpu_hw_context *context)
     }
 }
 
+/**
+ * @brief 处理嵌套页故障（NPF）拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 该拦截目前未实现具体处理，仅打印日志并触发 vCPU 紧急关闭。
+ */
 void __handle_vm_npf(struct vcpu_hw_context *context)
 {
     X86_DEBUG_LOG(svm_intercept, LVL_INFO, "Unhandled Intercept: nested page fault.\n");
@@ -495,6 +601,13 @@ void __handle_vm_npf(struct vcpu_hw_context *context)
     }
 }
 
+/**
+ * @brief 处理软件中断拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 该拦截目前未实现具体处理，仅打印日志并触发 vCPU 紧急关闭。
+ */
 void __handle_vm_swint(struct vcpu_hw_context *context)
 {
     X86_DEBUG_LOG(svm_intercept, LVL_INFO, "Unhandled Intercept: software interrupt.\n");
@@ -504,6 +617,18 @@ void __handle_vm_swint(struct vcpu_hw_context *context)
     }
 }
 
+/**
+ * @brief 处理客户机异常类拦截（#VMEXIT_EXCEPTION_*）
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 仅处理页故障异常：实模式（g_cr0 未置 PG 位）下将陷入地址
+ *          视为客户机物理地址查找宿主区域，RAM/别名区域走
+ *          handle_guest_realmode_page_fault()，否则走
+ *          handle_guest_mmio_fault()；保护模式下转交
+ *          handle_guest_protected_mem_rw()。其余异常仅按
+ *          exception_names 表打印后触发 vCPU 紧急关闭。
+ */
 void __handle_vm_exception(struct vcpu_hw_context *context)
 {
     struct vmm_guest *guest = context->assoc_vcpu->guest;
@@ -567,6 +692,13 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief 处理 WRMSR 拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 该拦截目前未实现具体处理，仅打印日志并触发 vCPU 紧急关闭。
+ */
 void __handle_vm_wrmsr(struct vcpu_hw_context *context)
 {
     X86_DEBUG_LOG(svm_intercept, LVL_INFO, "Unhandled Intercept: msr write.\n");
@@ -576,6 +708,13 @@ void __handle_vm_wrmsr(struct vcpu_hw_context *context)
     }
 }
 
+/**
+ * @brief 处理 POPF 拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 该拦截目前未实现具体处理，仅打印日志并触发 vCPU 紧急关闭。
+ */
 void __handle_popf(struct vcpu_hw_context *context)
 {
     X86_DEBUG_LOG(svm_intercept, LVL_INFO, "Unhandled Intercept: popf.\n");
@@ -585,6 +724,13 @@ void __handle_popf(struct vcpu_hw_context *context)
     }
 }
 
+/**
+ * @brief 处理 VMMCALL 拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 该拦截目前未实现具体处理，仅打印日志并触发 vCPU 紧急关闭。
+ */
 void __handle_vm_vmmcall(struct vcpu_hw_context *context)
 {
     X86_DEBUG_LOG(svm_intercept, LVL_INFO, "Unhandled Intercept: vmmcall.\n");
@@ -594,12 +740,31 @@ void __handle_vm_vmmcall(struct vcpu_hw_context *context)
     }
 }
 
+/**
+ * @brief 处理 IRET 拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 该拦截目前未实现具体处理，仅打印日志后直接返回。
+ */
 void __handle_vm_iret(struct vcpu_hw_context *context)
 {
     X86_DEBUG_LOG(svm_intercept, LVL_INFO, "Unhandled Intercept: iret.\n");
     return;
 }
 
+/**
+ * @brief 处理客户机读 CRn 控制寄存器的拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 若宿主支持指令解码辅助（decode_assist），exitinfo1 携带
+ *          源/目的通用寄存器编号，仅打印调试信息；否则由
+ *          guest_read_fault_inst() 取出指令并解码，确认是 MOV CR 类
+ *          指令后按 CR0-CR4 取影子保存的 g_crN 值写回目的通用寄存器
+ *          （目的为 RAX 时同步 VMCB.RAX），并将 RIP 前移一条指令长度。
+ *          解码失败或指令类型不符时触发 vCPU 紧急关闭。
+ */
 void __handle_crN_read(struct vcpu_hw_context *context)
 {
     int cr_gpr;
@@ -681,6 +846,20 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief 处理客户机写 CRn 控制寄存器的拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 若宿主支持指令解码辅助，exitinfo1 携带数据来源通用寄存器
+ *          编号，仅打印调试信息；否则取出并解码陷入指令：
+ *          MOV CR 类指令按目的寄存器处理 - CR0 计算置位/清零位并同步
+ *          更新 VMCB.cr0 的 PE/PG/AM/MP/WP/CD/NW 位（置 PG 时清除影子
+ *          页表）；CR3 变化且客户机已开分页时清除影子页表；CR4 直接
+ *          记录影子值。CLR CR 类指令按 src_reg 掩码同时清除 g_cr0 与
+ *          VMCB.cr0 对应位。处理完成后前移 RIP 并用 STR 指令读取宿主
+ *          TR 供调试比较；解码失败或不支持的寄存器触发 vCPU 紧急关闭。
+ */
 void __handle_crN_write(struct vcpu_hw_context *context)
 {
     int      cr_gpr;
@@ -839,6 +1018,8 @@ void __handle_crN_write(struct vcpu_hw_context *context)
                     context->g_cr0 &= ~(dinst.inst.crn_mov.src_reg);
                     context->vmcb->cr0 &= ~(dinst.inst.crn_mov.src_reg);
                     break;
+                default:
+                    break;
             }
         } else {
             X86_DEBUG_LOG(svm_intercept, LVL_ERR, "Unknown fault instruction\n");
@@ -861,6 +1042,18 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief 处理客户机 IN/OUT 端口 IO 拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 从 VMCB 的 exitinfo1 解析端口号、读/写方向、字符串操作、
+ *          REP 前缀、访问尺寸与段号：IN 方向经
+ *          vmm_device_emulate_emulate_ioread() 模拟读并写回 RAX；OUT
+ *          方向对 0x80 端口仅打印调试日志，其余端口取 RAX 低 32 位经
+ *          emulate_iowrite() 模拟写。成功后将 RIP 置为 exitinfo2 指向
+ *          的下条指令；模拟失败时触发 vCPU 紧急关闭。
+ */
 void __handle_ioio(struct vcpu_hw_context *context)
 {
     uint32_t io_port    = (context->vmcb->exitinfo1 >> 16);
@@ -913,6 +1106,17 @@ _fail:
     }
 }
 
+/**
+ * @brief 处理客户机 CPUID 指令拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 以 VMCB.RAX 中的功能号为索引，从 vCPU 私有数据缓存的
+ *          cpuid_response 表（standard_funcs / extended_funcs）取出
+ *          EAX-EDX 应答值回填 VMCB.RAX 与影子通用寄存器 RBX/RCX/RDX；
+ *          对被屏蔽的功能号统一清零应答。未知功能号触发 vCPU 紧急
+ *          关闭。成功后 RIP 前移 2 字节（CPUID 指令长度）。
+ */
 void __handle_cpuid(struct vcpu_hw_context *context)
 {
     struct x86_vcpu_priv *private = x86_vcpu_private(context->assoc_vcpu);
@@ -976,15 +1180,13 @@ _fail:
 }
 
 /**
- * \brief Handle the shutdown condition in guest.
+ * @brief 处理客户机三重故障
  *
- * If the guest has seen a shutdown condition (a.k.a. triple fault)
- * give the notification to guest and the guest must be
- * destroyed then. If the guest as multiple vCPUs, all of then
- * should be sent a notification of this.
+ * @details 打印客户机名称等错误日志；若注册了 vcpu_emergency_shutdown 回调则
+ *          调用它以关闭该 vCPU 所在客户机；最后调用 vmm_hang() 挂死宿主，
+ *          防止在状态不确定时继续运行。
  *
- * @param context
- * The hardware context of the vcpu of the guest which saw the triple fault.
+ * @param[in] context 发生三重故障的 vCPU 硬件上下文
  */
 void __handle_triple_fault(struct vcpu_hw_context *context)
 {
@@ -997,6 +1199,13 @@ void __handle_triple_fault(struct vcpu_hw_context *context)
     vmm_hang();
 }
 
+/**
+ * @brief 处理客户机 HLT 指令拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 打印客户机停机日志后触发 vCPU 紧急关闭以挂起该 vCPU。
+ */
 void __handle_halt(struct vcpu_hw_context *context)
 {
     X86_DEBUG_LOG(svm_intercept, LVL_INFO, "\n%s issued a halt instruction. Halting it.\n", context->assoc_vcpu->guest->name);
@@ -1006,6 +1215,17 @@ void __handle_halt(struct vcpu_hw_context *context)
     }
 }
 
+/**
+ * @brief 处理客户机 INVLPG 指令拦截
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 取出并解码陷入指令，确认为缓存操作类（INST_TYPE_CACHE）后
+ *          从源通用寄存器取待失效虚拟地址，先失效客户机 TLB 对应条目
+ *          并前移 RIP，再失效影子页表中该地址的表项。注意：指令类型
+ *          不匹配时仍会继续执行影子表项失效，此时 inval_va 未被赋值。
+ *          读取或解码失败时触发 vCPU 紧急关闭。
+ */
 void __handle_invalpg(struct vcpu_hw_context *context)
 {
     uint64_t           inval_va;
@@ -1041,6 +1261,17 @@ guest_bad_fault:
     }
 }
 
+/**
+ * @brief SVM VMEXIT 统一分发入口
+ *
+ * @param context 触发拦截的 vCPU 硬件上下文
+ *
+ * @details 读取 VMCB 的 exitcode，将 CRn 读写、MSR、异常、SWINT、NPF、
+ *          VMMCALL、IRET、POPF、SHUTDOWN、CPUID、IOIO、GDTR 写、INTR、
+ *          HLT、INVLPG、VINTR 等退出码分发至对应的 __handle_* 拦截
+ *          处理函数；INTR 静默忽略，VINTR 注入 48 号客户机中断，未
+ *          处理的退出码触发 vCPU 紧急关闭。
+ */
 void handle_vcpuexit(struct vcpu_hw_context *context)
 {
     X86_DEBUG_LOG(svm_intercept, LVL_VERBOSE, "**** #VMEXIT - exit code: %x\n", (uint32_t)context->vmcb->exitcode);
@@ -1127,6 +1358,15 @@ void handle_vcpuexit(struct vcpu_hw_context *context)
     }
 }
 
+/**
+ * @brief 转储客户机（SVM vCPU）当前体系结构状态
+ *
+ * @param context 待转储的 vCPU 硬件上下文
+ *
+ * @details 打印 VMCB 与影子寄存器中的通用寄存器、CR0/CR2/CR3/CR4、
+ *          RIP 及各段选择子（CS/DS/ES/SS/FS/GS/GDT/LDT/IDT/TR），
+ *          并逐位遍历 RFLAGS 低 32 位输出各标志名称（CF/ZF/SF/IF 等）。
+ */
 void svm_dump_guest_state(struct vcpu_hw_context *context)
 {
     int      i;
@@ -1228,6 +1468,8 @@ void svm_dump_guest_state(struct vcpu_hw_context *context)
 
             case X86_EFLAGS_ID:
                 vmm_printf("ID ");
+                break;
+            default:
                 break;
         }
     }

@@ -32,6 +32,16 @@
 #include <vmm_smp.h>
 #include <vmm_stdio.h>
 
+/**
+ * @brief 处理非预期的异常模式（向量表中的非法/保留入口）
+ *
+ * @param regs 异常入口保存的客户机/宿主寄存器上下文，用于打印用户寄存器
+ * @param mode 向量入口传入的异常编号（EXC_* 常量），本函数未使用
+ *
+ * @details 从 EL2 系统寄存器读取 ESR/FAR/ELR 并解出 EC、IL、ISS，连同
+ *          当前 CPU、VCPU 名字一并打印，随后 dump 用户寄存器并调用
+ *          vmm_panic() 挂起系统，因此本函数不会返回。
+ */
 void do_bad_mode(arch_regs_t *regs, uint64_t mode)
 {
     uint32_t    ec, il, iss;
@@ -55,6 +65,24 @@ void do_bad_mode(arch_regs_t *regs, uint64_t mode)
     vmm_panic("%s: please reboot ...\n", __func__);
 }
 
+/**
+ * @brief 处理同步异常（陷阱/中止），是 EL2 同步异常的统一分发入口
+ *
+ * @param regs 异常入口保存的寄存器上下文，透传给各模拟例程
+ * @param mode 向量入口传入的异常编号（EXC_* 常量），本函数未使用
+ *
+ * @details 先读取 ESR 解出 EC/IL/ISS 并取 ELR/FAR。若 pstate 表明异常
+ *          来自 EL2 自身（宿主代码不应产生陷阱）：其中 ISS 为 0 的
+ *          A64 HVC 视为宿主主动让出 CPU 的调用，转交
+ *          vmm_scheduler_preempt_orphan() 后返回；其余情况打印寄存器现场
+ *          并 vmm_panic()。否则按 vcpu 上下文进入中断，以 EC 分发到
+ *          WFI/WFE、CP15/CP14、SIMD/FPU、SMC/HVC、MSR/MRS 系统寄存器、
+ *          第二阶段取指/数据中止（由 HPFAR 与 FAR 拼出故障物理地址）等
+ *          模拟例程；未知或本不应出现的 EC 会把结果码置为 VMM_ERR_FAIL。
+ *          处理失败时打印现场信息，若 VCPU 未处于 HALTED 状态则调用
+ *          cpu_vcpu_halt() 停住该 VCPU，最后调用 vmm_scheduler_irq_exit()
+ *          退出中断上下文。
+ */
 void do_sync(arch_regs_t *regs, uint64_t mode)
 {
     int             rc = VMM_OK;
@@ -227,6 +255,15 @@ void do_sync(arch_regs_t *regs, uint64_t mode)
     vmm_scheduler_irq_exit(regs);
 }
 
+/**
+ * @brief 处理 EL2 收到的物理 IRQ
+ *
+ * @param regs IRQ 入口保存的寄存器上下文，用于调度器进出中断上下文
+ *
+ * @details 以非 vcpu 上下文进入中断后，把异常入口编号 EXC_HYP_IRQ_SPx
+ *          作为 CPU 本地中断号交给 vmm_host_active_irq_exec() 逐个分发
+ *          当前活动的宿主中断，随后退出中断上下文。
+ */
 void do_irq(arch_regs_t *regs)
 {
     vmm_scheduler_irq_enter(regs, FALSE);
@@ -236,6 +273,17 @@ void do_irq(arch_regs_t *regs)
     vmm_scheduler_irq_exit(regs);
 }
 
+/**
+ * @brief 处理 EL2 收到的 FIQ
+ *
+ * @param regs FIQ 入口保存的寄存器上下文，用于调度器进出中断上下文
+ *
+ * @details 与 do_irq() 类似，以非 vcpu 上下文进入中断后，把
+ *          CPU_EXTERNAL_FIQ 作为 CPU 本地中断号交给
+ *          vmm_host_active_irq_exec() 分发活动中断，再退出中断上下文。
+ *          注意当前 cpu_entry.S 的 hyp_fiq 向量实际调用的是 do_bad_mode()，
+ *          本处理函数尚未被向量表引用。
+ */
 void do_hyp_fiq(arch_regs_t *regs)
 {
     vmm_scheduler_irq_enter(regs, FALSE);
@@ -245,6 +293,14 @@ void do_hyp_fiq(arch_regs_t *regs)
     vmm_scheduler_irq_exit(regs);
 }
 
+/**
+ * @brief 每个 CPU 的中断入口初始化
+ *
+ * @return 固定返回 VMM_OK
+ *
+ * @details 把 VBAR_EL2 指向 cpu_entry.S 中定义的宿主异常向量表
+ *          vectors[]，使本 CPU 后续在 EL2 产生的异常都进入该表。
+ */
 int __cpuinit arch_cpu_irq_setup(void)
 {
     extern uint32_t vectors[];

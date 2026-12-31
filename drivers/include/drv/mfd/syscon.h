@@ -47,21 +47,46 @@ extern struct regmap *syscon_regmap_lookup_by_compatible(const char *s);
 extern struct regmap *syscon_regmap_lookup_by_pdevname(const char *s);
 extern struct regmap *syscon_regmap_lookup_by_phandle(vmm_device_tree_node_t *np, const char *property);
 #else
+/**
+ * @brief 未启用 MFD_SYSCON 时按节点取得 syscon regmap 的桩
+ *
+ * @param[in] np 目标设备节点，本实现未使用
+ * @return 恒为 `VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP)`，调用方须用错误指针判断
+ */
 static inline struct regmap *syscon_node_to_regmap(vmm_device_tree_node_t *np)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP);
 }
 
+/**
+ * @brief 未启用 MFD_SYSCON 时按 compatible 串查 syscon regmap 的桩
+ *
+ * @param[in] s compatible 字符串，本实现未使用
+ * @return 恒为 `VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP)`
+ */
 static inline struct regmap *syscon_regmap_lookup_by_compatible(const char *s)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP);
 }
 
+/**
+ * @brief 未启用 MFD_SYSCON 时按平台设备名查 syscon regmap 的桩
+ *
+ * @param[in] s 平台设备名，本实现未使用
+ * @return 恒为 `VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP)`
+ */
 static inline struct regmap *syscon_regmap_lookup_by_pdevname(const char *s)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP);
 }
 
+/**
+ * @brief 未启用 MFD_SYSCON 时按 phandle 属性查 syscon regmap 的桩
+ *
+ * @param[in] np       引用 syscon 节点的设备的节点，本实现未使用
+ * @param[in] property 存放 phandle 的属性名，本实现未使用
+ * @return 恒为 `VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP)`
+ */
 static inline struct regmap *syscon_regmap_lookup_by_phandle(vmm_device_tree_node_t *np, const char *property)
 {
     return VMM_ERR_RR_PTR(VMM_ERR_NOTSUPP);

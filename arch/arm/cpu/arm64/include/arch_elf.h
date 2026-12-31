@@ -84,10 +84,40 @@ struct elf64_shdr;
 struct vmm_module;
 typedef struct vmm_module vmm_module_t;
 
+/**
+ * @brief 校验 ELF 头是否为受支持的 AArch64 镜像
+ *
+ * @param x 待校验的 64 位 ELF 文件头
+ *
+ * @return 头合法返回 1；机器类型非 EM_AARCH64、入口地址未按 4 字节对齐
+ *         或 EABI 版本为未知时返回 0
+ */
 int arch_elf_check_hdr(const struct elf64_hdr *x);
 
+/**
+ * @brief 对可加载模块应用重定位（占位实现）
+ *
+ * @param sechdrs 节头表数组（当前实现未使用）
+ * @param strtab 字符串表（当前实现未使用）
+ * @param symindex 符号表所在节的索引（当前实现未使用）
+ * @param relindex 重定位表所在节的索引（当前实现未使用）
+ * @param mod 待重定位的模块，仅用于打印模块名
+ *
+ * @return 固定返回 0（ARM64 尚未支持模块重定位）
+ */
 int arch_elf_apply_relocate(struct elf64_shdr *sechdrs, const char *strtab, uint32_t symindex, uint32_t relindex, vmm_module_t *mod);
 
+/**
+ * @brief 对可加载模块应用 ADD 型重定位（占位实现）
+ *
+ * @param sechdrs 节头表数组（当前实现未使用）
+ * @param strtab 字符串表（当前实现未使用）
+ * @param symindex 符号表所在节的索引（当前实现未使用）
+ * @param relsec 重定位段标识（当前实现未使用）
+ * @param mod 待重定位的模块，仅用于打印模块名
+ *
+ * @return 固定返回 VMM_ERR_NOEXEC（ARM64 不支持 ADD 重定位）
+ */
 int arch_elf_apply_relocate_add(struct elf64_shdr *sechdrs, const char *strtab, uint32_t symindex, uint32_t relsec, vmm_module_t *mod);
 
 #endif

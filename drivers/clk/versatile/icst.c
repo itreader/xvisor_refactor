@@ -36,22 +36,47 @@
 #include <libs/mathlib.h>
 
 /*
- * Divisors for each OD setting.
+ * ICST307/ICST525 每个输出分频编码 s 对应的实际分频值。
+ * ICST307 与 ICST525 在 s=6 时不同，因此各有一张表。
  */
 const unsigned char icst307_s2div[8] = {10, 2, 8, 4, 5, 7, 3, 6};
 const unsigned char icst525_s2div[8] = {10, 2, 8, 4, 5, 7, 9, 6};
 
+/**
+ * @brief 由 V/R/S 参数计算 ICST 输出频率
+ *
+ * @details 按参考频率乘 2、乘 (v+8)，再除以 (r+2) 与 s 对应分频值的乘积。
+ *
+ * @param[in] p   该 ICST 实例的参数表
+ * @param[in] vco VCO 的 V/R/S 取值
+ * @return 输出频率（Hz）
+ */
 uint64_t icst_hz(const struct icst_params *p, struct icst_vco vco)
 {
     return udiv32(p->ref * 2 * (vco.v + 8), ((vco.r + 2) * p->s2div[vco.s]));
 }
 
 /*
- * Ascending divisor S values.
+ * 按分频值升序排列的 s 编码查找表，供反解时从最小分频开始尝试。
  */
 const unsigned char icst307_idx2s[8] = {1, 6, 3, 4, 7, 5, 2, 0};
 const unsigned char icst525_idx2s[8] = {1, 3, 4, 7, 5, 2, 6, 0};
 
+/**
+ * @brief 为期望频率反解最接近的 V/R/S 组合
+ *
+ * @details 先按升序分频表挑选使 VCO 输出落在 vco_min..vco_max 的 s；再遍历
+ *          参考分频 r，按四舍五入求出 v，超出 vd_min..vd_max 的组合跳过，
+ *          取频差最小者；频差为 0 时提前结束。
+ *
+ * @param[in] p    该 ICST 实例的参数表
+ * @param[in] freq 期望输出频率
+ * @return 解出的 V/R/S；没有任何分频能让 VCO 落入合法区间时，返回以
+ *         最大参考/输出分频填充的初始值
+ *
+ * @note 频差用 int 保存，而 f_pll 与 f 都是 64 位量，频差很大时会被截断，
+ *       可能误选组合。属代码现状，本批仅登记不改。
+ */
 struct icst_vco icst_hz_to_vco(const struct icst_params *p, uint64_t freq)
 {
     struct icst_vco vco = {.s = 1, .v = p->vd_max, .r = p->rd_max};

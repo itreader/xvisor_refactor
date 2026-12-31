@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2001-2004 Swedish Institute of Computer Science.
  * All rights reserved.
  *
@@ -28,6 +28,8 @@
  *
  * Author: Adam Dunkels <adam@sics.se>
  *
+ * @file ip6.c
+ * @brief IPv6 层的路由选择、报文转发、输入分发与输出实现。
  */
 
 /* ip.c
@@ -51,18 +53,23 @@
 
 #include "arch/perf.h"
 
-/* ip_init:
+/**
+ * @brief 初始化 IPv6 层
  *
- * Initializes the IP layer.
+ * @details 当前 IPv6 实现没有需要初始化的全局状态，函数体为空。
  */
 
 void ip_init(void) {}
 
-/* ip_route:
+/**
+ * @brief 为目的地址选择出口网络接口
  *
- * Finds the appropriate network interface for a given IP address. It searches the
- * list of network interfaces linearly. A match is found if the masked IP address of
- * the network interface equals the masked IP address given to the function.
+ * @details 线性遍历网络接口链表，返回第一个“目的地址与其地址按掩码同子网”的接口；
+ *          找不到匹配时回退到默认接口 netif_default。
+ *
+ * @param[in] dest 目的 IPv6 地址
+ *
+ * @return 匹配的网络接口；无匹配时返回 netif_default，可能为 NULL
  */
 
 struct netif *ip_route(struct ip_addr *dest)
@@ -78,11 +85,15 @@ struct netif *ip_route(struct ip_addr *dest)
     return netif_default;
 }
 
-/* ip_forward:
+/**
+ * @brief 转发一个非本机接收的 IPv6 报文
  *
- * Forwards an IP packet. It finds an appropriate route for the packet, decrements
- * the TTL value of the packet, adjusts the checksum and outputs the packet on the
- * appropriate interface.
+ * @details 先查路由，失败则直接释放报文；随后把跳数限制减 1，
+ *          减为 0 时（且报文本身不是 ICMP）发送 ICMPv6 超时差错并释放报文；
+ *          否则更新统计并调用出口接口的 output 回调发送。
+ *
+ * @param[in] p 待转发的报文，payload 指向 IPv6 首部
+ * @param[in,out] iphdr 报文首部，跳数限制在此被就地递减
  */
 
 static void ip_forward(struct pbuf *p, struct ip_hdr *iphdr)
@@ -137,14 +148,16 @@ static void ip_forward(struct pbuf *p, struct ip_hdr *iphdr)
     netif->output(netif, p, (struct ip_addr *)&(iphdr->dest));
 }
 
-/* ip_input:
+/**
+ * @brief IPv6 报文输入处理（由网卡驱动调用）
  *
- * This function is called by the network interface device driver when an IP packet is
- * received. The function does the basic checks of the IP header such as packet size
- * being at least larger than the header size etc. If the packet was not destined for
- * us, the packet is forwarded (using ip_forward). The IP checksum is always checked.
+ * @details 校验版本号必须为 6；遍历网络接口判断目的地址是否属于本机，
+ *          不属于本机时尝试转发（IP_FORWARD）后释放；属于本机则按首部长度字段
+ *          裁剪 pbuf、去掉 IPv6 首部，并按下一首部字段分发到 UDP、TCP 或 ICMPv6；
+ *          未知协议返回 ICMPv6 协议不可达并丢弃。
  *
- * Finally, the packet is sent to the upper layer protocol input function.
+ * @param[in] p 收到的报文，payload 指向 IPv6 首部
+ * @param[in] inp 接收报文的网络接口
  */
 
 void ip_input(struct pbuf *p, struct netif *inp)
@@ -242,11 +255,21 @@ void ip_input(struct pbuf *p, struct netif *inp)
     PERF_STOP("ip_input");
 }
 
-/* ip_output_if:
+/**
+ * @brief 在指定网络接口上发送 IPv6 报文
  *
- * Sends an IP packet on a network interface. This function constructs the IP header
- * and calculates the IP header checksum. If the source IP address is NULL,
- * the IP address of the outgoing network interface is filled in as source address.
+ * @details 在 pbuf 前部预留 IPv6 首部空间；当 dest 不是 IP_HDRINCL 时填写跳数限制、
+ *          下一首部、负载长度、目的地址与版本号，源地址为空时使用出口接口地址；
+ *          最后调用接口的 output 回调发出。IPv6 首部没有校验和字段。
+ *
+ * @param[in] p 待发送报文（payload 为上层数据）
+ * @param[in] src 源地址，NULL/IP_ADDR_ANY 表示使用出口接口地址
+ * @param[in] dest 目的地址；等于 IP_HDRINCL 表示首部已由调用者填好
+ * @param[in] ttl 跳数限制
+ * @param[in] proto 下一首部（上层协议号）
+ * @param[in] netif 发送报文的网络接口
+ *
+ * @return 首部空间不足返回 ERR_BUF，否则返回接口 output 回调的错误码
  */
 
 err_t ip_output_if(struct pbuf *p, struct ip_addr *src, struct ip_addr *dest, u8_t ttl, u8_t proto, struct netif *netif)
@@ -298,10 +321,18 @@ err_t ip_output_if(struct pbuf *p, struct ip_addr *src, struct ip_addr *dest, u8
     return netif->output(netif, p, dest);
 }
 
-/* ip_output:
+/**
+ * @brief 路由后发送 IPv6 报文
  *
- * Simple interface to ip_output_if. It finds the outgoing network interface and
- * calls upon ip_output_if to do the actual work.
+ * @details ip_output_if() 的简化接口：先按目的地址查路由，再在找到的接口上发送。
+ *
+ * @param[in] p 待发送报文
+ * @param[in] src 源地址，可为 NULL
+ * @param[in] dest 目的地址
+ * @param[in] ttl 跳数限制
+ * @param[in] proto 下一首部（上层协议号）
+ *
+ * @return 无路由返回 ERR_RTE，否则返回 ip_output_if() 的结果
  */
 
 err_t ip_output(struct pbuf *p, struct ip_addr *src, struct ip_addr *dest, u8_t ttl, u8_t proto)
@@ -318,6 +349,25 @@ err_t ip_output(struct pbuf *p, struct ip_addr *src, struct ip_addr *dest, u8_t 
 }
 
 #if LWIP_NETIF_HWADDRHINT
+/**
+ * @brief 带硬件地址提示的 IPv6 报文发送
+ *
+ * @details 查路由后把 addr_hint 设置到接口上，调用 ip_output_if() 发送，
+ *          随后清除提示。
+ *
+ * @param[in] p 待发送报文
+ * @param[in] src 源地址，可为 NULL
+ * @param[in] dest 目的地址
+ * @param[in] ttl 跳数限制
+ * @param[in] tos 服务类型（本实现未使用）
+ * @param[in] proto 下一首部（上层协议号）
+ * @param[in] addr_hint 硬件地址缓存提示
+ *
+ * @return 无路由返回 ERR_RTE，否则返回 ip_output_if() 的结果
+ *
+ * @note 本文件的 ip_output_if() 只有 6 个参数（无 tos），此处却传入 7 个实参，开启 LWIP_NETIF_HWADDRHINT 时将无法编译。属代码现状，本批仅登记不改。
+ */
+
 err_t ip_output_hinted(struct pbuf *p, struct ip_addr *src, struct ip_addr *dest, u8_t ttl, u8_t tos, u8_t proto, u8_t *addr_hint)
 {
     struct netif *netif;
@@ -338,6 +388,15 @@ err_t ip_output_hinted(struct pbuf *p, struct ip_addr *src, struct ip_addr *dest
 #endif /* LWIP_NETIF_HWADDRHINT*/
 
 #if IP_DEBUG
+/**
+ * @brief 以十六进制形式打印 IPv6 首部各字段
+ *
+ * @details 依次输出版本/流量类别/流标签、负载长度/下一首部/跳数限制、
+ *          源地址与目的地址，供调试使用。
+ *
+ * @param[in] p 报文，payload 指向 IPv6 首部
+ */
+
 void ip_debug_print(struct pbuf *p)
 {
     struct ip_hdr *iphdr = p->payload;

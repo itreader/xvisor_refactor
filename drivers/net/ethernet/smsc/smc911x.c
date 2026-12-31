@@ -99,6 +99,20 @@ static int tx_fifo_kb = 8;
 #endif
 
 #if SMC_DEBUG_PKTS > 0
+
+/**
+ * @brief 以十六进制成对打印数据包内容（调试用，未编译）
+ *
+ * @details 仅在 SMC_DEBUG_PKTS 大于 0 时编译，本文件该宏恒为 0，因此当前
+ *          不参与构建。逻辑为：每行 8 对、共 16 字节，先打印 length / 16
+ *          个整行，再打印剩余 length % 16 字节按 2 字节成对的内容，每行以
+ *          换行结束；剩余奇数字节中最后一个字节不会被打印。
+ *
+ * @param[in] buf 待打印的数据缓冲区
+ * @param[in] length 数据长度（字节）
+ */
+
+
 static void PRINT_PKT(uint8_t *buf, int length)
 {
     int i;
@@ -154,9 +168,23 @@ static void PRINT_PKT(uint8_t *buf, int length)
         SMC_SET_INT_EN((lp), __mask);                                                                                                                \
     } while (0)
 
-/*
- * this does a soft reset on the device
+
+/**
+ * @brief 软复位 SMC911x 控制器并恢复默认配置
+ *
+ * @details 先读 PMT_CTRL，若 READY 位为 0 则写 BYTE_TEST 退出掉电状态，
+ *          最多轮询 10 次、每次间隔 10 微秒等待就绪，超时打印并返回。
+ *          随后在锁内关闭全部中断，向 HW_CFG 写 HW_CFG_SRST_ 触发软复位，
+ *          每次轮询 10 次等待 SRST 自清；若检测到 SRST_TO 则打印并重试
+ *          一轮。接着等待 EEPROM 控制器空闲（最多 1000 次、每次 10 微秒），
+ *          清中断使能与全部中断状态，重设 TX FIFO 大小、流控暂停时间、
+ *          AFC 参数与 GPIO/LED 配置，并配置 IRQ 为边沿触发、推挽输出，
+ *          最后按设备树配置决定中断极性。若存在待发送 skb，则释放并累计
+ *          发送错误与中止错误。
+ *
+ * @param[in] dev 网络设备
  */
+
 static void smc911x_reset(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -257,9 +285,22 @@ static void smc911x_reset(struct net_device *dev)
     }
 }
 
-/*
- * Enable Interrupts, Receive, and Transmit
+
+/**
+ * @brief 使能控制器的发送、接收与中断
+ *
+ * @details 在关中断的自旋锁内先把 dev_addr 写入 MAC 地址寄存器；随后
+ *          保留 HW_CFG 中的 TX FIFO 大小并置 SF 位，设置 TX 数据 FIFO
+ *          可用阈值 0xFF、状态 FIFO 阈值 64、通用定时器 10000；置 MAC_CR
+ *          的 TXEN 与 HBDIS，打开 TX_CFG 的 TX_ON；RX_CFG 设置 2 字节
+ *          起始偏移；再置 MAC_CR 的 RXEN（若原本已使能仅打印调试信息），
+ *          设置 RX 状态 FIFO 阈值为每包一次中断；最后按芯片修订版本选择
+ *          RDFL 或 RDFO 中断，连同 TDFA、TSFL、RSFL、GPT、RXDFH、RXE、
+ *          PHY 中断一起使能。
+ *
+ * @param[in] dev 网络设备
  */
+
 static void smc911x_enable(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -315,9 +356,17 @@ static void smc911x_enable(struct net_device *dev)
     spin_unlock_irq_restore(&lp->lock, flags);
 }
 
-/*
- * this puts the device in an inactive state
+
+/**
+ * @brief 关闭控制器中断与收发
+ *
+ * @details 先向 INT_EN 写 0 关闭全部中断，再在关中断的自旋锁内清除
+ *          MAC_CR 的 TXEN、RXEN 与 HBDIS 位，并向 TX_CFG 写
+ *          TX_CFG_STOP_TX_ 停止发送。
+ *
+ * @param[in] dev 网络设备
  */
+
 static void smc911x_shutdown(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -337,6 +386,19 @@ static void smc911x_shutdown(struct net_device *dev)
     SMC_SET_TX_CFG(lp, TX_CFG_STOP_TX_);
     spin_unlock_irq_restore(&lp->lock, flags);
 }
+
+
+/**
+ * @brief 丢弃 RX FIFO 中的坏包
+ *
+ * @details 读取 RX_FIFO_INF 的低 16 位得到已用空间。若不超过 4 则按该
+ *          数值循环读取 RX FIFO 手工清空；否则置 RX_DP_CTRL 的快进位，
+ *          最多轮询 50 次、每次间隔 10 微秒等待其自清，超时打印提示。
+ *          读取长度与实际的字/字节单位并不一致，属于沿用上游的写法。
+ *
+ * @param[in] dev 网络设备
+ */
+
 
 static inline void smc911x_drop_pkt(struct net_device *dev)
 {
@@ -367,12 +429,24 @@ static inline void smc911x_drop_pkt(struct net_device *dev)
     }
 }
 
-/*
- * This is the procedure to handle the receipt of a packet.
- * It should be called after checking for packet presence in
- * the RX status FIFO.   It must be called with the spin lock
- * already held.
+
+/**
+ * @brief 从 RX 状态 FIFO 取出一帧并上交协议栈
+ *
+ * @details 调用方需已持有 lp->lock。先读 RX 状态字，取 bit16 至 bit29
+ *          作为帧长；若 ES 错误位置起，则累加 rx_errors，并按 CRC 错误或
+ *          长度错误、组播分别统计，然后调用 smc911x_drop_pkt() 丢弃数据。
+ *          否则分配 pkt_len + 32 的 skb，失败时计 rx_dropped、丢包并返回。
+ *          成功时记录分配前的数据指针，skb_reserve(2)、skb_put(pkt_len - 4)；
+ *          启用 DMA 时下调 RX 状态 FIFO 阈值、把 RX_CFG 设为 16 字节对齐、
+ *          记录当前 skb 并置 rxdma_active，再按 16 字节向上取整启动 DMA，
+ *          收包工作交由 DMA 中断完成；未启用 DMA 时按 4 字节对齐配置
+ *          RX_CFG，直接读取 pkt_len + 2 + 3 字节，打印后调用 netif_rx()
+ *          上交并累计 rx_packets 与 rx_bytes。
+ *
+ * @param[in] dev 网络设备
  */
+
 static inline void smc911x_rcv(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -455,9 +529,25 @@ static inline void smc911x_rcv(struct net_device *dev)
     }
 }
 
-/*
- * This is called to actually send a packet to the chip.
+
+/**
+ * @brief 把待发送 skb 写入 TX FIFO
+ *
+ * @details 断言 pending_tx_skb 非空后取出并清空该指针。根据是否启用 DMA
+ *          计算缓冲区起始地址与按 16 字节或 4 字节向上取整的长度，并组装
+ *          命令字 A（对齐方式、起始偏移、首段/末段标志与包长）和命令字 B
+ *          （高 16 位为包长标签，低 11 位为长度）。两个命令字依次写入
+ *          TX FIFO 后，把数据推入 FIFO；DMA 模式下保留 skb 由完成中断释放，
+ *          非 DMA 模式立即释放。若未处于限流状态则唤醒发送队列，最后使能
+ *          TDFA 与 TSFL 中断。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @note 计算 buf 与 len 时把 skb_data() 返回的指针强制转换为 uint32_t 再
+ *       掩码，在 64 位地址空间上会截断高位，导致访问错误的缓冲区。属代码
+ *       现状，本批仅登记不改。
  */
+
 static void smc911x_hardware_send_pkt(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -513,12 +603,24 @@ static void smc911x_hardware_send_pkt(struct net_device *dev)
     SMC_ENABLE_INT(lp, INT_EN_TDFA_EN_ | INT_EN_TSFL_EN_);
 }
 
-/*
- * Since I am not sure if I will have enough room in the chip's ram
- * to store the packet, I call this routine which either sends it
- * now, or set the card to generates an interrupt when ready
- * for the packet.
+
+/**
+ * @brief 发送入口，按 TX FIFO 余量决定立即发送、延迟或丢弃
+ *
+ * @details 在关中断的自旋锁内读取 TX FIFO 空闲空间。空间小于等于低水位
+ *          （1536 * 2 字节）时把 TDA 阈值降为低水位除以 64，置 tx_throttle
+ *          并停止发送队列。若空闲空间不足以容纳包长加 38 字节开销，则打印
+ *          提示、累计 tx_errors 与 tx_dropped、解锁并释放 skb，仍返回
+ *          VMM_OK。启用 DMA 且上一次 DMA 尚未结束时，把 skb 存入
+ *          pending_tx_skb、停止队列后返回；否则置 txdma_active。最后把 skb
+ *          记为待发送并调用 smc911x_hardware_send_pkt()，解锁后返回 VMM_OK。
+ *
+ * @param[in] skb 待发送的数据包
+ * @param[in] dev 网络设备
+ *
+ * @return 恒返回 VMM_OK（0），丢弃或延迟的包也视为已被驱动接管
  */
+
 static int smc911x_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -584,11 +686,20 @@ static int smc911x_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     return VMM_OK;  // return NETDEV_TX_OK;
 }
 
-/*
- * This handles a TX status interrupt, which is only called when:
- * - a TX error occurred, or
- * - TX of a packet completed.
+
+/**
+ * @brief 收集 TX 状态 FIFO 中的发送结果并更新统计
+ *
+ * @details 只要 TX 状态 FIFO 非空就逐个读出状态字：tx_packets 加 1，
+ *          tx_bytes 累加状态字高 16 位保存的包长标签。错误位置起时，若并非
+ *          全双工下的载波丢失则累加 tx_errors；MANY_COLL 置起时碰撞计数
+ *          加 16 并累加中止错误，否则按碰撞计数位累加；半双工下出现
+ *          LOC 或 NO_CARR 时累加载波错误；LATE_COLL 置起时碰撞与中止错误
+ *          各加 1。
+ *
+ * @param[in] dev 网络设备
  */
+
 static void smc911x_tx(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -630,9 +741,20 @@ static void smc911x_tx(struct net_device *dev)
 }
 
 /*---PHY CONTROL AND CONFIGURATION-----------------------------------------*/
-/*
- * Reads a register from the MII Management serial interface
+
+/**
+ * @brief 通过 MII 管理接口读取 PHY 寄存器
+ *
+ * @details 调用 SMC_GET_MII() 完成忙等待、发起读命令并取回数据，调试
+ *          输出地址、寄存器号与读到的值。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] phyaddr PHY 地址
+ * @param[in] phyreg PHY 寄存器号
+ *
+ * @return 读到的 16 位寄存器值（以 int 返回）
  */
+
 
 static int smc911x_phy_read(struct net_device *dev, int phyaddr, int phyreg)
 {
@@ -645,9 +767,19 @@ static int smc911x_phy_read(struct net_device *dev, int phyaddr, int phyreg)
     return phydata;
 }
 
-/*
- * Writes a register to the MII Management serial interface
+
+/**
+ * @brief 通过 MII 管理接口写入 PHY 寄存器
+ *
+ * @details 先打印调试信息，再调用 SMC_SET_MII() 写数据寄存器并发出写命令，
+ *          内部会等待 MII 忙位清除。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] phyaddr PHY 地址
+ * @param[in] phyreg PHY 寄存器号
+ * @param[in] phydata 待写入的 16 位值
  */
+
 static void smc911x_phy_write(struct net_device *dev, int phyaddr, int phyreg, int phydata)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -657,10 +789,20 @@ static void smc911x_phy_write(struct net_device *dev, int phyaddr, int phyreg, i
     SMC_SET_MII(lp, phyreg, phyaddr, phydata);
 }
 
-/*
- * Finds and reports the PHY address (115 and 117 have external
- * PHY interface 118 has internal only
+
+/**
+ * @brief 探测并记录 PHY 地址与型号
+ *
+ * @details 先把 phy_type 清 0。对 9115、9117、9215、9217，若 HW_CFG 报告
+ *          检测到外部 PHY，则依次关闭 PHY 时钟、使能外部 PHY、切换时钟源
+ *          并使能 SMI，然后在地址 1 至 31 中扫描：ID1、ID2 均不是 0x0000、
+ *          0xffff、0x8000 即视为有效，保存地址与拼接后的型号并跳出。未找到
+ *          外部 PHY 时落入 default 分支，固定使用地址 1 作为内部 PHY 并读取
+ *          其 ID。扫描长度依赖 phyaddr 的最终值判断是否找到。
+ *
+ * @param[in] dev 网络设备
  */
+
 static void smc911x_phy_detect(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -733,10 +875,20 @@ static void smc911x_phy_detect(struct net_device *dev)
     DBG(SMC_DEBUG_MISC, "%s: phy_id1=0x%x, phy_id2=0x%x phyaddr=0x%d\n", dev->name, id1, id2, lp->mii.phy_id);
 }
 
-/*
- * Sets the PHY to a configuration as determined by the user.
- * Called with spin_lock held.
+
+/**
+ * @brief 按用户指定的速率与双工固定配置 PHY
+ *
+ * @details 读 BMCR 并置 BMCR_PDOWN 使链路进入禁用状态，清除
+ *          BMCR_ANENABLE 关闭自协商，按 lp->ctl_rfduplx 与 lp->ctl_rspeed
+ *          设置全双工与 100Mbps 位后写回；随后清除 BMCR_PDOWN 再写一次，
+ *          使新配置生效。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 恒返回 1
  */
+
 static int smc911x_phy_fixed(struct net_device *dev)
 {
     struct smc911x_local *lp      = netdev_private(dev);
@@ -774,18 +926,20 @@ static int smc911x_phy_fixed(struct net_device *dev)
     return 1;
 }
 
-/*
- * smc911x_phy_reset - reset the phy
- * @dev: net device
- * @phy: phy address
+
+/**
+ * @brief 复位 PHY 并等待完成
  *
- * Issue a software reset for the specified PHY and
- * wait up to 100ms for the reset to complete.   We should
- * not access the PHY for 50ms after issuing the reset.
+ * @details 在锁内读 PMT_CTRL，清除 0xfffff030 后置 PHY_RST 位写回并解锁。
+ *          最多等待两轮，每轮睡眠 50 毫秒后在锁内读取 PMT_CTRL，若 PHY_RST
+ *          已自清则再延时 500 微秒并结束。
  *
- * The time to wait appears to be dependent on the PHY.
+ * @param[in] dev 网络设备
+ * @param[in] phy PHY 地址（本函数实际未使用）
  *
+ * @return 返回 PMT_CTRL 中 PHY_RST 位的值，0 表示复位完成，非 0 表示超时
  */
+
 static int smc911x_phy_reset(struct net_device *dev, int phy)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -822,13 +976,16 @@ static int smc911x_phy_reset(struct net_device *dev, int phy)
     return reg & PMT_CTRL_PHY_RST_;
 }
 
-/*
- * smc911x_phy_powerdown - powerdown phy
- * @dev: net device
- * @phy: phy address
+
+/**
+ * @brief 将 PHY 置于掉电状态
  *
- * Power down the specified PHY
+ * @details 读取指定 PHY 的 BMCR，置起 BMCR_PDOWN 后写回。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] phy PHY 地址
  */
+
 static void smc911x_phy_powerdown(struct net_device *dev, int phy)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -840,14 +997,18 @@ static void smc911x_phy_powerdown(struct net_device *dev, int phy)
     SMC_SET_PHY_BMCR(lp, phy, bmcr);
 }
 
-/*
- * smc911x_phy_check_media - check the media status and adjust BMCR
- * @dev: net device
- * @init: set true for initialisation
+
+/**
+ * @brief 检查链路状态并在双工变化时同步 PHY 与 MAC
  *
- * Select duplex mode depending on negotiation state.   This
- * also updates our carrier state.
+ * @details 调用 mii_check_media()，若返回非 0 表示双工状态发生变化：
+ *          读取 BMCR 与 MAC_CR，全双工时置 BMCR_FULLDPLX 与 MAC_CR_RCVOWN，
+ *          半双工时清除这两位，然后写回。init 用于区分初始化与运行期检查。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] init 非 0 表示初始化阶段的检查
  */
+
 static void smc911x_phy_check_media(struct net_device *dev, int init)
 {
     struct smc911x_local *lp      = netdev_private(dev);
@@ -876,15 +1037,23 @@ static void smc911x_phy_check_media(struct net_device *dev, int init)
     }
 }
 
-/*
- * Configures the specified PHY through the MII management interface
- * using Autonegotiation.
- * Calls smc911x_phy_fixed() if the user has requested a certain config.
- * If RPC ANEG bit is set, the media selection is dependent purely on
- * the selection by the MII (either in the MII BMCR reg or the result
- * of autonegotiation.)  If the RPC ANEG bit is cleared, the selection
- * is controlled by the RPC SPEED and RPC DPLX bits.
+
+/**
+ * @brief 配置 PHY 的自协商能力或固定参数
+ *
+ * @details 通过 container_of() 从 work 取回 lp 与 dev。phy_type 为 0 时
+ *          直接返回。先复位 PHY，失败则打印并返回；成功后在锁内使能
+ *          PHY 的能源检测、自协商完成、远端错误与链路断开中断。若用户要求
+ *          固定参数或 PHY 不支持自协商，则调用 smc911x_phy_fixed() 后退出。
+ *          否则以 BMSR 反映的能力为基础组装通告值（CSMA、对称/非对称暂停
+ *          以及各速率双工能力），再按 ctl_rspeed 与 ctl_rfduplx 裁掉用户
+ *          未选择的 100M 与全双工能力，写入通告寄存器并同步
+ *          lp->mii.advertising；延时后回读一次，最后写 BMCR 重启自协商并
+ *          调用 smc911x_phy_check_media()。所有退出路径都会释放自旋锁。
+ *
+ * @param[in] work 内嵌于 smc911x_local 的 phy_configure 工作项
  */
+
 static void smc911x_phy_configure(struct work_struct *work)
 {
     struct smc911x_local *lp      = container_of(work, struct smc911x_local, phy_configure);
@@ -987,12 +1156,17 @@ smc911x_phy_configure_exit:
     spin_unlock_irq_restore(&lp->lock, flags);
 }
 
-/*
- * smc911x_phy_interrupt
+
+/**
+ * @brief 处理 PHY 中断
  *
- * Purpose:  Handle interrupts relating to PHY register 18. This is
- *   called from the "hard" interrupt handler under our private spinlock.
+ * @details phy_type 为 0 时直接返回；否则调用 smc911x_phy_check_media()
+ *          更新链路与双工，再读取 PHY_INT_SRC 以清除状态位，并打印中断状态
+ *          与 AFC_CFG 调试信息。
+ *
+ * @param[in] dev 网络设备
  */
+
 static void smc911x_phy_interrupt(struct net_device *dev)
 {
     struct smc911x_local *lp      = netdev_private(dev);
@@ -1016,10 +1190,27 @@ static void smc911x_phy_interrupt(struct net_device *dev)
 
 /*--- END PHY CONTROL AND CONFIGURATION-------------------------------------*/
 
-/*
- * This is the main routine of the driver, to handle the device when
- * it needs some attention.
+
+/**
+ * @brief SMC911x 主中断处理程序
+ *
+ * @details 加锁并关中断后，先检查 IRQ_CFG：IRQ_INT 与 IRQ_EN 未同时置起
+ *          视为伪中断，解锁并返回 IRQ_NONE。保存当前中断使能掩码并写 0
+ *          关闭中断，然后最多循环 8 次处理：读 INT_STS 并与掩码相与，为 0
+ *          则跳出；分别处理软件中断、RXE 接收错误、RXDFH（按 RX_DROP 累加
+ *          丢包数）、未文档化的 RXDF、RDFL（修订 A 的接收溢出，关闭 RXEN）、
+ *          RDFO（非修订 A 的接收溢出）、RSFL 或溢出后的收包（DMA 正在运行
+ *          时只调整状态 FIFO 阈值，否则调用 smc911x_rcv()）、TDFA（恢复
+ *          TDA 阈值、清除限流并唤醒队列）、TSFL 或 GPT（收集发送状态并重置
+ *          定时器）、PHY 中断，每类事件都回写相应状态位清除。循环结束后
+ *          恢复中断使能掩码、解锁并返回 IRQ_HANDLED。
+ *
+ * @param[in] irq_no 中断号
+ * @param[in] dev_id 注册中断时传入的网络设备指针
+ *
+ * @return 处理过中断返回 IRQ_HANDLED，伪中断返回 IRQ_NONE
  */
+
 static vmm_irq_return_t smc911x_interrupt(int irq_no, void *dev_id)
 
 {
@@ -1199,6 +1390,21 @@ static vmm_irq_return_t smc911x_interrupt(int irq_no, void *dev_id)
 }
 
 #ifdef SMC_USE_DMA
+
+/**
+ * @brief 发送 DMA 完成中断（未编译）
+ *
+ * @details 仅在 SMC_USE_DMA 定义时编译，默认配置不启用。清除 DMA 中断
+ *          状态，解除 tx_dmabuf/tx_dmalen 的 DMA_TO_DEVICE 映射，刷新
+ *          trans_start，释放 current_tx_skb 并置空。若仍有 pending_tx_skb
+ *          则直接调用 smc911x_hardware_send_pkt() 继续发送（此处未持有
+ *          lp->lock）；否则在锁内清 txdma_active，并在未限流时唤醒队列。
+ *
+ * @param[in] dma DMA 通道号
+ * @param[in] data 注册 DMA 时传入的网络设备指针
+ */
+
+
 static void smc911x_tx_dma_irq(int dma, void *data)
 {
     struct net_device    *dev = (struct net_device *)data;
@@ -1233,6 +1439,21 @@ static void smc911x_tx_dma_irq(int dma, void *data)
 
     DBG(SMC_DEBUG_TX | SMC_DEBUG_DMA, "%s: TX DMA irq completed\n", dev->name);
 }
+
+
+/**
+ * @brief 接收 DMA 完成中断（未编译）
+ *
+ * @details 仅在 SMC_USE_DMA 定义时编译，默认配置不启用。清除 DMA 中断
+ *          并解除 rx_dmabuf/rx_dmalen 的 DMA_FROM_DEVICE 映射，断言
+ *          current_rx_skb 非空后置空，打印数据、设置协议类型、累计统计并
+ *          调用 netif_rx() 上交。随后在锁内查询 RX FIFO 中待处理帧数，非 0
+ *          则继续调用 smc911x_rcv()，否则清 rxdma_active。
+ *
+ * @param[in] dma DMA 通道号
+ * @param[in] data 注册 DMA 时传入的网络设备指针
+ */
+
 
 static void smc911x_rx_dma_irq(int dma, void *data)
 {
@@ -1271,10 +1492,17 @@ static void smc911x_rx_dma_irq(int dma, void *data)
 #endif /* SMC_USE_DMA */
 
 #ifdef CONFIG_NET_POLL_CONTROLLER
-/*
- * Polling receive - used by netconsole and other diagnostic tools
- * to allow network i/o with interrupts disabled.
+
+/**
+ * @brief 供 netconsole 使用的轮询式收包入口
+ *
+ * @details 仅在 CONFIG_NET_POLL_CONTROLLER 打开时编译。先后调用
+ *          disable_irq()、smc911x_interrupt()、enable_irq()，在关闭该中断
+ *          的情况下直接执行一次中断处理。
+ *
+ * @param[in] dev 网络设备
  */
+
 static void smc911x_poll_controller(struct net_device *dev)
 {
     disable_irq(dev->irq);
@@ -1284,7 +1512,18 @@ static void smc911x_poll_controller(struct net_device *dev)
 #endif
 
 #if 0
-/* Our watchdog timed out. Called by the networking layer */
+
+/**
+ * @brief 发送看门狗超时处理（未编译）
+ *
+ * @details 位于 \#if 0 块中，不参与编译。逻辑为：在锁内读取中断状态与
+ *          中断使能掩码，向 TX_CFG 置 TXS_DUMP 与 TXD_DUMP 转储发送 FIFO；
+ *          若存在 PHY 则调度 phy_configure 工作项重新配置 PHY；最后刷新
+ *          trans_start 并唤醒发送队列。
+ *
+ * @param[in] dev 网络设备
+ */
+
 static void smc911x_timeout(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1317,12 +1556,20 @@ static void smc911x_timeout(struct net_device *dev)
     netif_wake_queue(dev);
 }
 
-/*
- * This routine will, depending on the values passed to it,
- * either make it accept multicast packets, go into
- * promiscuous mode (for TCPDUMP and cousins) or accept
- * a select set of multicast packets
+
+/**
+ * @brief 设置组播与混杂接收模式（未编译）
+ *
+ * @details 位于 \#if 0 块中，不参与编译。逻辑为：读取 MAC_CR；IFF_PROMISC
+ *          时置 PRMS；IFF_ALLMULTI 或组播地址超过 16 个时置 MCPAS；否则
+ *          当地址表非空时置 HPFILT，按以太网 CRC 的高 6 位把每个组播地址
+ *          映射到 64 位哈希表的对应位，并清除 PRMS 与 MCPAS；地址表为空时
+ *          清除两种模式并清空哈希表。最后在锁内写回 MAC_CR，必要时更新
+ *          HASHL 与 HASHH。
+ *
+ * @param[in] dev 网络设备
  */
+
 static void smc911x_set_multicast_list(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1427,11 +1674,20 @@ static void smc911x_set_multicast_list(struct net_device *dev)
 
 #endif
 
-/*
- * Open and Initialize the board
+
+/**
+ * @brief 打开网络设备
  *
- * Set up everything, reset the card, etc..
+ * @details 先校验 MAC 地址，无效则返回 VMM_ERR_INVALID。随后软复位硬件，
+ *          直接调用 smc911x_phy_configure() 配置 PHY 并初始化链路状态
+ *          （probe 中的 INIT_WORK 被 \#if 0 屏蔽，此处只是借用 work 指针
+ *          定位私有数据），再使能收发与中断，最后允许发送队列出包。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 成功返回 0，MAC 地址无效返回 VMM_ERR_INVALID
  */
+
 static int smc911x_open(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1462,13 +1718,19 @@ static int smc911x_open(struct net_device *dev)
     return 0;
 }
 
-/*
- * smc911x_close
+
+/**
+ * @brief 关闭网络设备
  *
- * this makes the board clean up everything that it can
- * and not talk to the outside world.    Caused by
- * an 'ifconfig ethX down'
+ * @details 停止发送队列并关闭载波，调用 smc911x_shutdown() 停止收发与
+ *          中断。若检测到 PHY 则将其掉电（取消 phy_configure 工作项的调用
+ *          被注释掉），最后释放可能残留的 pending_tx_skb。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 恒返回 0
  */
+
 static int smc911x_close(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1497,9 +1759,22 @@ static int smc911x_close(struct net_device *dev)
     return 0;
 }
 
-/*
- * Ethtool support
+
+/**
+ * @brief 获取链路设置
+ *
+ * @details 先把 maxtxpkt 与 maxrxpkt 置 1。存在 PHY 时在锁内调用
+ *          mii_ethtool_gset()。没有 PHY 时按固定能力填充：支持 10M 半/全
+ *          双工、TP 与 AUI，速率取自 ctl_rspeed（10 或 100），关闭自协商，
+ *          PHY 地址为 1 时标记为内置收发器、否则为外部收发器，port 置 0，
+ *          再读取 PHY_SPECIAL 判断全/半双工。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] cmd 用于返回设置的 ethtool_cmd
+ *
+ * @return 成功返回 0，底层错误时返回 mii_ethtool_gset() 的错误码
  */
+
 static int smc911x_ethtool_getsettings(struct net_device *dev, struct ethtool_cmd *cmd)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1540,6 +1815,21 @@ static int smc911x_ethtool_getsettings(struct net_device *dev, struct ethtool_cm
     return ret;
 }
 
+
+/**
+ * @brief 设置链路参数
+ *
+ * @details 存在 PHY 时在锁内调用 mii_ethtool_sset()。没有 PHY 时只接受
+ *          关闭自协商、10Mbps、半或全双工、端口为 TP 或 AUI 的组合，否则
+ *          返回 -EINVAL；合法时按 cmd->duplex 更新 lp->ctl_rfduplx。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] cmd 待应用的 ethtool_cmd
+ *
+ * @return 成功返回 0，参数不支持返回 -EINVAL，或底层错误码
+ */
+
+
 static int smc911x_ethtool_setsettings(struct net_device *dev, struct ethtool_cmd *cmd)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1564,6 +1854,18 @@ static int smc911x_ethtool_setsettings(struct net_device *dev, struct ethtool_cm
     return ret;
 }
 
+
+/**
+ * @brief 填充 ethtool 驱动信息
+ *
+ * @details driver 字段拷贝 CARDNAME，version 字段拷贝文件内的 version
+ *          字符串；bus_info 的填充代码被 \#if 0 屏蔽。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] info 待填充的 ethtool_drvinfo
+ */
+
+
 static void smc911x_ethtool_getdrvinfo(struct net_device *dev, struct ethtool_drvinfo *info)
 {
     strlcpy(info->driver, CARDNAME, sizeof(info->driver));
@@ -1572,6 +1874,19 @@ static void smc911x_ethtool_getdrvinfo(struct net_device *dev, struct ethtool_dr
     strlcpy(info->bus_info, dev_name(dev->dev.parent), sizeof(info->bus_info));
 #endif
 }
+
+
+/**
+ * @brief 重启自协商
+ *
+ * @details 存在 PHY 时在锁内调用 mii_nway_restart() 并返回其结果；
+ *          没有 PHY 时保持初值 -EINVAL。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 成功返回 0，无 PHY 或底层失败返回负错误码
+ */
+
 
 static int smc911x_ethtool_nwayreset(struct net_device *dev)
 {
@@ -1588,11 +1903,34 @@ static int smc911x_ethtool_nwayreset(struct net_device *dev)
     return ret;
 }
 
+
+/**
+ * @brief 读取消息级别
+ *
+ * @details 直接返回 lp->msg_enable，不做任何转换。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 当前保存的消息级别
+ */
+
+
 static uint32_t smc911x_ethtool_getmsglevel(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
     return lp->msg_enable;
 }
+
+
+/**
+ * @brief 设置消息级别
+ *
+ * @details 把 level 原样保存到 lp->msg_enable。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] level 新的消息级别
+ */
+
 
 static void smc911x_ethtool_setmsglevel(struct net_device *dev, uint32_t level)
 {
@@ -1600,11 +1938,41 @@ static void smc911x_ethtool_setmsglevel(struct net_device *dev, uint32_t level)
     lp->msg_enable           = level;
 }
 
+
+/**
+ * @brief 计算寄存器转储缓冲区大小
+ *
+ * @details 统计系统寄存器（ID_REV 到 E2P_CMD，按 4 字节步进）、MAC 寄存器
+ *          （MAC_CR 到 WUCSR）以及 32 个 PHY 寄存器的数量，乘以 4 字节后
+ *          返回。
+ *
+ * @param[in] dev 网络设备（未使用）
+ *
+ * @return 需要的字节数
+ */
+
+
 static int smc911x_ethtool_getregslen(struct net_device *dev)
 {
     /* System regs + MAC regs + PHY regs */
     return (((E2P_CMD - ID_REV) / 4 + 1) + (WUCSR - MAC_CR) + 1 + 32) * sizeof(uint32_t);
 }
+
+
+/**
+ * @brief 转储系统、MAC 与 PHY 寄存器
+ *
+ * @details 把 regs->version 置为芯片型号。按 4 字节步进读取 ID_REV 至
+ *          E2P_CMD 的系统寄存器；在锁内逐个读取 MAC_CR 至 WUCSR 的 MAC
+ *          寄存器；最后在锁内读取 PHY 寄存器 0 至 31 并只保留低 16 位。
+ *          所有值按顺序写入 buf，顺序与 smc911x_ethtool_getregslen() 的
+ *          计算一致。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] regs ethtool 寄存器描述，version 字段被写入芯片型号
+ * @param[out] buf 接收寄存器值的缓冲区
+ */
+
 
 static void smc911x_ethtool_getregs(struct net_device *dev, struct ethtool_regs *regs, void *buf)
 {
@@ -1634,6 +2002,20 @@ static void smc911x_ethtool_getregs(struct net_device *dev, struct ethtool_regs 
     }
 }
 
+
+/**
+ * @brief 等待 EEPROM 控制器空闲
+ *
+ * @details 读取 E2P_CMD，最多循环 10 次：若 BUSY 与 TIMEOUT 同时置起说明
+ *          EEPROM 无响应，返回 -EFAULT；否则延时 1 毫秒后重读。忙位始终
+ *          未清除导致循环耗尽时返回 -ETIMEDOUT，正常空闲返回 0。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 就绪返回 0，EEPROM 超时返回 -EFAULT，忙等待超时返回 -ETIMEDOUT
+ */
+
+
 static int smc911x_ethtool_wait_eeprom_ready(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1660,6 +2042,22 @@ static int smc911x_ethtool_wait_eeprom_ready(struct net_device *dev)
     return 0;
 }
 
+
+/**
+ * @brief 向 EEPROM 控制器写入命令
+ *
+ * @details 先调用 smc911x_ethtool_wait_eeprom_ready() 等待空闲，然后把
+ *          BUSY 位、cmd 的第 28 至 30 位以及 addr 的低 8 位组合写入
+ *          E2P_CMD。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] cmd EEPROM 命令码
+ * @param[in] addr EEPROM 字节地址
+ *
+ * @return 成功返回 0，否则返回等待就绪的错误码
+ */
+
+
 static inline int smc911x_ethtool_write_eeprom_cmd(struct net_device *dev, int cmd, int addr)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1672,6 +2070,19 @@ static inline int smc911x_ethtool_write_eeprom_cmd(struct net_device *dev, int c
     SMC_SET_E2P_CMD(lp, E2P_CMD_EPC_BUSY_ | ((cmd) & (0x7 << 28)) | ((addr) & 0xFF));
     return 0;
 }
+
+
+/**
+ * @brief 读取一个 EEPROM 字节
+ *
+ * @details 等待 EEPROM 控制器空闲后，从 E2P_DATA 读取低 8 位并写入 data。
+ *
+ * @param[in] dev 网络设备
+ * @param[out] data 接收读到的字节
+ *
+ * @return 成功返回 0，否则返回等待就绪的错误码
+ */
+
 
 static inline int smc911x_ethtool_read_eeprom_byte(struct net_device *dev, uint8_t *data)
 {
@@ -1686,6 +2097,20 @@ static inline int smc911x_ethtool_read_eeprom_byte(struct net_device *dev, uint8
     return 0;
 }
 
+
+/**
+ * @brief 写入一个 EEPROM 字节
+ *
+ * @details 等待 EEPROM 控制器空闲后，把 data 写入 E2P_DATA；真正写入
+ *          EEPROM 还需随后发出 WRITE 命令。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] data 待写入的字节
+ *
+ * @return 成功返回 0，否则返回等待就绪的错误码
+ */
+
+
 static inline int smc911x_ethtool_write_eeprom_byte(struct net_device *dev, uint8_t data)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1698,6 +2123,25 @@ static inline int smc911x_ethtool_write_eeprom_byte(struct net_device *dev, uint
     SMC_SET_E2P_DATA(lp, data);
     return 0;
 }
+
+
+/**
+ * @brief 读取 EEPROM 内容
+ *
+ * @details 依次对地址 0 至 6 发出 READ 命令并读回 7 个字节，暂存在局部
+ *          数组 eebuf 中，然后从 eeprom->offset 处拷贝 eeprom->len 字节到
+ *          data。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] eeprom 指定偏移与长度
+ * @param[out] data 接收数据的缓冲区
+ *
+ * @return 成功返回 0，否则返回 EEPROM 操作错误码
+ *
+ * @note 拷贝前未校验 offset 与 len 之和是否超过 SMC911X_EEPROM_LEN，
+ *       越界参数会读到栈上数组之外。属代码现状，本批仅登记不改。
+ */
+
 
 static int smc911x_ethtool_geteeprom(struct net_device *dev, struct ethtool_eeprom *eeprom, uint8_t *data)
 {
@@ -1717,6 +2161,24 @@ static int smc911x_ethtool_geteeprom(struct net_device *dev, struct ethtool_eepr
     memcpy(data, eebuf + eeprom->offset, eeprom->len);
     return 0;
 }
+
+
+/**
+ * @brief 写入 EEPROM 内容
+ *
+ * @details 先发 EWEN 命令使能擦写，然后对 offset 至 offset + len - 1 的
+ *          每个地址依次发出 ERASE、写入数据、WRITE 命令。
+ *
+ * @param[in] dev 网络设备
+ * @param[in] eeprom 指定偏移与长度
+ * @param[in] data 待写入的数据
+ *
+ * @return 成功返回 0，否则返回 EEPROM 操作错误码
+ *
+ * @note 循环中只读取 data 的首字节，未随地址递增移动数据指针，多字节
+ *       写入会把同一个字节写到所有地址。属代码现状，本批仅登记不改。
+ */
+
 
 static int smc911x_ethtool_seteeprom(struct net_device *dev, struct ethtool_eeprom *eeprom, uint8_t *data)
 {
@@ -1746,6 +2208,18 @@ static int smc911x_ethtool_seteeprom(struct net_device *dev, struct ethtool_eepr
     return 0;
 }
 
+
+/**
+ * @brief 返回 EEPROM 长度
+ *
+ * @details 固定返回 SMC911X_EEPROM_LEN（7 字节）。
+ *
+ * @param[in] dev 网络设备（未使用）
+ *
+ * @return EEPROM 字节数
+ */
+
+
 static int smc911x_ethtool_geteeprom_len(struct net_device *dev)
 {
     return SMC911X_EEPROM_LEN;
@@ -1768,12 +2242,19 @@ static const struct ethtool_ops smc911x_ethtool_ops = {
 
 #if 0
 
-/*
- * smc911x_findirq
+
+/**
+ * @brief 自动探测设备中断号（未编译）
  *
- * This routine has a simple purpose -- make the SMC chip generate an
- * interrupt, so an auto-detect routine can detect it, and find the IRQ,
+ * @details 位于 \#if 0 块中，不参与编译。逻辑为：调用 probe_irq_on() 开始
+ *          探测，使能软件中断并最多轮询 20 次等待其置起，随后关闭全部
+ *          中断，最后用 probe_irq_off() 返回探测到的中断号。
+ *
+ * @param[in] dev 网络设备
+ *
+ * @return 探测到的中断号，未探测到时为 0
  */
+
 static int __devinit smc911x_findirq(struct net_device *dev)
 {
     struct smc911x_local *lp = netdev_private(dev);
@@ -1832,6 +2313,29 @@ static const struct net_device_ops smc911x_netdev_ops = {
 #endif
 #endif
 };
+
+
+/**
+ * @brief 识别芯片、初始化控制器并注册网络设备
+ *
+ * @details 先读 BYTE_TEST，若不是 0x87654321 则报错返回 VMM_ERR_NODEV；
+ *          读取芯片型号并在 chip_ids 表中查找，未知型号同样返回错误。
+ *          校验 tx_fifo_kb 在 2 至 14 之间，据此计算 TX/RX FIFO 大小并从
+ *          表中选取对应的 AFC 配置。初始化自旋锁，从芯片读 MAC 地址并
+ *          软复位，随后调用 ether_setup()、安装 netdev_ops 与 ethtool_ops，
+ *          填好 mii_if_info 的地址/寄存器掩码与读写回调，探测 PHY 并把
+ *          速率、双工默认设为 100M 全双工。按总线配置取得中断标志后申请
+ *          中断，必要时申请收发 DMA 通道，最后 register_netdev() 并打印
+ *          芯片、MAC 与 PHY 信息。
+ *
+ * @param[in] dev 已分配且私有区已关联的网络设备
+ *
+ * @return 成功返回 0，识别或注册失败返回负错误码
+ *
+ * @note 申请的中断在注册失败路径以及整个驱动中都没有释放，remove 时同样
+ *       不会 free_irq()。属代码现状，本批仅登记不改。
+ */
+
 
 static int smc911x_probe(struct net_device *dev)
 {
@@ -2122,6 +2626,26 @@ err_out:
     return retval;
 }
 
+
+/**
+ * @brief 设备树驱动探测入口
+ *
+ * @details 分配 net_device 与私有区，把 net_device 暂存到 dev->private，
+ *          建立 ndev->vmm_dev 反向指针并复制设备名。随后申请寄存器映射，
+ *          解析中断号，并根据 "smsc,irq-active-high" 属性确定中断极性，
+ *          在动态总线配置下固定使用 32 位访问，最后调用 smc911x_probe()
+ *          完成芯片初始化与注册。分配失败、名字溢出、映射失败或中断缺失
+ *          时跳转到对应清理标签，释放已申请的资源。
+ *
+ * @param[in] dev 匹配到的设备树设备
+ *
+ * @return 成功返回 0，失败返回负错误码
+ *
+ * @note smc911x_probe() 失败时直接返回其错误码，既不解除寄存器映射也不
+ *       释放已申请的中断。属代码现状，本批仅登记不改。
+ */
+
+
 static int smc911x_driver_probe(vmm_device_t *dev)
 {
     int                   rc = VMM_OK;
@@ -2196,6 +2720,23 @@ exit_probe:
     return rc;
 }
 
+
+/**
+ * @brief 设备树驱动移除入口
+ *
+ * @details 从 dev->private 取回 net_device，若非空则调用
+ *          netdev_unregister() 注销，释放私有区与 net_device 本身，并把
+ *          dev->private 置空。
+ *
+ * @param[in] dev 设备树设备
+ *
+ * @return netdev_unregister() 的结果，无设备时返回 VMM_OK
+ *
+ * @note 移除路径未释放中断，也未解除 probe 阶段建立的寄存器映射。属代码
+ *       现状，本批仅登记不改。
+ */
+
+
 static int smc911x_driver_remove(vmm_device_t *dev)
 {
     int                rc   = VMM_OK;
@@ -2223,10 +2764,29 @@ static vmm_driver_t smc911x_driver = {
     .remove      = smc911x_driver_remove,
 };
 
+
+/**
+ * @brief 驱动模块初始化入口
+ *
+ * @details 向 VMM 设备模型注册 smc911x_driver，其匹配表只包含
+ *          "smc911x" 一个 compatible 字符串。
+ *
+ * @return 注册结果，0 表示成功，负值表示失败
+ */
+
+
 static int __init smc911x_driver_init(void)
 {
     return vmm_device_driver_register_driver(&smc911x_driver);
 }
+
+
+/**
+ * @brief 驱动模块退出入口
+ *
+ * @details 从 VMM 设备模型注销 smc911x_driver。
+ */
+
 
 static void __exit smc911x_driver_exit(void)
 {

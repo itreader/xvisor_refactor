@@ -27,7 +27,15 @@
 #include <vmm_manager.h>
 #include <vmm_types.h>
 
-/* Emulate PSCI call from Guest VCPU */
+/**
+ * @brief 模拟客户机 VCPU 发起的 PSCI 调用
+ *
+ * @param vcpu 发起 PSCI 调用的虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param is_smc 调用是否来自 SMC 指令（当前未使用）
+ * @return 分发成功返回被调处理函数的结果；vcpu 或 regs 为空、
+ *         PSCI 版本不受支持时返回 VMM_ERR_INVALID
+ */
 int emulate_psci_call(vmm_vcpu_t *vcpu, arch_regs_t *regs, bool is_smc);
 
 #endif /* __EMULATE_ARM_PSCI_H__ */

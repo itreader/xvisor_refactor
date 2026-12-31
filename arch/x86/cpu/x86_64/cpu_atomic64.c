@@ -34,6 +34,15 @@
 #define LOCK_PREFIX ""
 #endif
 
+/**
+ * @brief 原子读取 64 位原子变量的值
+ *
+ * @param atom 指向 64 位原子变量的指针
+ * @return 读取到的计数值
+ *
+ * @details 直接取出 counter 字段后执行 arch_rmb() 读屏障，保证该值
+ *          不会被后续访问的乱序读取所覆盖。
+ */
 uint64_t __lock arch_atomic64_read(atomic64_t *atom)
 {
     uint64_t ret;
@@ -42,22 +51,59 @@ uint64_t __lock arch_atomic64_read(atomic64_t *atom)
     return ret;
 }
 
+/**
+ * @brief 原子写入 64 位原子变量
+ *
+ * @param atom 指向 64 位原子变量的指针
+ * @param value 要写入的值
+ *
+ * @details 写入 counter 字段后执行 arch_wmb() 写屏障，保证该写入先于
+ *          其后的内存访问对其他 CPU 可见。
+ */
 void __lock arch_atomic64_write(atomic64_t *atom, uint64_t value)
 {
     atom->counter = value;
     arch_wmb();
 }
 
+/**
+ * @brief 原子地将指定值加到 64 位原子变量上
+ *
+ * @param atom 指向 64 位原子变量的指针
+ * @param value 要累加的值
+ *
+ * @details 使用 LOCK 前缀的 addq 指令以 64 位宽度完成读改写
+ *          （CONFIG_SMP 未开启时前缀为空），结果不返回。
+ */
 void __lock arch_atomic64_add(atomic64_t *atom, uint64_t value)
 {
     asm volatile(LOCK_PREFIX " addq %1,%0\n\t" : "+m"(atom->counter) : "ir"(value));
 }
 
+/**
+ * @brief 原子地从 64 位原子变量中减去指定值
+ *
+ * @param atom 指向 64 位原子变量的指针
+ * @param value 要减去的值
+ *
+ * @details 使用 LOCK 前缀的 subq 指令以 64 位宽度完成读改写，结果不返回。
+ */
 void __lock arch_atomic64_sub(atomic64_t *atom, uint64_t value)
 {
     asm volatile(LOCK_PREFIX " subq %1,%0\n\t" : "+m"(atom->counter) : "ir"(value));
 }
 
+/**
+ * @brief 原子累加并返回 64 位原子变量累加后的新值
+ *
+ * @param atom 指向 64 位原子变量的指针
+ * @param value 要累加的值
+ * @return 累加后的新值（旧值与 value 之和）
+ *
+ * @details 使用 LOCK 前缀的 xaddq 指令：寄存器装入 value，执行后回填
+ *          内存中的旧值，内存得到新值；返回值由旧值 oval 再加 value
+ *          得到。
+ */
 uint64_t __lock arch_atomic64_add_return(atomic64_t *atom, uint64_t value)
 {
     long oval;
@@ -66,11 +112,31 @@ uint64_t __lock arch_atomic64_add_return(atomic64_t *atom, uint64_t value)
     return value + oval;
 }
 
+/**
+ * @brief 原子减法并返回 64 位原子变量减法后的新值
+ *
+ * @param atom 指向 64 位原子变量的指针
+ * @param value 要减去的值
+ * @return 减法后的新值
+ *
+ * @details 以 value 的无符号取反值复用 arch_atomic64_add_return()，
+ *          借助模 2^64 回绕等价于减法。
+ */
 uint64_t __lock arch_atomic64_sub_return(atomic64_t *atom, uint64_t value)
 {
     return arch_atomic64_add_return(atom, -value);
 }
 
+/**
+ * @brief 原子交换 64 位原子变量的值
+ *
+ * @param atom 指向 64 位原子变量的指针
+ * @param newval 要写入的新值
+ * @return 交换前原子变量中的旧值
+ *
+ * @details 使用 LOCK 前缀的 xchgq 指令，并声明 memory 与 cc 破坏，阻止
+ *          编译器跨越交换点重排访问。
+ */
 uint64_t __lock arch_atomic64_xchg(atomic64_t *atom, uint64_t newval)
 {
     uint64_t ret = newval;
@@ -78,6 +144,17 @@ uint64_t __lock arch_atomic64_xchg(atomic64_t *atom, uint64_t newval)
     return ret;
 }
 
+/**
+ * @brief 原子比较并交换 64 位原子变量的值
+ *
+ * @param atom 指向 64 位原子变量的指针
+ * @param oldval 期望的旧值
+ * @param newval 比较成功时写入的新值
+ * @return 比较前原子变量中的实际值；与 oldval 相等即表示交换成功
+ *
+ * @details 通过约束 "0"(oldval) 把期望值放入累加器，使用 LOCK 前缀的
+ *          cmpxchgq 指令完成 64 位比较交换，比较结果反映在标志位上。
+ */
 uint64_t __lock arch_atomic64_cmpxchg(atomic64_t *atom, uint64_t oldval, uint64_t newval)
 {
     long ret;

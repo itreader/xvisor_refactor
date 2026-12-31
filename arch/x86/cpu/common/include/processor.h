@@ -40,6 +40,11 @@ static inline void __sync(void)
     asm volatile("cpuid" : "=a"(t) : "0"(1) : "ebx", "ecx", "edx", "memory");
 }
 
+/**
+ * @brief 发出 prefetch0 指令，提示处理器将 d 指向的数据预取到缓存
+ *
+ * @param[in] d 待预取数据的地址（按 64 位访问）
+ */
 static inline void prefetch(void *d)
 {
     asm volatile("prefetch0 %0" ::"m"(*(uint64_t *)d));

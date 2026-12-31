@@ -1,3 +1,8 @@
+/**
+ * @file lwip_unittests.c
+ * @brief lwIP 单元测试入口，汇总并运行各模块测试套件
+ */
+
 #include "lwip_check.h"
 
 #include "core/test_mem.h"
@@ -8,6 +13,17 @@
 
 #include "lwip/init.h"
 
+/**
+ * @brief 单元测试程序入口，运行全部 lwIP 测试套件
+ *
+ * @details 先调用 lwip_init() 初始化协议栈，再以 udp_suite 创建 SRunner，
+ *          逐个追加其余套件，按编译选项设置 fork 策略后运行全部测试。
+ *
+ * @return 没有失败用例时返回 EXIT_SUCCESS，否则返回 EXIT_FAILURE
+ *
+ * @note 套件数组的个数用 sizeof(suites) / sizeof(void *) 计算，仅在
+ *       函数指针与 void * 等宽时成立，属代码现状，本批仅登记不改。
+ */
 int main()
 {
     int              number_failed;

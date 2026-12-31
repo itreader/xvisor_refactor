@@ -18,7 +18,7 @@
  *
  * @file s2_page_rdonly.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief s2_page_rdonly test implementation
+ * @brief 嵌套 MMU 测试：仅 stage-2 4K 页的只读映射
  *
  * This tests the handling read-only pages in stage2 page table.
  */
@@ -37,6 +37,17 @@
 #define MODULE_INIT      s2_page_rdonly_init
 #define MODULE_EXIT      s2_page_rdonly_exit
 
+/**
+ * @brief 执行 s2_page_rdonly 嵌套 MMU 场景
+ *
+ * @details 先分配 1 个宿主 4K 页（可读写普通内存）作为映射目标；创建 stage-2 页表，按4K 页（VMM_PAGE_SIZE）粒度建立客户机物理到宿主物理的映射。读访问应成功并按偏移转换到宿主物理地址；写访问应在 stage-2 产生写异常，探测覆盖 8/16/32 位宽度和三个四分之一分片边界。任一探测返回错误或地址、故障标志与预期不符时跳转清理并返回。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号（本测试未使用）
+ *
+ * @return 全部探测符合预期返回 VMM_OK；内存分配、页表创建、地址查找、映射或探测失败时返回相应错误码
+ */
 static int s2_page_rdonly_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                    rc = VMM_OK;
@@ -110,11 +121,23 @@ static struct white_box_test s2_page_rdonly = {
     .run  = s2_page_rdonly_run,
 };
 
+/**
+ * @brief 注册 s2_page_rdonly 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "nested_mmu" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init s2_page_rdonly_init(void)
 {
     return wboxtest_register("nested_mmu", &s2_page_rdonly);
 }
 
+/**
+ * @brief 注销 s2_page_rdonly 测试
+ *
+ * @details 模块退出时从 "nested_mmu" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit s2_page_rdonly_exit(void)
 {
     wboxtest_unregister(&s2_page_rdonly);

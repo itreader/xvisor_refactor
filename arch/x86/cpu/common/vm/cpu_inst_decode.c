@@ -34,6 +34,19 @@
 #include <vmm_stdio.h>
 #include <vmm_types.h>
 
+/**
+ * @brief 解码 guest 的 x86 指令并填出解码结果结构
+ *
+ * 先清零 dinst，再处理 REX 前缀（0x48/0x41，操作数宽度改为 8 字节）与
+ * 0x0F 转义前缀，按首字节操作数分发到 MOV CR/CLTS/INVLPG/长跳转等
+ * 分支；需要访问内存的操作数地址直接从 context->g_regs 取值。
+ *
+ * @param[in]  context vCPU 硬件上下文，提供通用寄存器与 CR0
+ * @param[in]  inst    原始指令字节流（x86_inst，最长 X86_MAX_INST_LEN）
+ * @param[out] dinst   输出解码结果：指令类型、长度及操作数信息
+ * @return 解码成功返回 VMM_OK；遇到不支持的操作数编码、非实模式长跳转
+ *         或未定义的指令返回 VMM_ERR_FAIL
+ */
 int x86_decode_inst(struct vcpu_hw_context *context, x86_inst inst, x86_decoded_inst_t *dinst)
 {
     uint8_t    opcode;

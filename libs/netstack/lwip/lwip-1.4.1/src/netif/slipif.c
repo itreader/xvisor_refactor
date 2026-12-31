@@ -1,6 +1,6 @@
 /**
- * @file
- * SLIP Interface
+ * @file slipif.c
+ * @brief 基于串口的 SLIP 网络接口实现
  *
  */
 
@@ -102,14 +102,18 @@ struct slipif_priv {
 };
 
 /**
- * Send a pbuf doing the necessary SLIP encapsulation
+ * @brief 发送一个 pbuf，并完成 SLIP 封装
  *
- * Uses the serial layer's sio_send()
+ * @details 先发送帧起始定界符 SLIP_END，再沿 pbuf 链逐字节发送，对 0xC0 与
+ *          0xDB 按 SLIP 规则转义，最后发送结束定界符。
  *
- * @param netif the lwip network interface structure for this slipif
- * @param p the pbuf chaing packet to send
- * @param ipaddr the ip address to send the packet to (not used for slipif)
- * @return always returns ERR_OK since the serial layer does not provide return values
+ * @param[in] netif 本 SLIP 接口对应的网络接口
+ * @param[in] p 待发送的 pbuf 链
+ * @param[in] ipaddr 目的 IP 地址（SLIP 为点对点链路，不使用）
+ *
+ * @return 恒返回 ERR_OK，串口层不提供发送失败反馈
+ *
+ * @note sio_send() 的返回值全部被忽略，发送失败无法上报；属代码现状，本批仅登记不改。
  */
 err_t slipif_output(struct netif *netif, struct pbuf *p, ip_addr_t *ipaddr)
 {
@@ -162,12 +166,15 @@ err_t slipif_output(struct netif *netif, struct pbuf *p, ip_addr_t *ipaddr)
 }
 
 /**
- * Handle the incoming SLIP stream character by character
+ * @brief 逐字节解析收到的 SLIP 数据流
  *
- * @param netif the lwip network interface structure for this slipif
- * @param c received character (multiple calls to this function will
- *        return a complete packet, NULL is returned before - used for polling)
- * @return The IP packet when SLIP_END is received
+ * @details 在正常/转义两个状态间切换并完成反转义，把字节依次写入 pbuf 链；
+ *          收到 SLIP_END 且已累积数据时按实际长度裁剪 pbuf 并整包返回。
+ *
+ * @param[in] netif 本 SLIP 接口对应的网络接口
+ * @param[in] c 本次收到的字节
+ *
+ * @return 收齐一个完整报文时返回该报文的 pbuf，否则返回 NULL
  */
 static struct pbuf *slipif_rxbyte(struct netif *netif, u8_t c)
 {
@@ -203,6 +210,8 @@ static struct pbuf *slipif_rxbyte(struct netif *netif, u8_t c)
                     private
                     ->state = SLIP_RECV_ESCAPE;
                     return NULL;
+                default:
+                    break;
             } /* end switch (c) */
 
             break;
@@ -219,9 +228,13 @@ static struct pbuf *slipif_rxbyte(struct netif *netif, u8_t c)
                 case SLIP_ESC_ESC:
                     c = SLIP_ESC;
                     break;
+                default:
+                    break;
             }
 
             private->state = SLIP_RECV_NORMAL;
+            break;
+        default:
             break;
     } /* end switch (private->state) */
 
@@ -271,10 +284,14 @@ static struct pbuf *slipif_rxbyte(struct netif *netif, u8_t c)
     return NULL;
 }
 
-/** Like slipif_rxbyte, but passes completed packets to netif->input
+/**
+ * @brief 处理单个接收字节，并把收齐的报文交给协议栈
  *
- * @param netif The lwip network interface structure for this slipif
- * @param data received character
+ * @details 调用 slipif_rxbyte() 解析字节，得到完整报文后通过 netif->input()
+ *          上送，上送失败时释放该 pbuf。
+ *
+ * @param[in] netif 本 SLIP 接口对应的网络接口
+ * @param[in] c 本次收到的字节
  */
 static void slipif_rxbyte_input(struct netif *netif, u8_t c)
 {
@@ -290,11 +307,13 @@ static void slipif_rxbyte_input(struct netif *netif, u8_t c)
 
 #if SLIP_USE_RX_THREAD
 /**
- * The SLIP input thread.
+ * @brief SLIP 接收线程主循环
  *
- * Feed the IP layer with incoming packets
+ * @details 在使能接收线程时，循环阻塞读取串口字节并逐个交给协议栈，永不退出。
  *
- * @param nf the lwip network interface structure for this slipif
+ * @param[in] nf 本 SLIP 接口对应的网络接口
+ *
+ * @note 循环中引用了未声明的变量 private（应为本函数中的 priv），线程模式无法编译；属代码现状，本批仅登记不改。
  */
 static void slipif_loop_thread(void *nf)
 {
@@ -302,7 +321,7 @@ static void slipif_loop_thread(void *nf)
     struct netif       *netif = (struct netif *)nf;
     struct slipif_priv *priv  = (struct slipif_priv *)netif->state;
 
-    while (1) {
+    for (;;) {
         if (sio_read(private->sd, &c, 1) > 0) {
             slipif_rxbyte_input(netif, c);
         }
@@ -311,20 +330,19 @@ static void slipif_loop_thread(void *nf)
 #endif /* SLIP_USE_RX_THREAD */
 
 /**
- * SLIP netif initialization
+ * @brief 初始化 SLIP 网络接口
  *
- * Call the arch specific sio_open and remember
- * the opened device in the state field of the netif.
+ * @details 分配私有数据，设置接口名、输出函数、MTU 与点对点标志，按
+ *          netif->state 或 netif->num 指定的编号打开串口，初始化接收状态并
+ *          创建接收线程。
  *
- * @param netif the lwip network interface structure for this slipif
- * @return ERR_OK if serial line could be opened,
- *         ERR_MEM if no memory could be allocated,
- *         ERR_IF is serial line couldn't be opened
+ * @param[in,out] netif 待初始化的网络接口，state 可存放串口编号
  *
- * @note netif->num must contain the number of the serial port to open
- *       (0 by default). If netif->state is != NULL, it is interpreted as an
- *       u8_t pointer pointing to the serial port number instead of netif->num.
+ * @return ERR_OK 表示串口打开成功，ERR_MEM 表示私有数据分配失败，
+ *         ERR_IF 表示串口打开失败
  *
+ * @note 私有数据按 sizeof(struct slipif_private) 分配，而实际类型名为
+ *        struct slipif_priv，该表达式无法编译；属代码现状，本批仅登记不改。
  */
 err_t slipif_init(struct netif *netif)
 {
@@ -385,9 +403,12 @@ err_t slipif_init(struct netif *netif)
 }
 
 /**
- * Polls the serial device and feeds the IP layer with incoming packets.
+ * @brief 轮询串口并把收到的报文上送协议栈
  *
- * @param netif The lwip network interface structure for this slipif
+ * @details 以非阻塞方式尽可能多地读取串口字节，每读完一个完整报文就交给
+ *          netif->input() 处理，适用于主循环轮询模式。
+ *
+ * @param[in] netif 本 SLIP 接口对应的网络接口
  */
 void slipif_poll(struct netif *netif)
 {
@@ -406,9 +427,12 @@ void slipif_poll(struct netif *netif)
 
 #if SLIP_RX_FROM_ISR
 /**
- * Feeds the IP layer with incoming packets that were receive
+ * @brief 处理中断接收队列中已收齐的报文
  *
- * @param netif The lwip network interface structure for this slipif
+ * @details 在临界区保护下从 rxpackets 队列摘取报文，退出临界区后再逐个交给
+ *          协议栈，适用于中断收包 + 主循环处理的模式。
+ *
+ * @param[in] netif 本 SLIP 接口对应的网络接口
  */
 void slipif_process_rxqueue(struct netif *netif)
 {
@@ -447,10 +471,17 @@ void slipif_process_rxqueue(struct netif *netif)
     }
 }
 
-/** Like slipif_rxbyte, but queues completed packets.
+/**
+ * @brief 处理单个接收字节，并把收齐的报文放入中断接收队列
  *
- * @param netif The lwip network interface structure for this slipif
- * @param data Received serial byte
+ * @details 调用 slipif_rxbyte() 解析字节，得到完整报文后在临界区内挂入
+ *          rxpackets 队列，供 slipif_process_rxqueue() 后续处理。
+ *
+ * @param[in] netif 本 SLIP 接口对应的网络接口
+ * @param[in] data 本次收到的字节
+ *
+ * @note 使能 SLIP_RX_QUEUE 时入队语句把链表尾节点指向报文首部，会形成环；
+ *        属代码现状，本批仅登记不改。
  */
 static void slipif_rxbyte_enqueue(struct netif *netif, u8_t data)
 {
@@ -488,13 +519,13 @@ static void slipif_rxbyte_enqueue(struct netif *netif, u8_t data)
 }
 
 /**
- * Process a received byte, completed packets are put on a queue that is
- * fed into IP through slipif_process_rxqueue().
+ * @brief 接收一个串口字节（可在中断上下文调用）
  *
- * This function can be called from ISR if SYS_LIGHTWEIGHT_PROT is enabled.
+ * @details 完成参数断言后把字节交给 slipif_rxbyte_enqueue() 解析并入队，
+ *          收齐的报文稍后由 slipif_process_rxqueue() 上送协议栈。
  *
- * @param netif The lwip network interface structure for this slipif
- * @param data received character
+ * @param[in] netif 本 SLIP 接口对应的网络接口
+ * @param[in] data 本次收到的字节
  */
 void slipif_received_byte(struct netif *netif, u8_t data)
 {
@@ -504,14 +535,16 @@ void slipif_received_byte(struct netif *netif, u8_t data)
 }
 
 /**
- * Process multiple received byte, completed packets are put on a queue that is
- * fed into IP through slipif_process_rxqueue().
+ * @brief 批量接收串口字节（可在中断上下文调用）
  *
- * This function can be called from ISR if SYS_LIGHTWEIGHT_PROT is enabled.
+ * @details 依次遍历缓冲区中的每个字节并交给 slipif_rxbyte_enqueue() 解析，
+ *          收齐的报文稍后由 slipif_process_rxqueue() 上送协议栈。
  *
- * @param netif The lwip network interface structure for this slipif
- * @param data received character
- * @param len Number of received characters
+ * @param[in] netif 本 SLIP 接口对应的网络接口
+ * @param[in] data 收到的字节缓冲区
+ * @param[in] len 收到的字节数
+ *
+ * @note 长度参数为 u8_t，单次最多只能处理 255 字节；属代码现状，本批仅登记不改。
  */
 void slipif_received_bytes(struct netif *netif, u8_t *data, u8_t len)
 {

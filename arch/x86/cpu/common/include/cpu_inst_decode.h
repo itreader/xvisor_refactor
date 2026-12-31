@@ -159,6 +159,14 @@ typedef struct {
     } inst;
 } x86_decoded_inst_t;
 
+/**
+ * @brief 解码 x86 指令（MOV/MOV CR/CLTS/INVLPG/长跳转等，实现见 cpu_inst_decode.c）
+ *
+ * @param[in]  context vCPU 硬件上下文，用于读取通用寄存器与 CR0
+ * @param[in]  inst    原始指令字节流（最长 X86_MAX_INST_LEN 字节）
+ * @param[out] dinst   解码结果（指令类型、长度及操作数信息）
+ * @return 解码成功返回 VMM_OK；指令不支持或处于非预期模式返回 VMM_ERR_FAIL
+ */
 int x86_decode_inst(struct vcpu_hw_context *context, x86_inst inst, x86_decoded_inst_t *dinst);
 
 #endif /* __CPU_INST_DECODE_H_ */

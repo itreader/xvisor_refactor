@@ -18,7 +18,7 @@
  *
  * @file semaphore2.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief semaphore2 test implementation
+ * @brief 线程销毁时自动归还信号量计数测试（semaphore2）
  *
  * This test exercises automatic release of semaphore. We do this by
  * creating three worker threads that will down s1 semaphore. The
@@ -54,6 +54,15 @@
 static vmm_thread_t *workers[NUM_THREADS];
 static DEFINE_SEMAPHORE(s1, 6, 6);
 
+/**
+ * @brief semaphore2 工作线程入口
+ *
+ * @details 对 s1 连续执行 thread_id+1 次 down，然后无限 msleep；线程被销毁时应自动归还其持有的全部信号量计数。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return down 失败时返回错误码；成功后不返回
+ */
 static int semaphore2_worker_thread_main(void *data)
 {
     int rc;
@@ -74,6 +83,15 @@ static int semaphore2_worker_thread_main(void *data)
     return 0;
 }
 
+/**
+ * @brief 执行 semaphore2 测试主体
+ *
+ * @details s1 初值与上限均为 6。依次启动 worker0/1/2（分别持有 1、2、3 个计数），每步检查剩余计数为 5、3、0；随后依次销毁 worker1、worker0、worker2，验证计数按 2、3、6 归还，证明每个线程持有的计数都被自动释放。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 所有检查项通过返回 VMM_OK；存在失败项返回 VMM_ERR_FAIL
+ */
 static int semaphore2_do_test(vmm_char_device_t *cdev)
 {
     int failures = 0;
@@ -162,6 +180,17 @@ static int semaphore2_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 semaphore2 测试
+ *
+ * @details 以当前优先级创建 3 个工作线程并绑定到 test_hcpu，执行测试后销毁剩余线程。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 测试通过返回 VMM_OK；线程创建、绑定或测试失败时返回相应错误码
+ */
 static int semaphore2_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                  i, ret = VMM_OK;
@@ -206,11 +235,23 @@ static struct white_box_test semaphore2 = {
     .run  = semaphore2_run,
 };
 
+/**
+ * @brief 注册 semaphore2 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init semaphore2_init(void)
 {
     return wboxtest_register("threads", &semaphore2);
 }
 
+/**
+ * @brief 注销 semaphore2 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit semaphore2_exit(void)
 {
     wboxtest_unregister(&semaphore2);

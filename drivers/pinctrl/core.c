@@ -11,6 +11,47 @@
  *
  * License terms: GNU General Public License (GPL) version 2
  */
+/**
+ * @file core.c
+ * @author Linus Walleij (linus.walleij@linaro.org)
+ * @brief pin control 子系统的核心实现：控制器注册、映射表管理、句柄与状态选择
+ *
+ * @details 本文件是 pinctrl 框架的中枢，按职责分为六块：
+ *          一、控制器注册与引脚描述：pinctrl_init_controller() 校验驱动提供的
+ *          pctlops、pmxops、confops 三张回调表，并把 desc 里的每个引脚建成
+ *          struct pin_desc 存进 pctldev 的 pin_desc_tree 基数树；
+ *          pinctrl_register()、pinctrl_register_and_init() 与 pinctrl_enable()
+ *          是三种注册入口，pinctrl_unregister() 负责逆序拆除（函数表、分组表、
+ *          引脚树、GPIO 范围）并释放设备对象。
+ *          二、映射表登记与查表：pinctrl_register_map() 先逐条做与类型相关的
+ *          校验，再把映射数组挂进全局 pinctrl_maps 链表（受
+ *          pinctrl_maps_mutex 保护）；pinctrl_register_mappings() 登记深拷贝，
+ *          pinctrl_unregister_map() 按数组首地址摘掉对应节点。
+ *          三、句柄的取得与释放：pinctrl_get() 与其背后的 create_pinctrl()
+ *          遍历映射表，把属于本设备的条目展开成状态与设置项，失败时按
+ *          -EPROBE_DEFER 语义回退；pinctrl_put() 经 kref 引用计数归零后由
+ *          pinctrl_free() 统一回收；devm_ 前缀的变体把这套生命周期交给
+ *          设备资源管理。
+ *          四、状态选择：pinctrl_lookup_state() 按名查状态，必要时可伪造
+ *          dummy 状态；pinctrl_select_state() 与 pinctrl_commit_state() 先解除
+ *          旧状态的 mux 占用再逐条生效，任一条目失败即回滚已生效部分并尝试恢复
+ *          旧状态；CONFIG_PM 下另有 default、sleep、idle 三个入口。
+ *          五、引脚占用与释放、GPIO 范围与 hogs：pinctrl_gpio_request()、
+ *          pinctrl_gpio_free()、pinctrl_gpio_direction_input()、
+ *          pinctrl_gpio_direction_output()、pinctrl_gpio_set_config() 只供
+ *          gpiolib 内部调用，先用 GPIO 范围把全局 gpio 号换算成本控制器引脚号，
+ *          再由 pinmux_request_gpio() 等维护 pin_desc 的占用计数与占用者；
+ *          GPIO 范围的增删查由 pinctrl_add_gpio_range() 一组接口维护；
+ *          pinctrl_claim_hogs() 为控制器自身建立 pinctrl 句柄并立即选中
+ *          default 状态。
+ *          六、debugfs 展示（整段受 CONFIG_DEBUG_FS 控制）：每设备的 pins、
+ *          pingroups、gpio-ranges 三个节点，加上 pinctrl-devices、
+ *          pinctrl-maps、pinctrl-handles 三个全局节点。
+ *          并发约定：每个 pinctrl_device_t 的内部动作都要先持有
+ *          pctldev->mutex；pinctrldev_list、pinctrl_list、pinctrl_maps 三条
+ *          全局链表各有独立互斥锁；基数树本身不提供保护，依赖调用方持锁。
+ *          数据结构定义与跨文件内部接口见 core.h。
+ */
 #define pr_fmt(fmt) "pinctrl core: " fmt
 
 #include <linux/debugfs.h>
@@ -37,39 +78,51 @@
 #include "pinconf.h"
 #include "pinmux.h"
 
+/* 平台是否允许核心伪造 dummy 状态，由 pinctrl_provide_dummies() 置位 */
 static bool pinctrl_dummy_state;
 
-/* Mutex taken to protect pinctrl_list */
+/* 保护 pinctrl_list（每设备句柄链表）的互斥锁 */
 static DEFINE_MUTEX(pinctrl_list_mutex);
 
-/* Mutex taken to protect pinctrl_maps */
+/* 保护 pinctrl_maps（映射表链表）的互斥锁，供 pinmux、pinconf 等文件共用 */
 DEFINE_MUTEX(pinctrl_maps_mutex);
 
-/* Mutex taken to protect pinctrldev_list */
+/* 保护 pinctrldev_list（控制器链表）的互斥锁 */
 static DEFINE_MUTEX(pinctrldev_list_mutex);
 
-/* Global list of pin control devices (pinctrl_device_t) */
+/* 全局 pin controller 设备链表，元素为 pinctrl_device_t */
 static LIST_HEAD(pinctrldev_list);
 
-/* List of pin controller handles (struct pinctrl) */
+/* 全局 pinctrl 句柄链表，元素为 struct pinctrl */
 static LIST_HEAD(pinctrl_list);
 
-/* List of pinctrl maps (struct pinctrl_maps) */
+/* 全局映射表链表，元素为 struct pinctrl_maps */
 LIST_HEAD(pinctrl_maps);
 
 /**
- * pinctrl_provide_dummies() - indicate if pinctrl provides dummy state support
+ * @brief 声明本平台允许 pinctrl 核心伪造 dummy 状态
  *
- * Usually this function is called by platforms without pinctrl driver support
- * but run with some shared drivers using pinctrl APIs.
- * After calling this function, the pinctrl core will return successfully
- * with creating a dummy state for the driver to keep going smoothly.
+ * @details 只把文件内的静态开关 pinctrl_dummy_state 置为真。没有 pinctrl
+ *          驱动、却复用了会调用 pinctrl 接口的公共驱动的平台的探测路径早期
+ *          调用本函数；此后 pinctrl_lookup_state() 查不到状态时不再返回
+ *          -ENODEV，而是就地新建一个同名空状态，使调用方能够继续探测。
+ *          开关无锁保护，也没有反向关闭的接口，属代码现状，本批仅登记不改。
  */
 void pinctrl_provide_dummies(void)
 {
     pinctrl_dummy_state = true;
 }
 
+/**
+ * @brief 取 pin controller 的驱动侧名字
+ *
+ * @details 直接返回 desc 里的 name 字段，不取锁、不校验入参。注册流程
+ *          pinctrl_init_controller() 已拒绝无名设备，因此返回值非空。
+ *
+ * @param[in] pctldev 目标 pin controller 设备
+ *
+ * @return 该控制器注册时提供的名字
+ */
 const char *pinctrl_dev_get_name(pinctrl_device_t *pctldev)
 {
     /* We're not allowed to register devices without name */
@@ -78,6 +131,17 @@ const char *pinctrl_dev_get_name(pinctrl_device_t *pctldev)
 
 EXPORT_SYMBOL_GPL(pinctrl_dev_get_name);
 
+/**
+ * @brief 取 pin controller 对应的设备模型名字
+ *
+ * @details 转调 dev_name() 读取 pctldev 的 device 对象名字，与
+ *          pinctrl_dev_get_name() 返回的驱动侧 desc 名字可能不同；
+ *          get_pinctrl_dev_from_devname() 的查表用的正是后者这种设备名。
+ *
+ * @param[in] pctldev 目标 pin controller 设备
+ *
+ * @return 设备模型上的实例名
+ */
 const char *pinctrl_dev_get_devname(pinctrl_device_t *pctldev)
 {
     return dev_name(pctldev->dev);
@@ -85,6 +149,16 @@ const char *pinctrl_dev_get_devname(pinctrl_device_t *pctldev)
 
 EXPORT_SYMBOL_GPL(pinctrl_dev_get_devname);
 
+/**
+ * @brief 取注册时随控制器传入的驱动私有数据
+ *
+ * @details 返回 pinctrl_register() 或 pinctrl_register_and_init() 传下来的
+ *          driver_data 字段原值，pinctrl 核心从不读写它。
+ *
+ * @param[in] pctldev 目标 pin controller 设备
+ *
+ * @return 驱动私有数据指针，未设置时为 `NULL`
+ */
 void *pinctrl_dev_get_drvdata(pinctrl_device_t *pctldev)
 {
     return pctldev->driver_data;
@@ -93,11 +167,20 @@ void *pinctrl_dev_get_drvdata(pinctrl_device_t *pctldev)
 EXPORT_SYMBOL_GPL(pinctrl_dev_get_drvdata);
 
 /**
- * get_pinctrl_dev_from_devname() - look up pin controller device
- * @devname: the name of a device instance, as returned by dev_name()
+ * @brief 按设备实例名在全局控制器链表里查 pin controller 设备
  *
- * Looks up a pin control device matching a certain device name or pure device
- * pointer, the pure device pointer will take precedence.
+ * @details 持有 pinctrldev_list_mutex 遍历 pinctrldev_list，对每个设备取
+ *          dev_name() 与入参逐字符比较，首个相等即命中；命中后先解锁再返回，
+ *          遍历结束仍未命中时解锁并返回空指针。入参为空直接返回空指针。
+ *          add_setting() 展开映射条目时用它在控制设备名字与本地 pctldev
+ *          之间做转换。
+ *
+ * @param[in] devname 设备实例名，即 dev_name() 的返回值形式
+ *
+ * @return 命中时返回对应的 pinctrl_device_t；名为空或未命中时返回 `NULL`
+ *
+ * @note 上游内核文档还提到“按裸设备指针匹配且优先级更高”，本实现只做名字
+ *       比较，没有该分支；原文与代码不符，已按实现改写。
  */
 pinctrl_device_t *get_pinctrl_dev_from_devname(const char *devname)
 {
@@ -123,6 +206,18 @@ pinctrl_device_t *get_pinctrl_dev_from_devname(const char *devname)
     return NULL;
 }
 
+/**
+ * @brief 按设备树节点查 pin controller 设备
+ *
+ * @details 与 get_pinctrl_dev_from_devname() 同样的锁与遍历骨架，只是比较
+ *          的对象换成每个设备 device 对象的 of_node 指针是否等于入参。
+ *          本改编版本的结构体 device 若无 of_node 成员则整段无法编译，
+ *          属代码现状，本批仅登记不改。
+ *
+ * @param[in] np 待匹配的设备树节点
+ *
+ * @return 命中时返回对应的 pinctrl_device_t；未命中时返回 `NULL`
+ */
 pinctrl_device_t *get_pinctrl_dev_from_of_node(struct device_node *np)
 {
     pinctrl_device_t *pctldev;
@@ -141,9 +236,18 @@ pinctrl_device_t *get_pinctrl_dev_from_of_node(struct device_node *np)
 }
 
 /**
- * pin_get_from_name() - look up a pin number from a name
- * @pctldev: the pin control device to lookup the pin on
- * @name: the name of the pin to look up
+ * @brief 按引脚名反查该控制器内的引脚编号
+ *
+ * @details 不使用基数树，而是按下标 0 到 npins-1 遍历 desc 的 pins 数组，
+ *          取出每一项的 number 再用 pin_desc_get() 到 pin_desc_tree 里取
+ *          描述符；描述符存在且名字与入参完全相等时返回该编号。引脚号空间
+ *          允许稀疏，故描述符为空时跳过继续。函数自身不加 pctldev->mutex，
+ *          依赖调用方持锁或引脚表已稳定。
+ *
+ * @param[in] pctldev 在其中查找的 pin controller 设备
+ * @param[in] name    待查找的引脚名
+ *
+ * @return 命中时返回引脚编号；遍历完未命中返回 -EINVAL
  */
 int pin_get_from_name(pinctrl_device_t *pctldev, const char *name)
 {
@@ -166,9 +270,16 @@ int pin_get_from_name(pinctrl_device_t *pctldev, const char *name)
 }
 
 /**
- * pin_get_name_from_id() - look up a pin name from a pin id
- * @pctldev: the pin control device to lookup the pin on
- * @name: the name of the pin to look up
+ * @brief 按引脚编号取该引脚的名字
+ *
+ * @details 一次 pin_desc_tree 基数树查找：命中则返回描述符的 name，
+ *          未命中则用 dev_err 打印出错的引脚号后返回空指针。
+ *          原内核文档把第二个参数误写成引脚名，实际入参是编号。
+ *
+ * @param[in] pctldev 在其中查找的 pin controller 设备
+ * @param[in] pin     引脚在本控制器编号空间里的序号
+ *
+ * @return 命中时返回引脚名；未命中时返回 `NULL`
  */
 const char *pin_get_name(pinctrl_device_t *pctldev, const unsigned pin)
 {
@@ -185,12 +296,16 @@ const char *pin_get_name(pinctrl_device_t *pctldev, const unsigned pin)
 }
 
 /**
- * pin_is_valid() - check if pin exists on controller
- * @pctldev: the pin control device to check the pin on
- * @pin: pin to check, use the local pin controller index number
+ * @brief 判断某个引脚在本控制器上是否真实存在
  *
- * This tells us whether a certain pin exist on a certain pin controller or
- * not. Pin lists may be sparse, so some pins may not exist.
+ * @details 负数编号先直接判为无效；否则持 pctldev->mutex 到
+ *          pin_desc_tree 里查一次，查到描述符即为有效。因为引脚号空间
+ *          可以稀疏，desc->npins 之外的编号都可能不存在。
+ *
+ * @param[in] pctldev 待检查的 pin controller 设备
+ * @param[in] pin     引脚编号，采用控制器本地编号空间
+ *
+ * @return 引脚存在返回真；编号为负或未注册返回假
  */
 bool pin_is_valid(pinctrl_device_t *pctldev, int pin)
 {
@@ -209,7 +324,21 @@ bool pin_is_valid(pinctrl_device_t *pctldev, int pin)
 
 EXPORT_SYMBOL_GPL(pin_is_valid);
 
-/* Deletes a range of pin descriptors */
+/**
+ * @brief 批量删除一段引脚描述符并释放其内存
+ *
+ * @details 按下标遍历传入的 pins 数组的前 num_pins 项，拿每项的 number 到
+ *          pin_desc_tree 里 radix_tree_lookup()：查到了就 radix_tree_delete()
+ *          摘掉，并在 dynamic_name 为真时先释放动态分配的引脚名；循环体外层
+ *          统一 kfree 描述符本身，未查到时该指针为空，释放空指针不产生作用。
+ *          不加 pctldev->mutex：两条调用路径都已在安全时机——注册失败的
+ *          错误回退（pinctrl_init_controller()）与控制器注销
+ *          （pinctrl_unregister() 持锁段内）。
+ *
+ * @param[in] pctldev  持有引脚基数树的 pin controller 设备
+ * @param[in] pins     待删除的引脚描述数组
+ * @param[in] num_pins pins 数组中要处理的元素个数
+ */
 static void pinctrl_free_pindescs(pinctrl_device_t *pctldev, const struct pinctrl_pin_desc *pins, unsigned num_pins)
 {
     int i;
@@ -231,6 +360,27 @@ static void pinctrl_free_pindescs(pinctrl_device_t *pctldev, const struct pinctr
     }
 }
 
+/**
+ * @brief 把单个引脚登记进本控制器的引脚基数树
+ *
+ * @details 先用 pin_desc_get() 查重：编号已存在则 dev_err 报“重复注册”并返回
+ *          -EINVAL。随后 kzalloc 一个 pin_desc，失败返回 -ENOMEM；填好
+ *          pctldev 归属后，若驱动给了名字就直接引用（不拷贝），没给名字则
+ *          动态生成：本改编版走的是恒真分支，用 vmm_zalloc 申请 64 字节缓冲，
+ *          再由 vmm_snprintf 拼出形如 PIN 加无符号编号的名字；上游原来的
+ *          kasprintf 写法留在恒假预处理分支里不参编。动态命名成功后置
+ *          dynamic_name 为真，提示释放时要连带回收名字。最后填上 drv_data，
+ *          radix_tree_insert() 入树并打 pr_debug。
+ *
+ * @param[in] pctldev 接收该引脚的 pin controller 设备
+ * @param[in] pin     驱动提供的引脚描述项，取其 number、name、drv_data
+ *
+ * @return 登记成功返回 0；编号重复返回 -EINVAL；内存不足返回 -ENOMEM
+ *
+ * @note 动态命名分支里分配失败直接调用 BUG()，把可恢复的内存不足变成致命
+ *       错误；因此其后的“名字为空即返回 -ENOMEM”判断永不生效。
+ *       属代码现状，本批仅登记不改。
+ */
 static int pinctrl_register_one_pin(pinctrl_device_t *pctldev, const struct pinctrl_pin_desc *pin)
 {
     struct pin_desc *pindesc;
@@ -283,6 +433,20 @@ static int pinctrl_register_one_pin(pinctrl_device_t *pctldev, const struct pinc
     return 0;
 }
 
+/**
+ * @brief 依次登记驱动描述的全部引脚
+ *
+ * @details 从下标 0 走到 num_descs-1，逐项转调 pinctrl_register_one_pin()，
+ *          任何一项失败立即把它的错误码原样返回，不做已登记引脚的回退；
+ *          清理工作交由调用方 pinctrl_init_controller() 的错误路径统一用
+ *          pinctrl_free_pindescs() 完成。
+ *
+ * @param[in] pctldev  接收这些引脚的 pin controller 设备
+ * @param[in] pins     驱动提供的引脚描述数组
+ * @param[in] num_descs pins 数组的元素个数
+ *
+ * @return 全部登记成功返回 0；中途失败返回该项的错误码
+ */
 static int pinctrl_register_pins(pinctrl_device_t *pctldev, const struct pinctrl_pin_desc *pins, unsigned num_descs)
 {
     unsigned i;
@@ -300,17 +464,20 @@ static int pinctrl_register_pins(pinctrl_device_t *pctldev, const struct pinctrl
 }
 
 /**
- * gpio_to_pin() - GPIO range GPIO number to pin number translation
- * @range: GPIO range used for the translation
- * @gpio: gpio pin to translate to a pin number
+ * @brief 用给定 GPIO 范围把全局 gpio 号换算成本控制器的引脚号
  *
- * Finds the pin number for a given GPIO using the specified GPIO range
- * as a base for translation. The distinction between linear GPIO ranges
- * and pin list based GPIO ranges is managed correctly by this function.
+ * @details 先算偏移量：入参 gpio 减去范围的 base。范围若带 pins 指针，
+ *          说明是引脚列表型范围，取 pins 数组里对应下标的元素作为引脚号；
+ *          否则是线性范围，用 pin_base 加同一个偏移量。两种形态的差异
+ *          就靠这一处分支消化。
+ *          调用方必须先确认该 gpio 确实落在 range 内，例如先由
+ *          pinctrl_get_device_gpio_range() 找到匹配范围；本函数无越界检查，
+ *          偏移量直接当数组下标用。
  *
- * This function assumes the gpio is part of the specified GPIO range, use
- * only after making sure this is the case (e.g. by calling it on the
- * result of successful pinctrl_get_device_gpio_range calls)!
+ * @param[in] range 用于换算的 GPIO 范围
+ * @param[in] gpio  GPIO 子系统编号空间里的脚号
+ *
+ * @return 该 GPIO 对应的控制器本地引脚号
  */
 static inline int gpio_to_pin(struct pinctrl_gpio_range *range, uint32_t gpio)
 {
@@ -324,12 +491,17 @@ static inline int gpio_to_pin(struct pinctrl_gpio_range *range, uint32_t gpio)
 }
 
 /**
- * pinctrl_match_gpio_range() - check if a certain GPIO pin is in range
- * @pctldev: pin controller device to check
- * @gpio: gpio pin to check taken from the global GPIO pin space
+ * @brief 在本控制器负责的 GPIO 范围里查找容纳给定 gpio 号的那一段
  *
- * Tries to match a GPIO pin number to the ranges handled by a certain pin
- * controller, return the range or NULL
+ * @details 取 pctldev->mutex 后遍历 gpio_ranges 链表，按区间左闭右开判断
+ *          base 到 base 加 npins 是否覆盖入参；命中即先解锁再返回该范围，
+ *          全部不覆盖则解锁返回空指针。判断只看 gpio 号，不区分线性范围与
+ *          引脚列表范围。
+ *
+ * @param[in] pctldev 待检查的 pin controller 设备
+ * @param[in] gpio    GPIO 子系统编号空间里的脚号
+ *
+ * @return 命中时返回容纳该 gpio 的 GPIO 范围；未命中返回 `NULL`
  */
 static struct pinctrl_gpio_range *pinctrl_match_gpio_range(pinctrl_device_t *pctldev, unsigned gpio)
 {
@@ -349,20 +521,24 @@ static struct pinctrl_gpio_range *pinctrl_match_gpio_range(pinctrl_device_t *pct
     return NULL;
 }
 
-/**
- * pinctrl_ready_for_gpio_range() - check if other GPIO pins of
- * the same GPIO chip are in range
- * @gpio: gpio pin to check taken from the global GPIO pin space
- *
- * This function is complement of pinctrl_match_gpio_range(). If the return
- * value of pinctrl_match_gpio_range() is NULL, this function could be used
- * to check whether pinctrl device is ready or not. Maybe some GPIO pins
- * of the same GPIO chip don't have back-end pinctrl interface.
- * If the return value is true, it means that pinctrl device is ready & the
- * certain GPIO pin doesn't have back-end pinctrl device. If the return value
- * is false, it means that pinctrl device may not be ready.
- */
 #ifdef CONFIG_GPIOLIB
+/**
+ * @brief 判断与给定 gpio 同属一个 gpio_chip 的其它脚是否已有后端 pinctrl 范围
+ *
+ * @details 是 pinctrl_match_gpio_range() 的补充：后者查不到范围时，用本函数
+ *          区分“控制器还没注册（该延迟探测）”与“这块 gpio_chip 本就没有
+ *          pinctrl 后端（可以放过）”。先由 gpio_to_chip() 拿到该 gpio 所属
+ *          的 chip，取不到就 WARN 并判为未就绪；随后持
+ *          pinctrldev_list_mutex 遍历每个控制器，内层再持各自的
+ *          pctldev->mutex 遍历其 gpio_ranges，只要有一段范围的 gpio 区间与
+ *          chip 的 base 到 base 加 ngpio 区间相交，就提前解锁并返回真。
+ *          双层锁在每条返回路径上都成对释放。全部不相交则返回假。
+ *
+ * @param[in] gpio GPIO 子系统编号空间里的脚号
+ *
+ * @return 存在与本片 gpio_chip 重叠的范围（说明控制器已就绪）返回真；
+ *         chip 取不到或一段都不重叠返回假
+ */
 static bool pinctrl_ready_for_gpio_range(unsigned gpio)
 {
     pinctrl_device_t          *pctldev;
@@ -399,6 +575,17 @@ static bool pinctrl_ready_for_gpio_range(unsigned gpio)
     return false;
 }
 #else
+/**
+ * @brief 未启用 gpiolib 时的空桩：一律认为 pinctrl 已就绪
+ *
+ * @details 没有 gpio_chip 概念，无从判断范围是否重叠，故直接返回真，
+ *          让 pinctrl_gpio_request() 在找不到 GPIO 范围时把错误码改成 0
+ *          而不是继续向上报 -EPROBE_DEFER。
+ *
+ * @param[in] gpio GPIO 子系统编号空间里的脚号，本实现不使用
+ *
+ * @return 恒为真
+ */
 static bool pinctrl_ready_for_gpio_range(unsigned gpio)
 {
     return true;
@@ -406,15 +593,21 @@ static bool pinctrl_ready_for_gpio_range(unsigned gpio)
 #endif
 
 /**
- * pinctrl_get_device_gpio_range() - find device for GPIO range
- * @gpio: the pin to locate the pin controller for
- * @outdev: the pin control device if found
- * @outrange: the GPIO range if found
+ * @brief 跨全部控制器找出负责某个 gpio 号的设备与其范围
  *
- * Find the pin controller handling a certain GPIO pin from the pinspace of
- * the GPIO subsystem, return the device and the matching GPIO range. Returns
- * -EPROBE_DEFER if the GPIO range could not be found in any device since it
- * may still have not been registered.
+ * @details 持 pinctrldev_list_mutex 遍历 pinctrldev_list，对每个控制器调用
+ *          pinctrl_match_gpio_range()（该调用内部会去取、放该设备的
+ *          pctldev->mutex，因此这里的顺序是全局锁嵌套设备锁）；一旦命中，
+ *          把设备与范围写进出参，解锁全局链表后返回 0。全程无人认领时
+ *          解锁返回 -EPROBE_DEFER，表示该范围所属的控制器可能还没注册，
+ *          调用方应推迟探测。
+ *          出参不做判空，必须由调用方保证有效。
+ *
+ * @param[in]  gpio     GPIO 子系统编号空间里的脚号
+ * @param[out] outdev   命中时写入负责该脚号的 pin controller 设备
+ * @param[out] outrange 命中时写入被匹配到的 GPIO 范围
+ *
+ * @return 命中返回 0；无任何控制器覆盖该 gpio 返回 -EPROBE_DEFER
  */
 static int pinctrl_get_device_gpio_range(unsigned gpio, pinctrl_device_t **outdev, struct pinctrl_gpio_range **outrange)
 {
@@ -443,12 +636,15 @@ static int pinctrl_get_device_gpio_range(unsigned gpio, pinctrl_device_t **outde
 }
 
 /**
- * pinctrl_add_gpio_range() - register a GPIO range for a controller
- * @pctldev: pin controller device to add the range to
- * @range: the GPIO range to add
+ * @brief 给某个控制器登记一段它负责的 GPIO 范围
  *
- * This adds a range of GPIOs to be handled by a certain pin controller. Call
- * this to register handled ranges after registering your pin controller.
+ * @details 持 pctldev->mutex 把 range 的链表节点追加到该设备的 gpio_ranges
+ *          末尾，随后解锁。范围结构体由调用方持有，核心既不拷贝也不分配，
+ *          因此其生命周期必须长于控制器；也不查重叠，重复登记会累积在表里。
+ *          应在注册完 pin controller 之后调用。
+ *
+ * @param[in] pctldev 接收该范围的 pin controller 设备
+ * @param[in] range   待登记的 GPIO 范围，其 node 字段被占用
  */
 void pinctrl_add_gpio_range(pinctrl_device_t *pctldev, struct pinctrl_gpio_range *range)
 {
@@ -459,6 +655,17 @@ void pinctrl_add_gpio_range(pinctrl_device_t *pctldev, struct pinctrl_gpio_range
 
 EXPORT_SYMBOL_GPL(pinctrl_add_gpio_range);
 
+/**
+ * @brief 一次给控制器登记多段连续的 GPIO 范围
+ *
+ * @details 按下标从 0 到 nranges-1 逐项转调 pinctrl_add_gpio_range()，
+ *          即 ranges 数组必须是连续存放的、每项自带 node 的结构体数组；
+ *          逐项加锁放锁，不保证整批的原子性，中途也不会失败回退。
+ *
+ * @param[in] pctldev 接收这些范围的 pin controller 设备
+ * @param[in] ranges  GPIO 范围数组首地址
+ * @param[in] nranges 数组中要登记的段数
+ */
 void pinctrl_add_gpio_ranges(pinctrl_device_t *pctldev, struct pinctrl_gpio_range *ranges, unsigned nranges)
 {
     int i;
@@ -470,6 +677,20 @@ void pinctrl_add_gpio_ranges(pinctrl_device_t *pctldev, struct pinctrl_gpio_rang
 
 EXPORT_SYMBOL_GPL(pinctrl_add_gpio_ranges);
 
+/**
+ * @brief 按设备名找到控制器并把 GPIO 范围挂上去
+ *
+ * @details 先调 get_pinctrl_dev_from_devname() 查控制器；查不到时认为该设备
+ *          尚未探测，返回 ERR_PTR 包装的 -EPROBE_DEFER 让调用方延后重试。
+ *          查到了就调 pinctrl_add_gpio_range() 追加范围，并把设备指针返回。
+ *          常用于机器表或驱动在控制器注册之后补登记 GPIO 范围的场景。
+ *
+ * @param[in] devname 目标 pin controller 的设备实例名
+ * @param[in] range   待登记的 GPIO 范围，由调用方保活
+ *
+ * @return 成功返回挂上范围后的 pinctrl_device_t；设备名未命中返回
+ *         ERR_PTR 包装的 -EPROBE_DEFER
+ */
 pinctrl_device_t *pinctrl_find_and_add_gpio_range(const char *devname, struct pinctrl_gpio_range *range)
 {
     pinctrl_device_t *pctldev;
@@ -492,6 +713,22 @@ pinctrl_device_t *pinctrl_find_and_add_gpio_range(const char *devname, struct pi
 
 EXPORT_SYMBOL_GPL(pinctrl_find_and_add_gpio_range);
 
+/**
+ * @brief 按分组名取出该分组的引脚编号数组与个数
+ *
+ * @details 三步：先确认驱动的 pctlops 提供了 get_group_pins 回调，没有就返回
+ *          -EINVAL；再用 pinctrl_get_group_selector() 把分组名换成分组序号，
+ *          换不到时把它的负错误码原样返回；最后带着序号转调回调，把引脚数组
+ *          与个数写进出参。自身不加 pctldev->mutex，回调返回的数据由驱动
+ *          保活。
+ *
+ * @param[in]  pctldev   提供该分组的 pin controller 设备
+ * @param[in]  pin_group 分组名
+ * @param[out] pins      写入分组内引脚编号数组的首地址
+ * @param[out] num_pins  写入分组内引脚个数
+ *
+ * @return 成功返回 0；驱动未提供回调或分组名无效返回 -EINVAL 或其透传值
+ */
 int pinctrl_get_group_pins(pinctrl_device_t *pctldev, const char *pin_group, const unsigned **pins, unsigned *num_pins)
 {
     const struct pinctrl_ops *pctlops = pctldev->desc->pctlops;
@@ -512,6 +749,22 @@ int pinctrl_get_group_pins(pinctrl_device_t *pctldev, const char *pin_group, con
 
 EXPORT_SYMBOL_GPL(pinctrl_get_group_pins);
 
+/**
+ * @brief 不加锁地按控制器本地引脚号反查所属 GPIO 范围
+ *
+ * @details 遍历 pctldev->gpio_ranges：范围带 pins 数组时逐个元素与入参引脚号
+ *          比较（引脚列表型范围允许非连续）；不带 pins 时按 pin_base 到
+ *          pin_base 加 npins 的左闭右开区间判断。任一命中即返回该范围，
+ *          遍历结束返回空指针。方向与 pinctrl_match_gpio_range() 相反，
+ *          那边是 gpio 号进、引脚号出。
+ *          调用前必须已持有 pctldev->mutex，或保证范围表不会并发改动，
+ *          函数本身不取锁，故命名带 nolock。
+ *
+ * @param[in] pctldev 待查找的 pin controller 设备
+ * @param[in] pin     控制器本地编号空间里的引脚号
+ *
+ * @return 命中时返回包含该引脚的 GPIO 范围；未命中返回 `NULL`
+ */
 struct pinctrl_gpio_range *pinctrl_find_gpio_range_from_pin_nolock(pinctrl_device_t *pctldev, uint32_t pin)
 {
     struct pinctrl_gpio_range *range;
@@ -539,9 +792,16 @@ struct pinctrl_gpio_range *pinctrl_find_gpio_range_from_pin_nolock(pinctrl_devic
 EXPORT_SYMBOL_GPL(pinctrl_find_gpio_range_from_pin_nolock);
 
 /**
- * pinctrl_find_gpio_range_from_pin() - locate the GPIO range for a pin
- * @pctldev: the pin controller device to look in
- * @pin: a controller-local number to find the range for
+ * @brief 按控制器本地引脚号反查所属 GPIO 范围（加锁版）
+ *
+ * @details 只是 pinctrl_find_gpio_range_from_pin_nolock() 的加锁包装：
+ *          取 pctldev->mutex，查完立即释放再返回结果。返回的范围指针在解锁后
+ *          即失去保护，调用方只能读取快照信息。
+ *
+ * @param[in] pctldev 待查找的 pin controller 设备
+ * @param[in] pin     控制器本地编号空间里的引脚号
+ *
+ * @return 命中时返回包含该引脚的 GPIO 范围；未命中返回 `NULL`
  */
 struct pinctrl_gpio_range *pinctrl_find_gpio_range_from_pin(pinctrl_device_t *pctldev, uint32_t pin)
 {
@@ -557,9 +817,15 @@ struct pinctrl_gpio_range *pinctrl_find_gpio_range_from_pin(pinctrl_device_t *pc
 EXPORT_SYMBOL_GPL(pinctrl_find_gpio_range_from_pin);
 
 /**
- * pinctrl_remove_gpio_range() - remove a range of GPIOs from a pin controller
- * @pctldev: pin controller device to remove the range from
- * @range: the GPIO range to remove
+ * @brief 从控制器上摘掉一段 GPIO 范围
+ *
+ * @details 持 pctldev->mutex 对 range 的链表节点执行 list_del() 后解锁。
+ *          只做 unlink，不会把节点重新初始化，也不释放结构体本身，内存归
+ *          调用方管；不校验该范围是否真的挂在本设备上，传错设备会导致
+ *          链表破坏。
+ *
+ * @param[in] pctldev 要移除范围的 pin controller 设备
+ * @param[in] range   待移除的 GPIO 范围
  */
 void pinctrl_remove_gpio_range(pinctrl_device_t *pctldev, struct pinctrl_gpio_range *range)
 {
@@ -573,8 +839,15 @@ EXPORT_SYMBOL_GPL(pinctrl_remove_gpio_range);
 #ifdef CONFIG_GENERIC_PINCTRL_GROUPS
 
 /**
- * pinctrl_generic_get_group_count() - returns the number of pin groups
- * @pctldev: pin controller device
+ * @brief 返回本控制器已注册的 pin 分组个数
+ *
+ * @details 直接读 pctldev 的 num_groups 计数字段，不查基数树也不取锁；
+ *          该计数由 pinctrl_generic_add_group() 与
+ *          pinctrl_generic_remove_group() 维护。
+ *
+ * @param[in] pctldev 目标 pin controller 设备
+ *
+ * @return 已注册分组数
  */
 int pinctrl_generic_get_group_count(pinctrl_device_t *pctldev)
 {
@@ -584,9 +857,16 @@ int pinctrl_generic_get_group_count(pinctrl_device_t *pctldev)
 EXPORT_SYMBOL_GPL(pinctrl_generic_get_group_count);
 
 /**
- * pinctrl_generic_get_group_name() - returns the name of a pin group
- * @pctldev: pin controller device
- * @selector: group number
+ * @brief 按分组序号返回该 pin 分组的名字
+ *
+ * @details 到 pctldev 的 pin_group_tree 基数树里 radix_tree_lookup()，
+ *          查不到不报错，静默返回空指针；查到则返回 group_desc 的 name。
+ *          不取 pctldev->mutex，依赖调用方持锁。
+ *
+ * @param[in] pctldev  目标 pin controller 设备
+ * @param[in] selector 分组序号
+ *
+ * @return 命中时返回分组名；序号无效时返回 `NULL`
  */
 const char *pinctrl_generic_get_group_name(pinctrl_device_t *pctldev, uint32_t selector)
 {
@@ -604,11 +884,23 @@ const char *pinctrl_generic_get_group_name(pinctrl_device_t *pctldev, uint32_t s
 EXPORT_SYMBOL_GPL(pinctrl_generic_get_group_name);
 
 /**
- * pinctrl_generic_get_group_pins() - gets the pin group pins
- * @pctldev: pin controller device
- * @selector: group number
- * @pins: pins in the group
- * @num_pins: number of pins in the group
+ * @brief 按分组序号取出分组成员引脚数组与其个数
+ *
+ * @details 到 pin_group_tree 里查该序号：查不到时用 dev_err 打印本函数名与
+ *          出错的序号并返回 -EINVAL；查到则把 group_desc 里的 pins 与
+ *          num_pins 原样写进出参，不做拷贝，返回 0。
+ *          出参未判空，调用方必须传有效地址；不取 pctldev->mutex。
+ *
+ * @param[in]  pctldev   目标 pin controller 设备
+ * @param[in]  selector  分组序号
+ * @param[out] pins      写入分组成员引脚编号数组的首地址
+ * @param[out] num_pins  写入分组成员个数
+ *
+ * @return 命中返回 0；序号无效返回 -EINVAL
+ *
+ * @note 分组描述符里成员数组是有符号整型指针，而出参声明为无符号 32 位
+ *       整型指针，赋值两侧类型并不兼容；本工程 uint32_t 即 unsigned int，
+ *       这里存在真实的指针类型不一致。属代码现状，本批仅登记不改。
  */
 int pinctrl_generic_get_group_pins(pinctrl_device_t *pctldev, uint32_t selector, const uint32_t **pins, uint32_t *num_pins)
 {
@@ -630,9 +922,16 @@ int pinctrl_generic_get_group_pins(pinctrl_device_t *pctldev, uint32_t selector,
 EXPORT_SYMBOL_GPL(pinctrl_generic_get_group_pins);
 
 /**
- * pinctrl_generic_get_group() - returns a pin group based on the number
- * @pctldev: pin controller device
- * @gselector: group number
+ * @brief 按分组序号返回分组描述符本身
+ *
+ * @details 一次 pin_group_tree 基数树查找，查到返回 struct group_desc 指针，
+ *          查不到返回空指针，由调用方自行判错。给出完整描述符是为了让驱动
+ *          取到 data 私有字段，前两个 getter 只暴露名字与成员。
+ *
+ * @param[in] pctldev  目标 pin controller 设备
+ * @param[in] selector 分组序号（上游文档里误写作 gselector）
+ *
+ * @return 命中返回分组描述符；未命中返回 `NULL`
  */
 struct group_desc *pinctrl_generic_get_group(pinctrl_device_t *pctldev, uint32_t selector)
 {
@@ -650,14 +949,26 @@ struct group_desc *pinctrl_generic_get_group(pinctrl_device_t *pctldev, uint32_t
 EXPORT_SYMBOL_GPL(pinctrl_generic_get_group);
 
 /**
- * pinctrl_generic_add_group() - adds a new pin group
- * @pctldev: pin controller device
- * @name: name of the pin group
- * @pins: pins in the pin group
- * @num_pins: number of pins in the pin group
- * @data: pin controller driver specific data
+ * @brief 新建并登记一个 pin 分组
  *
- * Note that the caller must take care of locking.
+ * @details 用 devm_kzalloc 随设备分配一个 group_desc，失败返回 -ENOMEM；
+ *          填入名字、成员引脚数组、个数与驱动私有数据四个字段后，以当前
+ *          num_groups 作为索引 radix_tree_insert() 进 pin_group_tree，
+ *          再把计数加一。因此分组序号总是按注册顺序递增分配，索引空间
+ *          从 0 开始。
+ *          锁由调用方负责：必须在持有 pctldev->mutex 时调用。
+ *
+ * @param[in] pctldev  接收该分组的 pin controller 设备
+ * @param[in] name     分组名，由调用方保活
+ * @param[in] pins     分组成员引脚编号数组
+ * @param[in] num_pins 分组成员个数
+ * @param[in] data     驱动私有数据，pinctrl 核心不读写
+ *
+ * @return 分配成功返回 0；内存不足返回 -ENOMEM
+ *
+ * @note radix_tree_insert() 的返回值被忽略，插入失败（例如同序号重复）时
+ *       仍会把计数加一，造成表与计数不一致且不会报错。属代码现状，
+ *       本批仅登记不改。
  */
 int pinctrl_generic_add_group(pinctrl_device_t *pctldev, const char *name, int *pins, int num_pins, void *data)
 {
@@ -684,11 +995,22 @@ int pinctrl_generic_add_group(pinctrl_device_t *pctldev, const char *name, int *
 EXPORT_SYMBOL_GPL(pinctrl_generic_add_group);
 
 /**
- * pinctrl_generic_remove_group() - removes a numbered pin group
- * @pctldev: pin controller device
- * @selector: group number
+ * @brief 按序号删除一个 pin 分组
  *
- * Note that the caller must take care of locking.
+ * @details 先 radix_tree_lookup() 取描述符，取不到返回 -ENOENT；取到则
+ *          radix_tree_delete() 摘掉节点、devm_kfree() 释放描述符，并把
+ *          num_groups 计数减一，返回 0。锁由调用方负责。
+ *          删除中间序号会在基数树里留下空洞，而计数只是简单减一，
+ *          此后序号与树索引不再一一对应。
+ *
+ * @param[in] pctldev  目标 pin controller 设备
+ * @param[in] selector 待删除分组的序号
+ *
+ * @return 删除成功返回 0；序号无效返回 -ENOENT
+ *
+ * @note 非末尾序号删除后 num_groups 与最大有效序号脱节，
+ *       后续 pinctrl_generic_remove_last_group() 用计数减一当序号会删错
+ *       或删空。属代码现状，本批仅登记不改。
  */
 int pinctrl_generic_remove_group(pinctrl_device_t *pctldev, uint32_t selector)
 {
@@ -711,11 +1033,15 @@ int pinctrl_generic_remove_group(pinctrl_device_t *pctldev, uint32_t selector)
 EXPORT_SYMBOL_GPL(pinctrl_generic_remove_group);
 
 /**
- * pinctrl_generic_free_groups() - removes all pin groups
- * @pctldev: pin controller device
+ * @brief 清空本控制器的全部 pin 分组
  *
- * Note that the caller must take care of locking. The pinctrl groups
- * are allocated with devm_kzalloc() so no need to free them here.
+ * @details 用 radix_tree_for_each_slot() 从索引 0 起遍历 pin_group_tree，
+ *          每命中一个槽就按该槽索引 radix_tree_delete() 摘掉，最后把
+ *          num_groups 归零。描述符本身由 devm_kzalloc 随设备分配，
+ *          这里刻意不释放，设备解绑时由资源管理回收。
+ *          锁由调用方负责；唯一调用点是 pinctrl_unregister() 的持锁段。
+ *
+ * @param[in] pctldev 待清空的 pin controller 设备
  */
 static void pinctrl_generic_free_groups(pinctrl_device_t *pctldev)
 {
@@ -728,13 +1054,30 @@ static void pinctrl_generic_free_groups(pinctrl_device_t *pctldev)
 }
 
 #else
+/**
+ * @brief 未启用通用分组时释放分组的空实现
+ *
+ * @param[in] pctldev pin 控制器，未使用
+ */
 static inline void pinctrl_generic_free_groups(pinctrl_device_t *pctldev) {}
 #endif /* CONFIG_GENERIC_PINCTRL_GROUPS */
 
 /**
- * pinctrl_get_group_selector() - returns the group selector for a group
- * @pctldev: the pin controller handling the group
- * @pin_group: the pin group to look up
+ * @brief 把 pin 分组的名字翻译成分组序号
+ *
+ * @details 走的是驱动回调而非通用基数树：先取 pctlops 的 get_groups_count
+ *          得到分组总数，再从序号 0 逐个调用 get_group_name 取名字与入参
+ *          比较，命中时 dev_dbg 打印命中序号并返回；走完全部序号仍不相等
+ *          就 dev_err 报“无此分组”并返回 -EINVAL。
+ *          不加 pctldev->mutex，也不检查 get_group_name 的返回值。
+ *
+ * @param[in] pctldev  负责该分组的 pin controller 设备
+ * @param[in] pin_group 待查找的分组名
+ *
+ * @return 命中返回分组序号；未命中返回 -EINVAL
+ *
+ * @note 驱动回调若对某个序号返回空名字，strcmp 会直接解引用空指针；
+ *       分组总数为 0 时也是直接落到报错分支。属代码现状，本批仅登记不改。
  */
 int pinctrl_get_group_selector(pinctrl_device_t *pctldev, const char *pin_group)
 {
@@ -759,12 +1102,20 @@ int pinctrl_get_group_selector(pinctrl_device_t *pctldev, const char *pin_group)
 }
 
 /**
- * pinctrl_gpio_request() - request a single pin to be used as GPIO
- * @gpio: the GPIO pin number from the GPIO subsystem number space
+ * @brief 申请把一个 gpio 用作 GPIO 功能
  *
- * This function should *ONLY* be used from gpiolib-based GPIO drivers,
- * as part of their gpio_request() semantics, platforms and individual drivers
- * shall *NOT* request GPIO pins to be muxed in.
+ * @details 只给 gpiolib 的 gpio_request() 语义调用，平台与其它驱动不得直接使用。
+ *          先用 pinctrl_get_device_gpio_range() 定位控制器与范围：失败时若
+ *          pinctrl_ready_for_gpio_range() 判定同片 gpio_chip 已有后端范围，
+ *          就把错误码改写为 0 放过（说明这个 gpio 本就没有 pinctrl 后端），否则把
+ *          -EPROBE_DEFER 原样返回让上层延迟。命中后持 pctldev->mutex，
+ *          用 gpio_to_pin() 换算成本地引脚号，再交给
+ *          pinmux_request_gpio() 记账并驱动占用，解锁后返回其结果。
+ *
+ * @param[in] gpio GPIO 子系统编号空间里的脚号
+ *
+ * @return 申请成功或判定无需后端返回 0；找不到控制器且可能未就绪返回
+ *         -EPROBE_DEFER；其它情况透传 pinmux 的错误码
  */
 int pinctrl_gpio_request(unsigned gpio)
 {
@@ -798,12 +1149,16 @@ int pinctrl_gpio_request(unsigned gpio)
 EXPORT_SYMBOL_GPL(pinctrl_gpio_request);
 
 /**
- * pinctrl_gpio_free() - free control on a single pin, currently used as GPIO
- * @gpio: the GPIO pin number from the GPIO subsystem number space
+ * @brief 释放一个当前用作 GPIO 的引脚
  *
- * This function should *ONLY* be used from gpiolib-based GPIO drivers,
- * as part of their gpio_free() semantics, platforms and individual drivers
- * shall *NOT* request GPIO pins to be muxed out.
+ * @details 与 pinctrl_gpio_request() 成对，只给 gpiolib 的 gpio_free() 语义
+ *          调用。先定位 GPIO 范围，找不到就直接返回，不做任何补偿动作，
+ *          也不借用 pinctrl_ready_for_gpio_range() 的判断；命中后持
+ *          pctldev->mutex，把 gpio 号换算成本地引脚号，交给
+ *          pinmux_free_gpio() 递减占用计数并在归零时清掉占用者，最后解锁。
+ *          没有返回值，故释放失败无从上报。
+ *
+ * @param[in] gpio GPIO 子系统编号空间里的脚号
  */
 void pinctrl_gpio_free(unsigned gpio)
 {
@@ -830,6 +1185,19 @@ void pinctrl_gpio_free(unsigned gpio)
 
 EXPORT_SYMBOL_GPL(pinctrl_gpio_free);
 
+/**
+ * @brief 请求把某个 gpio 的方向设为输入或输出
+ *
+ * @details 两个对外方向的公共实现：定位 GPIO 范围，失败时把错误码原样返回
+ *          （不做未就绪放行）；成功则持 pctldev->mutex，把 gpio 号换算成
+ *          本地引脚号后连同 input 标志交给 pinmux_gpio_direction()，
+ *          解锁后透传其返回值。input 为真表示输入，为假表示输出。
+ *
+ * @param[in] gpio  GPIO 子系统编号空间里的脚号
+ * @param[in] input 真表示切到输入方向，假表示切到输出方向
+ *
+ * @return 成功返回 0；找不到 GPIO 范围返回其错误码；否则透传 pinmux 的返回值
+ */
 static int pinctrl_gpio_direction(unsigned gpio, bool input)
 {
     pinctrl_device_t          *pctldev;
@@ -855,12 +1223,14 @@ static int pinctrl_gpio_direction(unsigned gpio, bool input)
 }
 
 /**
- * pinctrl_gpio_direction_input() - request a GPIO pin to go into input mode
- * @gpio: the GPIO pin number from the GPIO subsystem number space
+ * @brief 请求把某个 gpio 切到输入方向
  *
- * This function should *ONLY* be used from gpiolib-based GPIO drivers,
- * as part of their gpio_direction_input() semantics, platforms and individual
- * drivers shall *NOT* touch pin control GPIO calls.
+ * @details 仅给 gpiolib 的 gpio_direction_input() 语义使用，平台与其它驱动
+ *          不得直接调用；实现即把 input 置真后转调 pinctrl_gpio_direction()。
+ *
+ * @param[in] gpio GPIO 子系统编号空间里的脚号
+ *
+ * @return 透传 pinctrl_gpio_direction() 的返回值
  */
 int pinctrl_gpio_direction_input(unsigned gpio)
 {
@@ -870,12 +1240,15 @@ int pinctrl_gpio_direction_input(unsigned gpio)
 EXPORT_SYMBOL_GPL(pinctrl_gpio_direction_input);
 
 /**
- * pinctrl_gpio_direction_output() - request a GPIO pin to go into output mode
- * @gpio: the GPIO pin number from the GPIO subsystem number space
+ * @brief 请求把某个 gpio 切到输出方向
  *
- * This function should *ONLY* be used from gpiolib-based GPIO drivers,
- * as part of their gpio_direction_output() semantics, platforms and individual
- * drivers shall *NOT* touch pin control GPIO calls.
+ * @details 仅给 gpiolib 的 gpio_direction_output() 语义使用，平台与其它驱动
+ *          不得直接调用；实现即把 input 置假后转调
+ *          pinctrl_gpio_direction()。
+ *
+ * @param[in] gpio GPIO 子系统编号空间里的脚号
+ *
+ * @return 透传 pinctrl_gpio_direction() 的返回值
  */
 int pinctrl_gpio_direction_output(unsigned gpio)
 {
@@ -885,13 +1258,18 @@ int pinctrl_gpio_direction_output(unsigned gpio)
 EXPORT_SYMBOL_GPL(pinctrl_gpio_direction_output);
 
 /**
- * pinctrl_gpio_set_config() - Apply config to given GPIO pin
- * @gpio: the GPIO pin number from the GPIO subsystem number space
- * @config: the configuration to apply to the GPIO
+ * @brief 给某个用作 GPIO 的引脚下发一条配置
  *
- * This function should *ONLY* be used from gpiolib-based GPIO drivers, if
- * they need to call the underlying pin controller to change GPIO config
- * (for example set debounce time).
+ * @details 仅给 gpiolib 内部使用，例如改抖动滤波时间。流程与其它 gpio 入口
+ *          相同：先定位 GPIO 范围，失败即返回错误码；随后持 pctldev->mutex，
+ *          把 gpio 号换成本地引脚号，把入参配置打包成只含一个元素的
+ *          数组，连同数组长度交给 pinconf_set_config() 写进硬件，解锁后
+ *          透传返回值。
+ *
+ * @param[in] gpio   GPIO 子系统编号空间里的脚号
+ * @param[in] config 要下发的单条配置编码，格式由具体控制器定义
+ *
+ * @return 成功返回 0；找不到 GPIO 范围返回其错误码；否则透传 pinconf 的返回值
  */
 int pinctrl_gpio_set_config(unsigned gpio, uint64_t config)
 {
@@ -916,6 +1294,18 @@ int pinctrl_gpio_set_config(unsigned gpio, uint64_t config)
 
 EXPORT_SYMBOL_GPL(pinctrl_gpio_set_config);
 
+/**
+ * @brief 在某个句柄的状态链表里按名字查状态
+ *
+ * @details 逐个比较 struct pinctrl_state 的 name 与入参，命中即返回首个
+ *          匹配项；只比指针指向的字符串，不比较内容来源。不加任何锁，
+ *          依赖调用方（add_setting、pinctrl_lookup_state）保证句柄稳定。
+ *
+ * @param[in] p    待查找的 pinctrl 句柄
+ * @param[in] name 状态名，对应设备树里 pinctrl-N 属性的取值
+ *
+ * @return 命中返回该状态；未命中返回 `NULL`
+ */
 static struct pinctrl_state *find_state(struct pinctrl *p, const char *name)
 {
     struct pinctrl_state *state;
@@ -925,6 +1315,20 @@ static struct pinctrl_state *find_state(struct pinctrl *p, const char *name)
     return NULL;
 }
 
+/**
+ * @brief 新建一个空的 pinctrl 状态并挂到句柄上
+ *
+ * @details kzalloc 一个 pinctrl_state，失败返回 ERR_PTR 包装的 -ENOMEM；
+ *          成功后把名字指针直接存入（不拷贝，字符串必须由映射表或调用方
+ *          保活），初始化 settings 空链表，再追加到句柄的 states 末尾。
+ *          不取 pinctrl_list_mutex，也不检查同名状态是否已存在，
+ *          调用方需先经 find_state() 判过重。
+ *
+ * @param[in] p    承载新状态的 pinctrl 句柄
+ * @param[in] name 状态名，只保存指针不改写内容
+ *
+ * @return 成功返回新建状态指针；内存不足返回 ERR_PTR 包装的 -ENOMEM
+ */
 static struct pinctrl_state *create_state(struct pinctrl *p, const char *name)
 {
     struct pinctrl_state *state;
@@ -943,6 +1347,30 @@ static struct pinctrl_state *create_state(struct pinctrl *p, const char *name)
     return state;
 }
 
+/**
+ * @brief 把一条映射条目展开成状态里的一条设置项
+ *
+ * @details 先在句柄里按映射条目的状态名找状态，没有就 create_state() 新建，
+ *          新建失败（返回错误指针）时把错误码透传出去。DUMMY 型条目只要
+ *          状态建好即可，直接返回 0 不产生设置项。随后 kzalloc 一个
+ *          pinctrl_setting：类型取自条目；pctldev 优先用调用方传入的设备，
+ *          为空时按条目的控制设备名 get_pinctrl_dev_from_devname() 查。
+ *          两者都拿不到时释放设置项并区分情形报错——名字表明这是本设备
+ *          自己的 hog（控制设备名与使用设备名相同）时返回 -ENODEV，因为
+ *          hog 不能延迟；否则视为驱动尚未探测，打 dev_info 后返回
+ *          -EPROBE_DEFER。设备确定后按条目类型分别交给
+ *          pinmux_map_to_setting() 或 pinconf_map_to_setting() 解析载荷，
+ *          未知类型给 -EINVAL；解析失败则释放设置项并回传错误码，
+ *          成功才把它追加到状态的 settings 末尾。
+ *          不加锁，由 create_pinctrl() 在持有 pinctrl_maps_mutex 时调用。
+ *
+ * @param[in] p       接收该设置项的 pinctrl 句柄
+ * @param[in] pctldev 直接服务该条目的控制器；为空时按条目里的设备名自行查找
+ * @param[in] map     待展开的映射条目
+ *
+ * @return 成功返回 0；内存不足返回 -ENOMEM；控制器缺位时按是否为 hog 返回
+ *         -ENODEV 或 -EPROBE_DEFER；载荷解析失败透传其错误码或返回 -EINVAL
+ */
 static int add_setting(struct pinctrl *p, pinctrl_device_t *pctldev, const struct pinctrl_map *map)
 {
     struct pinctrl_state   *state;
@@ -1020,6 +1448,21 @@ static int add_setting(struct pinctrl *p, pinctrl_device_t *pctldev, const struc
     return 0;
 }
 
+/**
+ * @brief 在全局句柄链表里按设备查找已存在的 pinctrl 句柄
+ *
+ * @details 持 pinctrl_list_mutex 遍历 pinctrl_list，比较每个句柄的 dev 指针
+ *          是否等于入参设备；命中即解锁返回，遍历结束解锁返回空指针。
+ *          返回的句柄不增加 kref 引用计数，调用方若要长期持有必须自行
+ *          kref_get，否则可能与并发的 pinctrl_put() 竞争而被释放。
+ *
+ * @param[in] dev 待匹配的设备
+ *
+ * @return 命中返回该设备的 pinctrl 句柄；未命中返回 `NULL`
+ *
+ * @note 交出指针时不加引用也不持锁，句柄可能在调用方使用前被他人释放。
+ *       属代码现状，本批仅登记不改。
+ */
 static struct pinctrl *find_pinctrl(struct device *dev)
 {
     struct pinctrl *p;
@@ -1038,6 +1481,32 @@ static struct pinctrl *find_pinctrl(struct device *dev)
 
 static void pinctrl_free(struct pinctrl *p, bool inlist);
 
+/**
+ * @brief 为一台设备（或为一个控制器的 hog）新建 pinctrl 句柄
+ *
+ * @details kzalloc 一个 struct pinctrl，失败返回 ERR_PTR 包装的 -ENOMEM；
+ *          记下设备指针并初始化 states 与 dt_maps 两条空链表，然后先调
+ *          pinctrl_device_tree_to_map() 从设备树解析出该设备专属的映射，
+ *          解析报错就释放句柄并把错误码转成 ERR_PTR 返回。
+ *          接着持 pinctrl_maps_mutex 用 for_each_maps 双层遍历全局映射表，
+ *          跳过 dev_name 与本设备名不符的条目；pctldev 非空表示这是在为
+ *          该控制器认领 hog，此时连控制设备名不是它自己的条目也一并跳过。
+ *          留下的条目交给 add_setting() 展开：返回 -EPROBE_DEFER 时立即
+ *          解锁、pinctrl_free() 整个句柄并原样返回错误，因为延迟是最坏情况。
+ *          出循环后若最后一条记录的结果仍是负值，同样回退并返回 ERR_PTR；
+ *          一切正常则 kref_init() 置引用计数为 1，在 pinctrl_list_mutex
+ *          保护下把句柄挂进全局 pinctrl_list 后返回。
+ *
+ * @param[in] dev     为该设备建立句柄，其设备名用于筛选映射条目
+ * @param[in] pctldev 非空表示为这台控制器认领自身 hog，只收它自己服务的条目
+ *
+ * @return 成功返回新的 pinctrl 句柄；失败返回 ERR_PTR 包装的 -ENOMEM、
+ *         -EPROBE_DEFER 或设备树解析、add_setting() 透传的错误码
+ *
+ * @note 循环外只判一次 ret，取的是最后一条映射的处理结果：更早条目的
+ *       非延迟错误会被后续成功覆盖，与循环内注释宣称的“累积错误”不符。
+ *       属代码现状，本批仅登记不改。
+ */
 static struct pinctrl *create_pinctrl(struct device *dev, pinctrl_device_t *pctldev)
 {
     struct pinctrl           *p;
@@ -1131,8 +1600,18 @@ static struct pinctrl *create_pinctrl(struct device *dev, pinctrl_device_t *pctl
 }
 
 /**
- * pinctrl_get() - retrieves the pinctrl handle for a device
- * @dev: the device to obtain the handle for
+ * @brief 取得某设备的 pinctrl 句柄
+ *
+ * @details 入参设备为空时 WARN 并返回 ERR_PTR 包装的 -EINVAL。否则先
+ *          find_pinctrl() 查全局链表：已有句柄（例如设备核心已经取过）
+ *          就打个 dev_dbg，把 kref 引用计数加一后返回同一个句柄；
+ *          查不到则 create_pinctrl() 现场展开映射新建一个，其错误码
+ *          以 ERR_PTR 形式透传给调用方。
+ *
+ * @param[in] dev 需要引脚控制句柄的设备
+ *
+ * @return 成功返回句柄（新建立或复用并已加引用）；失败返回 ERR_PTR 包装的
+ *         -EINVAL、-ENOMEM、-EPROBE_DEFER 等错误码
  */
 struct pinctrl *pinctrl_get(struct device *dev)
 {
@@ -1160,6 +1639,21 @@ struct pinctrl *pinctrl_get(struct device *dev)
 
 EXPORT_SYMBOL_GPL(pinctrl_get);
 
+/**
+ * @brief 释放单条设置项，必要时先解除其硬件占用
+ *
+ * @details 按设置项类型分派：MUX 型在 disable_setting 为真时先调
+ *          pinmux_disable_setting() 归还引脚占用计数，随后一律
+ *          pinmux_free_setting() 释放其动态载荷；两种 CONFIGS 型只调
+ *          pinconf_free_setting() 释放载荷，配置本身不回滚——引脚电气配置
+ *          没有“取消”语义；其余类型什么都不做。
+ *          不负责把设置项从链表摘除，也不 kfree 设置项本身，那是调用方
+ *          pinctrl_free() 的事。
+ *
+ * @param[in] disable_setting 真表示该设置项属于当前生效状态，需要先在软件
+ *                            记录中解除 mux 占用
+ * @param[in] setting         待释放的设置项
+ */
 static void pinctrl_free_setting(bool disable_setting, struct pinctrl_setting *setting)
 {
     switch (setting->type) {
@@ -1181,6 +1675,25 @@ static void pinctrl_free_setting(bool disable_setting, struct pinctrl_setting *s
     }
 }
 
+/**
+ * @brief 释放一个 pinctrl 句柄及其全部状态与设置项
+ *
+ * @details 全程持 pinctrl_list_mutex：用 safe 版本双层遍历句柄的 states 与
+ *          每个状态的 settings，先经 pinctrl_free_setting() 处理——传入的
+ *          解除标志是“该状态正等于 p->state”，即只对当前生效状态的 mux
+ *          设置做软件解除——再 list_del 并 kfree 设置项；内层结束后 list_del
+ *          并 kfree 状态本身。之后 pinctrl_device_tree_free_maps() 释放设备树
+ *          解析出来的映射块。inlist 为真时把句柄从全局 pinctrl_list 摘掉，
+ *          为假时（新建失败的回退路径，句柄还没入表）跳过这步，最后 kfree
+ *          句柄并解锁。
+ *
+ * @param[in] p      待释放的 pinctrl 句柄
+ * @param[in] inlist 真表示句柄已挂在全局链表上，需要一并摘除
+ *
+ * @note 整个清理过程跨着 pinctrl_list_mutex 调用 pinmux、pinconf 的驱动
+ *       回调，锁粒度很大；释放完也没把 p->state 置空。属代码现状，
+ *       本批仅登记不改。
+ */
 static void pinctrl_free(struct pinctrl *p, bool inlist)
 {
     struct pinctrl_state   *state, *n1;
@@ -1210,8 +1723,13 @@ static void pinctrl_free(struct pinctrl *p, bool inlist)
 }
 
 /**
- * pinctrl_release() - release the pinctrl handle
- * @kref: the kref in the pinctrl being released
+ * @brief kref 引用计数归零时的释放回调
+ *
+ * @details 由 kref_put() 在引用计数降到 0 时调用，用 container_of 从嵌入的
+ *          users 字段反推回 struct pinctrl，再以 inlist 为真调用
+ *          pinctrl_free()，即连同全局 pinctrl_list 上的节点一起摘除并释放。
+ *
+ * @param[in] kref 句柄内嵌的引用计数对象，不是句柄本身
  */
 static void pinctrl_release(struct kref *kref)
 {
@@ -1221,8 +1739,15 @@ static void pinctrl_release(struct kref *kref)
 }
 
 /**
- * pinctrl_put() - decrease use count on a previously claimed pinctrl handle
- * @p: the pinctrl handle to release
+ * @brief 减少 pinctrl 句柄的引用计数，归零即回收
+ *
+ * @details 只做一次 kref_put()，把释放动作交给 pinctrl_release()。
+ *          因此计数大于 1 时句柄仍然有效且留在全局链表上；降到 0 时才会
+ *          拆除状态、设置项与设备树映射。控制器 hog 用的句柄在
+ *          pinctrl_claim_hogs() 里额外加过一次引用，要等注销控制器时才归零。
+ *          入参不判空也不校验有效性，重复 put 会导致提前释放或计数下溢。
+ *
+ * @param[in] p 之前由 pinctrl_get() 或 devm_pinctrl_get() 取得的句柄
  */
 void pinctrl_put(struct pinctrl *p)
 {
@@ -1232,9 +1757,18 @@ void pinctrl_put(struct pinctrl *p)
 EXPORT_SYMBOL_GPL(pinctrl_put);
 
 /**
- * pinctrl_lookup_state() - retrieves a state handle from a pinctrl handle
- * @p: the pinctrl handle to retrieve the state from
- * @name: the state name to retrieve
+ * @brief 从 pinctrl 句柄里按名字取状态
+ *
+ * @details 先 find_state() 精确匹配名字；查不到时看平台是否调用过
+ *          pinctrl_provide_dummies()：允许伪造就 dev_dbg 后 create_state()
+ *          建一个同名空状态返回（其错误码以 ERR_PTR 形式带出），不允许则
+ *          返回 ERR_PTR 包装的 -ENODEV。调用方必须用 IS_ERR 判定。
+ *
+ * @param[in] p    待查找的 pinctrl 句柄
+ * @param[in] name 状态名，如 default、sleep、init
+ *
+ * @return 命中或伪造成功返回状态指针；不允许伪造时返回 ERR_PTR 包装的
+ *         -ENODEV，伪造时内存不足返回 ERR_PTR 包装的 -ENOMEM
  */
 struct pinctrl_state *pinctrl_lookup_state(struct pinctrl *p, const char *name)
 {
@@ -1258,9 +1792,29 @@ struct pinctrl_state *pinctrl_lookup_state(struct pinctrl *p, const char *name)
 EXPORT_SYMBOL_GPL(pinctrl_lookup_state);
 
 /**
- * pinctrl_commit_state() - select/activate/program a pinctrl state to HW
- * @p: the pinctrl handle for the device that requests configuration
- * @state: the state handle to select/activate/program
+ * @brief 把一个 pinctrl 状态真正写到硬件上
+ *
+ * @details 先把旧状态里所有 MUX 型设置项逐条 pinmux_disable_setting()，
+ *          仅清掉软件侧的引脚归属记录，新状态仍占用的分组会在下面的启用
+ *          循环里被重新认领；随后把 p->state 置空——这是为了让失败回滚路径
+ *          里的递归调用不再重复解除旧状态。接着遍历新状态的设置项，
+ *          MUX 型走 pinmux_enable_setting()，两种 CONFIGS 型走
+ *          pinconf_apply_setting()，其它类型直接判 -EINVAL；任一条失败就跳到
+ *          回滚：dev_err 报“正在反向回退”，从头遍历新状态直到失败项之前，
+ *          对其中 MUX 型逐条 pinmux_disable_setting()（电气配置无法撤销），
+ *          然后若原先存在旧状态就用 pinctrl_select_state() 试图恢复，
+ *          最后把失败码返回。全部成功则把 p->state 指向新状态并返回 0。
+ *          整个过程不加 pinctrl_list_mutex 也不加各控制器的 pctldev->mutex，
+ *          并发保护依赖调用方串行化。
+ *
+ * @param[in] p     请求切换状态的 pinctrl 句柄
+ * @param[in] state 要选中并写到硬件的状态
+ *
+ * @return 切换成功返回 0；某条设置项应用失败返回其错误码，未知设置类型
+ *         返回 -EINVAL
+ *
+ * @note 失败回滚只覆盖 MUX 设置，已写入的引脚电气配置留在硬件上；恢复旧状态
+ *       时自身又失败也不上报。属代码现状，本批仅登记不改。
  */
 static int pinctrl_commit_state(struct pinctrl *p, struct pinctrl_state *state)
 {
@@ -1344,9 +1898,16 @@ unapply_new_state:
 }
 
 /**
- * pinctrl_select_state() - select/activate/program a pinctrl state to HW
- * @p: the pinctrl handle for the device that requests configuration
- * @state: the state handle to select/activate/program
+ * @brief 选中并激活一个 pinctrl 状态
+ *
+ * @details 幂等入口：句柄当前状态已经就是入参状态时直接返回 0，避免重复
+ *          写硬件；否则交给 pinctrl_commit_state() 做真正的解除与生效。
+ *          调用方需保证 state 是有效指针而非 ERR_PTR。
+ *
+ * @param[in] p     请求切换的 pinctrl 句柄
+ * @param[in] state 要选中的状态
+ *
+ * @return 已是当前状态返回 0；否则透传 pinctrl_commit_state() 的结果
  */
 int pinctrl_select_state(struct pinctrl *p, struct pinctrl_state *state)
 {
@@ -1359,17 +1920,35 @@ int pinctrl_select_state(struct pinctrl *p, struct pinctrl_state *state)
 
 EXPORT_SYMBOL_GPL(pinctrl_select_state);
 
+/**
+ * @brief 设备资源管理框架回调：释放托管的 pinctrl 句柄
+ *
+ * @details 把 res 当作保存句柄指针的槽位来解引用，取出句柄后调 pinctrl_put()
+ *          减一次引用。设备解绑时由资源管理逐条触发，也可由
+ *          devm_pinctrl_put() 提前主动触发。
+ *
+ * @param[in] dev 持有该资源的设备，本实现不使用
+ * @param[in] res 资源记录，实际内容是 pinctrl 句柄指针所占的槽
+ */
 static void devm_pinctrl_release(struct device *dev, void *res)
 {
     pinctrl_put(*(struct pinctrl **)res);
 }
 
 /**
- * struct devm_pinctrl_get() - Resource managed pinctrl_get()
- * @dev: the device to obtain the handle for
+ * @brief 资源托管版的 pinctrl_get()
  *
- * If there is a need to explicitly destroy the returned struct pinctrl,
- * devm_pinctrl_put() should be used, rather than plain pinctrl_put().
+ * @details 先为“存放句柄指针的槽”分配一条设备资源记录，分配不到返回
+ *          ERR_PTR 包装的 -ENOMEM；随后调 pinctrl_get() 拿句柄，成功就把
+ *          句柄写进槽里并登记到设备上（解绑时自动 pinctrl_put），失败则
+ *          回收那条槽并把错误指针原样返回。
+ *          若需要提前销毁句柄，必须用 devm_pinctrl_put() 而不是普通
+ *          pinctrl_put()，否则资源记录会残留。
+ *
+ * @param[in] dev 需要引脚控制句柄的设备
+ *
+ * @return 成功返回句柄；失败返回 ERR_PTR 包装的 -ENOMEM 或 pinctrl_get()
+ *         透传的错误码
  */
 struct pinctrl *devm_pinctrl_get(struct device *dev)
 {
@@ -1395,6 +1974,18 @@ struct pinctrl *devm_pinctrl_get(struct device *dev)
 
 EXPORT_SYMBOL_GPL(devm_pinctrl_get);
 
+/**
+ * @brief 资源管理框架的匹配回调：判断某条资源记录是否握着给定句柄
+ *
+ * @details 把 res 解释为句柄指针的槽，比较槽内的句柄指针与 data 是否相同，
+ *          相同返回真。不校验 res 与槽内容的有效性。
+ *
+ * @param[in] dev  设备，本实现不使用
+ * @param[in] res  待匹配的资源记录
+ * @param[in] data 调用方要找的 pinctrl 句柄
+ *
+ * @return 记录中的句柄等于 data 返回真，否则返回假
+ */
 static int devm_pinctrl_match(struct device *dev, void *res, void *data)
 {
     struct pinctrl **p = res;
@@ -1403,12 +1994,15 @@ static int devm_pinctrl_match(struct device *dev, void *res, void *data)
 }
 
 /**
- * devm_pinctrl_put() - Resource managed pinctrl_put()
- * @p: the pinctrl handle to release
+ * @brief 资源托管版的 pinctrl_put()
  *
- * Deallocate a struct pinctrl obtained via devm_pinctrl_get(). Normally
- * this function will not need to be called and the resource management
- * code will ensure that the resource is freed.
+ * @details 用句柄里记下的设备指针调 device_resource_release()，以
+ *          devm_pinctrl_match 找到对应资源记录并触发 devm_pinctrl_release，
+ *          从而真正减一次引用；正常情况下资源会被自动释放，只有需要提前
+ *          归还时才调用本函数。释放失败（句柄不是用 devm_pinctrl_get()
+ *          拿的）时结果被 WARN_ON 打印但不改变返回，函数本身无返回值。
+ *
+ * @param[in] p 之前由 devm_pinctrl_get() 取得的句柄
  */
 void devm_pinctrl_put(struct pinctrl *p)
 {
@@ -1417,6 +2011,31 @@ void devm_pinctrl_put(struct pinctrl *p)
 
 EXPORT_SYMBOL_GPL(devm_pinctrl_put);
 
+/**
+ * @brief 校验一批映射条目并把它们登记进全局映射表链表
+ *
+ * @details 分两阶段。第一阶段逐条做静态检查，任何一条不合格立即返回，
+ *          此时还没分配任何东西：dev_name 缺失报“没给设备”，name 缺失报
+ *          “没给映射名”，非 DUMMY 型还要求 ctrl_dev_name 存在；随后按类型
+ *          交给 pinmux_validate_map() 或 pinconf_validate_map() 深检，
+ *          未知类型直接 pr_err 并返回 -EINVAL。
+ *          第二阶段 kzalloc 一个 pinctrl_maps 节点，写入条目数；dup 为真时
+ *          用 kmemdup 深拷贝整张条目数组（拷贝失败则释放节点返回 -ENOMEM），
+ *          为假时只保存调用方数组的指针。最后在 pinctrl_maps_mutex 保护下
+ *          把节点追加到 pinctrl_maps 末尾并解锁。
+ *
+ * @param[in] maps     映射条目数组首地址
+ * @param[in] num_maps 数组元素个数
+ * @param[in] dup      真表示核心需要自己拷一份；假表示只引用调用方的数组，
+ *                     其生命周期必须长于这次登记
+ *
+ * @return 登记成功返回 0；条目字段缺失或类型非法返回 -EINVAL；
+ *         节点或拷贝内存不足返回 -ENOMEM；类型深检失败透传其错误码
+ *
+ * @note dup 为真时链表里存的是副本指针，pinctrl_unregister_map() 按原始数组
+ *       地址比对找不到该节点，故这类登记实际无法注销。属代码现状，
+ *       本批仅登记不改。
+ */
 int pinctrl_register_map(const struct pinctrl_map *maps, unsigned num_maps, bool dup)
 {
     int                  i, ret;
@@ -1497,11 +2116,16 @@ int pinctrl_register_map(const struct pinctrl_map *maps, unsigned num_maps, bool
 }
 
 /**
- * pinctrl_register_mappings() - register a set of pin controller mappings
- * @maps: the pincontrol mappings table to register. This should probably be
- *  marked with __initdata so it can be discarded after boot. This
- *  function will perform a shallow copy for the mapping entries.
- * @num_maps: the number of maps in the mapping table
+ * @brief 登记一整张机器侧引脚映射表
+ *
+ * @details 对 pinctrl_register_map() 的一层封装，固定以 dup 为真调用，
+ *          即核心会为条目数组做一份浅拷贝（逐条拷结构体本身，数组里的
+ *          名字与配置数组仍指向原处）。
+ *
+ * @param[in] maps     待登记的映射表条目数组
+ * @param[in] num_maps 条目个数
+ *
+ * @return 透传 pinctrl_register_map() 的返回值
  */
 int pinctrl_register_mappings(const struct pinctrl_map *maps, unsigned num_maps)
 {
@@ -1510,6 +2134,20 @@ int pinctrl_register_mappings(const struct pinctrl_map *maps, unsigned num_maps)
 
 EXPORT_SYMBOL_GPL(pinctrl_register_mappings);
 
+/**
+ * @brief 注销一批映射条目
+ *
+ * @details 在 pinctrl_maps_mutex 保护下遍历 pinctrl_maps 链表，比较节点的
+ *          maps 指针是否等于入参数组地址；命中即 list_del 摘掉节点、kfree
+ *          节点本身、解锁后返回，只处理第一个命中项。条目数组由调用方持有，
+ *          本函数不释放它。
+ *
+ * @param[in] map 当初登记时传入的映射条目数组首地址
+ *
+ * @note 命中条件只看数组地址：以拷贝方式（dup 为真）登记的节点存的是副本
+ *       地址，用原数组来注销永远找不到；注销也不检查是否仍有句柄在用这些
+ *       条目。属代码现状，本批仅登记不改。
+ */
 void pinctrl_unregister_map(const struct pinctrl_map *map)
 {
     struct pinctrl_maps *maps_node;
@@ -1528,8 +2166,20 @@ void pinctrl_unregister_map(const struct pinctrl_map *map)
 }
 
 /**
- * pinctrl_force_sleep() - turn a given controller device into sleep state
- * @pctldev: pin controller device
+ * @brief 把某个控制器自身切到 sleep 状态
+ *
+ * @details 供系统级睡眠流程调用：控制器自己的 hog 句柄与 sleep 状态都在
+ *          pinctrl_claim_hogs() 里备好，两者都有效（非 ERR_PTR）时用
+ *          pinctrl_commit_state() 直接生效并透传结果；任一不存在就静默
+ *          返回 0，视作无需切换。
+ *
+ * @param[in] pctldev 目标 pin controller 设备
+ *
+ * @return 无需切换返回 0；否则透传 pinctrl_commit_state() 的结果
+ *
+ * @note 判定只用了 IS_ERR，空指针也会被当成有效值送进 commit，
+ *       而两者初值恰恰都是空（kzalloc 出来的设备对象）。属代码现状，
+ *       本批仅登记不改。
  */
 int pinctrl_force_sleep(pinctrl_device_t *pctldev)
 {
@@ -1543,8 +2193,18 @@ int pinctrl_force_sleep(pinctrl_device_t *pctldev)
 EXPORT_SYMBOL_GPL(pinctrl_force_sleep);
 
 /**
- * pinctrl_force_default() - turn a given controller device into default state
- * @pctldev: pin controller device
+ * @brief 把某个控制器自身切回 default 状态
+ *
+ * @details 与 pinctrl_force_sleep() 对称：hog 句柄与 hog_default 都有效
+ *          （非 ERR_PTR）时用 pinctrl_commit_state() 生效并透传结果，
+ *          否则静默返回 0。
+ *
+ * @param[in] pctldev 目标 pin controller 设备
+ *
+ * @return 无需切换返回 0；否则透传 pinctrl_commit_state() 的结果
+ *
+ * @note 同样只判 IS_ERR 不判空，未认领过 hog 的设备对象里两个字段都是空
+ *       指针，此时会把空句柄送进 commit。属代码现状，本批仅登记不改。
  */
 int pinctrl_force_default(pinctrl_device_t *pctldev)
 {
@@ -1558,12 +2218,19 @@ int pinctrl_force_default(pinctrl_device_t *pctldev)
 EXPORT_SYMBOL_GPL(pinctrl_force_default);
 
 /**
- * pinctrl_init_done() - tell pinctrl probe is done
+ * @brief 设备探测完成时把引脚从 init 状态切到 default 状态
  *
- * We'll use this time to switch the pins from "init" to "default" unless the
- * driver selected some other state.
+ * @details 四道前置判断，任一不满足都返回 0 什么都不做：设备的 pins 信息
+ *          不存在；init 状态是错误指针（没有该状态）；当前生效状态已经不是
+ *          init（驱动自己选了别的状态）；default 状态是错误指针。全部通过
+ *          才调 pinctrl_select_state() 选中 default，失败时 dev_err 报
+ *          “无法激活 default 状态”并把错误码返回。
+ *          对 pins 信息里的 p 句柄未判空，直接解引用。
  *
- * @dev: device to that's done probing
+ * @param[in] dev 已完成探测、需要收尾切换引脚状态的设备
+ *
+ * @return 无需切换返回 0；切换成功返回 0；切换失败返回
+ *         pinctrl_select_state() 的错误码
  */
 int pinctrl_init_done(struct device *dev)
 {
@@ -1598,9 +2265,17 @@ int pinctrl_init_done(struct device *dev)
 #ifdef CONFIG_PM
 
 /**
- * pinctrl_pm_select_state() - select pinctrl state for PM
- * @dev: device to select default state for
- * @state: state to set
+ * @brief 电源管理路径上选中指定状态的公共实现
+ *
+ * @details 状态是错误指针（该平台没配这个状态）时静默返回 0；否则拿设备
+ *          pins 信息里记着的句柄调 pinctrl_select_state()，失败时 dev_err
+ *          打印状态名并返回错误码。
+ *          不判 dev->pins 是否为空，判空由三个上层入口负责。
+ *
+ * @param[in] dev   要切换引脚状态的设备
+ * @param[in] state 目标状态，允许是 ERR_PTR 表示不存在
+ *
+ * @return 状态不存在或切换成功返回 0；否则返回 pinctrl_select_state() 的错误码
  */
 static int pinctrl_pm_select_state(struct device *dev, struct pinctrl_state *state)
 {
@@ -1621,8 +2296,14 @@ static int pinctrl_pm_select_state(struct device *dev, struct pinctrl_state *sta
 }
 
 /**
- * pinctrl_pm_select_default_state() - select default pinctrl state for PM
- * @dev: device to select default state for
+ * @brief 电源管理恢复路径：把设备引脚切回 default 状态
+ *
+ * @details 设备的 pins 信息不存在时直接返回 0，否则把 pins 里缓存的
+ *          default 状态交给 pinctrl_pm_select_state()。
+ *
+ * @param[in] dev 要恢复默认引脚配置的设备
+ *
+ * @return 无需处理或切换成功返回 0；否则透传下层错误码
  */
 int pinctrl_pm_select_default_state(struct device *dev)
 {
@@ -1636,8 +2317,14 @@ int pinctrl_pm_select_default_state(struct device *dev)
 EXPORT_SYMBOL_GPL(pinctrl_pm_select_default_state);
 
 /**
- * pinctrl_pm_select_sleep_state() - select sleep pinctrl state for PM
- * @dev: device to select sleep state for
+ * @brief 电源管理挂起路径：把设备引脚切到 sleep 状态
+ *
+ * @details 设备的 pins 信息不存在时直接返回 0，否则把 pins 里缓存的
+ *          sleep 状态交给 pinctrl_pm_select_state()。
+ *
+ * @param[in] dev 要切到睡眠引脚配置的设备
+ *
+ * @return 无需处理或切换成功返回 0；否则透传下层错误码
  */
 int pinctrl_pm_select_sleep_state(struct device *dev)
 {
@@ -1651,8 +2338,14 @@ int pinctrl_pm_select_sleep_state(struct device *dev)
 EXPORT_SYMBOL_GPL(pinctrl_pm_select_sleep_state);
 
 /**
- * pinctrl_pm_select_idle_state() - select idle pinctrl state for PM
- * @dev: device to select idle state for
+ * @brief 电源管理空闲路径：把设备引脚切到 idle 状态
+ *
+ * @details 设备的 pins 信息不存在时直接返回 0，否则把 pins 里缓存的
+ *          idle 状态交给 pinctrl_pm_select_state()。
+ *
+ * @param[in] dev 要进入空闲引脚配置的设备
+ *
+ * @return 无需处理或切换成功返回 0；否则透传下层错误码
  */
 int pinctrl_pm_select_idle_state(struct device *dev)
 {
@@ -1668,6 +2361,20 @@ EXPORT_SYMBOL_GPL(pinctrl_pm_select_idle_state);
 
 #ifdef CONFIG_DEBUG_FS
 
+/**
+ * @brief debugfs 回调：按引脚逐行 dump 本控制器已注册引脚
+ *
+ * @details 先输出已注册引脚总数，再持 pctldev->mutex 按下标遍历 desc 的
+ *          pins 数组，取出编号后用 pin_desc_get() 查描述符；查不到说明
+ *          引脚号空间稀疏，跳过不输出。命中则打印引脚号与名字，若驱动
+ *          提供了 pin_dbg_show 回调，把 seq_file 与原引脚号一并交给它
+ *          追加每引脚的私有信息，最后补一个换行。全程只读，解锁后返回 0。
+ *
+ * @param[in] s    seq_file 输出流，其 private 字段是本控制器设备
+ * @param[in] what seq_file 遍历回调的附加参数，本实现不使用
+ *
+ * @return 恒为 0
+ */
 static int pinctrl_pins_show(struct seq_file *s, void *what)
 {
     pinctrl_device_t         *pctldev = s->private;
@@ -1707,6 +2414,22 @@ static int pinctrl_pins_show(struct seq_file *s, void *what)
 
 DEFINE_SHOW_ATTRIBUTE(pinctrl_pins);
 
+/**
+ * @brief debugfs 回调：dump 本控制器的全部 pin 分组及其成员引脚
+ *
+ * @details 持 pctldev->mutex 后先问驱动的 get_groups_count 拿分组总数并打表头，
+ *          再从序号 0 逐个走：取分组名，若驱动提供 get_group_pins 就调用它
+ *          取成员数组与个数；调用报错的分组打印名字加“取引脚失败”标记，
+ *          否则打印分组名，再逐个成员用 pin_get_name() 取名字打印。
+ *          名字取不到时 WARN，并负责解锁后直接返回 -EINVAL——这是本函数
+ *          唯一的非零出口，其余错误（驱动回调缺失）只是少打信息。
+ *          驱动未提供 get_group_pins 时个数保持 0，只打印分组名行。
+ *
+ * @param[in] s    seq_file 输出流，其 private 字段是本控制器设备
+ * @param[in] what seq_file 遍历回调的附加参数，本实现不使用
+ *
+ * @return 正常输出完毕返回 0；某成员取不到引脚名返回 -EINVAL
+ */
 static int pinctrl_groups_show(struct seq_file *s, void *what)
 {
     pinctrl_device_t         *pctldev = s->private;
@@ -1760,6 +2483,24 @@ static int pinctrl_groups_show(struct seq_file *s, void *what)
 
 DEFINE_SHOW_ATTRIBUTE(pinctrl_groups);
 
+/**
+ * @brief debugfs 回调：dump 本控制器登记的 GPIO 范围
+ *
+ * @details 打表头后持 pctldev->mutex 遍历 gpio_ranges，每段输出范围 id、
+ *          名字与它所覆盖的 gpio 区间（base 到 base 加 npins 减一）。
+ *          引脚列表型范围（带 pins 数组）额外把引脚号逐个列在花括号里，
+ *          分隔符循环走到倒数第二个、末尾单独收尾；线性范围则改为打印
+ *          pin_base 起始的引脚号区间。输出完解锁返回 0。
+ *
+ * @param[in] s    seq_file 输出流，其 private 字段是本控制器设备
+ * @param[in] what seq_file 遍历回调的附加参数，本实现不使用
+ *
+ * @return 恒为 0
+ *
+ * @note 花括号分支直接用 npins 减一作为循环上界，若某段引脚列表范围的
+ *       个数为 0，无符号回绕成巨大上界并且随后越界读一次数组。
+ *       属代码现状，本批仅登记不改。
+ */
 static int pinctrl_gpioranges_show(struct seq_file *s, void *what)
 {
     pinctrl_device_t          *pctldev = s->private;
@@ -1795,6 +2536,19 @@ static int pinctrl_gpioranges_show(struct seq_file *s, void *what)
 
 DEFINE_SHOW_ATTRIBUTE(pinctrl_gpioranges);
 
+/**
+ * @brief debugfs 回调：列出全局已注册的 pin controller 及其能力
+ *
+ * @details 先打表头，然后在 pinctrldev_list_mutex 保护下遍历 pinctrldev_list，
+ *          每个设备打印一行：驱动侧名字，随后按 desc 里是否挂了 pmxops、
+ *          confops 分别打 yes 或 no，表示该控制器是否实现 pinmux 与 pinconf。
+ *          不进入各设备的 pctldev->mutex，只读注册期就固定的字段。
+ *
+ * @param[in] s    seq_file 输出流
+ * @param[in] what seq_file 遍历回调的附加参数，本实现不使用
+ *
+ * @return 恒为 0
+ */
 static int pinctrl_devices_show(struct seq_file *s, void *what)
 {
     pinctrl_device_t *pctldev;
@@ -1829,6 +2583,20 @@ static int pinctrl_devices_show(struct seq_file *s, void *what)
 
 DEFINE_SHOW_ATTRIBUTE(pinctrl_devices);
 
+/**
+ * @brief 把映射类型枚举翻译成供 debugfs 打印的短字符串
+ *
+ * @details 函数内部有一张静态名字表，顺序按枚举值排定（无效、伪状态、
+ *          复用分组、单引脚配置、分组配置）。序号落在表内就返回对应名字，
+ *          否则返回 UNKNOWN，避免越界读表。
+ *
+ * @param[in] type 映射条目或设置项的类型枚举值
+ *
+ * @return 类型对应的可读名字，越界时为 UNKNOWN
+ *
+ * @note 名字表与枚举值的对应关系靠人工维护，枚举一旦插入新项而表未同步，
+ *       打印出的类型名就会错位而不报错。属代码现状，本批仅登记不改。
+ */
 static inline const char *map_type(enum pinctrl_map_type type)
 {
     static const char *const names[] = {
@@ -1842,6 +2610,21 @@ static inline const char *map_type(enum pinctrl_map_type type)
     return names[type];
 }
 
+/**
+ * @brief debugfs 回调：dump 全局映射表里的每一条映射
+ *
+ * @details 打表头后持 pinctrl_maps_mutex，用 for_each_maps 双层宏依次走链表
+ *          节点与节点内条目：每条先打印使用设备名、状态名与 map_type()
+ *          翻译出的类型（同时带原始枚举值），非 DUMMY 型再补一行控制设备名；
+ *          然后 MUX 型交给 pinmux_show_map()、两种 CONFIGS 型交给
+ *          pinconf_show_map() 追加各自细节，其余类型不追加，最后补一个换行。
+ *          遍历结束解锁返回 0，全程只读链表快照。
+ *
+ * @param[in] s    seq_file 输出流
+ * @param[in] what seq_file 遍历回调的附加参数，本实现不使用
+ *
+ * @return 恒为 0
+ */
 static int pinctrl_maps_show(struct seq_file *s, void *what)
 {
     struct pinctrl_maps      *maps_node;
@@ -1882,6 +2665,26 @@ static int pinctrl_maps_show(struct seq_file *s, void *what)
 
 DEFINE_SHOW_ATTRIBUTE(pinctrl_maps);
 
+/**
+ * @brief debugfs 回调：dump 全部 pinctrl 句柄及其展开出来的设置项
+ *
+ * @details 打表头后持 pinctrl_list_mutex 三层遍历：每个句柄打印设备名与
+ *          当前生效状态（没有则打 none）；每个状态缩进打印状态名；
+ *          每条设置项先打印 map_type() 翻译的类型与服务它的控制器名
+ *          （经 pinctrl_dev_get_name() 取），再按类型把细节交给
+ *          pinmux_show_setting() 或 pinconf_show_setting() 追加，未知类型
+ *          不追加内容。遍历结束解锁返回 0。
+ *          只锁了句柄链表，不锁各控制器的 pctldev->mutex，也不锁状态的
+ *          settings 链表。
+ *
+ * @param[in] s    seq_file 输出流
+ * @param[in] what seq_file 遍历回调的附加参数，本实现不使用
+ *
+ * @return 恒为 0
+ *
+ * @note 与并发的状态切换或句柄释放之间存在数据竞争，debugfs 读取时
+ *       可能踩到正在被拆开的设置项。属代码现状，本批仅登记不改。
+ */
 static int pinctrl_show(struct seq_file *s, void *what)
 {
     struct pinctrl         *p;
@@ -1930,8 +2733,23 @@ static int pinctrl_show(struct seq_file *s, void *what)
 
 DEFINE_SHOW_ATTRIBUTE(pinctrl);
 
+/* pinctrl 在 debugfs 里的根目录，由 pinctrl_init_debugfs() 建立 */
 static struct dentry *debugfs_root;
 
+/**
+ * @brief 为单个 pin controller 建立它在 debugfs 下的目录与只读节点
+ *
+ * @details 目录名优先做区分：若驱动侧名字与设备实例名不同，用
+ *          devm_kasprintf 把两者用短横线拼起来（分配失败打 pr_warn 后直接
+ *          放弃）；相同则直接用设备实例名。随后在 pinctrl 根目录下建目录，
+ *          句柄存进 pctldev->device_root，建不出来（错误指针或空）就告警返回。
+ *          目录就绪后固定创建 pins、pingroups、gpio-ranges 三个只读文件，
+ *          把本设备指针作为 seq 回调的 private；再按 desc 是否提供 pmxops、
+ *          confops 分别请 pinmux 与 pinconf 层往同一目录追加各自节点。
+ *          调用点 pinctrl_enable() 已把设备挂上全局链表，这里不额外加锁。
+ *
+ * @param[in] pctldev 需要建立调试目录的 pin controller 设备
+ */
 static void pinctrl_init_device_debugfs(pinctrl_device_t *pctldev)
 {
     struct dentry *device_root;
@@ -1969,11 +2787,30 @@ static void pinctrl_init_device_debugfs(pinctrl_device_t *pctldev)
     }
 }
 
+/**
+ * @brief 递归删掉某个 pin controller 的 debugfs 目录
+ *
+ * @details 只调一次 debugfs_remove_recursive() 摘掉 pctldev->device_root
+ *          及其下全部节点；句柄字段不清空，重复调用会二次删除同一 dentry。
+ *          由 pinctrl_unregister() 在持有 pctldev->mutex 时调用。
+ *
+ * @param[in] pctldev 要清理调试目录的 pin controller 设备
+ */
 static void pinctrl_remove_device_debugfs(pinctrl_device_t *pctldev)
 {
     debugfs_remove_recursive(pctldev->device_root);
 }
 
+/**
+ * @brief 建立 pinctrl 子系统在 debugfs 里的根目录与全局只读节点
+ *
+ * @details 在 debugfs 根部建名为 pinctrl 的目录；失败（错误指针或空）时
+ *          pr_warn 告警并把根句柄置空后返回，后续每设备的目录建在空根下
+ *          由 debugfs 接口自行容错。成功后创建三个只读文件：
+ *          pinctrl-devices 列出控制器、pinctrl-maps 列出映射表、
+ *          pinctrl-handles 列出句柄，三者的 private 都为空，数据源是各自
+ *          加锁遍历的全局链表。由模块初始化函数 pinctrl_init() 调用一次。
+ */
 static void pinctrl_init_debugfs(void)
 {
     debugfs_root = debugfs_create_dir("pinctrl", NULL);
@@ -1991,14 +2828,39 @@ static void pinctrl_init_debugfs(void)
 
 #else /* CONFIG_DEBUG_FS */
 
+/**
+ * @brief 未启用 debugfs 时为单个 pin controller 建目录的空实现
+ *
+ * @param[in] pctldev pin 控制器，未使用
+ */
 static void pinctrl_init_device_debugfs(pinctrl_device_t *pctldev) {}
 
+/**
+ * @brief 未启用 debugfs 时注册 pinctrl 根目录的空实现
+ */
 static void pinctrl_init_debugfs(void) {}
 
+/**
+ * @brief 未启用 debugfs 时删除目录的空实现
+ *
+ * @param[in] pctldev pin 控制器，未使用
+ */
 static void pinctrl_remove_device_debugfs(pinctrl_device_t *pctldev) {}
 
 #endif
 
+/**
+ * @brief 校验控制器核心回调 pctlops 是否具备最低能力
+ *
+ * @details 三项硬性要求：回调表本身存在，且提供 get_groups_count 与
+ *          get_group_name。分组引脚查询与每引脚调试输出都允许缺省。
+ *          由 pinctrl_init_controller() 在分配好设备对象之后、登记引脚
+ *          之前调用，此时设备尚未发布，函数自身不取锁。
+ *
+ * @param[in] pctldev 待校验的 pin controller 设备，其 desc 提供 pctlops 表
+ *
+ * @return 校验通过返回 0；回调表缺失或必备回调为空返回 -EINVAL
+ */
 static int pinctrl_check_ops(pinctrl_device_t *pctldev)
 {
     const struct pinctrl_ops *ops = pctldev->desc->pctlops;
@@ -2011,10 +2873,33 @@ static int pinctrl_check_ops(pinctrl_device_t *pctldev)
 }
 
 /**
- * pinctrl_init_controller() - init a pin controller device
- * @pctldesc: descriptor for this pin controller
- * @dev: parent device for this pin controller
- * @driver_data: private pin controller data for this pin controller
+ * @brief 分配并初始化一个 pin controller 设备对象，但还不对外发布
+ *
+ * @details 先做参数与命名检查：描述符为空或没有名字一律返回 ERR_PTR 包装的
+ *          -EINVAL。kzalloc 出 pinctrl_device_t，失败返回 -ENOMEM；填入 owner、
+ *          desc、driver_data 与 device 指针，初始化引脚描述基数树、
+ *          （按配置）分组基数树与功能基数树、gpio_ranges 与全局链表节点，
+ *          并 mutex_init 每设备互斥锁。
+ *          随后依次做能力校验：pinctrl_check_ops() 必查；desc 带 pmxops 时
+ *          查 pinmux_check_ops()，带 confops 时查 pinconf_check_ops()。
+ *          最后打 pr_debug 并调 pinctrl_register_pins() 把 desc 的全部引脚
+ *          登记进基数树，失败时 dev_err 报错、用 pinctrl_free_pindescs()
+ *          回收已登记的引脚。任一环节出错都汇到统一出口：销毁互斥锁、
+ *          kfree 设备对象并返回 ERR_PTR 包装的错误码。
+ *          pinctrl_register() 与 pinctrl_register_and_init() 共用本函数，
+ *          后者正是为了让驱动先拿到 pctldev 再去解析设备树才引入的。
+ *
+ * @param[in] pctldesc     驱动提供的控制器描述符，本对象只保存其指针不拷贝
+ * @param[in] dev          该 pin controller 对应的物理设备，用于日志与 devres
+ * @param[in] driver_data  驱动私有数据，原样存入供 pinctrl_dev_get_drvdata() 取用
+ *
+ * @return 成功返回初始化好的 pinctrl_device_t；参数非法返回 ERR_PTR 包装的
+ *         -EINVAL；内存不足返回 ERR_PTR 包装的 -ENOMEM；能力校验或引脚登记
+ *         失败返回对应错误码
+ *
+ * @note 设备对象只保存 desc、dev 与 owner 三个指针，既不拷贝描述符也不为
+ *       模块增加引用，驱动侧一旦在注册后释放这些对象就会留下悬空指针。
+ *       属代码现状，本批仅登记不改。
  */
 static pinctrl_device_t *pinctrl_init_controller(struct pinctrl_desc *pctldesc, struct device *dev, void *driver_data)
 {
@@ -2095,6 +2980,25 @@ out_err:
     return ERR_PTR(ret);
 }
 
+/**
+ * @brief 为控制器自身认领它的 hog 状态并立即生效 default
+ *
+ * @details 以 pctldev 自己作为设备调用 create_pinctrl(dev, pctldev)，
+ *          只收它自己服务的映射条目。结果为 -ENODEV 时说明根本没有 hog，
+ *          打 pr_debug 后按成功返回 0，句柄字段留着错误指针；
+ *          其它错误指针则 dev_err 打印并把错误码返回。
+ *          句柄有效时先 kref_get 额外加一次引用（这样普通消费者 put 完
+ *          也不会把 hog 句柄拆掉），再查 default 状态：查到就用
+ *          pinctrl_select_state() 立刻写到硬件，失败仅 dev_err 而不影响
+ *          返回；查不到只打 pr_debug。最后再查一次 sleep 状态存起来备用，
+ *          查不到同样只打调试信息，一律返回 0。
+ *          由 pinctrl_enable() 在把设备发布到全局链表之前调用。
+ *
+ * @param[in] pctldev 要认领 hog 的 pin controller 设备，结果写回其句柄、
+ *                    hog_default 与 hog_sleep 三个字段
+ *
+ * @return 无 hog 或认领成功返回 0；创建句柄失败返回其错误码
+ */
 static int pinctrl_claim_hogs(pinctrl_device_t *pctldev)
 {
     pctldev->p = create_pinctrl(pctldev->dev, pctldev);
@@ -2131,6 +3035,24 @@ static int pinctrl_claim_hogs(pinctrl_device_t *pctldev)
     return 0;
 }
 
+/**
+ * @brief 发布一个已初始化好的 pin controller 设备
+ *
+ * @details 供分两步注册的驱动使用：pinctrl_register_and_init() 之后、
+ *          驱动准备好回调与 GPIO 范围时调用本函数。先 pinctrl_claim_hogs()
+ *          认领 hog 并应用 default 状态；失败时 dev_err 报错、销毁互斥锁并
+ *          kfree 掉设备对象后返回错误码。成功则在 pinctrldev_list_mutex
+ *          保护下把设备追加到全局 pinctrldev_list，解锁后建立该设备的
+ *          debugfs 目录，返回 0。
+ *          不加 pctldev->mutex，因为此刻设备尚未被他人可见。
+ *
+ * @param[in] pctldev 已由 pinctrl_init_controller() 初始化好的设备对象
+ *
+ * @return 发布成功返回 0；认领 hog 失败返回其错误码
+ *
+ * @note hog 认领失败时本函数直接把 pctldev 释放掉，而调用方手里仍握着
+ *       这个指针，只能靠错误码判断它已失效。属代码现状，本批仅登记不改。
+ */
 int pinctrl_enable(pinctrl_device_t *pctldev)
 {
     int error;
@@ -2157,15 +3079,21 @@ int pinctrl_enable(pinctrl_device_t *pctldev)
 EXPORT_SYMBOL_GPL(pinctrl_enable);
 
 /**
- * pinctrl_register() - register a pin controller device
- * @pctldesc: descriptor for this pin controller
- * @dev: parent device for this pin controller
- * @driver_data: private pin controller data for this pin controller
+ * @brief 一步完成 pin controller 的初始化与发布
  *
- * Note that pinctrl_register() is known to have problems as the pin
- * controller driver functions are called before the driver has a
- * pinctrl_device_t handle. To avoid issues later on, please use the
- * new pinctrl_register_and_init() below instead.
+ * @details 先 pinctrl_init_controller() 建对象、校验回调、登记引脚，
+ *          失败时把错误指针原样返回；成功再 pinctrl_enable() 认领 hog 并
+ *          挂上全局链表，其错误码以 ERR_PTR 形式返回。
+ *          已知问题：设备树解析等驱动回调是在驱动还没拿到 pctldev 句柄的
+ *          时候被调用的，驱动只能靠 dev 指针反查自己；需要规避该时序的驱动
+ *          应改用 pinctrl_register_and_init() 加 pinctrl_enable() 的两步式接口。
+ *
+ * @param[in] pctldesc    驱动提供的控制器描述符
+ * @param[in] dev         该 pin controller 对应的物理设备
+ * @param[in] driver_data 驱动私有数据
+ *
+ * @return 成功返回注册好的 pinctrl_device_t；失败返回 ERR_PTR 包装的
+ *         -EINVAL、-ENOMEM 或注册、启用过程中的错误码
  */
 pinctrl_device_t *pinctrl_register(struct pinctrl_desc *pctldesc, struct device *dev, void *driver_data)
 {
@@ -2190,14 +3118,22 @@ pinctrl_device_t *pinctrl_register(struct pinctrl_desc *pctldesc, struct device 
 EXPORT_SYMBOL_GPL(pinctrl_register);
 
 /**
- * pinctrl_register_and_init() - register and init pin controller device
- * @pctldesc: descriptor for this pin controller
- * @dev: parent device for this pin controller
- * @driver_data: private pin controller data for this pin controller
- * @pctldev: pin controller device
+ * @brief 只初始化并发布句柄，把启用留给驱动
  *
- * Note that pinctrl_enable() still needs to be manually called after
- * this once the driver is ready.
+ * @details 调 pinctrl_init_controller() 完成对象分配、回调校验与引脚登记，
+ *          失败时返回其错误码（错误指针里取出的整数值），此时出参不被写入；
+ *          成功后立刻把设备指针输出给驱动，使驱动在后续解析设备树、
+ *          登记 GPIO 范围时就能拿到 pctldev，避免 pinctrl_register() 的
+ *          句柄时序问题。
+ *          本函数不做 hog 认领也不把设备挂上全局链表，驱动准备好之后必须
+ *          自行调用 pinctrl_enable()。
+ *
+ * @param[in]  pctldesc    驱动提供的控制器描述符
+ * @param[in]  dev         该 pin controller 对应的物理设备
+ * @param[in]  driver_data 驱动私有数据
+ * @param[out] pctldev     成功时写入新建的 pin controller 设备指针
+ *
+ * @return 成功返回 0；初始化失败返回其错误码（-EINVAL、-ENOMEM 等）
  */
 int pinctrl_register_and_init(struct pinctrl_desc *pctldesc, struct device *dev, void *driver_data, pinctrl_device_t **pctldev)
 {
@@ -2223,10 +3159,24 @@ int pinctrl_register_and_init(struct pinctrl_desc *pctldesc, struct device *dev,
 EXPORT_SYMBOL_GPL(pinctrl_register_and_init);
 
 /**
- * pinctrl_unregister() - unregister pinmux
- * @pctldev: pin controller to unregister
+ * @brief 注销一个 pin controller，逆序拆掉它的全部登记内容
  *
- * Called by pinmux drivers to unregister a pinmux.
+ * @details 入参为空直接返回。先持 pctldev->mutex 删掉它的 debugfs 目录再解锁；
+ *          随后若 hog 句柄存在且不是错误指针就 pinctrl_put() 归还 claim 时
+ *          多握的那次引用（计数归零会顺带把状态、设置项拆掉）。
+ *          接着按 pinctrldev_list_mutex 外层、pctldev->mutex 内层的顺序取两把锁，
+ *          把设备从全局 pinctrldev_list 摘掉，令后续查表不再命中；
+ *          然后依次 pinmux_generic_free_functions() 释放功能表、
+ *          pinctrl_generic_free_groups() 释放分组表、
+ *          pinctrl_free_pindescs() 按 desc 的引脚数组销毁引脚描述符树，
+ *          最后用 safe 遍历把 gpio_ranges 上每段只做 list_del 摘链（结构体
+ *          归调用方释放）。全部完成后解锁、销毁互斥锁并 kfree 设备对象。
+ *
+ * @param[in] pctldev 要注销的 pin controller 设备
+ *
+ * @note 不检查是否仍有 mux 处于活跃状态（代码里也留着这条 TODO），也不检查
+ *       其它设备是否还握着指向本 pctldev 的设置项；kfree 之后这些引用即悬空。
+ *       属代码现状，本批仅登记不改。
  */
 void pinctrl_unregister(pinctrl_device_t *pctldev)
 {
@@ -2263,6 +3213,16 @@ void pinctrl_unregister(pinctrl_device_t *pctldev)
 
 EXPORT_SYMBOL_GPL(pinctrl_unregister);
 
+/**
+ * @brief 设备资源管理框架回调：注销托管的 pin controller 设备
+ *
+ * @details 把 res 当作存放设备指针的槽，解引用取出 pctldev 后调
+ *          pinctrl_unregister() 做完整拆除。设备解绑时自动触发，
+ *          也可由 devm_pinctrl_unregister() 提前触发。
+ *
+ * @param[in] dev 持有该资源的设备，本实现不使用
+ * @param[in] res 资源记录，实际内容是 pinctrl_device_t 指针所占的槽
+ */
 static void devm_pinctrl_dev_release(struct device *dev, void *res)
 {
     pinctrl_device_t *pctldev = *(pinctrl_device_t **)res;
@@ -2270,6 +3230,22 @@ static void devm_pinctrl_dev_release(struct device *dev, void *res)
     pinctrl_unregister(pctldev);
 }
 
+/**
+ * @brief 资源管理框架的匹配回调：判断某条记录是否握着给定控制器
+ *
+ * @details 把 res 解释成设备指针的槽，槽或槽内指针为空时 WARN 并判为不匹配
+ *          （返回 0）；否则比较槽内指针与 data 是否相同。
+ *
+ * @param[in] dev  设备，本实现不使用
+ * @param[in] res  待匹配的资源记录
+ * @param[in] data 调用方要找的 pin controller 设备指针
+ *
+ * @return 记录中的设备等于 data 返回真，否则返回假
+ *
+ * @note 局部变量用了一个从未定义的结构体标签 pctldev 作为指针类型，
+ *       与被匹配对象的真实类型 pinctrl_device_t 并无关联，只是指针比较
+ *       恰好成立。属代码现状，本批仅登记不改。
+ */
 static int devm_pinctrl_dev_match(struct device *dev, void *res, void *data)
 {
     struct pctldev **r = res;
@@ -2282,15 +3258,19 @@ static int devm_pinctrl_dev_match(struct device *dev, void *res, void *data)
 }
 
 /**
- * devm_pinctrl_register() - Resource managed version of pinctrl_register().
- * @dev: parent device for this pin controller
- * @pctldesc: descriptor for this pin controller
- * @driver_data: private pin controller data for this pin controller
+ * @brief 资源托管版的 pinctrl_register()
  *
- * Returns an error pointer if pincontrol register failed. Otherwise
- * it returns valid pinctrl handle.
+ * @details 先为“存放设备指针的槽”分配一条设备资源记录，分配不到返回
+ *          ERR_PTR 包装的 -ENOMEM；然后正常调 pinctrl_register()，
+ *          失败就回收那条槽并把错误指针原样返回；成功则把设备写进槽、
+ *          登记到 dev 上，之后设备解绑时自动走 pinctrl_unregister()。
  *
- * The pinctrl device will be automatically released when the device is unbound.
+ * @param[in] dev         该 pin controller 对应的物理设备，也是资源的宿主
+ * @param[in] pctldesc    驱动提供的控制器描述符
+ * @param[in] driver_data 驱动私有数据
+ *
+ * @return 注册成功返回 pinctrl_device_t 句柄；否则返回 ERR_PTR 包装的
+ *         -ENOMEM 或 pinctrl_register() 的错误码
  */
 pinctrl_device_t *devm_pinctrl_register(struct device *dev, struct pinctrl_desc *pctldesc, void *driver_data)
 {
@@ -2318,15 +3298,21 @@ pinctrl_device_t *devm_pinctrl_register(struct device *dev, struct pinctrl_desc 
 EXPORT_SYMBOL_GPL(devm_pinctrl_register);
 
 /**
- * devm_pinctrl_register_and_init() - Resource managed pinctrl register and init
- * @dev: parent device for this pin controller
- * @pctldesc: descriptor for this pin controller
- * @driver_data: private pin controller data for this pin controller
+ * @brief 资源托管版的 pinctrl_register_and_init()
  *
- * Returns an error pointer if pincontrol register failed. Otherwise
- * it returns valid pinctrl handle.
+ * @details 先分配存放设备指针的槽，失败返回 -ENOMEM；成功则转调
+ *          pinctrl_register_and_init()，由其把新建的控制器写进出参 pctldev，
+ *          出错时回收槽并透传错误码。一切正常时把出参里的设备指针复制进
+ *          槽并登记到 dev 上，设备解绑时自动 pinctrl_unregister()。
+ *          仍然需要驱动之后自行调用 pinctrl_enable()。
  *
- * The pinctrl device will be automatically released when the device is unbound.
+ * @param[in]  dev         该 pin controller 对应的物理设备，也是资源的宿主
+ * @param[in]  pctldesc    驱动提供的控制器描述符
+ * @param[in]  driver_data 驱动私有数据
+ * @param[out] pctldev     成功时由下层写入新建的 pin controller 设备指针
+ *
+ * @return 成功返回 0；槽分配失败返回 -ENOMEM；否则透传
+ *         pinctrl_register_and_init() 的错误码
  */
 int devm_pinctrl_register_and_init(struct device *dev, struct pinctrl_desc *pctldesc, void *driver_data, pinctrl_device_t **pctldev)
 {
@@ -2355,9 +3341,15 @@ int devm_pinctrl_register_and_init(struct device *dev, struct pinctrl_desc *pctl
 EXPORT_SYMBOL_GPL(devm_pinctrl_register_and_init);
 
 /**
- * devm_pinctrl_unregister() - Resource managed version of pinctrl_unregister().
- * @dev: device for which which resource was allocated
- * @pctldev: the pinctrl device to unregister.
+ * @brief 资源托管版的 pinctrl_unregister()
+ *
+ * @details 不直接调 pinctrl_unregister()，而是用 devm_pinctrl_dev_match 在
+ *          dev 的资源表里找到握着这个 pctldev 的记录并释放之，释放动作
+ *          即 devm_pinctrl_dev_release，效果等同注销。找不到记录时
+ *          由 WARN_ON 打印，函数本身无返回值。
+ *
+ * @param[in] dev     当初分配该资源时使用的设备
+ * @param[in] pctldev 要注销的 pin controller 设备
  */
 void devm_pinctrl_unregister(struct device *dev, pinctrl_device_t *pctldev)
 {
@@ -2366,6 +3358,17 @@ void devm_pinctrl_unregister(struct device *dev, pinctrl_device_t *pctldev)
 
 EXPORT_SYMBOL_GPL(devm_pinctrl_unregister);
 
+/**
+ * @brief pinctrl 子系统的模块初始化入口
+ *
+ * @details 打一条 pr_info 表明核心已就绪，随后调 pinctrl_init_debugfs()
+ *          建立 debugfs 根目录与三个全局节点，恒返回 0，初始化失败不会阻断
+ *          模块加载。本文件末尾用模块声明宏把它登记为模块 init，退出函数
+ *          为空；上游原本想以更早的核心级 initcall 抢在依赖引脚的驱动之前
+ *          初始化，该写法留在恒假预处理分支里不参编。
+ *
+ * @return 恒为 0
+ */
 static int __init pinctrl_init(void)
 {
     pr_info("initialized pinctrl subsystem\n");

@@ -18,7 +18,7 @@
  *
  * @file scsi_disk.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief SCSI disk library
+ * @brief SCSI 磁盘块设备库
  */
 
 #include <libs/scsi_disk.h>
@@ -43,6 +43,20 @@
 #else
 #define DPRINTF(msg...)
 #endif
+
+/**
+ * @brief 块设备读请求处理，按最大传输块数分段读取
+ *
+ * @details 每次最多传输 disk->blks_per_xfer 块；失败时发送 REQUEST SENSE，
+ *          若感知到介质不存在（键 0x02、ASC 0x3a）立即返回 VMM_ERR_NODEV，
+ *          否则最多尝试 3 次。
+ *
+ * @param[in] brq 块请求队列（未使用）
+ * @param[in] r 待处理的读请求
+ * @param[in] private scsi_disk 实例
+ *
+ * @return VMM_OK 表示成功；VMM_ERR_NODEV 表示介质不存在；其余为 SCSI 错误码
+ */
 
 static int scsi_disk_rq_read(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
@@ -97,6 +111,20 @@ static int scsi_disk_rq_read(vmm_block_request_queue_t *brq, vmm_request_t *r, v
     return VMM_OK;
 }
 
+/**
+ * @brief 块设备写请求处理，按最大传输块数分段写入
+ *
+ * @details 每次最多传输 disk->blks_per_xfer 块；失败时发送 REQUEST SENSE，
+ *          若感知到介质不存在（键 0x02、ASC 0x3a）立即返回 VMM_ERR_NODEV，
+ *          否则最多尝试 3 次。
+ *
+ * @param[in] brq 块请求队列（未使用）
+ * @param[in] r 待处理的写请求
+ * @param[in] private scsi_disk 实例
+ *
+ * @return VMM_OK 表示成功；VMM_ERR_NODEV 表示介质不存在；其余为 SCSI 错误码
+ */
+
 static int scsi_disk_rq_write(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     void               *data;
@@ -150,12 +178,38 @@ static int scsi_disk_rq_write(vmm_block_request_queue_t *brq, vmm_request_t *r, 
     return VMM_OK;
 }
 
+/**
+ * @brief 块设备刷新请求处理
+ *
+ * @details SCSI 写命令本身已同步完成，因此这里无需额外操作。
+ *
+ * @param[in] brq 块请求队列（未使用）
+ * @param[in] private scsi_disk 实例（未使用）
+ */
+
 static void scsi_disk_rq_flush(vmm_block_request_queue_t *brq, void *private)
 {
     /* Nothing to do here. */
 }
 
 static vmm_block_request_queue_ops_t scsi_rq_ops = {.read = scsi_disk_rq_read, .write = scsi_disk_rq_write, .flush = scsi_disk_rq_flush};
+
+/**
+ * @brief 创建并注册一个 SCSI 磁盘块设备
+ *
+ * @details 先复位 SCSI 传输层，再查询设备信息，随后分配块设备与请求队列
+ *          并注册到块设备框架；任一步失败都会释放此前已分配的资源。
+ *
+ * @param[in] name 块设备名称
+ * @param[in] lun 逻辑单元号
+ * @param[in] max_pending 请求队列允许的最大未完成请求数
+ * @param[in] blks_per_xfer 单次 SCSI 传输的最大块数
+ * @param[in] dev 父设备指针
+ * @param[in] tr SCSI 传输层操作集合
+ * @param[in] tr_private 传输层私有参数
+ *
+ * @return 成功返回磁盘实例指针；失败返回经 VMM_ERR_RR_PTR 包装的错误指针
+ */
 
 struct scsi_disk *scsi_create_disk(
     const char *name, uint32_t lun, uint32_t max_pending, unsigned short blks_per_xfer, vmm_device_t *dev, struct scsi_transport *tr,
@@ -232,6 +286,16 @@ struct scsi_disk *scsi_create_disk(
 }
 
 VMM_ERR_XPORT_SYMBOL(scsi_create_disk);
+
+/**
+ * @brief 注销并释放 SCSI 磁盘
+ *
+ * @details 依次注销块设备、销毁请求队列并释放块设备与磁盘实例。
+ *
+ * @param[in] disk 要销毁的磁盘实例
+ *
+ * @return VMM_OK 表示成功；disk 为空时返回 VMM_ERR_INVALID
+ */
 
 int scsi_destroy_disk(struct scsi_disk *disk)
 {

@@ -18,7 +18,7 @@
  *
  * @file vmm_timer.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief 定时器子系统实现
+ * @brief 定时器（Timer）子系统实现
  */
 
 #include <arch_cpu_irq.h>
@@ -33,19 +33,18 @@
 #include <vmm_stdio.h>
 #include <vmm_timer.h>
 
-/** Control structure for Timer Subsystem */
 /**
- * @brief 本地定时器控制结构，维护每CPU的定时器事件列表
+ * @brief 每个主机 CPU 的本地定时器控制结构
  */
 struct vmm_timer_local_ctrl {
-    vmm_timecounter_t  tc; /**< 流量控制/定时器芯片 */
-    vmm_clock_chip_t  *cc; /**< cc */
-    bool               started; /**< started成员 */
-    bool               inprocess; /**< inprocess成员 */
-    uint64_t           next_event; /**< next_event成员 */
-    vmm_timer_event_t *curr; /**< 当前值 */
-    vmm_rwlock_t       event_list_lock; /**< event_list_lock成员 */
-    double_list_t      event_list; /**< event_list成员 */
+    vmm_timecounter_t  tc;              /**< 本地时间计数器 */
+    vmm_clock_chip_t  *cc;              /**< 绑定的时钟芯片 */
+    bool               started;         /**< 定时器是否已启动 */
+    bool               inprocess;       /**< 是否正在处理到期事件 */
+    uint64_t           next_event;      /**< 下一次事件到期的时间戳（纳秒） */
+    vmm_timer_event_t *curr;            /**< 当前编程的事件指针 */
+    vmm_rwlock_t       event_list_lock; /**< 保护事件列表的读写锁 */
+    double_list_t      event_list;      /**< 按到期时间排序的活动事件列表 */
 };
 
 static DEFINE_PER_CPU(struct vmm_timer_local_ctrl, tlc);
@@ -53,8 +52,9 @@ static DEFINE_PER_CPU(struct vmm_timer_local_ctrl, tlc);
 static vmm_timecounter_t ref_tc;
 
 /**
- * @brief 获取定时器时钟源的频率
- * @return 频率值（Hz）
+ * @brief          获取当前 CPU 定时器时钟源的频率
+ *
+ * @return         时钟源频率（Hz）；时钟源不存在时返回 0
  */
 uint32_t vmm_timer_clocksource_frequency(void)
 {
@@ -62,8 +62,9 @@ uint32_t vmm_timer_clocksource_frequency(void)
 }
 
 /**
- * @brief 获取定时器时钟芯片的频率
- * @return 频率值（Hz）
+ * @brief          获取当前 CPU 定时器时钟芯片的频率
+ *
+ * @return         时钟芯片频率（Hz）
  */
 uint32_t vmm_timer_clock_chip_frequency(void)
 {
@@ -72,8 +73,12 @@ uint32_t vmm_timer_clock_chip_frequency(void)
 
 #if defined(CONFIG_PROFILE)
 /**
- * @brief 获取用于性能分析的时间戳
- * @return 返回64位无符号整数值
+ * @brief          获取性能分析专用的定时器时间戳
+ *
+ * @return         当前时间戳（纳秒）
+ *
+ * @note           使用不更新 timecounter 状态的读取接口，
+ *                 避免性能分析导致系统挂死
  */
 uint64_t __notrace vmm_timer_timestamp_for_profile(void)
 {
@@ -82,9 +87,11 @@ uint64_t __notrace vmm_timer_timestamp_for_profile(void)
 #endif
 
 /**
- * @brief 将CPU时钟周期数转换为纳秒
- * @param cycles CPU时钟周期数
- * @return 返回64位无符号整数值
+ * @brief          将时钟周期数转换为纳秒
+ *
+ * @param[in]      cycles 相对时间起点 0 的时钟周期数
+ *
+ * @return         换算得到的纳秒数
  */
 uint64_t vmm_timer_cycles_to_ns(uint64_t cycles)
 {
@@ -100,16 +107,19 @@ uint64_t vmm_timer_cycles_to_ns(uint64_t cycles)
 }
 
 /**
- * @brief 将时钟周期差值转换为纳秒
- * @param cycles CPU时钟周期数
- * @return 返回64位无符号整数值
+ * @brief          将以绝对周期值表示的时刻转换为相对当前的纳秒差
+ *
+ * @param[in]      cycles 目标时刻的时钟周期计数值
+ *
+ * @return         从当前时刻到目标时刻的纳秒差；目标早于当前
+ *                 时返回 0
  */
 uint64_t vmm_timer_delta_cycles_to_ns(uint64_t cycles)
 {
     irq_flags_t        flags;
-    uint64_t ns_delta;
-    uint64_t cycles_now;
-    uint64_t cycles_delta;
+    uint64_t           ns_delta;
+    uint64_t           cycles_now;
+    uint64_t           cycles_delta;
     vmm_timecounter_t *tc = &this_cpu(tlc).tc;
 
     arch_cpu_irq_save(flags);
@@ -128,8 +138,9 @@ uint64_t vmm_timer_delta_cycles_to_ns(uint64_t cycles)
 }
 
 /**
- * @brief 定时器 时间戳
- * @return 返回64位无符号整数值
+ * @brief          读取当前 CPU 的定时器时间戳
+ *
+ * @return         当前时间戳（纳秒）
  */
 uint64_t vmm_timer_timestamp(void)
 {
@@ -143,30 +154,33 @@ uint64_t vmm_timer_timestamp(void)
     return ret;
 }
 
-/* Note: This function must be called with tlcp->event_list_lock held. */
 /**
- * @brief 调度定时器的下一个事件
- * @param tlcp TLC指针
+ * @brief          为本地定时器调度下一个最早到期的事件
+ *
+ * @param[in]      tlcp 本地定时器控制结构体指针
+ *
+ * @note           调用者必须持有 tlcp->event_list_lock；定时器
+ *                 未启动、正在处理事件或列表为空时不做任何操作
  */
 static void __timer_schedule_next_event(struct vmm_timer_local_ctrl *tlcp)
 {
     uint64_t           tstamp;
     vmm_timer_event_t *e;
 
-    /* If not started yet or still processing events then we give up */
+    /* 定时器未启动或仍在处理事件时直接返回 */
     if ((tlcp->started == FALSE) || (tlcp->inprocess == TRUE)) {
         return;
     }
 
-    /* If no events, we give up */
+    /* 没有待处理事件时直接返回 */
     if (list_empty(&tlcp->event_list)) {
         return;
     }
 
-    /* Retrieve first event from list of active events */
+    /* 取出活动事件列表中的第一个事件 */
     e          = list_entry(list_first(&tlcp->event_list), vmm_timer_event_t, active_head);
 
-    /* Configure clockevent device for first event */
+    /* 为第一个事件配置时钟芯片 */
     tlcp->curr = e;
     tstamp     = vmm_timer_timestamp();
 
@@ -179,10 +193,13 @@ static void __timer_schedule_next_event(struct vmm_timer_local_ctrl *tlcp)
     }
 }
 
-/* Note: This function must be called with ev->active_lock held. */
 /**
- * @brief   定时器 事件 停止
- * @param ev 定时器事件
+ * @brief          停止一个活动的定时器事件
+ *
+ * @param[in]      ev 定时器事件指针
+ *
+ * @note           调用者必须持有 ev->active_lock；事件未处于活动
+ *                 状态时直接返回
  */
 static void __timer_event_stop(vmm_timer_event_t *ev)
 {
@@ -204,17 +221,19 @@ static void __timer_event_stop(vmm_timer_event_t *ev)
     vmm_write_unlock_irq_restore_lite(&tlcp->event_list_lock, flags);
 }
 
-/* This is called from interrupt context. We need to protect the
- * event list when manipulating it.
- */
 /**
- * @brief 定时器时钟芯片的事件处理函数
- * @param cc 时钟芯片结构体指针
+ * @brief          时钟芯片事件中断处理函数
+ *
+ * @param[in]      cc 时钟芯片结构体指针
+ *
+ * @note           运行在中断上下文；遍历并执行全部已到期的
+ *                 活动事件，随后调度下一个事件，操作事件列表
+ *                 时需要加锁保护
  */
 static void timer_clock_chip_event_handler(vmm_clock_chip_t *cc)
 {
-    irq_flags_t flags;
-    irq_flags_t flags1;
+    irq_flags_t                  flags;
+    irq_flags_t                  flags1;
     vmm_timer_event_t           *e;
     struct vmm_timer_local_ctrl *tlcp = &this_cpu(tlc);
 
@@ -222,42 +241,44 @@ static void timer_clock_chip_event_handler(vmm_clock_chip_t *cc)
 
     tlcp->inprocess = TRUE;
 
-    /* Process expired active events */
+    /* 处理已到期的活动事件 */
     while (!list_empty(&tlcp->event_list)) {
         e = list_entry(list_first(&tlcp->event_list), vmm_timer_event_t, active_head);
 
-        /* Current timestamp */
+        /* 当前时间戳 */
         if (e->expiry_tstamp <= vmm_timer_timestamp()) {
-            /* Unlock event list for processing expired event */
+            /* 解锁事件列表以处理到期事件 */
             vmm_read_unlock_irq_restore_lite(&tlcp->event_list_lock, flags);
-            /* Set current CPU event to NULL */
+            /* 清空当前 CPU 的事件指针 */
             tlcp->curr = NULL;
-            /* Stop expired active event */
+            /* 停止已到期的活动事件 */
             vmm_spin_lock_irq_save_lite(&e->active_lock, flags1);
             __timer_event_stop(e);
             vmm_spin_unlock_irq_restore_lite(&e->active_lock, flags1);
-            /* Call event handler */
+            /* 调用事件处理函数 */
             e->handler(e);
-            /* Lock back event list */
+            /* 重新加锁事件列表 */
             vmm_read_lock_irq_save_lite(&tlcp->event_list_lock, flags);
         } else {
-            /* No more expired events */
+            /* 没有更多到期事件 */
             break;
         }
     }
 
     tlcp->inprocess = FALSE;
 
-    /* Schedule next timer event */
+    /* 调度下一个定时器事件 */
     __timer_schedule_next_event(tlcp);
 
     vmm_read_unlock_irq_restore_lite(&tlcp->event_list_lock, flags);
 }
 
 /**
- * @brief 检查定时器事件是否处于等待状态
- * @param ev 定时器事件
- * @return 条件满足返回TRUE，否则返回FALSE
+ * @brief          检查定时器事件是否处于活动（等待触发）状态
+ *
+ * @param[in]      ev 定时器事件指针
+ *
+ * @return         TRUE 表示事件活动中；参数为空时返回 FALSE
  */
 bool vmm_timer_event_pending(vmm_timer_event_t *ev)
 {
@@ -276,9 +297,11 @@ bool vmm_timer_event_pending(vmm_timer_event_t *ev)
 }
 
 /**
- * @brief 获取定时器事件的到期时间
- * @param ev 定时器事件
- * @return 返回64位无符号整数值
+ * @brief          获取定时器事件的到期时间戳
+ *
+ * @param[in]      ev 定时器事件指针
+ *
+ * @return         事件到期的时间戳（纳秒）；参数为空时返回 0
  */
 uint64_t vmm_timer_event_expiry_time(vmm_timer_event_t *ev)
 {
@@ -297,24 +320,30 @@ uint64_t vmm_timer_event_expiry_time(vmm_timer_event_t *ev)
 }
 
 /**
- * @brief 启动定时器事件（带扩展参数）
- * @param ev 定时器事件
- * @param duration_nsecs 时间值（纳秒）
- * @param ret_expiry_tstamp 用于返回到期时间戳
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          启动定时器事件（可返回计算出的到期时间戳）
+ *
+ * @param[in]      ev               定时器事件指针
+ * @param[in]      duration_nsecs   相对当前的超时时长（纳秒）
+ * @param[out]     ret_expiry_tstamp 可选，回写事件到期时间戳
+ *
+ * @return         VMM_OK 表示启动成功；VMM_ERR_FAIL 表示 ev 为空
+ *
+ * @note           若事件已在活动中会先停止旧事件，再按到期时间
+ *                 升序插入当前 CPU 的事件列表；事件在当前 CPU
+ *                 上触发
  */
 int vmm_timer_event_start2(vmm_timer_event_t *ev, uint64_t duration_nsecs, uint64_t *ret_expiry_tstamp)
 {
     uint32_t                     host_cpu;
     uint64_t                     tstamp;
     bool                         found_pos = FALSE;
-    irq_flags_t flags;
-    irq_flags_t flags1;
+    irq_flags_t                  flags;
+    irq_flags_t                  flags1;
     vmm_timer_event_t           *e = NULL;
     struct vmm_timer_local_ctrl *tlcp;
 
     if (!ev) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     host_cpu = vmm_smp_processor_id();
@@ -360,9 +389,14 @@ int vmm_timer_event_start2(vmm_timer_event_t *ev, uint64_t duration_nsecs, uint6
 }
 
 /**
- * @brief 重新启动已到期的定时器事件
- * @param ev 定时器事件
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          以原有超时时长重新启动定时器事件
+ *
+ * @param[in]      ev 定时器事件指针
+ *
+ * @return         VMM_OK 表示重启成功；VMM_ERR_FAIL 表示 ev 为空
+ *
+ * @note           使用事件上次启动时记录的 duration_nsecs 重新
+ *                 计时
  */
 int vmm_timer_event_restart(vmm_timer_event_t *ev)
 {
@@ -374,9 +408,12 @@ int vmm_timer_event_restart(vmm_timer_event_t *ev)
 }
 
 /**
- * @brief 停止定时器事件
- * @param ev 定时器事件
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          停止一个定时器事件
+ *
+ * @param[in]      ev 定时器事件指针
+ *
+ * @return         VMM_OK 表示停止成功（事件本就不活动也返回
+ *                 VMM_OK）；VMM_ERR_FAIL 表示 ev 为空
  */
 int vmm_timer_event_stop(vmm_timer_event_t *ev)
 {
@@ -396,8 +433,9 @@ int vmm_timer_event_stop(vmm_timer_event_t *ev)
 }
 
 /**
- * @brief 检查定时器是否已启动
- * @return 条件满足返回TRUE，否则返回FALSE
+ * @brief          检查当前 CPU 的定时器是否已启动
+ *
+ * @return         TRUE 表示已启动；否则返回 FALSE
  */
 bool vmm_timer_started(void)
 {
@@ -405,7 +443,10 @@ bool vmm_timer_started(void)
 }
 
 /**
- * @brief 启动定时器
+ * @brief          启动当前 CPU 的定时器
+ *
+ * @note           把时钟芯片切换为单次触发模式，并以
+ *                 min_delta_ns 作为首次事件间隔进行编程
  */
 void vmm_timer_start(void)
 {
@@ -424,7 +465,10 @@ void vmm_timer_start(void)
 }
 
 /**
- * @brief 停止定时器
+ * @brief          停止当前 CPU 的定时器
+ *
+ * @note           把时钟芯片切换为关闭模式并清除启动标志，
+ *                 事件列表中的活动事件仍会保留
  */
 void vmm_timer_stop(void)
 {
@@ -436,31 +480,34 @@ void vmm_timer_stop(void)
 }
 
 /**
- * @brief 定时器子系统初始化启动
- * @param cpu_hotplug CPU热插拔结构体指针
- * @param cpu CPU编号
- * @return 时间值（纳秒）
+ * @brief          CPU 热插拔启动回调：初始化目标 CPU 的本地定时器
+ *
+ * @param[in]      cpu_hotplug CPU 热插拔通知器指针
+ * @param[in]      cpu         正在启动的 CPU 编号
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_NODEV 表示没有可用时钟
+ *                 芯片；否则返回时间计数器初始化错误码
  */
 static int timer_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     int                          rc;
     struct vmm_timer_local_ctrl *tlcp = &per_cpu(tlc, cpu);
 
-    /* Clear timer control structure */
+    /* 清空定时器控制结构 */
     memset(tlcp, 0, sizeof(*tlcp));
 
-    /* Initialize Per CPU event status */
+    /* 初始化当前 CPU 的事件状态 */
     tlcp->started   = FALSE;
     tlcp->inprocess = FALSE;
 
-    /* Initialize Per CPU current event pointer */
+    /* 初始化当前 CPU 的当前事件指针 */
     tlcp->curr      = NULL;
 
-    /* Initialize Per CPU event list */
+    /* 初始化当前 CPU 的事件列表 */
     INIT_RW_LOCK(&tlcp->event_list_lock);
     INIT_LIST_HEAD(&tlcp->event_list);
 
-    /* Bind suitable clockchip to current host CPU */
+    /* 为当前主机 CPU 绑定合适的时钟芯片 */
     tlcp->cc = vmm_clock_chip_bind_best(cpu);
 
     if (!tlcp->cc) {
@@ -468,11 +515,11 @@ static int timer_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
         return VMM_ERR_NODEV;
     }
 
-    /* Update event handler of clockchip */
+    /* 更新时钟芯片的事件处理函数 */
     vmm_clock_chip_set_event_handler(tlcp->cc, &timer_clock_chip_event_handler);
 
-    /* Initialize timecounter wrapper of secondary CPUs
-     * such that time stamps visible on all CPUs is same;
+    /* 初始化从 CPU 的时间计数器包装，使所有 CPU 上
+     * 可见的时间戳保持一致
      */
     if ((rc = vmm_timecounter_init(&tlcp->tc, ref_tc.cs, vmm_timecounter_read(&ref_tc)))) {
         return rc;
@@ -488,30 +535,37 @@ static vmm_cpu_hotplug_notify_t timer_cpu_hotplug = {
 };
 
 /**
- * @brief 初始化定时器
- * @return 时间值（纳秒）
+ * @brief          初始化定时器子系统
+ *
+ * @return         VMM_OK 表示初始化成功；VMM_ERR_NODEV 表示没有
+ *                 可用时钟源；否则返回时间计数器或 CPU 热插拔
+ *                 注册的错误码
+ *
+ * @note           以评级最高的时钟源建立参考时间计数器，保证
+ *                 所有 CPU 的时间戳基准一致；各 CPU 的本地定时器
+ *                 资源在热插拔启动回调中初始化
  */
 int __init vmm_timer_init(void)
 {
     int                rc;
     vmm_clocksource_t *cs;
 
-    /* Find suitable clocksource */
+    /* 查找合适的时钟源 */
     if (!(cs = vmm_clocksource_best())) {
         vmm_printf("%s: No clocksource found\n", __func__);
         return VMM_ERR_NODEV;
     }
 
-    /* Initialize reference timecounter wrapper */
+    /* 初始化参考时间计数器 */
     if ((rc = vmm_timecounter_init(&ref_tc, cs, 0))) {
         return rc;
     }
 
-    /* Start reference timecounter */
+    /* 启动参考时间计数器 */
     if ((rc = vmm_timecounter_start(&ref_tc))) {
         return rc;
     }
 
-    /* Setup hotplug notifier */
+    /* 注册 CPU 热插拔通知器 */
     return vmm_cpu_hotplug_register(&timer_cpu_hotplug, TRUE);
 }

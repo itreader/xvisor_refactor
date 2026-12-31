@@ -60,6 +60,27 @@ struct piix3_ide_device piix3_ide_devices[2] = {
 
 #define PIIX3_BDF(__dev)      (TO_BDF(__dev.bus, __dev.device, __dev.function))
 
+/**
+ * @brief PIIX3 IDE 控制器探测与初始化
+ *
+ * @details 依次检查两套已知 PCI 位置（QEMU 的 00:01.1 与 VMware 的
+ *          00:07.1）：经 0xCF8/0xCFC 读取偏移 0x08 的类代码寄存器，高 16
+ *          位不为 0xFFFF 即认为控制器存在。命中后分配
+ *          ide_host_controller，填入传统 IDE 端口（0x1F0/0x3F6、
+ *          0x170/0x376），调用 ide_initialize() 探测通道与驱动器，再把存在
+ *          的驱动器逐个交给 ide_add_drive() 注册到块层，并在日志中打印型号
+ *          与容量。函数只初始化第一个命中的控制器。
+ *
+ * @param[in] dev 匹配到的设备实例，会记录到各驱动器的 dev 字段
+ *
+ * @return VMM_OK 表示找到并初始化成功；VMM_ERR_FAIL 表示未找到控制器或
+ *         添加驱动器失败；VMM_ERR_NOMEM 表示控制器内存分配失败；
+ *         VMM_ERR_NODEV 表示 ide_initialize() 失败
+ *
+ * @note ide_add_drive() 失败时直接返回，已分配的 controller 未释放，属
+ *       代码现状，本批仅登记不改。
+ */
+
 static int piix3_ide_probe(vmm_device_t *dev)
 {
     struct ide_host_controller *controller;
@@ -135,10 +156,24 @@ static vmm_driver_t piix3_ide_driver = {
     .probe       = piix3_ide_probe,
 };
 
+/**
+ * @brief PIIX3 IDE 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 piix3_ide_driver，匹配 "piix3_ide" 节点。
+ *
+ * @return VMM_OK 表示注册成功；否则为驱动框架返回的错误码
+ */
+
 static int __init piix3_ide_init(void)
 {
     return vmm_device_driver_register_driver(&piix3_ide_driver);
 }
+
+/**
+ * @brief PIIX3 IDE 驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 piix3_ide_driver。
+ */
 
 static void piix3_ide_exit(void)
 {

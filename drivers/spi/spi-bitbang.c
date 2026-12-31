@@ -63,6 +63,21 @@ struct spi_bitbang_cs {
         struct spi_transfer *);
 };
 
+/**
+ * @brief 以 8 位字为单位执行一次 spi_transfer
+ *
+ * @details 循环直到 len 字节全部处理完：有发送缓冲区时取出一个字节，
+ *          调用 txrx_word 完成一次全双工字传输，有接收缓冲区时写回结果。
+ *          tx_buf / rx_buf 允许为 NULL（只发或只收）。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] txrx_word 字传输回调
+ * @param[in] ns 半周期延时（纳秒），由回调使用
+ * @param[in,out] t 传输描述，tx_buf/rx_buf/len/bits_per_word 被使用
+ *
+ * @return 实际传输的字节数（等于 t->len）
+ */
+
 static unsigned bitbang_txrx_8(
     struct spi_device *spi, uint32_t (*txrx_word)(struct spi_device *spi, unsigned nsecs, uint32_t word, uint8_t bits), unsigned ns,
     struct spi_transfer *t)
@@ -90,6 +105,20 @@ static unsigned bitbang_txrx_8(
 
     return t->len - count;
 }
+
+/**
+ * @brief 以 16 位字为单位执行一次 spi_transfer
+ *
+ * @details 每次处理 2 字节，循环条件为剩余长度大于 1，保证不会越界访问
+ *          半字；余数字节不传输。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] txrx_word 字传输回调
+ * @param[in] ns 半周期延时（纳秒）
+ * @param[in,out] t 传输描述
+ *
+ * @return 实际传输的字节数，即 t->len 减去剩余未处理的字节
+ */
 
 static unsigned bitbang_txrx_16(
     struct spi_device *spi, uint32_t (*txrx_word)(struct spi_device *spi, unsigned nsecs, uint32_t word, uint8_t bits), unsigned ns,
@@ -119,6 +148,20 @@ static unsigned bitbang_txrx_16(
     return t->len - count;
 }
 
+/**
+ * @brief 以 32 位字为单位执行一次 spi_transfer
+ *
+ * @details 每次处理 4 字节，循环条件为剩余长度大于 3；不足 4 字节的尾部
+ *          不传输。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] txrx_word 字传输回调
+ * @param[in] ns 半周期延时（纳秒）
+ * @param[in,out] t 传输描述
+ *
+ * @return 实际传输的字节数，即 t->len 减去剩余未处理的字节
+ */
+
 static unsigned bitbang_txrx_32(
     struct spi_device *spi, uint32_t (*txrx_word)(struct spi_device *spi, unsigned nsecs, uint32_t word, uint8_t bits), unsigned ns,
     struct spi_transfer *t)
@@ -146,6 +189,21 @@ static unsigned bitbang_txrx_32(
 
     return t->len - count;
 }
+
+/**
+ * @brief 根据传输参数的位宽选择逐字收发例程并计算半周期延时
+ *
+ * @details 位宽优先取 t->bits_per_word，为 0 时回退到 spi->bits_per_word；
+ *          不大于 8、16、32 位时分别选择 bitbang_txrx_8/16/32，超过 32 位
+ *          返回 -EINVAL。时钟优先取 t->speed_hz，为 0 时回退到
+ *          spi->max_speed_hz；nsecs = (1e9 / 2) / hz，若该值超过
+ *          MAX_UDELAY_MS 对应的纳秒上限则返回 -EINVAL。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in] t 传输描述，可为 NULL（此时全部使用设备默认值）
+ *
+ * @return 0 表示成功；位宽或延时超范围返回 -EINVAL
+ */
 
 int spi_bitbang_setup_transfer(struct spi_device *spi, struct spi_transfer *t)
 {
@@ -195,7 +253,18 @@ int spi_bitbang_setup_transfer(struct spi_device *spi, struct spi_transfer *t)
 EXPORT_SYMBOL_GPL(spi_bitbang_setup_transfer);
 
 /**
- * spi_bitbang_setup - default setup for per-word I/O loops
+ * @brief 逐字 I/O 模式的默认 setup 实现
+ *
+ * @details 若 spi->controller_state 为空则分配并挂上 spi_bitbang_cs；
+ *          按 SPI_CPOL|SPI_CPHA 从 bitbang->txrx_word 表中选择字传输回调，
+ *          缺失则返回 -EINVAL；随后调用 setup_transfer 计算延时参数。
+ *          最后在 bitbang->lock 保护下，若控制器空闲则先取消片选并延时
+ *          半个时钟周期。
+ *
+ * @param[in] spi 目标 SPI 设备
+ *
+ * @return 0 表示成功；内存不足返回 -ENOMEM，参数非法返回 -EINVAL，
+ *         或透传 setup_transfer 的错误码
  */
 int spi_bitbang_setup(struct spi_device *spi)
 {
@@ -252,7 +321,9 @@ int spi_bitbang_setup(struct spi_device *spi)
 EXPORT_SYMBOL_GPL(spi_bitbang_setup);
 
 /**
- * spi_bitbang_cleanup - default cleanup for per-word I/O loops
+ * @brief 逐字 I/O 模式的默认 cleanup 实现：释放设备控制器状态
+ *
+ * @param[in] spi 目标 SPI 设备，其 controller_state 被释放
  */
 void spi_bitbang_cleanup(struct spi_device *spi)
 {
@@ -260,6 +331,17 @@ void spi_bitbang_cleanup(struct spi_device *spi)
 }
 
 EXPORT_SYMBOL_GPL(spi_bitbang_cleanup);
+
+/**
+ * @brief 默认的逐字传输入口，转调当前选定的 txrx_bufs 例程
+ *
+ * @details 从 controller_state 取出 nsecs 与 txrx_word，调用 txrx_bufs。
+ *
+ * @param[in] spi 目标 SPI 设备
+ * @param[in,out] t 传输描述
+ *
+ * @return txrx_bufs 返回的实际传输字节数
+ */
 
 static int spi_bitbang_bufs(struct spi_device *spi, struct spi_transfer *t)
 {
@@ -271,16 +353,14 @@ static int spi_bitbang_bufs(struct spi_device *spi, struct spi_transfer *t)
 
 /*----------------------------------------------------------------------*/
 
-/*
- * SECOND PART ... simple transfer queue runner.
+/**
+ * @brief 消息队列开始处理前调用，标记控制器忙
  *
- * This costs a task context per controller, running the queue by
- * performing each transfer in sequence.  Smarter hardware can queue
- * several DMA transfers at once, and process several controller queues
- * in parallel; this driver doesn't match such hardware very well.
+ * @details 在 bitbang->lock 保护下置 busy = 1，避免 setup 期间并发操作片选。
  *
- * Drivers can provide word-at-a-time i/o primitives, or provide
- * transfer-at-a-time ones to leverage dma or fifo hardware.
+ * @param[in] spi SPI 控制器
+ *
+ * @return 恒为 0
  */
 
 static int spi_bitbang_prepare_hardware(struct spi_master *spi)
@@ -296,6 +376,26 @@ static int spi_bitbang_prepare_hardware(struct spi_master *spi)
 
     return 0;
 }
+
+/**
+ * @brief 逐条执行一条 spi_message 中的全部 spi_transfer
+ *
+ * @details 实现要点：
+ *          1. 遍历 m->transfers，若某 transfer 指定了 speed_hz 或
+ *             bits_per_word 则先调用 setup_transfer 更新参数；
+ *          2. cs_change 为真时先激活片选并延时；
+ *          3. 校验 tx_buf/rx_buf 至少有一个，否则以 -EINVAL 结束；
+ *          4. 调用 txrx_bufs 传输，累加 actual_length；返回值不等于
+ *             t->len 时，若为非负则转为 -EREMOTEIO 并终止；
+ *          5. 处理 delay_usecs，并在需要时于消息中途短暂取消片选；
+ *          6. 结束后视情况取消片选，调用 spi_finalize_current_message。
+ *          延时使用固定的 100 纳秒（代码中的 FIXME 已注明该值不准确）。
+ *
+ * @param[in] master SPI 控制器
+ * @param[in,out] m 待处理的消息，status 与 actual_length 会被更新
+ *
+ * @return 0 表示全部传输成功，否则为负错误码
+ */
 
 static int spi_bitbang_transfer_one(struct spi_master *master, struct spi_message *m)
 {
@@ -419,6 +519,16 @@ static int spi_bitbang_transfer_one(struct spi_master *master, struct spi_messag
     return status;
 }
 
+/**
+ * @brief 消息队列处理完毕后调用，清除控制器忙标志
+ *
+ * @details 在 bitbang->lock 保护下置 busy = 0。
+ *
+ * @param[in] spi SPI 控制器
+ *
+ * @return 恒为 0
+ */
+
 static int spi_bitbang_unprepare_hardware(struct spi_master *spi)
 {
     struct spi_bitbang *bitbang;
@@ -436,32 +546,24 @@ static int spi_bitbang_unprepare_hardware(struct spi_master *spi)
 /*----------------------------------------------------------------------*/
 
 /**
- * spi_bitbang_start - start up a polled/bitbanging SPI master driver
- * @bitbang: driver handle
+ * @brief 启动一个轮询/位翻转（bitbang）SPI 控制器驱动
  *
- * Caller should have zero-initialized all parts of the structure, and then
- * provided callbacks for chip selection and I/O loops.  If the master has
- * a transfer method, its final step should call spi_bitbang_transfer; or,
- * that's the default if the transfer routine is not initialized.  It should
- * also set up the bus number and number of chipselects.
+ * @details 实现要点：
+ *          1. 校验 master 与 chipselect 回调非空，否则返回 -EINVAL；
+ *          2. 初始化 bitbang->lock；未指定 mode_bits 时补上
+ *             SPI_CPOL | SPI_CPHA | bitbang->flags；
+ *          3. 若控制器已自带 transfer 回调则拒绝重复接管；
+ *          4. 安装 prepare/unprepare/transfer_one_message 三个回调；
+ *          5. 未提供 txrx_bufs 时启用默认的逐字路径，并在 master 未指定
+ *             setup 时安装 spi_bitbang_setup / spi_bitbang_cleanup；
+ *          6. 调用 spi_register_master 注册控制器。
  *
- * For i/o loops, provide callbacks either per-word (for bitbanging, or for
- * hardware that basically exposes a shift register) or per-spi_transfer
- * (which takes better advantage of hardware like fifos or DMA engines).
+ * @param[in,out] bitbang 驱动私有结构，回调与 master 字段会被使用
  *
- * Drivers using per-word I/O loops should use (or call) spi_bitbang_setup,
- * spi_bitbang_cleanup and spi_bitbang_setup_transfer to handle those spi
- * master methods.  Those methods are the defaults if the bitbang->txrx_bufs
- * routine isn't initialized.
+ * @return 恒为 0
  *
- * This routine registers the spi_master, which will process requests in a
- * dedicated task, keeping IRQs unblocked most of the time.  To stop
- * processing those requests, call spi_bitbang_stop().
- *
- * On success, this routine will take a reference to master. The caller is
- * responsible for calling spi_bitbang_stop() to decrement the reference and
- * spi_master_put() as counterpart of spi_alloc_master() to prevent a memory
- * leak.
+ * @note spi_register_master 失败时虽然调用了 spi_master_put，但仍返回 0，
+ *       调用者无法感知注册失败。
  */
 int spi_bitbang_start(struct spi_bitbang *bitbang)
 {
@@ -515,7 +617,13 @@ int spi_bitbang_start(struct spi_bitbang *bitbang)
 EXPORT_SYMBOL_GPL(spi_bitbang_start);
 
 /**
- * spi_bitbang_stop - stops the task providing spi communication
+ * @brief 停止 bitbang 控制器并注销 SPI master
+ *
+ * @details 调用 spi_unregister_master 注销 bitbang->master。
+ *
+ * @param[in] bitbang 驱动私有结构
+ *
+ * @return 恒为 0
  */
 int spi_bitbang_stop(struct spi_bitbang *bitbang)
 {

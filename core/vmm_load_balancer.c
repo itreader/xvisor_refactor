@@ -19,7 +19,7 @@
  * @file vmm_load_balancer.c
  * @author Jean-Christophe Dubois (jcd@tribudubois.net)
  * @author Anup Patel (anup@brainfault.org)
- * @brief Hypervisor负载均衡实现
+ * @brief Hypervisor 负载均衡器（Load Balancer）实现
  */
 
 #include <vmm_completion.h>
@@ -38,26 +38,31 @@
  * @brief 负载均衡器控制结构，管理算法注册和调度周期
  */
 struct vmm_load_balancer_ctrl {
-    vmm_mutex_t                    curr_algo_lock; /**< curr_algo_lock成员 */
-    struct vmm_load_balancer_algo *curr_algo; /**< curr_algo成员 */
-    vmm_mutex_t                    algo_list_lock; /**< algo_list_lock成员 */
-    double_list_t                  algo_list; /**< algo_list成员 */
-    vmm_completion_t               load_balancer_cmpl; /**< load_balancer_cmpl成员 */
-    vmm_thread_t                  *load_balancer_thread; /**< load_balancer_thread成员 */
+    vmm_mutex_t                    curr_algo_lock;       /**< 保护当前算法的互斥锁 */
+    struct vmm_load_balancer_algo *curr_algo;            /**< 当前生效的负载均衡算法 */
+    vmm_mutex_t                    algo_list_lock;       /**< 保护已注册算法链表的互斥锁 */
+    double_list_t                  algo_list;            /**< 已注册的负载均衡算法链表 */
+    vmm_completion_t               load_balancer_cmpl;   /**< 负载均衡线程的周期触发完成量 */
+    vmm_thread_t                  *load_balancer_thread; /**< 负载均衡器线程 */
 };
 
 static struct vmm_load_balancer_ctrl lbctrl;
 
 /**
- * @brief 负载均衡器主线程函数
- * @param data 用户自定义数据指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          负载均衡器主线程函数
+ *
+ * @param[in]      data 线程私有数据（未使用）
+ *
+ * @return         恒为 VMM_OK（线程不会退出主循环）
+ *
+ * @note           每轮等待完成量超时 CONFIG_LOAD_BALANCER_PERIOD_SECS 秒后
+ *                 执行一次均衡；在线 CPU 少于 2 个时跳过本轮
  */
 static int load_balancer_main(void *data)
 {
     uint64_t tstamp;
 
-    while (1) {
+    for (;;) {
         tstamp = LOAD_BALANCER_PERIOD;
         vmm_completion_wait_timeout(&lbctrl.load_balancer_cmpl, &tstamp);
 
@@ -77,29 +82,37 @@ static int load_balancer_main(void *data)
     return VMM_OK;
 }
 
+/**
+ * @brief          获取当前生效的负载均衡算法
+ *
+ * @return         当前算法指针；尚未设置时返回 NULL
+ */
 struct vmm_load_balancer_algo *vmm_load_balancer_current_algo(void)
 {
-    struct vmm_load_balancer_algo *ret; /**< 返回值 */
+    struct vmm_load_balancer_algo *ret;
 
     vmm_mutex_lock(&lbctrl.curr_algo_lock);
-    ret = lbctrl.curr_algo; /**< lbctrl.curr_algo成员 */
+    ret = lbctrl.curr_algo;
     vmm_mutex_unlock(&lbctrl.curr_algo_lock);
 
-    return ret; /**< 返回值 */
+    return ret;
 }
 
 /**
- * @brief 选择最佳的负载均衡算法
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          从已注册算法中选出评分（rating）最高者
+ *
+ * @return         评分最高的算法指针；链表为空时返回 NULL
+ *
+ * @note           调用者必须持有 algo_list_lock
  */
 static struct vmm_load_balancer_algo *__load_balancer_best_algo(void)
 {
     uint32_t                       best_rating;
-    struct vmm_load_balancer_algo *algo = NULL;
+    struct vmm_load_balancer_algo *algo      = NULL;
     struct vmm_load_balancer_algo *best_algo = NULL;
 
-    best_rating = 0;
-    best_algo   = NULL;
+    best_rating                              = 0;
+    best_algo                                = NULL;
     list_for_each_entry(algo, &lbctrl.algo_list, head)
     {
         if (best_rating < algo->rating) {
@@ -112,20 +125,25 @@ static struct vmm_load_balancer_algo *__load_balancer_best_algo(void)
 }
 
 /**
- * @brief 注册负载均衡算法
- * @param lbalgo 负载均衡算法指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          注册负载均衡算法
+ *
+ * @param[in]      lbalgo 待注册的算法指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 lbalgo 为空；
+ *                 VMM_ERR_EXIST 表示该算法已注册；其它为启动新算法时的错误码
+ *
+ * @note           注册后若出现评分更高的算法，将启动新算法并停止原算法
  */
 int vmm_load_balancer_register_algo(struct vmm_load_balancer_algo *lbalgo)
 {
     int                            rc = VMM_OK;
     bool                           found;
-    struct vmm_load_balancer_algo *algo = NULL;
+    struct vmm_load_balancer_algo *algo      = NULL;
     struct vmm_load_balancer_algo *best_algo = NULL;
 
     /* Sanity checks */
     if (!lbalgo) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     /* Lock algo list */
@@ -157,7 +175,7 @@ int vmm_load_balancer_register_algo(struct vmm_load_balancer_algo *lbalgo)
     vmm_mutex_lock(&lbctrl.curr_algo_lock);
 
     if (best_algo && lbctrl.curr_algo != best_algo) {
-        if (best_algo->start) {
+        if (best_algo->start != NULL) {
             rc = best_algo->start(best_algo);
         }
 
@@ -179,20 +197,25 @@ int vmm_load_balancer_register_algo(struct vmm_load_balancer_algo *lbalgo)
 }
 
 /**
- * @brief 注销负载均衡算法
- * @param lbalgo 负载均衡算法指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          注销负载均衡算法
+ *
+ * @param[in]      lbalgo 待注销的算法指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数无效；
+ *                 VMM_ERR_NOTAVAIL 表示该算法未注册；其它为启动新算法时的错误码
+ *
+ * @note           注销后重新选择评分最高的算法；若注销的是当前算法则先停止之
  */
 int vmm_load_balancer_unregister_algo(struct vmm_load_balancer_algo *lbalgo)
 {
     int                            rc = VMM_OK;
     bool                           found;
-    struct vmm_load_balancer_algo *algo = NULL;
+    struct vmm_load_balancer_algo *algo      = NULL;
     struct vmm_load_balancer_algo *best_algo = NULL;
 
     /* Sanity checks */
     if (!lbalgo || !lbalgo->balance) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     /* Lock algo list */
@@ -217,7 +240,7 @@ int vmm_load_balancer_unregister_algo(struct vmm_load_balancer_algo *lbalgo)
     vmm_mutex_lock(&lbctrl.curr_algo_lock);
 
     if (lbctrl.curr_algo == lbalgo) {
-        if (lbctrl.curr_algo->stop) {
+        if (lbctrl.curr_algo->stop != NULL) {
             lbctrl.curr_algo->stop(lbctrl.curr_algo);
         }
 
@@ -236,7 +259,7 @@ int vmm_load_balancer_unregister_algo(struct vmm_load_balancer_algo *lbalgo)
     vmm_mutex_lock(&lbctrl.curr_algo_lock);
 
     if (best_algo && lbctrl.curr_algo != best_algo) {
-        if (best_algo->start) {
+        if (best_algo->start != NULL) {
             rc = best_algo->start(best_algo);
         }
 
@@ -258,8 +281,11 @@ int vmm_load_balancer_unregister_algo(struct vmm_load_balancer_algo *lbalgo)
 }
 
 /**
- * @brief 初始化负载均衡器
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化负载均衡器
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示线程创建失败；其它为线程错误码
+ *
+ * @note           创建负载均衡线程并将其亲和性绑定到当前 CPU
  */
 int __init vmm_load_balancer_init(void)
 {

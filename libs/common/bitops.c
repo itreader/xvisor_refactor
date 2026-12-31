@@ -18,7 +18,7 @@
  *
  * @file bitops.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Implementation of generic bit operations.
+ * @brief 通用位操作实现
  *
  * The source has been largely adapted from:
  * linux-xxx/lib/find_next_bit.c
@@ -40,8 +40,22 @@ arch_spinlock_t __atomic_hash[ATOMIC_HASH_SIZE] = {
 
 #define BITOP_WORD(nr) ((nr) / BITS_PER_LONG)
 
-/*
- * Find the next set bit in a memory region.
+/**
+ * @brief 在内存位图中查找从 offset 起第一个置位的位
+ *
+ * @details 先把 offset 向下对齐到 BITS_PER_LONG 边界并跳过对齐部分,
+ *          再逐字扫描, 找到非零字后用 __ffs() 定位字内位序;
+ *          末尾不足一整字的位通过掩码屏蔽。
+ *
+ * @param[in] addr 位图起始地址, 按 uint64_t 字访问
+ * @param[in] size 位图的总位数
+ * @param[in] offset 搜索起始位下标
+ *
+ * @return 找到时返回置位位的下标; 没有置位位或 offset >= size 时返回 size
+ *
+ * @note 位图需按 uint64_t 对齐且末尾整字可读。此外字内位宽取自
+ *       BITS_PER_LONG 而指针按 uint64_t 递增, 在 BITS_PER_LONG 为 32 的
+ *       架构上字偏移会多算一倍。属代码现状，本批仅登记不改。
  */
 uint64_t find_next_bit(const uint64_t *addr, uint64_t size, uint64_t offset)
 {
@@ -98,9 +112,21 @@ found_middle:
     return result + __ffs(tmp);
 }
 
-/*
- * This implementation of find_{first,next}_zero_bit was stolen from
- * Linus' asm-alpha/bitops.h.
+/**
+ * @brief 在内存位图中查找从 offset 起第一个清零的位
+ *
+ * @details 与 find_next_bit() 结构相同, 但把对齐部分之前的位按已清零
+ *          处理 (置 1), 逐字扫描时以字取反后是否非零判断有无零位,
+ *          最后用 ffz() 定位字内第一个零位。
+ *
+ * @param[in] addr 位图起始地址, 按 uint64_t 字访问
+ * @param[in] size 位图的总位数
+ * @param[in] offset 搜索起始位下标
+ *
+ * @return 找到时返回清零位的下标; 没有清零位或 offset >= size 时返回 size
+ *
+ * @note 位图需按 uint64_t 对齐且末尾整字可读, 并同样受 BITS_PER_LONG
+ *       与 uint64_t 字宽不一致的影响。
  */
 uint64_t find_next_zero_bit(const uint64_t *addr, uint64_t size, uint64_t offset)
 {
@@ -157,8 +183,18 @@ found_middle:
     return result + ffz(tmp);
 }
 
-/*
- * Find the first set bit in a memory region.
+/**
+ * @brief 在内存位图中查找第一个置位的位
+ *
+ * @details 从起始地址逐字扫描, 命中非零字后用 __ffs() 定位;
+ *          末尾不完整的字先屏蔽无效高位再判断。
+ *
+ * @param[in] addr 位图起始地址, 按 uint64_t 字访问
+ * @param[in] size 位图的总位数
+ *
+ * @return 第一个置位位的下标; 全部为 0 时返回 size
+ *
+ * @note 位图需按 uint64_t 对齐且末尾整字可读。
  */
 uint64_t find_first_bit(const uint64_t *addr, uint64_t size)
 {
@@ -189,8 +225,18 @@ found:
     return result + __ffs(tmp);
 }
 
-/*
- * Find the first cleared bit in a memory region.
+/**
+ * @brief 在内存位图中查找第一个清零的位
+ *
+ * @details 从起始地址逐字取反扫描, 命中后用 ffz() 定位字内零位;
+ *          末尾不完整的字先把无效高位按已置位处理再判断。
+ *
+ * @param[in] addr 位图起始地址, 按 uint64_t 字访问
+ * @param[in] size 位图的总位数
+ *
+ * @return 第一个清零位的下标; 全部为 1 时返回 size
+ *
+ * @note 位图需按 uint64_t 对齐且末尾整字可读。
  */
 uint64_t find_first_zero_bit(const uint64_t *addr, uint64_t size)
 {
@@ -220,6 +266,20 @@ uint64_t find_first_zero_bit(const uint64_t *addr, uint64_t size)
 found:
     return result + ffz(tmp);
 }
+
+/**
+ * @brief 在内存位图中查找最后一个置位的位
+ *
+ * @details 若 size 不是字宽整数倍, 先检查末字中有效位部分;
+ *          随后从后向前逐字扫描, 命中后用 __fls() 定位字内最高置位位。
+ *
+ * @param[in] addr 位图起始地址, 按 uint64_t 字访问
+ * @param[in] size 位图的总位数
+ *
+ * @return 最后一个置位位的下标; 全部为 0 时返回 size
+ *
+ * @note 位图需按 uint64_t 对齐且末尾整字可读。
+ */
 
 uint64_t find_last_bit(const uint64_t *addr, uint64_t size)
 {

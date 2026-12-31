@@ -54,11 +54,23 @@ int initrd_device_tree_update(uint64_t start, uint64_t end);
 
 static inline void initrd_ram_backed_device_destroy(void) {}
 
+/**
+ * @brief 未启用块设备 INITRD 时取得 RAM 后备设备的桩
+ *
+ * @return 恒为 NULL
+ */
 static inline struct ram_backed_device *initrd_ram_backed_device_get(void)
 {
     return NULL;
 }
 
+/**
+ * @brief 未启用块设备 INITRD 时更新设备树里 INITRD 位置的桩
+ *
+ * @param[in] start INITRD 起始地址，本实现未使用
+ * @param[in] end   INITRD 结束地址，本实现未使用
+ * @return 恒为 `VMM_ERR_NOSYS`
+ */
 static inline int initrd_device_tree_update(uint64_t start, uint64_t end)
 {
     return VMM_ERR_NOSYS;

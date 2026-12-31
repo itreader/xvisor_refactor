@@ -42,8 +42,12 @@
 #include <linux/atomic.h>
 
 /**
- * phy_print_status - Convenience function to print out the current phy status
- * @phydev: the phy_device struct
+ * @brief 打印 PHY 当前的链路状态
+ *
+ * @details 链路已建立时输出速度与全/半双工信息，否则输出 Link is Down；
+ *          设备名取自内嵌 device 的 dev_name。
+ *
+ * @param[in] phydev 目标 PHY 设备
  */
 void phy_print_status(struct phy_device *phydev)
 {
@@ -55,13 +59,14 @@ void phy_print_status(struct phy_device *phydev)
 }
 
 /**
- * phy_clear_interrupt - Ack the phy device's interrupt
- * @phydev: the phy_device struct
+ * @brief 清除 PHY 中断
  *
- * If the @phydev driver has an ack_interrupt function, call it to
- * ack and clear the phy device's interrupt.
+ * @details 若驱动提供了 ack_interrupt 回调则调用它应答并清除中断，
+ *          否则视为成功、不做任何操作。
  *
- * Returns 0 on success on < 0 on error.
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 回调结果，未提供回调时返回 0
  */
 static int phy_clear_interrupt(struct phy_device *phydev)
 {
@@ -75,11 +80,15 @@ static int phy_clear_interrupt(struct phy_device *phydev)
 }
 
 /**
- * phy_config_interrupt - configure the PHY device for the requested interrupts
- * @phydev: the phy_device struct
- * @interrupts: interrupt flags to configure for this @phydev
+ * @brief 按请求配置 PHY 中断
  *
- * Returns 0 on success on < 0 on error.
+ * @details 先记录 @c phydev->interrupts，若驱动实现 config_intr 则调用它
+ *          完成硬件配置。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，interrupts 字段被更新
+ * @param[in] interrupts 中断使能标志（PHY_INTERRUPT_ENABLED/DISABLED）
+ *
+ * @return 回调结果，未提供回调时返回 0
  */
 static int phy_config_interrupt(struct phy_device *phydev, uint32_t interrupts)
 {
@@ -95,12 +104,14 @@ static int phy_config_interrupt(struct phy_device *phydev, uint32_t interrupts)
 }
 
 /**
- * phy_aneg_done - return auto-negotiation status
- * @phydev: target phy_device struct
+ * @brief 查询自协商是否完成
  *
- * Description: Reads the status register and returns 0 either if
- *   auto-negotiation is incomplete, or if there was an error.
- *   Returns BMSR_ANEGCOMPLETE if auto-negotiation is done.
+ * @details 读取 BMSR，读失败时返回负错误码；成功时返回 BMSR 中的
+ *          BMSR_ANEGCOMPLETE 位，调用者可据其是否为零判断协商结果。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 读失败返回负错误码，否则返回 BMSR_ANEGCOMPLETE 位（0 或非 0）
  */
 static inline int phy_aneg_done(struct phy_device *phydev)
 {
@@ -161,14 +172,15 @@ static const struct phy_setting settings[] = {
 #define MAX_NUM_SETTINGS ARRAY_SIZE(settings)
 
 /**
- * phy_find_setting - find a PHY settings array entry that matches speed & duplex
- * @speed: speed to match
- * @duplex: duplex to match
+ * @brief 在速率/双工表中查找匹配项
  *
- * Description: Searches the settings array for the setting which
- *   matches the desired speed and duplex, and returns the index
- *   of that setting.  Returns the index of the last setting if
- *   none of the others match.
+ * @details 线性扫描 settings 数组，找到 speed 与 duplex 同时相等的表项即返回
+ *          其下标；没有匹配时返回最后一个表项（10M 半双工）的下标。
+ *
+ * @param[in] speed 目标速率
+ * @param[in] duplex 目标双工模式
+ *
+ * @return 匹配表项下标，无匹配时返回 MAX_NUM_SETTINGS - 1
  */
 static inline int phy_find_setting(int speed, int duplex)
 {
@@ -182,14 +194,16 @@ static inline int phy_find_setting(int speed, int duplex)
 }
 
 /**
- * phy_find_valid - find a PHY setting that matches the requested features mask
- * @idx: The first index in settings[] to search
- * @features: A mask of the valid settings
+ * @brief 从指定位置起查找 PHY 能力支持的第一项设置
  *
- * Description: Returns the index of the first valid setting less
- *   than or equal to the one pointed to by idx, as determined by
- *   the mask in features.  Returns the index of the last setting
- *   if nothing else matches.
+ * @details settings 表按速率从高到低排列，函数从 @p idx 向后扫描，返回
+ *          第一个 setting 位与 @p features 有交集的表项下标；扫描到末尾仍
+ *          无交集时返回最后一项下标。
+ *
+ * @param[in] idx 起始下标
+ * @param[in] features PHY 支持的能力位图（通常为 phydev->supported）
+ *
+ * @return 首个可用表项下标，无可用项时返回 MAX_NUM_SETTINGS - 1
  */
 static inline int phy_find_valid(int idx, uint32_t features)
 {
@@ -201,12 +215,13 @@ static inline int phy_find_valid(int idx, uint32_t features)
 }
 
 /**
- * phy_sanitize_settings - make sure the PHY is set to supported speed and duplex
- * @phydev: the target phy_device struct
+ * @brief 把 PHY 的速率与双工修正到其能力范围内
  *
- * Description: Make sure the PHY is set to supported speeds and
- *   duplexes.  Drop down by one in this order:  1000/FULL,
- *   1000/HALF, 100/FULL, 100/HALF, 10/FULL, 10/HALF.
+ * @details 若 supported 中不含 SUPPORTED_Autoneg，则强制关闭自协商；随后
+ *          以当前 speed/duplex 定位表项，再向后寻找第一个被 supported 支持
+ *          的设置并回写，从而在强制模式下退到可用的最高速率/双工组合。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，autoneg/speed/duplex 可能被修改
  */
 static void phy_sanitize_settings(struct phy_device *phydev)
 {
@@ -226,16 +241,18 @@ static void phy_sanitize_settings(struct phy_device *phydev)
 
 #if 0
 /**
- * phy_ethtool_sset - generic ethtool sset function, handles all the details
- * @phydev: target phy_device struct
- * @cmd: ethtool_cmd
+ * @brief 按 ethtool 请求设置 PHY 参数（未编译）
  *
- * A few notes about parameter checking:
- * - We don't set port or transceiver, so we don't care what they
- *   were set to.
- * - phy_start_aneg() will make sure forced settings are sane, and
- *   choose the next best ones from the ones selected, so we don't
- *   care if ethtool tries to give us bad values.
+ * @details 该函数位于 @c \#if 0 中，当前不参与编译。逻辑为：校验 PHY 地址，
+ *          用 supported 裁剪 advertising；校验自协商取值，自协商开启时要求
+ *          广告掩码非空，关闭时要求速率与双工合法；随后写回 autoneg、speed、
+ *          advertising（同步 ADVERTISED_Autoneg 位）与 duplex，并调用
+ *          phy_start_aneg 重新启动协商。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，参数被就地更新
+ * @param[in] cmd ethtool 请求
+ *
+ * @return 成功返回 0，参数非法返回 -EINVAL
  */
 int phy_ethtool_sset(struct phy_device *phydev, struct ethtool_cmd *cmd)
 {
@@ -283,6 +300,19 @@ int phy_ethtool_sset(struct phy_device *phydev, struct ethtool_cmd *cmd)
 }
 EXPORT_SYMBOL(phy_ethtool_sset);
 
+/**
+ * @brief 读取 PHY 参数填充 ethtool 结构（未编译）
+ *
+ * @details 该函数位于 @c \#if 0 中，当前不参与编译。逻辑为把 supported、
+ *          advertising、speed、duplex、autoneg 以及端口类型 PORT_MII、PHY
+ *          地址、收发器类型（内部/外部）写入 @p cmd。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[out] cmd 待填充的 ethtool 命令结构
+ *
+ * @return 恒返回 0
+ */
+
 int phy_ethtool_gset(struct phy_device *phydev, struct ethtool_cmd *cmd)
 {
     cmd->supported = phydev->supported;
@@ -302,14 +332,20 @@ int phy_ethtool_gset(struct phy_device *phydev, struct ethtool_cmd *cmd)
 EXPORT_SYMBOL(phy_ethtool_gset);
 
 /**
- * phy_mii_ioctl - generic PHY MII ioctl interface
- * @phydev: the phy_device struct
- * @ifr: &struct ifreq for socket ioctl's
- * @cmd: ioctl cmd to execute
+ * @brief PHY 的通用 MII ioctl 接口（未编译）
  *
- * Note that this function is currently incompatible with the
- * PHYCONTROL layer.  It changes registers without regard to
- * current state.  Use at own risk.
+ * @details 该函数位于 @c \#if 0 中，当前不参与编译。SIOCGMIIPHY 回填 PHY
+ *          地址后与 SIOCGMIIREG 一起走总线读；SIOCSMIIREG 在目标地址匹配时
+ *          根据 BMCR 更新 autoneg/duplex/speed，或缓存 MII_ADVERTISE 的写入
+ *          值，然后写寄存器，若写的是带 RESET 的 BMCR 还会重新扫描 fixup 并
+ *          调用驱动的 config_init；SIOCSHWTSTAMP 在驱动提供 hwtstamp 时转交，
+ *          否则与其他命令一样返回 -EOPNOTSUPP。
+ *
+ * @param[in,out] phydev 目标 PHY 设备，可能更新 autoneg/speed/duplex/advertising
+ * @param[in,out] ifr socket ioctl 请求，携带 mii_ioctl_data
+ * @param[in] cmd ioctl 命令
+ *
+ * @return 成功返回 0，不支持的命令返回 -EOPNOTSUPP
  */
 int phy_mii_ioctl(struct phy_device *phydev,
                   struct ifreq *ifr, int cmd)
@@ -389,13 +425,16 @@ EXPORT_SYMBOL(phy_mii_ioctl);
 #endif
 
 /**
- * phy_start_aneg - start auto-negotiation for this PHY device
- * @phydev: the phy_device struct
+ * @brief 启动 PHY 自协商或强制模式配置
  *
- * Description: Sanitizes the settings (if we're not autonegotiating
- *   them), and then calls the driver's config_aneg function.
- *   If the PHYCONTROL Layer is operating, we change the state to
- *   reflect the beginning of Auto-negotiation or forcing.
+ * @details 持锁执行：自协商关闭时先调用 phy_sanitize_settings 修正速率与
+ *          双工，再调用驱动的 config_aneg；失败直接解锁返回。成功且状态
+ *          不是 PHY_HALTED 时，按自协商开关把状态置为 PHY_AN 或 PHY_FORCING，
+ *          并设置相应的链路超时。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
+ *
+ * @return 驱动 config_aneg 的结果，负值表示失败
  */
 int phy_start_aneg(struct phy_device *phydev)
 {
@@ -429,17 +468,13 @@ out_unlock:
 }
 
 /**
- * phy_start_machine - start PHY state machine tracking
- * @phydev: the phy_device struct
- * @handler: callback function for state change notifications
+ * @brief 启动 PHY 状态机
  *
- * Description: The PHY infrastructure can run a state machine
- *   which tracks whether the PHY is starting up, negotiating,
- *   etc.  This function starts the timer which tracks the state
- *   of the PHY.  If you want to be notified when the state changes,
- *   pass in the callback @handler, otherwise, pass NULL.  If you
- *   want to maintain your own state machine, do not call this
- *   function.
+ * @details 记录状态变化回调后，把 state_queue 延迟 1 秒（HZ）投递到系统
+ *          工作队列，此后状态机按 PHY_STATE_TIME 周期自行续排。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
+ * @param[in] handler 状态变化通知回调，可为 NULL
  */
 void phy_start_machine(struct phy_device *phydev, void (*handler)(struct net_device *))
 {
@@ -449,12 +484,12 @@ void phy_start_machine(struct phy_device *phydev, void (*handler)(struct net_dev
 }
 
 /**
- * phy_stop_machine - stop the PHY state machine tracking
- * @phydev: target phy_device struct
+ * @brief 停止 PHY 状态机
  *
- * Description: Stops the state machine timer, sets the state to UP
- *   (unless it wasn't up yet). This function must be called BEFORE
- *   phy_detach.
+ * @details 同步取消延迟工作，加锁后把高于 PHY_UP 的状态回退为 PHY_UP，
+ *          解锁后清除状态变化回调。必须在 phy_detach 之前调用。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
  */
 void phy_stop_machine(struct phy_device *phydev)
 {
@@ -472,13 +507,12 @@ void phy_stop_machine(struct phy_device *phydev)
 }
 
 /**
- * phy_error - enter HALTED state for this PHY device
- * @phydev: target phy_device struct
+ * @brief 把 PHY 置为 HALTED 状态
  *
- * Moves the PHY to the HALTED state in response to a read
- * or write error, and tells the controller the link is down.
- * Must not be called from interrupt context, or while the
- * phydev->lock is held.
+ * @details 在读写出错时调用，持锁把状态改为 PHY_HALTED 后解锁。
+ *          不可在中断上下文或已持有 phydev->lock 时调用。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
  */
 static void phy_error(struct phy_device *phydev)
 {
@@ -488,12 +522,17 @@ static void phy_error(struct phy_device *phydev)
 }
 
 /**
- * phy_interrupt - PHY interrupt handler
- * @irq: interrupt line
- * @phy_dat: phy_device pointer
+ * @brief PHY 中断处理函数
  *
- * Description: When a PHY interrupt occurs, the handler disables
- * interrupts, and schedules a work task to clear the interrupt.
+ * @details 若 PHY 已处于 HALTED 状态则返回 IRQ_NONE，表示中断不属于本设备；
+ *          否则立即禁止该中断线（避免在中断上下文写 MDIO 总线）、累加
+ *          irq_disable 计数，并把 phy_queue 工作排入系统工作队列，由
+ *          phy_change 完成清除与恢复。
+ *
+ * @param[in] irq 中断号
+ * @param[in] phy_dat 注册中断时传入的 phy_device 指针
+ *
+ * @return 已处理返回 IRQ_HANDLED，非本设备中断返回 IRQ_NONE
  */
 static irqreturn_t phy_interrupt(int irq, void *phy_dat)
 {
@@ -516,8 +555,14 @@ static irqreturn_t phy_interrupt(int irq, void *phy_dat)
 }
 
 /**
- * phy_enable_interrupts - Enable the interrupts from the PHY side
- * @phydev: target phy_device struct
+ * @brief 在 PHY 侧使能中断
+ *
+ * @details 先清除可能挂起的中断，再以 PHY_INTERRUPT_ENABLED 配置中断；
+ *          任一步失败立即返回该错误。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，否则返回负错误码
  */
 static int phy_enable_interrupts(struct phy_device *phydev)
 {
@@ -535,8 +580,14 @@ static int phy_enable_interrupts(struct phy_device *phydev)
 }
 
 /**
- * phy_disable_interrupts - Disable the PHY interrupts from the PHY side
- * @phydev: target phy_device struct
+ * @brief 在 PHY 侧关闭中断并清除挂起状态
+ *
+ * @details 先以 PHY_INTERRUPT_DISABLED 配置中断，再清除挂起中断；任一失败
+ *          都会把 PHY 置为 HALTED 状态（phy_error）并返回错误码。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 成功返回 0，失败返回负错误码
  */
 static int phy_disable_interrupts(struct phy_device *phydev)
 {
@@ -565,14 +616,15 @@ phy_err:
 }
 
 /**
- * phy_start_interrupts - request and enable interrupts for a PHY device
- * @phydev: target phy_device struct
+ * @brief 申请并使能 PHY 中断
  *
- * Description: Request the interrupt for the given PHY.
- *   If this fails, then we set irq to PHY_POLL.
- *   Otherwise, we enable the interrupts in the PHY.
- *   This should only be called with a valid IRQ number.
- *   Returns 0 on success or < 0 on error.
+ * @details 先把 irq_disable 计数清零，再以共享方式申请中断；申请失败时打印
+ *          告警并把 phydev->irq 改为 PHY_POLL（退化为轮询）后返回成功。
+ *          申请成功则调用 phy_enable_interrupts 使能中断。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
+ *
+ * @return 成功或退化为轮询返回 0，使能中断失败返回负错误码
  */
 int phy_start_interrupts(struct phy_device *phydev)
 {
@@ -594,8 +646,15 @@ int phy_start_interrupts(struct phy_device *phydev)
 EXPORT_SYMBOL(phy_start_interrupts);
 
 /**
- * phy_stop_interrupts - disable interrupts from a PHY device
- * @phydev: target phy_device struct
+ * @brief 关闭并释放 PHY 中断
+ *
+ * @details 先关闭 PHY 侧中断，失败时置 PHY 为 HALTED；随后释放中断线，
+ *          同步取消可能挂起的 phy_queue 工作，并按 irq_disable 计数逐次
+ *          调用 enable_irq，补偿 phy_interrupt 中被禁止但未恢复的中断。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 关闭中断步骤的结果，0 表示成功
  */
 int phy_stop_interrupts(struct phy_device *phydev)
 {
@@ -632,8 +691,15 @@ int phy_stop_interrupts(struct phy_device *phydev)
 EXPORT_SYMBOL(phy_stop_interrupts);
 
 /**
- * phy_change - Scheduled by the phy_interrupt/timer to handle PHY changes
- * @work: work_struct that describes the work to be done
+ * @brief 处理 PHY 中断后续工作的延迟任务
+ *
+ * @details 若驱动提供 did_interrupt 且判定中断不来自本 PHY，则仅恢复中断线
+ *          后返回；否则先关闭 PHY 中断，把 RUNNING/NOLINK 状态改为
+ *          PHY_CHANGELINK，恢复中断线并在未挂起时重新使能中断，最后取消并
+ *          立即重排状态机，使其尽快处理链路变化。任一步失败都会把 PHY 置为
+ *          HALTED。
+ *
+ * @param[in] work 内嵌于 phy_device 的 phy_queue 工作项
  */
 void phy_change(struct work_struct *work)
 {
@@ -689,8 +755,12 @@ phy_err:
 }
 
 /**
- * phy_stop - Bring down the PHY link, and stop checking the status
- * @phydev: target phy_device struct
+ * @brief 停止 PHY，关闭链路检查与中断
+ *
+ * @details 持锁执行：已处于 HALTED 则直接返回；若中断号有效，先关闭 PHY
+ *          中断并清除挂起中断；最后把状态置为 PHY_HALTED。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
  */
 void phy_stop(struct phy_device *phydev)
 {
@@ -721,14 +791,13 @@ out_unlock:
 }
 
 /**
- * phy_start - start or restart a PHY device
- * @phydev: target phy_device struct
+ * @brief 启动或重启 PHY 状态机
  *
- * Description: Indicates the attached device's readiness to
- *   handle PHY-related work.  Used during startup to start the
- *   PHY, and after a call to phy_stop() to resume operation.
- *   Also used to indicate the MDIO bus has cleared an error
- *   condition.
+ * @details 持锁按当前状态推进：PHY_STARTING 转为 PHY_PENDING，PHY_READY 转为
+ *          PHY_UP，PHY_HALTED 转为 PHY_RESUMING，其余状态保持不变。用于设备
+ *          启动时以及 phy_stop 之后恢复运行。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
  */
 void phy_start(struct phy_device *phydev)
 {
@@ -754,8 +823,21 @@ void phy_start(struct phy_device *phydev)
 }
 
 /**
- * phy_state_machine - Handle the state machine
- * @work: work_struct that describes the work to be done
+ * @brief PHY 状态机主体，按当前状态推进链路管理
+ *
+ * @details 持锁处理各状态：PHY_UP 请求重新自协商并复位超时；PHY_AN 读取链路
+ *          与协商结果，链路断开转 PHY_NOLINK，协商完成转 PHY_RUNNING，超时则
+ *          再次自协商（带 PHY_HAS_MAGICANEG 时立即退出 switch）；PHY_NOLINK
+ *          检测到链路恢复则转 PHY_RUNNING；PHY_FORCING 用 genphy_update_link
+ *          检查链路，超时后重新自协商；PHY_RUNNING 在轮询模式下转为
+ *          PHY_CHANGELINK 以重读状态；PHY_CHANGELINK 按新链路状态在
+ *          PHY_RUNNING/PHY_NOLINK 间切换并重新使能中断；PHY_HALTED 关闭载波；
+ *          PHY_RESUMING 重新使能中断并依据协商状态恢复到 AN/RUNNING/NOLINK。
+ *          每个分支都会在状态跃迁时同步载波并调用 adjust_link 通知驱动。
+ *          解锁后按需调用 phy_start_aneg，出错则进入 HALTED，最后按
+ *          PHY_STATE_TIME 重新排队。
+ *
+ * @param[in] work 内嵌于 phy_device 的 state_queue 延迟工作项
  */
 void phy_state_machine(struct work_struct *work)
 {
@@ -964,6 +1046,8 @@ void phy_state_machine(struct work_struct *work)
             }
 
             break;
+        default:
+            break;
     }
 
     mutex_unlock(&phydev->lock);
@@ -979,6 +1063,16 @@ void phy_state_machine(struct work_struct *work)
     queue_delayed_work(system_power_efficient_wq, &phydev->state_queue, PHY_STATE_TIME * HZ);
 }
 
+/**
+ * @brief 由 MAC 通知 PHY 链路状态变化
+ *
+ * @details 先同步取消可能正在执行的 phy_queue 工作，写入新的链路状态，
+ *          再重新调度该工作，使 phy_change 按新状态处理。
+ *
+ * @param[in,out] phydev 目标 PHY 设备
+ * @param[in] new_link 新的链路状态（非零表示已连接）
+ */
+
 void phy_mac_interrupt(struct phy_device *phydev, int new_link)
 {
     cancel_work_sync(&phydev->phy_queue);
@@ -987,6 +1081,19 @@ void phy_mac_interrupt(struct phy_device *phydev, int new_link)
 }
 
 EXPORT_SYMBOL(phy_mac_interrupt);
+
+/**
+ * @brief 通过 Clause 22 寄存器间接选中 MMD 的目标寄存器
+ *
+ * @details 依次向 MII_MMD_CTRL 写 MMD 设备号、向 MII_MMD_DATA 写目标寄存器
+ *          地址，最后向 MII_MMD_CTRL 写入 @c devad | MII_MMD_CTRL_NOINCR，
+ *          选中“数据访问、地址不自增”功能，为后续读写 MMD 数据寄存器做准备。
+ *
+ * @param[in] bus MII 总线
+ * @param[in] prtad 目标 MMD 寄存器地址
+ * @param[in] devad MMD 设备号
+ * @param[in] addr PHY 在总线上的地址
+ */
 
 static inline void mmd_phy_indirect(struct mii_bus *bus, int prtad, int devad, int addr)
 {
@@ -1001,19 +1108,18 @@ static inline void mmd_phy_indirect(struct mii_bus *bus, int prtad, int devad, i
 }
 
 /**
- * phy_read_mmd_indirect - reads data from the MMD registers
- * @phydev: the PHY device
- * @prtad: MMD Address
- * @devad: MMD DEVAD
- * @addr: PHY address on the MII bus
+ * @brief 间接读取 MMD 寄存器
  *
- * Description: it reads data from the MMD registers (clause 22 to access to
- * clause 45) of the specified phy address.
- * To read these register we have:
- * 1) Write reg 13 // DEVAD
- * 2) Write reg 14 // MMD Address
- * 3) Write reg 13 // MMD Data Command for MMD DEVAD
- * 3) Read  reg 14 // Read MMD data
+ * @details 驱动提供 read_mmd_indirect 钩子时直接调用（适用于不支持标准
+ *          Clause 45 间接访问的 PHY）；否则先用 mmd_phy_indirect 选中目标，
+ *          再从 MII_MMD_DATA 读出数据。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] prtad 目标 MMD 寄存器地址
+ * @param[in] devad MMD 设备号
+ * @param[in] addr PHY 在总线上的地址
+ *
+ * @return 读到的寄存器值，负值表示失败
  */
 static int phy_read_mmd_indirect(struct phy_device *phydev, int prtad, int devad, int addr)
 {
@@ -1033,20 +1139,16 @@ static int phy_read_mmd_indirect(struct phy_device *phydev, int prtad, int devad
 }
 
 /**
- * phy_write_mmd_indirect - writes data to the MMD registers
- * @phydev: the PHY device
- * @prtad: MMD Address
- * @devad: MMD DEVAD
- * @addr: PHY address on the MII bus
- * @data: data to write in the MMD register
+ * @brief 间接写入 MMD 寄存器
  *
- * Description: Write data from the MMD registers of the specified
- * phy address.
- * To write these register we have:
- * 1) Write reg 13 // DEVAD
- * 2) Write reg 14 // MMD Address
- * 3) Write reg 13 // MMD Data Command for MMD DEVAD
- * 3) Write reg 14 // Write MMD data
+ * @details 驱动提供 write_mmd_indirect 钩子时直接调用；否则先用
+ *          mmd_phy_indirect 选中目标，再把 @p data 写入 MII_MMD_DATA。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] prtad 目标 MMD 寄存器地址
+ * @param[in] devad MMD 设备号
+ * @param[in] addr PHY 在总线上的地址
+ * @param[in] data 待写入的数据
  */
 static void phy_write_mmd_indirect(struct phy_device *phydev, int prtad, int devad, int addr, uint32_t data)
 {
@@ -1063,14 +1165,19 @@ static void phy_write_mmd_indirect(struct phy_device *phydev, int prtad, int dev
 }
 
 /**
- * phy_init_eee - init and check the EEE feature
- * @phydev: target phy_device struct
- * @clock_stop_enable: PHY may stop the clock during LPI
+ * @brief 检查并初始化节能以太网（EEE）功能
  *
- * Description: it checks if the Energy-Efficient Ethernet (EEE)
- * is supported by looking at the MMD registers 3.20 and 7.60/61
- * and it programs the MMD register 3.0 setting the "Clock stop enable"
- * bit if required.
+ * @details 仅当 PHY 工作在全双工且接口为 MII/GMII/RGMII 时继续：先读链路
+ *          状态以取得正确的速率/双工，再读 MMD 3.20 的 EEE 能力，能力为空
+ *          则判定不支持；随后读取对端与本端的 EEE 广告，取三者交集判断当前
+ *          协商速率是否支持 EEE。若 @p clock_stop_enable 为真，还会在 PCS
+ *          CTRL1 中置位时钟停止使能位。接口不满足或能力不匹配时返回
+ *          -EPROTONOSUPPORT。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] clock_stop_enable 是否允许 PHY 在 LPI 期间停止 xMII 时钟
+ *
+ * @return EEE 可用返回 0，不支持返回 -EPROTONOSUPPORT，读写失败返回负错误码
  */
 int phy_init_eee(struct phy_device *phydev, bool clock_stop_enable)
 {
@@ -1153,11 +1260,14 @@ eee_exit:
 EXPORT_SYMBOL(phy_init_eee);
 
 /**
- * phy_get_eee_err - report the EEE wake error count
- * @phydev: target phy_device struct
+ * @brief 读取 EEE 唤醒错误计数
  *
- * Description: it is to report the number of time where the PHY
- * failed to complete its normal wake sequence.
+ * @details 读取 MMD 3 的 MDIO_PCS_EEE_WK_ERR 寄存器，返回 PHY 未能正常完成
+ *          唤醒序列的次数。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ *
+ * @return 错误计数值，负值表示读取失败
  */
 int phy_get_eee_err(struct phy_device *phydev)
 {
@@ -1168,12 +1278,17 @@ EXPORT_SYMBOL(phy_get_eee_err);
 
 #if 0
 /**
- * phy_ethtool_get_eee - get EEE supported and status
- * @phydev: target phy_device struct
- * @data: ethtool_eee data
+ * @brief 读取 EEE 能力与状态（未编译）
  *
- * Description: it reportes the Supported/Advertisement/LP Advertisement
- * capabilities.
+ * @details 该函数位于 @c \#if 0 中，当前不参与编译。逻辑为依次读取 MMD 3.20
+ *          的能力、MMD 7 的本端广告与对端广告，转换为 ethtool 表示后填入
+ *          @p data 的 supported/advertised/lp_advertised 字段，任一读取失败
+ *          立即返回其错误码。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[out] data 待填充的 ethtool EEE 数据
+ *
+ * @return 成功返回 0，读取失败返回负错误码
  */
 int phy_ethtool_get_eee(struct phy_device *phydev, struct ethtool_eee *data)
 {
@@ -1211,11 +1326,15 @@ int phy_ethtool_get_eee(struct phy_device *phydev, struct ethtool_eee *data)
 EXPORT_SYMBOL(phy_ethtool_get_eee);
 
 /**
- * phy_ethtool_set_eee - set EEE supported and status
- * @phydev: target phy_device struct
- * @data: ethtool_eee data
+ * @brief 设置 EEE 广告（未编译）
  *
- * Description: it is to program the Advertisement EEE register.
+ * @details 该函数位于 @c \#if 0 中，当前不参与编译。逻辑为把 ethtool 的
+ *          advertised 掩码转换为 MMD 表示，写入 AN MMD 的 EEE 广告寄存器。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] data 期望的 EEE 设置
+ *
+ * @return 恒返回 0（未检查写入结果）
  */
 int phy_ethtool_set_eee(struct phy_device *phydev, struct ethtool_eee *data)
 {
@@ -1229,6 +1348,18 @@ int phy_ethtool_set_eee(struct phy_device *phydev, struct ethtool_eee *data)
 }
 EXPORT_SYMBOL(phy_ethtool_set_eee);
 
+/**
+ * @brief 设置 PHY 的唤醒（WoL）配置（未编译）
+ *
+ * @details 该函数位于 @c \#if 0 中，当前不参与编译；驱动实现 set_wol 时转交，
+ *          否则返回 -EOPNOTSUPP。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[in] wol 唤醒配置
+ *
+ * @return 驱动结果，未实现时返回 -EOPNOTSUPP
+ */
+
 int phy_ethtool_set_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol)
 {
     if (phydev->drv->set_wol)
@@ -1237,6 +1368,16 @@ int phy_ethtool_set_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol)
     return -EOPNOTSUPP;
 }
 EXPORT_SYMBOL(phy_ethtool_set_wol);
+
+/**
+ * @brief 读取 PHY 的唤醒（WoL）配置（未编译）
+ *
+ * @details 该函数位于 @c \#if 0 中，当前不参与编译；驱动实现 get_wol 时
+ *          调用它填充 @p wol，否则不做任何操作。
+ *
+ * @param[in] phydev 目标 PHY 设备
+ * @param[out] wol 用于输出唤醒配置
+ */
 
 void phy_ethtool_get_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol)
 {

@@ -24,6 +24,13 @@
  **    distribution.
  **
  **
+ ** @file memcpy.c
+ ** @brief memcpy() 的标准 C89 兼容实现
+ **
+ ** @details 先按目标地址对齐、以 32 或 64 位机器字批量拷贝；源与目标
+ **          对齐不一致时用移位拼接相邻字，尾部不足一个字的部分按字节
+ **          补齐。不检查源与目标区域是否重叠，重叠时应改用 memmove。
+ **
  ** Description: Implementation of the standard library function memcpy.
  **             This implementation of memcpy() is ANSI-C89 compatible.
  **
@@ -290,21 +297,23 @@ typedef uint32_t UIntN;
         COPY_REMAINING(count &(TYPE_WIDTH - 1));                                                                                                     \
     }
 
-/********************************************************************
- **
- ** void *memcpy(void *dest, const void *src, size_t count)
- **
- ** Args:     dest        - pointer to destination buffer
- **           src         - pointer to source buffer
- **           count       - number of bytes to copy
- **
- ** Return:   A pointer to destination buffer
- **
- ** Purpose:  Copies count bytes from src to dest.
- **           No overlap check is performed.
- **
- *******************************************************************/
-
+/**
+ * @brief 把 src 处的 count 个字节拷贝到 dest
+ *
+ * @details 小拷贝（少于 8 字节）直接按字节展开；否则先把目标地址逐字节
+ *          对齐到机器字边界，再根据源地址的对齐偏差选择“整字拷贝”或
+ *          “移位拼字拷贝”路径，按每次 8 个字批量推进，最后按字节处理
+ *          不足一个字的尾巴。UIntN 的宽度由 CONFIG_64BIT 决定。
+ *
+ * @param[out] dest  目标缓冲区
+ * @param[in]  src   源缓冲区
+ * @param[in]  count 拷贝的字节数，为 0 时不做任何写入
+ *
+ * @return 始终返回 dest
+ *
+ * @note 实现不做重叠检查，src 与 dest 区间重叠时结果未定义，这种场景
+ *       应使用 memmove。属代码现状，本批仅登记不改。
+ */
 void *memcpy(void *dest, const void *src, size_t count)
 {
     uint8_t *dst8 = (uint8_t *)dest;

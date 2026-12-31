@@ -45,8 +45,25 @@
 static DEFINE_PER_CPU(void *, aclint_swi_reg);
 static struct vmm_host_irq_domain *aclint_swi_domain __read_mostly;
 
+/**
+ * @brief 软件中断域 mask/unmask 的占位回调（空实现）
+ *
+ * @details ACLINT 的软件中断只用于产生 IPI，无法单独屏蔽，故两个钩子共用本函数。
+ *
+ * @param[in] d 宿主中断描述符，未使用
+ */
 static void aclint_swi_dummy(vmm_host_irq_t *d) {}
 
+/**
+ * @brief 向目标 CPU 集合发送 ACLINT 软件中断（IPI）
+ *
+ * @details 遍历 mask 中的每个 CPU，取出该 CPU 在初始化时记录的
+ *          per-CPU SWI 寄存器地址并写入 1，硬件随即在对应 HART 上
+ *          产生软件中断。未在 mask 内或未初始化的 CPU 不会被访问。
+ *
+ * @param[in] d 主机中断描述符（本实现未使用）
+ * @param[in] mask 需要接收 IPI 的 CPU 位图
+ */
 static void aclint_swi_raise(vmm_host_irq_t *d, const vmm_cpumask_t *mask)
 {
     uint32_t cpu;
@@ -62,6 +79,18 @@ static void aclint_swi_raise(vmm_host_irq_t *d, const vmm_cpumask_t *mask)
 static vmm_host_irq_chip_t aclint_swi_irqchip = {
     .name = "riscv-aclint-swi", .irq_mask = aclint_swi_dummy, .irq_unmask = aclint_swi_dummy, .irq_raise = aclint_swi_raise};
 
+/**
+ * @brief ACLINT 软件中断的顶层处理函数
+ *
+ * @details 先清除 sip 中的 SSIP 位以撤销中断源，再查找域中 0 号映射
+ *          得到主机中断号，交给通用中断执行框架分发到已注册的处理
+ *          函数。固定使用 0 号映射，因为该域只为 IPI 建立了一个映射。
+ *
+ * @param[in] irq 触发处理的 CPU 中断号（本实现未使用）
+ * @param[in] dev 注册时传入的设备私有数据（未使用）
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
+ */
 static vmm_irq_return_t aclint_swi_handler(int irq, void *dev)
 {
     int hirq;
@@ -73,6 +102,18 @@ static vmm_irq_return_t aclint_swi_handler(int irq, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief CPU 上线时注册软件中断处理函数
+ *
+ * @details 以 IRQ_S_SOFT（S 模式软件中断）为中断号注册处理函数，
+ *          使每个上线的 CPU 都能接收 IPI。重复注册会在中断框架中
+ *          产生共享中断条目。
+ *
+ * @param[in] cpu_hotplug 热插拔通知对象（未使用）
+ * @param[in] cpu 上线的 CPU 编号（未使用）
+ *
+ * @return vmm_host_irq_register 的返回值，VMM_OK 表示成功
+ */
 static int aclint_swi_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     /* Register irq handler for RISC-V ACLINT SWI */
@@ -85,6 +126,22 @@ static vmm_cpu_hotplug_notify_t aclint_swi_cpu_hotplug = {
     .startup = aclint_swi_startup,
 };
 
+/**
+ * @brief 探测并注册 RISC-V ACLINT 软件中断控制器
+ *
+ * @details 映射 ACLINT SWI 寄存器后，逐条解析节点的中断描述，用父节点
+ *          的 reg 属性取得 HART id，再与各 possible CPU 的硬件 id 比对，
+ *          为匹配到的 CPU 记录其专属 SSWI 寄存器地址（基址 + 4*i）。
+ *          域只在首次探测时创建：登记 0 号映射并标记为 per-CPU 与 IPI
+ *          中断，最后注册 CPU 热插拔通知。
+ *
+ * @param[in] node 设备树中 "riscv,aclint-sswi" 节点
+ *
+ * @return VMM_OK 表示成功；寄存器映射失败、域创建或映射失败、
+ *         热插拔注册失败时返回相应错误码
+ *
+ * @note 解析某条中断失败只记录日志并继续处理后续中断，不影响整体成功。
+ */
 static int __init aclint_swi_init(vmm_device_tree_node_t *node)
 {
     int                                 hirq, rc;
@@ -140,7 +197,7 @@ static int __init aclint_swi_init(vmm_device_tree_node_t *node)
     }
 
     /* Register ACLINT_SWI domain */
-    aclint_swi_domain = vmm_host_irq_domain_add(NULL, BITS_PER_LONG * 2, 1, &irq_domain_ops, NULL);
+    aclint_swi_domain = vmm_host_irq_domain_add(NULL, BITS_PER_LONG * 3, 1, &irq_domain_ops, NULL);
 
     if (!aclint_swi_domain) {
         vmm_lerror("aclint-swi", "%s: failed to add irq domain\n", node->name);

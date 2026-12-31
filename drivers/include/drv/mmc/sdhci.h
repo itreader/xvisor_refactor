@@ -375,6 +375,16 @@ struct sdhci_host {
 
 #ifdef CONFIG_MMC_SDHCI_IO_ACCESSORS
 
+/**
+ * @brief 向 SDHCI 寄存器写入 32 位值
+ *
+ * @details 启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时，若控制器提供了 write_l 回调
+ *          就交给回调，否则按普通内存映射写 host->ioaddr + reg。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] val  待写入的值
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ */
 static inline void sdhci_writel(struct sdhci_host *host, uint32_t val, int reg)
 {
     if (unlikely(host->ops.write_l)) {
@@ -384,6 +394,16 @@ static inline void sdhci_writel(struct sdhci_host *host, uint32_t val, int reg)
     }
 }
 
+/**
+ * @brief 向 SDHCI 寄存器写入 16 位值
+ *
+ * @details 启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时，若控制器提供了 write_w 回调
+ *          就交给回调，否则按普通内存映射写 host->ioaddr + reg。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] val  待写入的值
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ */
 static inline void sdhci_writew(struct sdhci_host *host, uint16_t val, int reg)
 {
     if (unlikely(host->ops.write_w)) {
@@ -393,6 +413,16 @@ static inline void sdhci_writew(struct sdhci_host *host, uint16_t val, int reg)
     }
 }
 
+/**
+ * @brief 向 SDHCI 寄存器写入 8 位值
+ *
+ * @details 启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时，若控制器提供了 write_b 回调
+ *          就交给回调，否则按普通内存映射写 host->ioaddr + reg。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] val  待写入的值
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ */
 static inline void sdhci_writeb(struct sdhci_host *host, uint8_t val, int reg)
 {
     if (unlikely(host->ops.write_b)) {
@@ -402,6 +432,16 @@ static inline void sdhci_writeb(struct sdhci_host *host, uint8_t val, int reg)
     }
 }
 
+/**
+ * @brief 从 SDHCI 寄存器读取 32 位值
+ *
+ * @details 启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时，若控制器提供了 read_l 回调
+ *          就交给回调，否则按普通内存映射读 host->ioaddr + reg。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ * @return 读出的值
+ */
 static inline uint32_t sdhci_readl(struct sdhci_host *host, int reg)
 {
     if (unlikely(host->ops.read_l)) {
@@ -411,6 +451,16 @@ static inline uint32_t sdhci_readl(struct sdhci_host *host, int reg)
     }
 }
 
+/**
+ * @brief 从 SDHCI 寄存器读取 16 位值
+ *
+ * @details 启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时，若控制器提供了 read_w 回调
+ *          就交给回调，否则按普通内存映射读 host->ioaddr + reg。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ * @return 读出的值
+ */
 static inline uint16_t sdhci_readw(struct sdhci_host *host, int reg)
 {
     if (unlikely(host->ops.read_w)) {
@@ -420,6 +470,16 @@ static inline uint16_t sdhci_readw(struct sdhci_host *host, int reg)
     }
 }
 
+/**
+ * @brief 从 SDHCI 寄存器读取 8 位值
+ *
+ * @details 启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时，若控制器提供了 read_b 回调
+ *          就交给回调，否则按普通内存映射读 host->ioaddr + reg。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ * @return 读出的值
+ */
 static inline uint8_t sdhci_readb(struct sdhci_host *host, int reg)
 {
     if (unlikely(host->ops.read_b)) {
@@ -431,31 +491,91 @@ static inline uint8_t sdhci_readb(struct sdhci_host *host, int reg)
 
 #else
 
+/**
+ * @brief 向 SDHCI 寄存器写入 32 位值
+ *
+ * @details 未启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时编译，直接写
+ *          host->ioaddr + reg，不经过 ops 回调。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] val  待写入的值
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ */
 static inline void sdhci_writel(struct sdhci_host *host, uint32_t val, int reg)
 {
     vmm_writel(val, host->ioaddr + reg);
 }
 
+/**
+ * @brief 向 SDHCI 寄存器写入 16 位值
+ *
+ * @details 未启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时编译，直接写
+ *          host->ioaddr + reg，不经过 ops 回调。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] val  待写入的值
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ */
 static inline void sdhci_writew(struct sdhci_host *host, uint16_t val, int reg)
 {
     vmm_writew(val, host->ioaddr + reg);
 }
 
+/**
+ * @brief 向 SDHCI 寄存器写入 8 位值
+ *
+ * @details 未启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时编译，直接写
+ *          host->ioaddr + reg，不经过 ops 回调。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] val  待写入的值
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ */
 static inline void sdhci_writeb(struct sdhci_host *host, uint8_t val, int reg)
 {
     vmm_writeb(val, host->ioaddr + reg);
 }
 
+/**
+ * @brief 从 SDHCI 寄存器读取 32 位值
+ *
+ * @details 未启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时编译，直接读
+ *          host->ioaddr + reg，不经过 ops 回调。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ * @return 读出的值
+ */
 static inline uint32_t sdhci_readl(struct sdhci_host *host, int reg)
 {
     return vmm_readl(host->ioaddr + reg);
 }
 
+/**
+ * @brief 从 SDHCI 寄存器读取 16 位值
+ *
+ * @details 未启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时编译，直接读
+ *          host->ioaddr + reg，不经过 ops 回调。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ * @return 读出的值
+ */
 static inline uint16_t sdhci_readw(struct sdhci_host *host, int reg)
 {
     return vmm_readw(host->ioaddr + reg);
 }
 
+/**
+ * @brief 从 SDHCI 寄存器读取 8 位值
+ *
+ * @details 未启用 CONFIG_MMC_SDHCI_IO_ACCESSORS 时编译，直接读
+ *          host->ioaddr + reg，不经过 ops 回调。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @param[in] reg  相对 host->ioaddr 的寄存器偏移
+ * @return 读出的值
+ */
 static inline uint8_t sdhci_readb(struct sdhci_host *host, int reg)
 {
     return vmm_readb(host->ioaddr + reg);
@@ -472,6 +592,16 @@ void sdhci_remove_host(struct sdhci_host *host, int dead);
 
 void sdhci_free_host(struct sdhci_host *host);
 
+/**
+ * @brief 取得主机实例后面的驱动私有区
+ *
+ * @details sdhci_alloc_host 会把 struct sdhci_host 与其后的私有区一并分配，本
+ *          函数把弹性数组成员 private 的首地址转成 void * 交给驱动使用；区域
+ *          大小由分配时的 extra 参数决定，驱动须自行保证不越界。
+ *
+ * @param[in] host SDHCI 主机实例
+ * @return 私有区首地址
+ */
 static inline void *sdhci_private(struct sdhci_host *host)
 {
     return (void *)host->private;

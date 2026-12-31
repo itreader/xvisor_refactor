@@ -17,7 +17,13 @@
 
 static u8_t test_tcp_timer;
 
-/* our own version of tcp_tmr so we can reset fast/slow timer state */
+/**
+ * @brief 测试专用的 TCP 定时器驱动
+ *
+ * @details 每次调用都执行 tcp_fasttmr()；内部计数器 test_tcp_timer 自增后
+ *          为奇数时再执行 tcp_slowtmr()，即以「两拍一次」的节奏推进慢定时器，
+ *          使用例可以确定性地触发重传、persist 等定时行为。
+ */
 static void test_tcp_tmr(void)
 {
     tcp_fasttmr();
@@ -27,8 +33,14 @@ static void test_tcp_tmr(void)
     }
 }
 
-/* Setups/teardown functions */
-
+/**
+ * @brief 用例前置钩子
+ *
+ * @details 把 lwip 的静态 ISS 计数器复位回默认值 6510（先算出使其回到
+ *          6510 所需的 tcp_ticks 偏移，再推进一次 tcp_next_iss()，最后把
+ *          tcp_ticks 清零），同时把 test_tcp_timer 归零并调用
+ *          tcp_remove_all() 清空所有 PCB 链表与相关统计。
+ */
 static void tcp_setup(void)
 {
     /* reset iss to default (6510) */
@@ -41,6 +53,13 @@ static void tcp_setup(void)
     tcp_remove_all();
 }
 
+/**
+ * @brief 用例后置钩子
+ *
+ * @details 把全局 netif_list 置空（丢弃 test_tcp_init_netif() 挂入的测试
+ *          网卡），并调用 tcp_remove_all() 释放残留 PCB，避免用例间
+ *          互相影响。
+ */
 static void tcp_teardown(void)
 {
     netif_list = NULL;
@@ -49,7 +68,12 @@ static void tcp_teardown(void)
 
 /* Test functions */
 
-/** Call tcp_new() and tcp_abort() and test memp stats */
+/**
+ * @brief 用例：tcp_new()/tcp_abort() 与 MEMP 统计校验
+ *
+ * @details 断言初始没有已用 PCB，tcp_new() 成功后 MEMP_TCP_PCB 的 used
+ *          应为 1，tcp_abort() 之后应回到 0。
+ */
 START_TEST(test_tcp_new_abort)
 {
     struct tcp_pcb *pcb;
@@ -69,7 +93,13 @@ START_TEST(test_tcp_new_abort)
 
 END_TEST
 
-/** Create an ESTABLISHED pcb and check if receive callback is called */
+/**
+ * @brief 用例：已建立连接上按序收到数据时触发 recv 回调
+ *
+ * @details 构造 ESTABLISHED 状态的 PCB（本地 192.168.1.1、远端
+ *          192.168.1.2），发送一段 in-seq 数据给 tcp_input()，检查
+ *          recv_calls 为 1、recved_bytes 等于数据长度且没有 close/err 回调。
+ */
 START_TEST(test_tcp_recv_inseq)
 {
     struct test_tcp_counters counters;
@@ -119,8 +149,14 @@ START_TEST(test_tcp_recv_inseq)
 
 END_TEST
 
-/** Provoke fast retransmission by duplicate ACKs and then recover by ACKing all sent data.
- * At the end, send more data. */
+/**
+ * @brief 用例：重复 ACK 触发快速重传并恢复后继续发送
+ *
+ * @details 依次写入 data1、data2，制造 3 个重复 ACK 触发快速重传，再确认
+ *          已发送数据使发送队列恢复；随后继续写入 data4~data6 填满发送
+ *          缓冲，期间校验 Nagle 生效时不会额外发包、dupacks 计数的变化
+ *          以及最终 PCB 被正确释放。
+ */
 START_TEST(test_tcp_fast_retx_recover)
 {
     struct netif               netif;
@@ -297,6 +333,16 @@ END_TEST
 
 static u8_t tx_data[TCP_WND * 2];
 
+/**
+ * @brief 校验 TCP 段链表的序列号顺序
+ *
+ * @details 沿 tcp_seg 链依次比较每个段首部中的序列号（网络序，与期望值
+ *          经 htonl() 转换后比较），并断言链表长度恰好等于期望的段数。
+ *
+ * @param[in] segs 待检查的段链表首指针
+ * @param[in] num_expected 期望的段数
+ * @param[in] seqnos_expected 期望的序列号数组（主机序），长度不小于 num_expected
+ */
 static void check_seqnos(struct tcp_seg *segs, int num_expected, u32_t *seqnos_expected)
 {
     struct tcp_seg *s = segs;
@@ -310,9 +356,14 @@ static void check_seqnos(struct tcp_seg *segs, int num_expected, u32_t *seqnos_e
     EXPECT(s == NULL);
 }
 
-/** Send data with sequence numbers that wrap around the u32_t range.
- * Then, provoke fast retransmission by duplicate ACKs and check that all
- * segment lists are still properly sorted. */
+/**
+ * @brief 用例：序列号回绕场景下的快速重传与队列排序
+ *
+ * @details 把 tcp_ticks 设为 SEQNO1 - ISS 使初始发送序列号落在 0xFFFFFF00
+ *          附近，发送 6 个 MSS 长度的段后分别检查 unacked/unsent 队列的
+ *          序列号；随后用 3 个重复 ACK 触发快速重传，确认重传后两条队列
+ *          仍按序列号正确排序。
+ */
 START_TEST(test_tcp_fast_rexmit_wraparound)
 {
     struct netif               netif;
@@ -404,9 +455,13 @@ START_TEST(test_tcp_fast_rexmit_wraparound)
 
 END_TEST
 
-/** Send data with sequence numbers that wrap around the u32_t range.
- * Then, provoke RTO retransmission and check that all
- * segment lists are still properly sorted. */
+/**
+ * @brief 用例：序列号回绕场景下的 RTO 重传与队列排序
+ *
+ * @details 同样让发送序列号跨越 u32_t 回绕点，发送 6 个 MSS 长度的段后
+ *          推进 11 拍定时器触发 RTO 重传，检查重传后 unacked/unsent 队列
+ *          的序列号顺序，并验证放大 cwnd 后剩余数据能被一次性发出。
+ */
 START_TEST(test_tcp_rto_rexmit_wraparound)
 {
     struct netif               netif;
@@ -491,8 +546,21 @@ START_TEST(test_tcp_rto_rexmit_wraparound)
 
 END_TEST
 
-/** Provoke fast retransmission by duplicate ACKs and then recover by ACKing all sent data.
- * At the end, send more data. */
+/**
+ * @brief 校验发送窗口被关闭时的 persist 定时器与零窗口探测
+ *
+ * @details 按 MSS 逐个发送「一个完整窗口减一个报文」的数据，先确认首包
+ *          之前的位置，再发送最后一个报文凑满整个窗口；当
+ *          zero_window_probe_from_unsent 非 0 时用窗口为 0 的 ACK 关闭对端
+ *          窗口（发送方据此启动 persist 定时器），随后再写入 1 字节窗口外
+ *          数据，推进定时器触发零窗口探测，并检查探测报文确实携带了
+ *          unsent 队列的首字节。
+ *
+ * @param[in] zero_window_probe_from_unsent 非 0 表示零窗口通告来自已发数据
+ *            的确认路径，此时探测应取 unsent 队列首字节（tx_data[TCP_WND]）；
+ *            为 0 表示不注入零窗口通告，只验证未收到通告时不会启动
+ *            persist 定时器（persist_backoff 保持 0）
+ */
 static void test_tcp_tx_full_window_lost(u8_t zero_window_probe_from_unsent)
 {
     struct netif               netif;
@@ -644,6 +712,13 @@ static void test_tcp_tx_full_window_lost(u8_t zero_window_probe_from_unsent)
     EXPECT_RET(lwip_stats.memp[MEMP_TCP_PCB].used == 0);
 }
 
+/**
+ * @brief 用例：由 unsent 队列触发零窗口探测
+ *
+ * @details 以 zero_window_probe_from_unsent = 1 调用
+ *          test_tcp_tx_full_window_lost()，验证收到零窗口通告后 persist
+ *          定时器启动、探测报文携带 unsent 队列首字节。
+ */
 START_TEST(test_tcp_tx_full_window_lost_from_unsent)
 {
     LWIP_UNUSED_ARG(_i);
@@ -652,6 +727,13 @@ START_TEST(test_tcp_tx_full_window_lost_from_unsent)
 
 END_TEST
 
+/**
+ * @brief 用例：未收到零窗口通告时的发送行为
+ *
+ * @details 以 zero_window_probe_from_unsent = 0 调用
+ *          test_tcp_tx_full_window_lost()，验证窗口被未确认数据占满后
+ *          再写入窗口外数据不会启动 persist 定时器、也不会发包。
+ */
 START_TEST(test_tcp_tx_full_window_lost_from_unacked)
 {
     LWIP_UNUSED_ARG(_i);
@@ -660,7 +742,15 @@ START_TEST(test_tcp_tx_full_window_lost_from_unacked)
 
 END_TEST
 
-/** Create the suite including all tests for this module */
+/**
+ * @brief 创建 TCP 模块的测试套件
+ *
+ * @details 套件名为 "TCP"，注册 7 个用例（新增/释放 PCB、按序接收、快速重传
+ *          恢复、序列号回绕下的快速重传与 RTO 重传、两种零窗口场景），统一
+ *          使用 tcp_setup()/tcp_teardown() 作为前置与后置钩子。
+ *
+ * @return 新建的测试套件指针
+ */
 Suite *tcp_suite(void)
 {
     TFun tests[] = {

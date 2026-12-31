@@ -20,6 +20,13 @@
  *
  */
 
+/**
+ * @file mtd.h
+ * @brief MTD（Memory Technology Device）核心对象与内联操作助手。定义擦除信息、
+ *        OOB 操作参数、NAND ECC 布局及 mtd_info 设备描述结构，并提供 mtd_*() 内联
+ *        包装、擦除块与写单元的移位/掩码对齐计算，以及 ECC 错误码判定等辅助函数。
+ */
+
 #ifndef __MTD_MTD_H__
 #define __MTD_MTD_H__
 
@@ -69,23 +76,18 @@ struct mtd_erase_region_info {
 };
 
 /**
- * struct mtd_oob_ops - oob operation operands
- * @mode:   operation mode
+ * @struct mtd_oob_ops
+ * @brief 一次 OOB（带外）读写操作的参数集合。
+ * - mode：操作模式，取 MTD_OPS_* 之一
+ * - len：要读/写的数据字节数
+ * - retlen：实际读/写的数据字节数（输出）
+ * - oob_len：要读/写的 OOB 字节数
+ * - oob_ret_len：实际读/写的 OOB 字节数（输出）
+ * - oob_offset：OOB 数据在 OOB 区内的偏移，仅当 mode 为 MTD_OPS_PLACE_OOB 或 MTD_OPS_RAW 时有意义
+ * - data_buffer：数据缓冲区，为 NULL 时仅读写 OOB 数据
+ * - oob_buffer：OOB 数据缓冲区
  *
- * @len:    number of data bytes to write/read
- *
- * @retlen: number of data bytes written/read
- *
- * @oob_len:    number of oob bytes to write/read
- * @oob_ret_len:    number of oob bytes written/read
- * @oob_offset: offset of oob data in the oob area (only relevant when
- *      mode = MTD_OPS_PLACE_OOB or MTD_OPS_RAW)
- * @data_buffer:    data buffer - if NULL only oob data are read/written
- * @oob_buffer: oob data buffer
- *
- * Note, it is allowed to read more than one OOB area at one go, but not write.
- * The interface assumes that the OOB write requests program only one page's
- * OOB area.
+ * 允许一次读取多个 OOB 区，但不允许一次写多个；接口假定每次 OOB 写只编程一页的 OOB 区。
  */
 struct mtd_oob_ops {
     uint32_t mode;
@@ -273,6 +275,17 @@ int mtd_panic_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen,
 
 int mtd_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops);
 
+/**
+ * @brief 向 MTD 设备写入 OOB（带外）数据。
+ * @param[in]     mtd 目标 MTD 设备
+ * @param[in]     to  写入的起始偏移（字节）
+ * @param[in,out] ops 读写操作参数：进入时描述要写的数据与 OOB，返回时回填实际字节数
+ * @return 成功时返回底层 _write_oob 回调的结果；设备不支持 OOB 写返回 -EOPNOTSUPP；
+ *         设备只读（未置 MTD_WRITEABLE 标志）返回 -EROFS
+ *
+ * 先把 ops 的 retlen 与 oob_ret_len 归零，再依次检查回调是否存在与设备可写标志，
+ * 全部通过后转调 mtd 的 _write_oob。
+ */
 static inline int mtd_write_oob(struct mtd_info *mtd, loff_t to, struct mtd_oob_ops *ops)
 {
     ops->retlen = ops->oob_ret_len = 0;
@@ -304,6 +317,12 @@ int mtd_lock_user_prot_reg(struct mtd_info *mtd, loff_t from, size_t len);
 
 int mtd_writev(struct mtd_info *mtd, const struct kvec *vecs, uint64_t count, loff_t to, size_t *retlen);
 
+/**
+ * @brief 同步设备，把挂起的写操作落盘。
+ * @param[in] mtd 目标 MTD 设备
+ *
+ * 仅当驱动提供了 _sync 回调时才转调它，否则什么都不做。
+ */
 static inline void mtd_sync(struct mtd_info *mtd)
 {
     if (mtd->_sync) {
@@ -317,11 +336,22 @@ int mtd_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len);
 int mtd_block_isbad(struct mtd_info *mtd, loff_t ofs);
 int mtd_block_markbad(struct mtd_info *mtd, loff_t ofs);
 
+/**
+ * @brief 挂起（暂停）MTD 设备。
+ * @param[in] mtd 目标 MTD 设备
+ * @return 若驱动提供 _suspend 回调则返回其结果，否则返回 0 表示挂起成功
+ */
 static inline int mtd_suspend(struct mtd_info *mtd)
 {
     return mtd->_suspend ? mtd->_suspend(mtd) : 0;
 }
 
+/**
+ * @brief 恢复先前被挂起的 MTD 设备。
+ * @param[in] mtd 目标 MTD 设备
+ *
+ * 仅当驱动提供 _resume 回调时才转调它。
+ */
 static inline void mtd_resume(struct mtd_info *mtd)
 {
     if (mtd->_resume) {
@@ -329,6 +359,15 @@ static inline void mtd_resume(struct mtd_info *mtd)
     }
 }
 
+/**
+ * @brief 以擦除块为单位整除字节数，得到擦除块个数。
+ * @param[in] size 待换算的字节数
+ * @param[in] mtd  提供 erase_size 及其移位/掩码的 MTD 设备
+ * @return 换算后的擦除块数量（截断为 uint32_t）
+ *
+ * 当 erase_size 是 2 的幂（erase_size_shift 非零）时用右移 size 移位 erase_size_shift；
+ * 否则用 do_div 以 erase_size 为除数取其商。
+ */
 static inline uint32_t mtd_div_by_eb(uint64_t size, struct mtd_info *mtd)
 {
     if (mtd->erase_size_shift) {
@@ -339,6 +378,15 @@ static inline uint32_t mtd_div_by_eb(uint64_t size, struct mtd_info *mtd)
     return size;
 }
 
+/**
+ * @brief 求字节数对擦除块大小取模后的余量（块内偏移）。
+ * @param[in] size 待取模的字节数
+ * @param[in] mtd  提供 erase_size 及其移位/掩码的 MTD 设备
+ * @return size 对 erase_size 取模后的余量（截断为 uint32_t）
+ *
+ * 当 erase_size_shift 非零时用 size 按位与 erase_size_mask（即 erase_size 减一的掩码）
+ * 掩掉整块位；否则 do_div 以 erase_size 为除数取其余数。
+ */
 static inline uint32_t mtd_mod_by_eb(uint64_t size, struct mtd_info *mtd)
 {
     if (mtd->erase_size_shift) {
@@ -348,6 +396,15 @@ static inline uint32_t mtd_mod_by_eb(uint64_t size, struct mtd_info *mtd)
     return do_div(size, mtd->erase_size);
 }
 
+/**
+ * @brief 以最小写单元（write_size）为单位整除字节数。
+ * @param[in] size 待换算的字节数
+ * @param[in] mtd  提供 write_size 及其移位/掩码的 MTD 设备
+ * @return 换算后的写单元数量（截断为 uint32_t）
+ *
+ * 当 write_size_shift 非零时用右移 size 移位 write_size_shift，否则 do_div 以
+ * write_size 为除数取商。
+ */
 static inline uint32_t mtd_div_by_ws(uint64_t size, struct mtd_info *mtd)
 {
     if (mtd->write_size_shift) {
@@ -359,6 +416,15 @@ static inline uint32_t mtd_div_by_ws(uint64_t size, struct mtd_info *mtd)
 }
 
 #if 0
+/**
+ * @brief 求字节数对最小写单元大小取模后的余量。
+ * @param[in] size 待取模的字节数
+ * @param[in] mtd  提供 write_size 及其移位/掩码的 MTD 设备
+ * @return size 对 write_size 取模后的余量（截断为 uint32_t）
+ *
+ * 当 write_size_shift 非零时用 size 按位与 write_size_mask 掩掉整单元位，
+ * 否则 do_div 以 write_size 为除数取其余数。
+ */
 static inline uint32_t mtd_mod_by_ws(uint64_t size, struct mtd_info *mtd)
 {
     if (mtd->write_size_shift)
@@ -368,16 +434,31 @@ static inline uint32_t mtd_mod_by_ws(uint64_t size, struct mtd_info *mtd)
 }
 #endif
 
+/**
+ * @brief 判断设备是否同时具备 OOB 读与 OOB 写能力。
+ * @param[in] mtd 待检查的 MTD 设备
+ * @return 当 _read_oob 与 _write_oob 两个回调都存在时返回非零，否则返回 0
+ */
 static inline int mtd_has_oob(const struct mtd_info *mtd)
 {
     return mtd->_read_oob && mtd->_write_oob;
 }
 
+/**
+ * @brief 判断设备类型是否为 NAND。
+ * @param[in] mtd 待检查的 MTD 设备
+ * @return type 为 MTD_NANDFLASH 或 MTD_MLCNANDFLASH 时返回非零，否则返回 0
+ */
 static inline int mtd_type_is_nand(const struct mtd_info *mtd)
 {
     return mtd->type == MTD_NANDFLASH || mtd->type == MTD_MLCNANDFLASH;
 }
 
+/**
+ * @brief 判断设备是否可能拥有坏块。
+ * @param[in] mtd 待检查的 MTD 设备
+ * @return 提供 _block_isbad 回调时返回 1，否则返回 0
+ */
 static inline int mtd_can_have_bb(const struct mtd_info *mtd)
 {
     return !!mtd->_block_isbad;
@@ -411,11 +492,21 @@ void       *mtd_kmalloc_up_to(const struct mtd_info *mtd, size_t *size);
 
 void mtd_erase_callback(struct erase_info *instr);
 
+/**
+ * @brief 判断错误码是否表示已纠正的位翻转（可恢复）。
+ * @param[in] err 待判断的错误码
+ * @return err 等于 -EUCLEAN 时返回非零，否则返回 0
+ */
 static inline int mtd_is_bitflip(int err)
 {
     return err == -EUCLEAN;
 }
 
+/**
+ * @brief 判断错误码是否表示 ECC 无法纠正的错误。
+ * @param[in] err 待判断的错误码
+ * @return err 等于 -EBADMSG 时返回非零，否则返回 0
+ */
 static inline int mtd_is_eccerr(int err)
 {
     return err == -EBADMSG;
@@ -423,6 +514,13 @@ static inline int mtd_is_eccerr(int err)
 
 extern struct mtd_info *__mtd_next_device(int i);
 
+/**
+ * @brief 按索引取得某个 MTD 设备对象。
+ * @param[in] i 设备索引
+ * @return 对应索引的 mtd_info 指针，找不到时由底层返回 NULL
+ *
+ * 直接转调 __mtd_next_device(i)。
+ */
 static inline struct mtd_info *mtd_get_device(int i)
 {
     return __mtd_next_device(i);

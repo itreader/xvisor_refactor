@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file ip_frag.c
+ * @brief IPv4 报文分片与重组实现。
+ *
  * This is the IPv4 packet segmentation and reassembly implementation.
  *
  */
@@ -113,10 +115,11 @@ static void ip_reass_dequeue_datagram(struct ip_reassdata *ipr, struct ip_reassd
 static int  ip_reass_free_complete_datagram(struct ip_reassdata *ipr, struct ip_reassdata *prev);
 
 /**
- * Reassembly timer base function
- * for both NO_SYS == 0 and 1 (!).
+ * @brief IP 分片重组定时器（每 IP_TMR_INTERVAL 即约 1 秒调用一次）。
  *
- * Should be called every 1000 msec (defined by IP_TMR_INTERVAL).
+ * @details 遍历重组数据报链表，对每个数据报递减剩余存活秒数；减到 0 时先取出
+ *          后继指针，再调用 ip_reass_free_complete_datagram() 释放该数据报及其
+ *          所有分片 pbuf。未到期的数据报原样保留。
  */
 void ip_reass_tmr(void)
 {
@@ -146,13 +149,18 @@ void ip_reass_tmr(void)
 }
 
 /**
- * Free a datagram (struct ip_reassdata) and all its pbufs.
- * Updates the total count of enqueued pbufs (ip_reass_pbufcount),
- * SNMP counters and sends an ICMP time exceeded packet.
+ * @brief 释放一个重组数据报及其全部分片 pbuf。
  *
- * @param ipr datagram to free
- * @param prev the previous datagram in the linked list
- * @return the number of pbufs freed
+ * @details 若已收到起始偏移为 0 的首片，则先把首片从链表取出、把保存的原始
+ *          IP 首部复制回该 pbuf 并发送 ICMP 分片超时报文，然后单独释放它并
+ *          计入释放数量。随后逐个释放链表中尚未链接的分片 pbuf，把数据报从
+ *          链表摘除并归还 MEMP_REASSDATA，同时从 ip_reass_pbufcount 中扣除已
+ *          释放的 pbuf 数，并累加 ipreasmfails 统计。
+ *
+ * @param[in] ipr  要释放的重组数据报
+ * @param[in] prev 链表中 ipr 的前驱（ipr 为表头时可为 NULL）
+ *
+ * @return 实际释放的 pbuf 数量
  */
 static int ip_reass_free_complete_datagram(struct ip_reassdata *ipr, struct ip_reassdata *prev)
 {
@@ -213,13 +221,22 @@ static int ip_reass_free_complete_datagram(struct ip_reassdata *ipr, struct ip_r
 
 #if IP_REASS_FREE_OLDEST
 /**
- * Free the oldest datagram to make room for enqueueing new fragments.
- * The datagram 'fraghdr' belongs to is not freed!
+ * @brief 释放最老的重组数据报，为入队新分片腾出空间。
  *
- * @param fraghdr IP header of the current fragment
- * @param pbufs_needed number of pbufs needed to enqueue
- *        (used for freeing other datagrams if not enough space)
- * @return the number of pbufs freed
+ * @details 反复扫描链表：统计与 fraghdr 不属于同一数据报的条目数量，并挑选
+ *          剩余计时器最小的那个（即最老的数据报，且不会选中 fraghdr 所属的
+ *          数据报），调用 ip_reass_free_complete_datagram() 释放它；直到释放的
+ *          pbuf 数达到 pbufs_needed 或除 fraghdr 所属数据报外只剩一个数据报。
+ *
+ * @param[in] fraghdr      当前分片的 IP 首部，用于识别“不能释放”的数据报
+ * @param[in] pbufs_needed 入队当前分片所需的 pbuf 数量
+ *
+ * @return 总共释放的 pbuf 数量
+ *
+ * @note 计算 prev 时记录的是“链表中倒数第二个节点”，并没有跟随 oldest 记录其
+ *       真正前驱；当最老数据报位于链表中间时，ip_reass_dequeue_datagram() 会
+ *       用错误的前驱改写链表，可能破坏链表中相邻节点。属代码现状，本批仅登记
+ *       不改。
  */
 static int ip_reass_remove_oldest_datagram(struct ip_hdr *fraghdr, int pbufs_needed)
 {
@@ -269,10 +286,17 @@ static int ip_reass_remove_oldest_datagram(struct ip_hdr *fraghdr, int pbufs_nee
 #endif /* IP_REASS_FREE_OLDEST */
 
 /**
- * Enqueues a new fragment into the fragment queue
- * @param fraghdr points to the new fragments IP hdr
- * @param clen number of pbufs needed to enqueue (used for freeing other datagrams if not enough space)
- * @return A pointer to the queue location into which the fragment was enqueued
+ * @brief 为新的分片数据报分配并插入一个重组表项。
+ *
+ * @details 先从 MEMP_REASSDATA 池分配表项；失败且启用 IP_REASS_FREE_OLDEST 时，
+ *          尝试释放最老的数据报腾出空间后重试。仍失败则累加 memerr 统计并返回
+ *          NULL。成功后清零表项、把剩余存活时间设为 IP_REASS_MAXAGE，头插到
+ *          reassdatagrams 链表，并复制传入的 IP 首部以备后续匹配与 ICMP 使用。
+ *
+ * @param[in] fraghdr 新分片的 IP 首部
+ * @param[in] clen    该分片占用的 pbuf 数量（空间不足时用于决定释放多少）
+ *
+ * @return 成功返回新表项指针；无法分配时返回 NULL
  */
 static struct ip_reassdata *ip_reass_enqueue_new_datagram(struct ip_hdr *fraghdr, int clen)
 {
@@ -309,8 +333,14 @@ static struct ip_reassdata *ip_reass_enqueue_new_datagram(struct ip_hdr *fraghdr
 }
 
 /**
- * Dequeues a datagram from the datagram queue. Doesn't deallocate the pbufs.
- * @param ipr points to the queue entry to dequeue
+ * @brief 把重组数据报从链表中摘除并归还其表项。
+ *
+ * @details 若 ipr 是链表头则把头指针后移，否则用 prev 把前驱的 next 指向
+ *          ipr->next，最后把表项归还 MEMP_REASSDATA 池。本函数只处理表项本身，
+ *          不释放该数据报已入队的 pbuf。
+ *
+ * @param[in] ipr  要摘除的重组数据报
+ * @param[in] prev 链表中 ipr 的前驱（ipr 为表头时可为 NULL）
  */
 static void ip_reass_dequeue_datagram(struct ip_reassdata *ipr, struct ip_reassdata *prev)
 {
@@ -330,13 +360,18 @@ static void ip_reass_dequeue_datagram(struct ip_reassdata *ipr, struct ip_reassd
 }
 
 /**
- * Chain a new pbuf into the pbuf list that composes the datagram.  The pbuf list
- * will grow over time as  new pbufs are rx.
- * Also checks that the datagram passes basic continuity checks (if the last
- * fragment was received at least once).
- * @param root_p points to the 'root' pbuf for the current datagram being assembled.
- * @param new_p points to the pbuf for the current fragment
- * @return 0 if invalid, >0 otherwise
+ * @brief 把一个分片按偏移插入数据报链表，并检查是否已可完整重组。
+ *
+ * @details 用 struct ip_reass_helper 覆盖分片的 IP 首部，记录其起止偏移；沿
+ *          链表按起始偏移找到插入位置：重复分片或（开启 IP_REASS_CHECK_OVERLAP
+ *          时）与相邻分片重叠的分片直接丢弃；插入过程中若发现前一分片与当前
+ *          分片之间存在空洞则标记无效。若已收到最后一片（MF=0），再校验链表
+ *          首片偏移为 0、且最后一片之后没有空洞，全部满足才认为重组完成。
+ *
+ * @param[in] ipr   分片所属的重组数据报
+ * @param[in] new_p 新收到的分片 pbuf
+ *
+ * @return 完整重组成功返回 1；尚未收齐、无效或分片被丢弃返回 0
  */
 static int ip_reass_chain_frag_into_datagram_and_validate(struct ip_reassdata *ipr, struct pbuf *new_p)
 {
@@ -484,10 +519,21 @@ freepbuf:
 }
 
 /**
- * Reassembles incoming IP fragments into an IP datagram.
+ * @brief 重组收到的 IP 分片，收齐后返回完整数据报。
  *
- * @param p points to a pbuf chain of the fragment
- * @return NULL if reassembly is incomplete, ? otherwise
+ * @details 先拒绝带 IP 选项的分片；计算分片偏移与数据长度；若入队后 pbuf 总数
+ *          将超过 IP_REASS_MAX_PBUFS，则尝试释放最老的数据报，仍超限则丢弃当前
+ *          分片。随后按源地址、目的地址与标识在链表中查找所属数据报，找不到则
+ *          新建表项；若新分片是首片而表项保存的不是首片首部，则用新首部覆盖。
+ *          更新在途 pbuf 计数；MF=0 时记录最后分片标志与数据报总长；调用
+ *          ip_reass_chain_frag_into_datagram_and_validate() 插入并校验。重组完成
+ *          时把原始 IP 首部写回首片、更新总长度与偏移、重算校验和，去掉后续
+ *          分片的 IP 首部并用 pbuf_cat() 串成一条链，摘除表项、扣减计数后返回。
+ *
+ * @param[in] p 收到的分片 pbuf 链
+ *
+ * @return 收齐并重组成功时返回完整数据报的 pbuf 链；尚未收齐或出错丢弃时返回
+ *         NULL（出错路径会释放 p）
  */
 struct pbuf *ip_reass(struct pbuf *p)
 {
@@ -637,21 +683,35 @@ static u8_t buf[LWIP_MEM_ALIGN_SIZE(IP_FRAG_MAX_MTU + MEM_ALIGNMENT - 1)];
 #else  /* IP_FRAG_USES_STATIC_BUF */
 
 #if !LWIP_NETIF_TX_SINGLE_PBUF
-/** Allocate a new struct pbuf_custom_ref */
+/**
+ * @brief 从 MEMP_FRAG_PBUF 池分配一个 pbuf 自定义引用结构。
+ *
+ * @return 成功返回 pbuf_custom_ref 指针；池耗尽时返回 NULL
+ */
 static struct pbuf_custom_ref *ip_frag_alloc_pbuf_custom_ref(void)
 {
     return (struct pbuf_custom_ref *)memp_malloc(MEMP_FRAG_PBUF);
 }
 
-/** Free a struct pbuf_custom_ref */
+/**
+ * @brief 把 pbuf 自定义引用结构归还 MEMP_FRAG_PBUF 池。
+ *
+ * @param[in] p 待归还的 pbuf_custom_ref 指针（不可为 NULL）
+ */
 static void ip_frag_free_pbuf_custom_ref(struct pbuf_custom_ref *p)
 {
     LWIP_ASSERT("p != NULL", p != NULL);
     memp_free(MEMP_FRAG_PBUF, p);
 }
 
-/** Free-callback function to free a 'struct pbuf_custom_ref', called by
- * pbuf_free. */
+/**
+ * @brief pbuf 自定义释放回调：释放被引用的原始 pbuf 及引用结构本身。
+ *
+ * @details 由 pbuf_free() 在自定义 pbuf 引用计数归零时调用。若 pcr->original
+ *          非空则先释放原始 pbuf，再归还 pbuf_custom_ref 表项。
+ *
+ * @param[in] p 待释放的自定义 pbuf（实际是 pbuf_custom_ref）
+ */
 static void ipfrag_free_pbuf_custom(struct pbuf *p)
 {
     struct pbuf_custom_ref *pcr = (struct pbuf_custom_ref *)p;
@@ -668,17 +728,20 @@ static void ipfrag_free_pbuf_custom(struct pbuf *p)
 #endif /* IP_FRAG_USES_STATIC_BUF */
 
 /**
- * Fragment an IP datagram if too large for the netif.
+ * @brief 按接口 MTU 把一个 IP 数据报分片并逐片发送。
  *
- * Chop the datagram in MTU sized chunks and send them in order
- * by using a fixed size static memory buffer (PBUF_REF) or
- * point PBUF_REFs into p (depending on IP_FRAG_USES_STATIC_BUF).
+ * @details 从待发报文中取出首部与原始偏移/分片标志，按 (MTU - IP_HLEN) / 8 个
+ *          8 字节块计算每片可承载的数据量。循环为每片预留或分配 pbuf（静态
+ *          缓冲区模式使用 PBUF_REF 指向静态 buf；否则按需申请 PBUF_RAM 或构造
+ *          引用原 pbuf 的自定义 PBUF_REF 链），复制数据后写入偏移、MF、总长度
+ *          并重算首部校验和，最后经 netif->output() 发出并释放临时 pbuf，直到
+ *          剩余数据发完。
  *
- * @param p ip packet to send
- * @param netif the netif on which to send
- * @param dest destination ip address to which to send
+ * @param[in] p     待分片的 IP 数据报
+ * @param[in] netif 发送所用的网络接口（其 mtu 决定分片大小）
+ * @param[in] dest  目的 IP 地址
  *
- * @return ERR_OK if sent successfully, err_t otherwise
+ * @return 全部分片发送成功返回 ERR_OK；分配 pbuf 失败返回 ERR_MEM
  */
 err_t ip_frag(struct pbuf *p, struct netif *netif, ip_addr_t *dest)
 {

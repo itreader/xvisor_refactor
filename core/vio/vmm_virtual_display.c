@@ -42,8 +42,8 @@
  * @brief 虚拟显示控制结构（内部），管理显示设备的运行时状态
  */
 struct vmm_virtual_display_ctrl {
-    vmm_mutex_t                   vdis_list_lock; /**< vdis_list_lock成员 */
-    double_list_t                 vdis_list; /**< vdis_list成员 */
+    vmm_mutex_t                   vdis_list_lock;
+    double_list_t                 vdis_list;
     vmm_blocking_notifier_chain_t notifier_chain; /**< 通知器链 */
 };
 
@@ -220,6 +220,18 @@ VMM_ERR_XPORT_SYMBOL(vmm_pixelformat_init_different_endian);
 
 /**
  * @brief 更新显示表面
+ * @param s 待更新的表面（surface）指针
+ * @param guest 数据来源的客户机指针
+ * @param src_gphys 源图像在客户机内存中的起始物理地址
+ * @param cols 更新的列数（像素宽度）
+ * @param rows 更新的行数（扫描行）
+ * @param src_width 源图像每行的字节宽度
+ * @param dst_row_pitch 目标表面行间距（字节）
+ * @param dst_col_pitch 目标表面列间距（字节，可为负值表示翻转）
+ * @param fn 逐行像素拷贝/转换回调，将源缓冲chunk写入目标表面
+ * @param fn_private 传递给回调fn的私有数据
+ * @param first_row 输入起始行号，跳过的行由此决定
+ * @param last_row 输出参数，返回实际更新到的最后一行之后位置
  */
 void vmm_surface_update(
     struct vmm_surface *s, struct vmm_guest *guest, physical_addr_t src_gphys, int cols, int rows, int src_width, int dst_row_pitch,
@@ -228,9 +240,13 @@ void vmm_surface_update(
 {
 #define CHUNK_SIZE 256
     uint32_t len; /**< 长度 */
-    int      i, j; /**< j */
-    int      chunk_len, chunk_cols, chunk_dst_row_pitch; /**< chunk_dst_row_pitch成员 */
-    uint8_t *dst, chunk[CHUNK_SIZE]; /**< chunk成员 */
+    int      i;
+    int      j;
+    int      chunk_len;
+    int      chunk_cols;
+    int      chunk_dst_row_pitch;
+    uint8_t *dst;
+    uint8_t  chunk[CHUNK_SIZE];
 
     /* Sanity check */
     if (!s || !guest || !first_row || !last_row) {
@@ -246,8 +262,8 @@ void vmm_surface_update(
     }
 
     /* Clip rows and cols to fit the surface */
-    rows = min(rows, vmm_surface_height(s)); /**< vmm_surface_height(s))成员 */
-    cols = min(cols, vmm_surface_width(s)); /**< vmm_surface_width(s))成员 */
+    rows = min(rows, vmm_surface_height(s));
+    cols = min(cols, vmm_surface_width(s));
 
     /* Ensure that first_row is within limit */
     if ((*first_row < 0) || (rows <= *first_row)) {
@@ -255,43 +271,43 @@ void vmm_surface_update(
     }
 
     /* Determine dst pointer */
-    dst = vmm_surface_data(s); /**< vmm_surface_data(s)成员 */
+    dst = vmm_surface_data(s);
 
     if (dst_col_pitch < 0) {
-        dst -= dst_col_pitch * (cols - 1); /**< 1) */
+        dst -= dst_col_pitch * (cols - 1);
     }
 
     if (dst_row_pitch < 0) {
-        dst -= dst_row_pitch * (rows - 1); /**< 1) */
+        dst -= dst_row_pitch * (rows - 1);
     }
 
-    dst += (*first_row) * dst_row_pitch; /**< first_row成员 */
+    dst += (*first_row) * dst_row_pitch;
 
     /* Determine src guest physical address */
-    src_gphys += (*first_row) * src_width; /**< first_row成员 */
+    src_gphys += (*first_row) * src_width;
 
     /* Update surface data in chunks */
     for (i = *first_row; i < rows; i++) {
-        j = 0; /**< 0 */
+        j = 0;
 
         while (j < src_width) {
-            chunk_len           = min(src_width - j, CHUNK_SIZE); /**< CHUNK_SIZE)成员 */
-            chunk_cols          = sdiv32((chunk_len * cols), src_width); /**< src_width)成员 */
-            chunk_len           = sdiv32((chunk_cols * src_width), cols); /**< cols)成员 */
-            chunk_dst_row_pitch = sdiv32((chunk_len * dst_row_pitch), src_width); /**< src_width)成员 */
+            chunk_len           = min(src_width - j, CHUNK_SIZE);
+            chunk_cols          = sdiv32((chunk_len * cols), src_width);
+            chunk_len           = sdiv32((chunk_cols * src_width), cols);
+            chunk_dst_row_pitch = sdiv32((chunk_len * dst_row_pitch), src_width);
 
-            len                 = vmm_guest_memory_read(guest, src_gphys, chunk, chunk_len, FALSE); /**< FALSE)成员 */
+            len                 = vmm_guest_memory_read(guest, src_gphys, chunk, chunk_len, FALSE);
 
             if (len != chunk_len) {
-                goto next_chunk; /**< next_chunk成员 */
+                goto next_chunk;
             }
 
-            fn(s, fn_private, dst, chunk, chunk_cols, dst_col_pitch); /**< dst_col_pitch)成员 */
+            fn(s, fn_private, dst, chunk, chunk_cols, dst_col_pitch);
 
         next_chunk:
-            j += chunk_len; /**< chunk_len成员 */
-            src_gphys += chunk_len; /**< chunk_len成员 */
-            dst += chunk_dst_row_pitch; /**< chunk_dst_row_pitch成员 */
+            j += chunk_len;
+            src_gphys += chunk_len;
+            dst += chunk_dst_row_pitch;
         }
     }
 
@@ -302,6 +318,16 @@ VMM_ERR_XPORT_SYMBOL(vmm_surface_update);
 
 /**
  * @brief 初始化surface
+ * @param s 待初始化的表面（surface）指针
+ * @param name 表面名称
+ * @param data 像素数据缓冲区指针
+ * @param data_size 缓冲区大小（字节）
+ * @param height 表面高度（行数）
+ * @param width 表面宽度（列数）
+ * @param flags 表面标志位（如位端序、分配来源等）
+ * @param pf 像素格式描述指针，初始化时拷贝到表面中
+ * @param ops 表面操作集指针
+ * @param private 调用者私有数据指针（当前实现未保存到s->private）
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_surface_init(
@@ -309,58 +335,77 @@ int vmm_surface_init(
     const struct vmm_surface_ops *ops, void *private)
 {
     if (!s || !name || !data || !pf || !ops) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     if (height <= 0 || width <= 0) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     if (data_size < (width * height * pf->bytes_per_pixel)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     INIT_LIST_HEAD(&s->head);
 
     if (strlcpy(s->name, name, sizeof(s->name)) >= sizeof(s->name)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
-    s->data      = data; /**< 数据 */
-    s->data_size = data_size; /**< data_size成员 */
+    s->data      = data;   /**< 数据 */
+    s->data_size = data_size;
     s->height    = height; /**< 高度 */
-    s->width     = width; /**< 宽度 */
-    s->flags     = flags; /**< 标志位 */
+    s->width     = width;  /**< 宽度 */
+    s->flags     = flags;  /**< 标志位 */
 #ifdef CONFIG_CPU_BE
-    s->flags |= VMM_SURFACE_BIG_ENDIAN_FLAG; /**< VMM_SURFACE_BIG_ENDIAN_FLAG成员 */
+    s->flags |= VMM_SURFACE_BIG_ENDIAN_FLAG;
 #endif
-    memcpy(&s->pf, pf, sizeof(struct vmm_pixelformat)); /**< vmm_pixelformat))成员 */
+    memcpy(&s->pf, pf, sizeof(struct vmm_pixelformat));
     s->ops     = ops; /**< 操作集 */
-    s->private = NULL; /**< NULL成员 */
+    s->private = NULL;
 
-    return VMM_OK; /**< VMM_OK成员 */
+    return VMM_OK;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_surface_init);
 
+/**
+ * @brief 分配并初始化一个 surface
+ *
+ * @details 先零初始化 surface 结构，再调用 vmm_surface_init() 填充字段并额外置上
+ *          VMM_SURFACE_ALLOCED_FLAG，表示该结构由本函数分配、需由释放接口回收；
+ *          初始化失败时释放已分配内存。
+ *
+ * @param[in] name 表面名称
+ * @param[in] data 像素数据缓冲区
+ * @param[in] data_size 缓冲区大小（字节），须不小于 width*height*每像素字节数
+ * @param[in] height 表面高度（行数）
+ * @param[in] width 表面宽度（列数）
+ * @param[in] flags 表面标志位，会与 VMM_SURFACE_ALLOCED_FLAG 合并
+ * @param[in] pf 像素格式描述
+ * @param[in] ops 表面操作集
+ * @param[in] private 调用者私有数据（当前实现未保存）
+ *
+ * @return 成功返回 surface 指针，内存不足或初始化失败时返回 NULL
+ */
 struct vmm_surface *vmm_surface_alloc(
     const char *name, void *data, uint32_t data_size, int height, int width, uint32_t flags, struct vmm_pixelformat *pf,
     const struct vmm_surface_ops *ops, void *private)
 {
-    struct vmm_surface *s; /**< s */
+    struct vmm_surface *s;
 
-    s = vmm_zalloc(sizeof(struct vmm_surface)); /**< vmm_surface))成员 */
+    s = vmm_zalloc(sizeof(struct vmm_surface));
 
     if (!s) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     if (vmm_surface_init(s, name, data, data_size, height, width, flags | VMM_SURFACE_ALLOCED_FLAG, pf, ops, private)) {
         vmm_free(s);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return s; /**< s */
+    return s;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_surface_alloc);
@@ -386,20 +431,25 @@ VMM_ERR_XPORT_SYMBOL(vmm_surface_free);
 
 /**
  * @brief 获取虚拟显示的像素数据
+ * @param vdis 虚拟显示设备指针
+ * @param pf 输出参数，接收像素格式
+ * @param rows 输出参数，接收行数（高度）
+ * @param cols 输出参数，接收列数（宽度）
+ * @param pa 输出参数，接收像素数据所在物理地址
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_virtual_display_get_pixeldata(
     struct vmm_virtual_display *vdis, struct vmm_pixelformat *pf, uint32_t *rows, uint32_t *cols, physical_addr_t *pa)
 {
     if (!vdis || !pf || !rows || !cols || !pa) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     if (vdis->ops && vdis->ops->gfx_pixeldata) {
-        return vdis->ops->gfx_pixeldata(vdis, pf, rows, cols, pa); /**< pa)成员 */
+        return vdis->ops->gfx_pixeldata(vdis, pf, rows, cols, pa);
     }
 
-    return VMM_ERR_OPNOTSUPP; /**< VMM_ERR_OPNOTSUPP成员 */
+    return VMM_ERR_OPNOTSUPP;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_display_get_pixeldata);
@@ -692,6 +742,7 @@ static void __surface_gfx_copy(struct vmm_surface *s, int src_x, int src_y, int 
     } else if (s->ops && s->ops->gfx_update) {
         /* FIXME: */
         s->ops->gfx_update(s, dst_x, dst_y, w, h);
+    } else {
     }
 }
 
@@ -899,7 +950,7 @@ int vmm_virtual_display_add_surface(struct vmm_virtual_display *vdis, struct vmm
     struct vmm_surface *sf;
 
     if (!vdis || !s) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_spin_lock_irq_save(&vdis->surface_list_lock, flags);
@@ -942,7 +993,7 @@ int vmm_virtual_display_del_surface(struct vmm_virtual_display *vdis, struct vmm
     struct vmm_surface *sf;
 
     if (!vdis || !s) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_spin_lock_irq_save(&vdis->surface_list_lock, flags);
@@ -971,39 +1022,47 @@ int vmm_virtual_display_del_surface(struct vmm_virtual_display *vdis, struct vmm
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_display_del_surface);
 
+/**
+ * @brief 创建虚拟显示设备
+ *
+ * @param name 设备名称
+ * @param ops 显示设备操作集
+ * @param private 设备私有数据
+ * @return 显示设备指针，失败返回 NULL
+ */
 struct vmm_virtual_display *vmm_virtual_display_create(const char *name, const struct vmm_virtual_display_ops *ops, void *private)
 {
-    bool                             found; /**< found成员 */
-    struct vmm_virtual_display      *vdis; /**< vdis成员 */
+    bool                             found;
+    struct vmm_virtual_display      *vdis;
     struct vmm_virtual_display_event event; /**< 事件 */
 
     if (!name || !ops) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vdis  = NULL; /**< NULL成员 */
-    found = FALSE; /**< FALSE成员 */
+    vdis  = NULL;
+    found = FALSE;
 
     vmm_mutex_lock(&vdctrl.vdis_list_lock);
 
     list_for_each_entry(vdis, &vdctrl.vdis_list, head)
     {
         if (strcmp(name, vdis->name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
 
     if (found) {
         vmm_mutex_unlock(&vdctrl.vdis_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vdis = vmm_malloc(sizeof(struct vmm_virtual_display)); /**< vmm_virtual_display))成员 */
+    vdis = vmm_malloc(sizeof(struct vmm_virtual_display));
 
     if (!vdis) {
         vmm_mutex_unlock(&vdctrl.vdis_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_LIST_HEAD(&vdis->head);
@@ -1011,23 +1070,23 @@ struct vmm_virtual_display *vmm_virtual_display_create(const char *name, const s
     if (strlcpy(vdis->name, name, sizeof(vdis->name)) >= sizeof(vdis->name)) {
         vmm_free(vdis);
         vmm_mutex_unlock(&vdctrl.vdis_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_SPIN_LOCK(&vdis->surface_list_lock);
     INIT_LIST_HEAD(&vdis->surface_list);
-    vdis->ops     = ops; /**< 操作集 */
+    vdis->ops     = ops;     /**< 操作集 */
     vdis->private = private; /**< 私有数据 */
 
-    list_add_tail(&vdis->head, &vdctrl.vdis_list); /**< &vdctrl.vdis_list)成员 */
+    list_add_tail(&vdis->head, &vdctrl.vdis_list);
 
     vmm_mutex_unlock(&vdctrl.vdis_list_lock);
 
     /* Broadcast create event */
-    event.data = vdis; /**< vdis成员 */
-    vmm_blocking_notifier_call(&vdctrl.notifier_chain, VMM_VDISPLAY_EVENT_CREATE, &event); /**< &event)成员 */
+    event.data = vdis;
+    vmm_blocking_notifier_call(&vdctrl.notifier_chain, VMM_VDISPLAY_EVENT_CREATE, &event);
 
-    return vdis; /**< vdis成员 */
+    return vdis;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_display_create);
@@ -1046,7 +1105,7 @@ int vmm_virtual_display_destroy(struct vmm_virtual_display *vdis)
     struct vmm_virtual_display_event event;
 
     if (!vdis) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     /* Broadcast destroy event */
@@ -1064,7 +1123,7 @@ int vmm_virtual_display_destroy(struct vmm_virtual_display *vdis)
 
     vmm_mutex_lock(&vdctrl.vdis_list_lock);
 
-    if (list_empty(&vdctrl.vdis_list)) {
+    if (list_empty(&vdctrl.vdis_list) != 0) {
         vmm_mutex_unlock(&vdctrl.vdis_list_lock);
         return VMM_ERR_FAIL;
     }
@@ -1094,24 +1153,30 @@ int vmm_virtual_display_destroy(struct vmm_virtual_display *vdis)
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_display_destroy);
 
+/**
+ * @brief 按名称查找虚拟显示设备
+ *
+ * @param name 设备名称
+ * @return 显示设备指针，未找到返回 NULL
+ */
 struct vmm_virtual_display *vmm_virtual_display_find(const char *name)
 {
-    bool                        found; /**< found成员 */
-    struct vmm_virtual_display *vd; /**< vd */
+    bool                        found;
+    struct vmm_virtual_display *vd;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    found = FALSE; /**< FALSE成员 */
-    vd    = NULL; /**< NULL成员 */
+    found = FALSE;
+    vd    = NULL;
 
     vmm_mutex_lock(&vdctrl.vdis_list_lock);
 
     list_for_each_entry(vd, &vdctrl.vdis_list, head)
     {
         if (strcmp(vd->name, name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
@@ -1119,10 +1184,10 @@ struct vmm_virtual_display *vmm_virtual_display_find(const char *name)
     vmm_mutex_unlock(&vdctrl.vdis_list_lock);
 
     if (!found) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return vd; /**< vd */
+    return vd;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_display_find);
@@ -1131,7 +1196,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_virtual_display_find);
  * @brief 虚拟 显示 遍历
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_virtual_display_iterate(struct vmm_virtual_display *start, void *data, int (*fn)(struct vmm_virtual_display *vdis, void *data))
@@ -1141,7 +1206,7 @@ int vmm_virtual_display_iterate(struct vmm_virtual_display *start, void *data, i
     struct vmm_virtual_display *vd          = NULL;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&vdctrl.vdis_list_lock);
@@ -1158,7 +1223,7 @@ int vmm_virtual_display_iterate(struct vmm_virtual_display *start, void *data, i
 
         rc = fn(vd, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }

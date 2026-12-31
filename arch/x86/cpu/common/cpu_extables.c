@@ -23,16 +23,43 @@
 
 #include <cpu_exception_tables.h>
 
+/**
+ * @brief 计算异常表条目中触发异常指令的绝对地址
+ *
+ * @details 表项以相对偏移记录指令地址，这里将偏移叠加到字段自身地址
+ *          上还原出真实指令地址。
+ *
+ * @param x 指向异常表条目的指针
+ * @return 指令的绝对地址
+ */
 static inline uint64_t ex_insn_addr(const struct vmm_exception_table_entry *x)
 {
     return (uint64_t)&x->insn + x->insn;
 }
 
+/**
+ * @brief 计算异常表条目中修复例程的绝对地址
+ *
+ * @details 与 ex_insn_addr 同理，将相对 fixup 字段的偏移叠加到
+ *          字段自身地址上得到修复例程地址。
+ *
+ * @param x 指向异常表条目的指针
+ * @return 修复例程的绝对地址
+ */
 static inline uint64_t ex_fixup_addr(const struct vmm_exception_table_entry *x)
 {
     return (uint64_t)&x->fixup + x->fixup;
 }
 
+/**
+ * @brief 根据当前寄存器 PC 在异常表中查找并应用修复
+ *
+ * @details 以 regs->rip 在异常表中搜索条目，命中时将其 rip 改写为
+ *          条目的 fixup 值；未命中则保持原样。
+ *
+ * @param regs 发生异常时保存的 CPU 寄存器上下文
+ * @return 完成修复返回 1，未找到修复项返回 0
+ */
 int fixup_exception(struct arch_regs *regs)
 {
     const struct vmm_exception_table_entry *fixup;

@@ -57,6 +57,16 @@
 #define SDHCI_SAMPLE_COUNT 5
 #define SDHCI_DMA_MAX_BUF  (16 * 1024)
 
+/**
+ * @brief 同时清除并置位 SDHCI 的中断使能与信号使能位
+ * @details 读改写 SDHCI_INT_ENABLE 与 SDHCI_SIGNAL_ENABLE 两个寄存器：
+ *          先按 clear 掩码清零，再按 set 掩码置位。前者决定控制器是否
+ *          记录中断状态，后者决定是否向主机输出中断信号。
+ * @param[in] host SDHCI 主机
+ * @param[in] clear 需要清除的中断位掩码
+ * @param[in] set 需要置位的中断位掩码
+ * @return 无
+ */
 static void sdhci_clear_set_irqs(struct sdhci_host *host, uint32_t clear, uint32_t set)
 {
     uint32_t ier;
@@ -72,16 +82,39 @@ static void sdhci_clear_set_irqs(struct sdhci_host *host, uint32_t clear, uint32
     sdhci_writel(host, ier, SDHCI_SIGNAL_ENABLE);
 }
 
+/**
+ * @brief 使能（解除屏蔽）指定的 SDHCI 中断
+ * @details 以 clear 为 0、set 为 irqs 调用 sdhci_clear_set_irqs。
+ * @param[in] host SDHCI 主机
+ * @param[in] irqs 需要使能的中断位掩码
+ * @return 无
+ */
 static void sdhci_unmask_irqs(struct sdhci_host *host, uint32_t irqs)
 {
     sdhci_clear_set_irqs(host, 0, irqs);
 }
 
+/**
+ * @brief 屏蔽指定的 SDHCI 中断
+ * @details 以 clear 为 irqs、set 为 0 调用 sdhci_clear_set_irqs。
+ * @param[in] host SDHCI 主机
+ * @param[in] irqs 需要屏蔽的中断位掩码
+ * @return 无
+ */
 static void sdhci_mask_irqs(struct sdhci_host *host, uint32_t irqs)
 {
     sdhci_clear_set_irqs(host, irqs, 0);
 }
 
+/**
+ * @brief 使能或关闭 SDHCI 原生插拔卡检测中断
+ * @details 带 SDHCI_QUIRK_BROKEN_CARD_DETECTION 的主机直接返回。否则读取
+ *          当前卡存在状态：卡在位时关注“拔出”中断，卡不在位时关注
+ *          “插入”中断，再按 enable 决定使能还是屏蔽该中断。
+ * @param[in] host SDHCI 主机
+ * @param[in] enable 非 0 表示使能插拔检测，0 表示屏蔽
+ * @return 无
+ */
 static void sdhci_set_card_detection(struct sdhci_host *host, bool enable)
 {
     uint32_t present, irqs;
@@ -100,18 +133,42 @@ static void sdhci_set_card_detection(struct sdhci_host *host, bool enable)
     }
 }
 
+/**
+ * @brief 使能 SDHCI 原生插拔卡检测中断
+ * @details 以 enable 为真调用 sdhci_set_card_detection。
+ * @param[in] host SDHCI 主机
+ * @return 无
+ */
 static void sdhci_enable_card_detection(struct sdhci_host *host)
 {
     sdhci_set_card_detection(host, TRUE);
 }
 
 #if 0
+/**
+ * @brief 关闭 SDHCI 原生插拔卡检测中断
+ * @details 以 enable 为假调用 sdhci_set_card_detection。该函数当前位于
+ *          \#if 0 条件编译块中，未被编译进目标文件。
+ * @param[in] host SDHCI 主机
+ * @return 无
+ */
 static void sdhci_disable_card_detection(struct sdhci_host *host)
 {
     sdhci_set_card_detection(host, FALSE);
 }
 #endif
 
+/**
+ * @brief 按指定掩码复位 SDHCI 控制器
+ * @details 带 SDHCI_QUIRK_NO_CARD_NO_RESET 的主机在卡不在位时直接返回。
+ *          否则把 mask 写入 SDHCI_SOFTWARE_RESET，并最多等待 100 ms
+ *          （100 次 1 ms 延时）直到对应复位位自动清零；超时仅打印错误
+ *          并返回，不向上层报告失败。
+ * @param[in] host SDHCI 主机
+ * @param[in] mask 复位类型掩码，如 SDHCI_RESET_ALL、SDHCI_RESET_CMD 等
+ * @return 无
+ * @note 复位超时仅打印日志不上报错误，属代码现状，本批仅登记不改。
+ */
 static void sdhci_reset(struct sdhci_host *host, uint8_t mask)
 {
     uint32_t timeout;
@@ -137,6 +194,16 @@ static void sdhci_reset(struct sdhci_host *host, uint8_t mask)
     }
 }
 
+/**
+ * @brief 初始化 SDHCI 控制器
+ * @details soft 非 0 时只复位命令与数据通路，否则执行全复位。随后把
+ *          SDHCI_INT_ENABLE 设为命令与数据中断集合；若控制器支持 SDMA，
+ *          则只向主机信号使能命令中断，数据完成由 DMA 中断通知；不支持
+ *          SDMA 时信号使能保持全屏蔽，改由 PIO 轮询。
+ * @param[in] mmc 对应的 MMC 主机
+ * @param[in] soft 非 0 表示软复位（仅命令与数据通路）
+ * @return 始终返回 VMM_OK
+ */
 static int sdhci_init(struct mmc_host *mmc, int soft)
 {
     struct sdhci_host *host = mmc_private(mmc);
@@ -161,6 +228,15 @@ static int sdhci_init(struct mmc_host *mmc, int soft)
     return 0;
 }
 
+/**
+ * @brief 从控制器读取命令响应并写入命令结构
+ * @details 136 位长响应存放在 4 个响应寄存器中，且 CRC 已被剥离，需要
+ *          逐字左移 8 位，并把前一个寄存器的最高字节拼到低 8 位；短响应
+ *          则直接读取第一个响应寄存器。
+ * @param[in] host SDHCI 主机
+ * @param[out] cmd 用于存放响应数据的命令结构
+ * @return 无
+ */
 static void sdhci_cmd_done(struct sdhci_host *host, struct mmc_cmd *cmd)
 {
     int i;
@@ -179,6 +255,16 @@ static void sdhci_cmd_done(struct sdhci_host *host, struct mmc_cmd *cmd)
     }
 }
 
+/**
+ * @brief 等待 SDMA 数据传输完成
+ * @details 以 100000000 为超时值等待 host->wait_dma 完成量，数据中断处理
+ *          函数会将其完成。若等待超时则打印日志并返回超时错误，其他
+ *          返回值一律被转换为 VMM_OK。
+ * @param[in] host SDHCI 主机
+ * @param[in] data 本次传输的数据描述，本实现未使用
+ * @return VMM_OK 或 VMM_ERR_TIMEDOUT
+ * @note 除超时外的等待错误被忽略并返回成功，属代码现状，本批仅登记不改。
+ */
 static int sdhci_transfer_dma(struct sdhci_host *host, struct mmc_data *data)
 {
     int      rc      = VMM_OK;
@@ -194,6 +280,16 @@ static int sdhci_transfer_dma(struct sdhci_host *host, struct mmc_data *data)
     return VMM_OK;
 }
 
+/**
+ * @brief 以 PIO 方式搬运一个数据块
+ * @details 按 4 字节步长遍历块大小，读方向从 SDHCI_BUFFER 读入
+ *          data->dest，写方向把数据写入 SDHCI_BUFFER。实现中读写两个
+ *          方向都使用 data->dest 作为缓冲区指针。
+ * @param[in] host SDHCI 主机
+ * @param[in,out] data 数据描述，读时写入 dest，写时从 dest 取数
+ * @return 无
+ * @note 写方向应使用 data->src 而非 data->dest，属代码现状，本批仅登记不改。
+ */
 static void sdhci_transfer_pio(struct sdhci_host *host, struct mmc_data *data)
 {
     int      i;
@@ -210,6 +306,18 @@ static void sdhci_transfer_pio(struct sdhci_host *host, struct mmc_data *data)
     }
 }
 
+/**
+ * @brief 以 PIO 轮询方式完成整个数据传输
+ * @details 循环读取 SDHCI_INT_STATUS：出现错误位立即返回失败；当缓冲区
+ *          就绪中断与 PRESENT_STATE 中的对应标志同时成立时，清除该中断、
+ *          调用 sdhci_transfer_pio 搬运一个块并推进 data->dest，块计数达到
+ *          data->blocks 后结束；否则每次最多等待 1000000 次、每次 10 us，
+ *          超时返回 VMM_ERR_TIMEDOUT。收到 SDHCI_INT_DATA_END 时结束循环。
+ * @param[in] host SDHCI 主机
+ * @param[in,out] data 数据描述，dest 指针在传输过程中被推进
+ * @param[in] start_addr 起始地址，本实现未使用
+ * @return VMM_OK 表示成功，否则返回 VMM_ERR_FAIL 或 VMM_ERR_TIMEDOUT
+ */
 static int sdhci_transfer_data(struct sdhci_host *host, struct mmc_data *data, uint32_t start_addr)
 {
     uint32_t stat, rdy, mask, timeout, block = 0;
@@ -251,6 +359,25 @@ static int sdhci_transfer_data(struct sdhci_host *host, struct mmc_data *data, u
     return VMM_OK;
 }
 
+/**
+ * @brief 向 SDHCI 控制器下发一条命令（可带数据阶段）
+ * @details 流程为：检查卡在位（带 BROKEN_CARD_DETECTION 怪癖时假定在位）；
+ *          清全部中断状态并最多等待 10 ms 让命令/数据抑制位释放（停止
+ *          传输命令不等待数据抑制位，超时会复位命令通路）；根据响应类型
+ *          与数据方向组装命令标志与传输模式，支持 SDMA 时把数据拷贝到
+ *          对齐缓冲区、计算物理地址写入 SDHCI_DMA_ADDRESS 并置 DMA 模式；
+ *          写入参数与命令寄存器后，SDMA 模式等待命令完成量，否则轮询
+ *          中断状态最多 10000 次；最后等待 DMA 完成或走 PIO 传输，读方向
+ *          的 SDMA 结束后把结果拷回 data->dest。
+ *          失败时复位命令与数据通路，并根据是否出现超时位返回
+ *          VMM_ERR_TIMEDOUT 或 VMM_ERR_IO。
+ * @param[in] mmc 对应的 MMC 主机
+ * @param[in] cmd 要发送的命令
+ * @param[in] data 数据阶段描述，无数据阶段时为 NULL
+ * @return VMM_OK 表示成功，否则返回 VMM_ERR_IO 或 VMM_ERR_TIMEDOUT
+ * @note 成功路径在 data 为 NULL 时仍访问 data->flags，存在空指针解引用，
+ *       属代码现状，本批仅登记不改。
+ */
 int sdhci_send_command(struct mmc_host *mmc, struct mmc_cmd *cmd, struct mmc_data *data)
 {
     bool               present;
@@ -463,6 +590,20 @@ int sdhci_send_command(struct mmc_host *mmc, struct mmc_cmd *cmd, struct mmc_dat
     }
 }
 
+/**
+ * @brief 设置 SDHCI 总线时钟频率
+ * @details 若主机提供了 ops.set_clock 回调则直接交给它处理并返回。否则
+ *          先关闭时钟控制寄存器；clock 为 0 时直接返回。若提供了
+ *          ops.set_delay 回调则先调用。随后按控制器版本计算分频值：
+ *          3.00 及以上版本分频值必须是 2 的倍数，上限 SDHCI_MAX_DIV_SPEC_300；
+ *          2.00 版本分频值必须是 2 的幂，上限 SDHCI_MAX_DIV_SPEC_200；
+ *          目标频率由 mmc->f_max 除以分频值得到。分频值右移一位后拆成
+ *          低 8 位与高 2 位写入时钟控制寄存器，并置内部时钟使能，最多
+ *          等待 20 ms 直到内部时钟稳定，最后置卡时钟使能。
+ * @param[in] mmc 对应的 MMC 主机
+ * @param[in] clock 目标时钟频率，0 表示关闭时钟
+ * @return VMM_OK 表示成功，内部时钟未稳定时返回 VMM_ERR_FAIL
+ */
 static int sdhci_set_clock(struct mmc_host *mmc, uint32_t clock)
 {
     struct sdhci_host *host = (struct sdhci_host *)mmc->private;
@@ -529,6 +670,17 @@ static int sdhci_set_clock(struct mmc_host *mmc, uint32_t clock)
     return VMM_OK;
 }
 
+/**
+ * @brief 设置 SDHCI 的供电电压
+ * @details power 为 0xFFFF 时视为无效值，按关电处理。否则把 power 作为
+ *          电压位序号换算成电压值，匹配 1.8 V、3.0 V、3.3 V 三档之一并
+ *          得到对应的电源控制编码；无匹配或无效值时向电源控制寄存器写 0
+ *          关电。带 SDHCI_QUIRK_NO_SIMULT_VDD_AND_POWER 怪癖时先单独写
+ *          一次电压编码，再置 SDHCI_POWER_ON 写第二次。
+ * @param[in] host SDHCI 主机
+ * @param[in] power 电压位序号，0xFFFF 表示无效
+ * @return 无
+ */
 static void sdhci_set_power(struct sdhci_host *host, uint16_t power)
 {
     uint8_t pwr = 0;
@@ -548,6 +700,8 @@ static void sdhci_set_power(struct sdhci_host *host, uint16_t power)
             case MMC_VDD_33_34:
                 pwr = SDHCI_POWER_330;
                 break;
+            default:
+                break;
         }
     }
 
@@ -565,6 +719,18 @@ static void sdhci_set_power(struct sdhci_host *host, uint16_t power)
     sdhci_writeb(host, pwr, SDHCI_POWER_CONTROL);
 }
 
+/**
+ * @brief 按 MMC 核心请求配置 SDHCI 总线
+ * @details 若提供 ops.set_control_reg 回调则先调用；时钟变化时调用
+ *          sdhci_set_clock；随后读改写 SDHCI_HOST_CONTROL 设置总线宽度
+ *          （8 位、4 位、1 位，8 位仅 3.00 及以上版本支持），时钟高于
+ *          26 MHz 时置高速位，带 SDHCI_QUIRK_NO_HISPD_BIT 怪癖时清除
+ *          高速位；最后若提供 ops.set_ios_post 回调则调用。
+ * @param[in] mmc 对应的 MMC 主机
+ * @param[in] ios 目标总线时序参数
+ * @return 始终返回 0
+ * @note 忽略了 sdhci_set_clock 的返回值，属代码现状，本批仅登记不改。
+ */
 static int sdhci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 {
     uint32_t           ctrl;
@@ -619,6 +785,17 @@ static int sdhci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
     return 0;
 }
 
+/**
+ * @brief 检测卡是否在位
+ * @details 带 SDHCI_QUIRK_BROKEN_CARD_DETECTION 怪癖或主机声明
+ *          MMC_CAP_NONREMOVABLE 时返回 VMM_ERR_NOTSUPP，表示由核心轮询
+ *          或视为常驻。否则尝试插槽 GPIO 检测，最后退回到读取
+ *          PRESENT_STATE 的卡存在位。
+ * @param[in] mmc 对应的 MMC 主机
+ * @return 1 表示卡在位，0 表示不在位，VMM_ERR_NOTSUPP 表示不支持检测
+ * @note 插槽 GPIO 的判断条件写成“GPIO 值非法时走 GPIO 分支”，与
+ *       预期相反，属代码现状，本批仅登记不改。
+ */
 static int sdhci_get_cd(struct mmc_host *mmc)
 {
     struct sdhci_host *host    = mmc_private(mmc);
@@ -638,6 +815,14 @@ static int sdhci_get_cd(struct mmc_host *mmc)
     return !!(sdhci_readl(host, SDHCI_PRESENT_STATE) & SDHCI_CARD_PRESENT);
 }
 
+/**
+ * @brief 单次采样写保护状态
+ * @details 若提供 ops.get_wp 回调则用其返回值，否则读取 PRESENT_STATE 的
+ *          写保护位并取反得到只读标志；带
+ *          SDHCI_QUIRK_INVERTED_WRITE_PROTECT 怪癖时再把结果取反。
+ * @param[in] host SDHCI 主机
+ * @return 非 0 表示只读，0 表示可写
+ */
 static int sdhci_check_wp(struct sdhci_host *host)
 {
     int is_readonly;
@@ -652,6 +837,14 @@ static int sdhci_check_wp(struct sdhci_host *host)
     return host->quirks & SDHCI_QUIRK_INVERTED_WRITE_PROTECT ? !is_readonly : is_readonly;
 }
 
+/**
+ * @brief 获取卡的写保护状态
+ * @details 不带 SDHCI_QUIRK_UNSTABLE_RO_DETECT 怪癖时直接返回单次采样
+ *          结果。带该怪癖时连续采样 SDHCI_SAMPLE_COUNT 次、每次间隔
+ *          30 ms，若只读次数超过采样数的一半即判定为只读并提前返回。
+ * @param[in] mmc 对应的 MMC 主机
+ * @return 1 表示只读，0 表示可写
+ */
 static int sdhci_get_wp(struct mmc_host *mmc)
 {
     int                i, ro_count;
@@ -676,6 +869,18 @@ static int sdhci_get_wp(struct mmc_host *mmc)
     return 0;
 }
 
+/**
+ * @brief 上电并完成 SDHCI 侧卡的初始化
+ * @details 按 mmc->voltages 中最高电压位调用 sdhci_set_power 上电。带
+ *          SDHCI_QUIRK_BROKEN_CARD_DETECTION 怪癖时向 SDHCI_HOST_CONTROL
+ *          写入卡检测测试位，然后忙等 PRESENT_STATE 同时满足卡在位、
+ *          状态稳定与检测引脚电平等条件。
+ * @param[in] mmc 对应的 MMC 主机
+ * @param[in] card 正在初始化的卡，本实现未使用
+ * @return 始终返回 VMM_OK
+ * @note 等待卡状态稳定的循环没有超时，异常情况下可能永久阻塞，
+ *       属代码现状，本批仅登记不改。
+ */
 static int sdhci_init_card(struct mmc_host *mmc, struct mmc_card *card)
 {
     struct sdhci_host *host = mmc_private(mmc);
@@ -697,16 +902,41 @@ static int sdhci_init_card(struct mmc_host *mmc, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 命令完成中断处理
+ * @details 完成 host->wait_command 完成量，唤醒等待命令完成的发送流程。
+ * @param[in] host SDHCI 主机
+ * @param[in] intmask 触发的中断位，本实现未使用
+ * @return 无
+ */
 static void sdhci_cmd_irq(struct sdhci_host *host, uint32_t intmask)
 {
     vmm_completion_complete(&host->wait_command);
 }
 
+/**
+ * @brief 数据传输完成中断处理
+ * @details 完成 host->wait_dma 完成量，唤醒等待 DMA 完成的发送流程。
+ * @param[in] host SDHCI 主机
+ * @param[in] intmask 触发的中断位，本实现未使用
+ * @return 无
+ */
 static void sdhci_data_irq(struct sdhci_host *host, uint32_t intmask)
 {
     vmm_completion_complete(&host->wait_dma);
 }
 
+/**
+ * @brief SDHCI 中断服务例程
+ * @details 读取中断状态；状态为 0 或全 1 时视为伪中断。插拔卡中断会
+ *          根据当前卡状态切换屏蔽/使能另一方向的中断以避免中断风暴，并
+ *          通知 MMC 核心有卡状态变化；命令中断与数据中断分别清除状态并
+ *          完成对应完成量；总线电源错误打印告警；剩余未识别中断位打印
+ *          “Unexpected interrupt”后清除。
+ * @param[in] irq_no 中断号，本实现未使用
+ * @param[in] dev 注册中断时传入的设备指针，即 struct sdhci_host
+ * @return VMM_IRQ_HANDLED 或 VMM_IRQ_NONE
+ */
 static vmm_irq_return_t sdhci_irq_handler(int irq_no, void *dev)
 {
     uint32_t           intmask;
@@ -778,6 +1008,15 @@ out:
     return result;
 }
 
+/**
+ * @brief 分配并初始化一个 SDHCI 主机
+ * @details 通过 mmc_alloc_host 分配 sizeof(struct sdhci_host) 加上 extra
+ *          字节的私有区，随后填充 mmc、dev 字段并初始化命令与 DMA
+ *          两个完成量。
+ * @param[in] dev 关联的设备
+ * @param[in] extra 驱动私有数据额外字节数
+ * @return 成功返回 SDHCI 主机指针，内存不足时返回 NULL
+ */
 struct sdhci_host *sdhci_alloc_host(vmm_device_t *dev, int extra)
 {
     struct mmc_host   *mmc;
@@ -800,6 +1039,23 @@ struct sdhci_host *sdhci_alloc_host(vmm_device_t *dev, int extra)
 
 VMM_ERR_XPORT_SYMBOL(sdhci_alloc_host);
 
+/**
+ * @brief 注册 SDHCI 主机到 MMC 核心
+ * @details 读取控制器版本与能力寄存器，3.00 及以上版本还会读取能力
+ *          寄存器 1 中的时钟倍频；未指定最高时钟时由能力寄存器推算，
+ *          仍未得到有效值则报错返回。未指定最低时钟时按版本用最高时钟
+ *          除以对应最大分频值得到。随后填充 mmc->ops 回调、时钟范围、
+ *          支持的电压集合与能力标志（高速、位宽、UHS、HS200 等），并在
+ *          支持 SDMA 时分配对齐的 DMA 缓冲区、按 16 KB 上限修正最大
+ *          块数。若指定了中断号则注册中断处理函数，否则加
+ *          BROKEN_CARD_DETECTION 怪癖改为轮询。最后打印控制器信息、
+ *          调用 mmc_add_host 并使能插拔卡检测；任一失败路径按已完成的
+ *          步骤回收中断与 DMA 缓冲区。
+ * @param[in] host 已由 sdhci_alloc_host 分配的 SDHCI 主机
+ * @return VMM_OK 表示成功，否则返回相应的错误码
+ * @note 中断注册时传入的设备指针为 host，而失败与移除路径注销时传入
+ *       的是 mmc，指针不一致可能导致注销失败，属代码现状，本批仅登记不改。
+ */
 int sdhci_add_host(struct sdhci_host *host)
 {
     int              rc;
@@ -1013,6 +1269,14 @@ free_nothing:
 
 VMM_ERR_XPORT_SYMBOL(sdhci_add_host);
 
+/**
+ * @brief 从 MMC 核心移除 SDHCI 主机并释放资源
+ * @details 依次调用 mmc_remove_host、注销中断（若已注册），并在支持
+ *          SDMA 时释放对齐的 DMA 缓冲区。
+ * @param[in] host SDHCI 主机
+ * @param[in] dead 非 0 表示控制器已失效，本实现未使用
+ * @return 无
+ */
 void sdhci_remove_host(struct sdhci_host *host, int dead)
 {
     struct mmc_host *mmc = host->mmc;
@@ -1031,6 +1295,13 @@ void sdhci_remove_host(struct sdhci_host *host, int dead)
 
 VMM_ERR_XPORT_SYMBOL(sdhci_remove_host);
 
+/**
+ * @brief 释放 SDHCI 主机内存
+ * @details 通过 mmc_free_host 释放 host->mmc 指向的主机对象，SDHCI 私有区
+ *          随之一并释放。
+ * @param[in] host SDHCI 主机
+ * @return 无
+ */
 void sdhci_free_host(struct sdhci_host *host)
 {
     mmc_free_host(host->mmc);
@@ -1038,12 +1309,22 @@ void sdhci_free_host(struct sdhci_host *host)
 
 VMM_ERR_XPORT_SYMBOL(sdhci_free_host);
 
+/**
+ * @brief SDHCI 框架模块初始化入口
+ * @details 框架本身无需额外初始化，直接返回成功。
+ * @return 始终返回 VMM_OK
+ */
 static int __init sdhci_module_init(void)
 {
     /* Nothing to do here. */
     return VMM_OK;
 }
 
+/**
+ * @brief SDHCI 框架模块卸载入口
+ * @details 框架本身无需清理工作，函数体为空。
+ * @return 无
+ */
 static void __exit sdhci_module_exit(void)
 {
     /* Nothing to do here. */

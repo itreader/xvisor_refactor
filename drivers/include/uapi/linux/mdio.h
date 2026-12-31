@@ -7,6 +7,15 @@
  * by the Free Software Foundation, incorporated herein by reference.
  */
 
+/**
+ * @file uapi/linux/mdio.h
+ * @brief MDIO Clause 45 收发器寄存器与 phy_id 编码定义
+ *
+ * 收录 IEEE 802.3 Clause 45/PMA 各功能块的寄存器编号与位定义，
+ * 并给出把端口地址、器件地址拼装成 `mii_ioctl_data::phy_id` 的编码宏与
+ * `mdio_phy_id_c45()` 助手。
+ */
+
 #ifndef _UAPI__LINUX_MDIO_H__
 #define _UAPI__LINUX_MDIO_H__
 
@@ -290,6 +299,16 @@
 #define MDIO_PHY_ID_DEVAD                0x001f
 #define MDIO_PHY_ID_C45_MASK             (MDIO_PHY_ID_C45 | MDIO_PHY_ID_PRTAD | MDIO_PHY_ID_DEVAD)
 
+/**
+ * @brief 拼装 MDIO Clause 45 的 phy_id 编码
+ *
+ * 把 C45 标志位、端口地址和器件地址合成 `mii_ioctl_data::phy_id`
+ * 使用的 16 位格式。
+ *
+ * @param[in] prtad  PHY 端口地址（未做 5 位掩码，越界会污染 C45 标志位）
+ * @param[in] devad  器件地址（未做 5 位掩码）
+ * @return 编码后的 phy_id
+ */
 static inline uint16_t mdio_phy_id_c45(int prtad, int devad)
 {
     return MDIO_PHY_ID_C45 | (prtad << 5) | devad;

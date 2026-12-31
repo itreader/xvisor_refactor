@@ -55,6 +55,12 @@ struct vgic_v3_priv {
 
 static struct vgic_v3_priv vgicp;
 
+/**
+ * @brief 读取指定列表寄存器（List Register）的 64 位值
+ *
+ * @param lr 列表寄存器编号（0-15，越界时视为无效）
+ * @return 返回编号对应的 ICH_LRn_EL2 系统寄存器值；编号无效时返回 0x0
+ */
 static uint64_t vgic_v3_read_lr(uint32_t lr)
 {
     switch (lr) {
@@ -114,6 +120,12 @@ static uint64_t vgic_v3_read_lr(uint32_t lr)
     return 0x0;
 }
 
+/**
+ * @brief 向指定列表寄存器写入 64 位值
+ *
+ * @param lr 列表寄存器编号（0-15，越界时不执行任何写入）
+ * @param val 要写入编号对应 ICH_LRn_EL2 系统寄存器的值
+ */
 static void vgic_v3_write_lr(uint32_t lr, uint64_t val)
 {
     switch (lr) {
@@ -187,6 +199,12 @@ static void vgic_v3_write_lr(uint32_t lr, uint64_t val)
     };
 }
 
+/**
+ * @brief 将 GICv3 硬件状态复位为默认值
+ *
+ * @param hw 待复位的 GICv3 硬件状态（写入其 v3 成员）
+ * @param model 虚拟 GIC 模型类型（本实现未使用）
+ */
 static void vgic_v3_reset_state(struct vgic_hw_state *hw, enum vgic_model_type model)
 {
     uint32_t i;
@@ -207,6 +225,16 @@ static void vgic_v3_reset_state(struct vgic_hw_state *hw, enum vgic_model_type m
     }
 }
 
+/**
+ * @brief 保存 GICv3 系统寄存器状态并关闭系统寄存器接口
+ *
+ * @param hw 用于保存状态的 GICv3 硬件状态（写入其 v3 成员）
+ * @param model 虚拟 GIC 模型类型；为 VGIC_MODEL_V2 时先执行 dsb(st) 使内存映射接口的写对系统寄存器接口可见
+ *
+ * @details 依次读取 ICH_HCR_EL2（随后清零）、ICH_VMCR_EL2、优先级激活寄存器
+ *          ICH_AP0Rn/ICH_AP1Rn（按 pri_bits 决定读取个数）与各列表寄存器，
+ *          最后清除 ICC_SRE_EL2.ENABLE 以退出系统寄存器接口模式。
+ */
 static void vgic_v3_save_state(struct vgic_hw_state *hw, enum vgic_model_type model)
 {
     uint32_t i;
@@ -255,6 +283,16 @@ static void vgic_v3_save_state(struct vgic_hw_state *hw, enum vgic_model_type mo
     arch_gic_write_sre(arch_gic_read_sre() & ~ICC_SRE_EL2_ENABLE);
 }
 
+/**
+ * @brief 恢复 GICv3 系统寄存器状态并重新启用系统寄存器接口
+ *
+ * @param hw 包含待恢复值的 GICv3 硬件状态（读取其 v3 成员）
+ * @param model 虚拟 GIC 模型类型；为 VGIC_MODEL_V2 时先清零 ICC_SRE_EL1 并在末尾执行 isb/dsb，
+ *              避免 Group0 中断以 FIQ 形式误投递给客户机
+ *
+ * @details 先设置 ICC_SRE_EL1 与 ICC_SRE_EL2.ENABLE，再写回 ICH_HCR_EL2、ICH_VMCR_EL2、
+ *          优先级激活寄存器 ICH_AP0Rn/ICH_AP1Rn 与各列表寄存器。
+ */
 static void vgic_v3_restore_state(struct vgic_hw_state *hw, enum vgic_model_type model)
 {
     uint32_t i;
@@ -320,36 +358,72 @@ static void vgic_v3_restore_state(struct vgic_hw_state *hw, enum vgic_model_type
     }
 }
 
+/**
+ * @brief 检查列表寄存器是否发生下溢（underflow）
+ *
+ * @return 发生下溢（ICH_MISR_EL2 的 U 位为 1）返回 TRUE，否则返回 FALSE
+ */
 static bool vgic_v3_check_underflow(void)
 {
     uint32_t misr = arch_gic_read_sysreg(ICH_MISR_EL2);
     return (misr & ICH_MISR_U) ? TRUE : FALSE;
 }
 
+/**
+ * @brief 使能 GICv3 列表寄存器下溢维护中断
+ *
+ * @details 置位 ICH_HCR_EL2 的 UIE 位，当列表寄存器被取空时产生维护中断，
+ *          由虚拟 GIC 在下溢中断中补充注入待处理中断。
+ */
 static void vgic_v3_enable_underflow(void)
 {
     uint32_t hcr = arch_gic_read_sysreg(ICH_HCR_EL2);
     arch_gic_write_sysreg(hcr | ICH_HCR_UIE, ICH_HCR_EL2);
 }
 
+/**
+ * @brief 关闭 GICv3 列表寄存器下溢维护中断
+ *
+ * @details 清除 ICH_HCR_EL2 的 UIE 位，停止因列表寄存器下溢产生维护中断。
+ */
 static void vgic_v3_disable_underflow(void)
 {
     uint32_t hcr = arch_gic_read_sysreg(ICH_HCR_EL2);
     arch_gic_write_sysreg(hcr & ~ICH_HCR_UIE, ICH_HCR_EL2);
 }
 
+/**
+ * @brief 读取空列表状态寄存器（ELSR）
+ *
+ * @param elrsr0 输出参数，写入 ICH_ELSR_EL2 的空列表状态位图（16 个列表寄存器对应低 16 位）
+ * @param elrsr1 输出参数，GICv3 最多 16 个列表寄存器，高 32 位不存在，固定写入 0x0
+ */
 static void vgic_v3_read_elrsr(uint32_t *elrsr0, uint32_t *elrsr1)
 {
     *elrsr0 = arch_gic_read_sysreg(ICH_ELSR_EL2);
     *elrsr1 = 0x0;
 }
 
+/**
+ * @brief 读取异常列表状态寄存器（EISR）
+ *
+ * @param eisr0 输出参数，写入 ICH_EISR_EL2 的异常列表状态位图（16 个列表寄存器对应低 16 位）
+ * @param eisr1 输出参数，GICv3 最多 16 个列表寄存器，高 32 位不存在，固定写入 0x0
+ */
 static void vgic_v3_read_eisr(uint32_t *eisr0, uint32_t *eisr1)
 {
     *eisr0 = arch_gic_read_sysreg(ICH_EISR_EL2);
     *eisr1 = 0x0;
 }
 
+/**
+ * @brief 将软件描述的虚拟中断写入指定列表寄存器
+ *
+ * @param lr 列表寄存器编号（0-15）
+ * @param lrv 虚拟中断描述（虚拟中断号、优先级、挂起/激活/硬件中断/EOI 标志）
+ * @param model 虚拟 GIC 模型类型；VGIC_MODEL_V2 按 GICH_LR_VIRTUALID 截取虚拟中断号，
+ *              否则按 ICH_LR_VIRTUAL_ID_MASK 截取并一律置 ICH_LR_GROUP（仅支持 Group1 中断）
+ */
 static void vgic_v3_set_lr(uint32_t lr, struct vgic_lr *lrv, enum vgic_model_type model)
 {
     uint64_t lrval = 0;
@@ -392,6 +466,13 @@ static void vgic_v3_set_lr(uint32_t lr, struct vgic_lr *lrv, enum vgic_model_typ
     vgic_v3_write_lr(lr, lrval);
 }
 
+/**
+ * @brief 从指定列表寄存器读出虚拟中断描述
+ *
+ * @param lr 列表寄存器编号（0-15）
+ * @param lrv 输出参数，写入解析出的虚拟中断号、物理中断号、优先级与状态标志
+ * @param model 虚拟 GIC 模型类型；决定按 GICH_LR_VIRTUALID 还是 ICH_LR_VIRTUAL_ID_MASK 解析虚拟中断号
+ */
 static void vgic_v3_get_lr(uint32_t lr, struct vgic_lr *lrv, enum vgic_model_type model)
 {
     uint64_t lrval = vgic_v3_read_lr(lr);
@@ -426,6 +507,11 @@ static void vgic_v3_get_lr(uint32_t lr, struct vgic_lr *lrv, enum vgic_model_typ
     }
 }
 
+/**
+ * @brief 清零指定列表寄存器
+ *
+ * @param lr 列表寄存器编号（0-15，越界时不执行任何写入）
+ */
 static void vgic_v3_clear_lr(uint32_t lr)
 {
     DPRINTF("%s: LR%d\n", __func__, lr);
@@ -440,6 +526,17 @@ static const struct vmm_device_tree_nodeid vgic_host_match[] = {
     {},
 };
 
+/**
+ * @brief 探测 GICv3 硬件并填充虚拟 GIC 的 ops 与参数
+ *
+ * @param ops 输出参数，填入 GICv3 的状态保存/恢复、列表寄存器读写等回调函数
+ * @param params 输出参数，填入 VGIC_V3 类型、vCPU 接口物理地址、维护中断号、LR 数量等参数
+ * @return 成功返回 VMM_OK；设备树中未找到 "arm,gic-v3" 节点或无维护中断返回 VMM_ERR_NODEV，
+ *         寄存器映射失败返回相应 VMM_ERR_xxx 错误码
+ *
+ * @details 从设备树定位 GICv3 节点，尝试映射 vCPU 接口（第 4 段寄存器，映射成功才可模拟
+ *          GICv2），解析维护中断，并由 ICH_VTR_EL2 得出列表寄存器数量与优先级位数。
+ */
 int vgic_v3_probe(struct vgic_ops *ops, struct vgic_params *params)
 {
     int                     rc;
@@ -523,6 +620,12 @@ fail:
     return rc;
 }
 
+/**
+ * @brief 移除 GICv3，释放 vCPU 接口映射并放开设备树节点
+ *
+ * @param ops 虚拟 GIC 操作表（本实现未使用）
+ * @param params 虚拟 GIC 参数（本实现未使用）
+ */
 void vgic_v3_remove(struct vgic_ops *ops, struct vgic_params *params)
 {
     vmm_device_tree_node_t *node;

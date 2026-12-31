@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file tcp_in.c
+ * @brief TCP 输入处理：段接收、状态机与数据重组。
+ *
  * Transmission Control Protocol, incoming traffic
  *
  * The input processing functions of the TCP layer.
@@ -80,13 +82,22 @@ static err_t tcp_listen_input(struct tcp_pcb_listen *pcb);
 static err_t tcp_timewait_input(struct tcp_pcb *pcb);
 
 /**
- * The initial input processing of TCP. It verifies the TCP header, demultiplexes
- * the segment between the PCBs and passes it on to tcp_process(), which implements
- * the TCP finite state machine. This function is called by the IP layer (in
- * ip_input()).
+ * @brief TCP 段的主入口处理函数。
  *
- * @param p received TCP segment to process (p->payload pointing to the IP header)
- * @param inp network interface on which this segment was received
+ * @details 由 IP 层调用，完成以下工作：校验并剥去 IP 头与 TCP 头，丢弃过短
+ *          报文、广播/组播报文和校验和错误的报文；把端口、序号、确认号、标志
+ *          和长度转换为主机序并保存到模块全局变量；依次在活动连接表、TIME-WAIT
+ *          表和监听表中查找匹配的 pcb（活动表命中后把 pcb 移到表头，监听表在
+ *          SO_REUSE 下优先匹配具体本地地址而非 ANY）。命中活动连接时组装
+ *          inseg、处理 PSH 标志与之前被上层拒收的数据，调用 tcp_process()
+ *          执行状态机；随后根据结果处理 RST（回调 ERR_RST 并释放 pcb）、
+ *          对端关闭（回调 ERR_CLSD 并释放 pcb）或正常路径（sent 回调交付已确认
+ *          字节、recv 回调交付数据、FIN 通过 closed 回调通知应用，最后调用
+ *          tcp_output()）。没有匹配 pcb 时向对端回 RST（入报文本身是 RST 则
+ *          忽略）。TIME-WAIT 与监听路径处理完即释放 pbuf 返回。
+ *
+ * @param[in] p   收到的 TCP 段，payload 指向 IP 头
+ * @param[in] inp 接收该段的网络接口
  */
 void tcp_input(struct pbuf *p, struct netif *inp)
 {
@@ -441,16 +452,21 @@ dropped:
 }
 
 /**
- * Called by tcp_input() when a segment arrives for a listening
- * connection (from tcp_input()).
+ * @brief 处理到达监听连接上的 TCP 段。
  *
- * @param pcb the tcp_pcb_listen for which a segment arrived
- * @return ERR_OK if the segment was processed
- *         another err_t on error
+ * @details 由 tcp_input() 在监听 pcb 命中时调用（报文信息保存在模块全局变量
+ *          中）。RST 直接忽略；带 ACK 的段回复 RST；带 SYN 的段在检查
+ *          TCP_LISTEN_BACKLOG 上限后分配新 pcb，填入本地/远端地址与端口、
+ *          置为 SYN_RCVD、初始化接收序号与发送窗口、继承监听 pcb 的回调与
+ *          套接字选项，注册到活动链表，解析 SYN 选项并计算有效 MSS，最后
+ *          入队并发送 SYN|ACK；入队失败则放弃新 pcb。
  *
- * @note the return value is not (yet?) used in tcp_input()
- * @note the segment which arrived is saved in global variables, therefore only the pcb
- *       involved is passed as a parameter to this function
+ * @param[in] pcb 收到段的监听 pcb
+ *
+ * @return ERR_OK 表示已处理；ERR_ABRT 表示监听 backlog 已满；ERR_MEM 表示
+ *         无法分配新 pcb；其余为 tcp_enqueue_flags()/tcp_output() 的错误码
+ *
+ * @note 返回值目前未被 tcp_input() 使用。
  */
 static err_t tcp_listen_input(struct tcp_pcb_listen *pcb)
 {
@@ -538,13 +554,17 @@ static err_t tcp_listen_input(struct tcp_pcb_listen *pcb)
 }
 
 /**
- * Called by tcp_input() when a segment arrives for a connection in
- * TIME_WAIT.
+ * @brief 处理到达 TIME-WAIT 连接的 TCP 段。
  *
- * @param pcb the tcp_pcb for which a segment arrived
+ * @details 按 RFC 1337/793 简化处理：忽略 RST；若收到窗口内的 SYN 则回 RST；
+ *          若收到 FIN 则刷新 pcb->tmr 以重新开始 2MSL 计时；若段携带数据、
+ *          FIN 或窗口外 SYN（tcplen > 0），则置 TF_ACK_NOW 并立即发送 ACK。
  *
- * @note the segment which arrived is saved in global variables, therefore only the pcb
- *       involved is passed as a parameter to this function
+ * @param[in,out] pcb 处于 TIME-WAIT 的 pcb
+ *
+ * @return ERR_OK 或 tcp_output() 的错误码
+ *
+ * @note 报文信息保存在模块全局变量中，因此只传入 pcb。
  */
 static err_t tcp_timewait_input(struct tcp_pcb *pcb)
 {
@@ -582,15 +602,29 @@ static err_t tcp_timewait_input(struct tcp_pcb *pcb)
 }
 
 /**
- * Implements the TCP state machine. Called by tcp_input. In some
- * states tcp_receive() is called to receive data. The tcp_seg
- * argument will be freed by the caller (tcp_input()) unless the
- * recv_data pointer in the pcb is set.
+ * @brief TCP 有限状态机，处理当前段并推进连接状态。
  *
- * @param pcb the tcp_pcb for which a segment arrived
+ * @details 先判断 RST 是否可接受（SYN_SENT 状态下要求 ackno == snd_nxt，其余
+ *          状态要求序号在接收窗口内）：可接受则置 TF_RESET 并返回 ERR_RST，
+ *          否则忽略。非 SYN_SENT/SYN_RCVD 状态下收到 SYN 时立即回 ACK 并
+ *          返回。随后在未关闭接收方向时刷新活动定时器、清零
+ *          keep_cnt_sent、解析 TCP 选项，并按 pcb->state 分别处理：
+ *          - SYN_SENT：收到合法的 SYN|ACK 则进入 ESTABLISHED，更新窗口、
+ *            MSS、ssthresh、cwnd，移除已确认的 SYN 段，触发 connected 回调
+ *            并回 ACK；仅收到 ACK 则回 RST。
+ *          - SYN_RCVD：收到期望范围内的 ACK 则进入 ESTABLISHED，调用 accept
+ *            回调，接收随段数据并调整 cwnd，FIN 则进入 CLOSE_WAIT；重复的
+ *            SYN 触发重传 SYN|ACK。
+ *          - CLOSE_WAIT/ESTABLISHED、FIN_WAIT_1、FIN_WAIT_2、CLOSING、
+ *            LAST_ACK：调用 tcp_receive() 处理数据与 ACK，并按 FIN/ACK 推进到
+ *            CLOSE_WAIT、CLOSING、FIN_WAIT_2、TIME_WAIT 或置 TF_CLOSED。
  *
- * @note the segment which arrived is saved in global variables, therefore only the pcb
- *       involved is passed as a parameter to this function
+ * @param[in,out] pcb 收到段的连接 pcb
+ *
+ * @return ERR_OK 表示处理完成；ERR_RST 表示连接被复位；ERR_ABRT 表示回调中
+ *         连接已被中止（pcb 已释放）
+ *
+ * @note 报文信息保存在模块全局变量中，因此只传入 pcb。
  */
 static err_t tcp_process(struct tcp_pcb *pcb)
 {
@@ -834,9 +868,15 @@ static err_t tcp_process(struct tcp_pcb *pcb)
 
 #if TCP_QUEUE_OOSEQ
 /**
- * Insert segment into the list (segments covered with new one will be deleted)
+ * @brief 把乱序段插入 ooseq 队列，并删除被其覆盖的后续段。
  *
- * Called from tcp_receive()
+ * @details 若新段带 FIN，则它覆盖后面所有段，直接释放整条后续链；否则从
+ *          next 开始删除完全被新段覆盖的段（被删段若带 FIN，则把 FIN 标志
+ *          转移给新段），若新段与剩余首段部分重叠则按序号差裁剪新段长度并
+ *          用 pbuf_realloc() 收缩其 pbuf；最后把新段链接到剩余队列前。
+ *
+ * @param[in,out] cseg 待插入的乱序段
+ * @param[in]     next 队列中第一个序号大于新段的段，可为 NULL
  */
 static void tcp_oos_insert_segment(struct tcp_seg *cseg, struct tcp_seg *next)
 {
@@ -872,16 +912,24 @@ static void tcp_oos_insert_segment(struct tcp_seg *cseg, struct tcp_seg *next)
 #endif /* TCP_QUEUE_OOSEQ */
 
 /**
- * Called by tcp_process. Checks if the given segment is an ACK for outstanding
- * data, and if so frees the memory of the buffered data. Next, is places the
- * segment on any of the receive queues (pcb->recved or pcb->ooseq). If the segment
- * is buffered, the pbuf is referenced by pbuf_ref so that it will not be freed until
- * it has been removed from the buffer.
+ * @brief 处理段中的 ACK 与数据，更新发送/接收状态。
  *
- * If the incoming segment constitutes an ACK for a segment that was used for RTT
- * estimation, the RTT is estimated here as well.
+ * @details 收到 ACK 时：按 RFC 793 更新发送窗口与 snd_wl1/snd_wl2，窗口为 0
+ *          时启动 persist 定时器、恢复非 0 时停止；检测重复 ACK（同时满足
+ *          不确认新数据、无负载、窗口未变、重传定时器运行、ackno 等于
+ *          lastack 五个条件），第 3 个重复 ACK 触发快速重传，之后每多一个
+ *          则膨胀 cwnd；确认新数据时退出快速重传、复位重传计数与 RTO、更新
+ *          snd_buf/lastack/cwnd/ssthresh，从 unacked 和 unsent 队列中移除已
+ *          确认段，并据 rttest 更新 RTT 估计。随后在连接尚未进入 CLOSE_WAIT
+ *          及以后状态时处理数据：裁剪首部重叠、把顺序数据交付 recv_data 并
+ *          推进 rcv_nxt/rcv_wnd、拼接随后变为顺序的 ooseq 段、发送 ACK；乱序
+ *          数据按序号插入 ooseq 队列（必要时裁剪重叠部分，并受
+ *          TCP_OOSEQ_MAX_BYTES/TCP_OOSEQ_MAX_PBUFS 限制）；窗口外的段回送
+ *          空 ACK。
  *
- * Called from tcp_process().
+ * @param[in,out] pcb 收到段的连接 pcb
+ *
+ * @note 报文信息保存在模块全局变量中，因此只传入 pcb。
  */
 static void tcp_receive(struct tcp_pcb *pcb)
 {
@@ -1615,12 +1663,19 @@ static void tcp_receive(struct tcp_pcb *pcb)
 }
 
 /**
- * Parses the options contained in the incoming segment.
+ * @brief 解析入站 TCP 段中的选项。
  *
- * Called from tcp_listen_input() and tcp_process().
- * Currently, only the MSS option is supported!
+ * @details 从 TCP 头之后开始遍历选项区，目前只处理 MSS（0x02），并在开启
+ *          LWIP_TCP_TIMESTAMPS 时处理时间戳（0x08）：遇到 EOL(0) 结束，NOP(1)
+ *          跳过一字节，MSS 长度非法则放弃解析，合法时把 mss 限制在
+ *          (0, TCP_MSS] 内，时间戳按 SYN/非 SYN 更新 ts_recent，其余选项按
+ *          长度字段跳过，长度字段为 0 视为格式错误并停止。
  *
- * @param pcb the tcp_pcb for which a segment arrived
+ * @param[in,out] pcb 收到段的连接 pcb
+ *
+ * @note 选项区位于模块全局 tcphdr 之后，长度由 TCP 头长度字段决定。
+ * @note 在读取 opts[c+1] 之前只保证 c < max_c，若截断的选项恰好位于选项区
+ *       最后一字节，会越界读取 1 字节。属代码现状，本批仅登记不改。
  */
 static void tcp_parseopt(struct tcp_pcb *pcb)
 {

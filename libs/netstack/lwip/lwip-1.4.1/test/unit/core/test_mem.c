@@ -10,15 +10,30 @@
 #error "This test needs DNS turned off (as it mallocs on init)"
 #endif
 
-/* Setups/teardown functions */
-
+/**
+ * @brief MEM 测试的前置钩子（空实现）
+ *
+ * @details 本模块的用例只依赖 lwip_stats.mem 的统计值，且要求进入用例时
+ *          used 为 0，因此不需要额外的全局状态初始化。
+ */
 static void mem_setup(void) {}
 
+/**
+ * @brief MEM 测试的后置钩子（空实现）
+ *
+ * @details 用例内部已经释放了全部内存并校验 used 归零，故无需额外清理。
+ */
 static void mem_teardown(void) {}
 
 /* Test functions */
 
-/** Call mem_malloc, mem_free and mem_trim and check stats */
+/**
+ * @brief 用例：校验 mem_malloc/mem_trim/mem_free 及其统计
+ *
+ * @details 先断言初始 used 为 0；依次申请 SIZE1、SIZE2 两块内存并检查
+ *          used 单调增长；对第一块调用 mem_trim() 缩短为 SIZE1_2；
+ *          释放第二块后 used 应不大于 s2 - SIZE2；释放第一块后 used 归零。
+ */
 START_TEST(test_mem_one)
 {
 #define SIZE1   16
@@ -55,7 +70,14 @@ START_TEST(test_mem_one)
 
 END_TEST
 
-/** Create the suite including all tests for this module */
+/**
+ * @brief 创建 MEM 模块的测试套件
+ *
+ * @details 套件名为 "MEM"，注册用例 test_mem_one，前置/后置钩子分别为
+ *          mem_setup() 与 mem_teardown()（均为空实现）。
+ *
+ * @return 新建的测试套件指针
+ */
 Suite *mem_suite(void)
 {
     TFun tests[] = {test_mem_one};

@@ -55,12 +55,12 @@
  * @brief 虚拟消息控制结构（内部），管理消息域的创建和节点注册
  */
 struct vmm_vmsg_control {
-    vmm_mutex_t   lock; /**< 自旋锁 */
-    double_list_t domain_list; /**< 域链表 */
-    double_list_t node_list; /**< node_list成员 */
+    vmm_mutex_t   lock;                           /**< 自旋锁 */
+    double_list_t domain_list;                    /**< 域链表 */
+    double_list_t node_list;
     DECLARE_IDA(node_ida);
     vmm_blocking_notifier_chain_t notifier_chain; /**< 通知器链 */
-    struct vmm_vmsg_domain       *default_domain; /**< default_domain成员 */
+    struct vmm_vmsg_domain       *default_domain;
 };
 
 static struct vmm_vmsg_control vmctrl;
@@ -150,44 +150,71 @@ static void vmsg_free_hdr(struct vmm_vmsg *msg)
     vmm_free(msg);
 }
 
+/**
+ * @brief 基于外部载荷缓冲区分配一条虚拟消息
+ *
+ * @details 只分配消息头结构，载荷 data 直接引用而不复制，其生命周期由调用者
+ *          提供的 free_data 回调负责；消息头释放回调固定为 vmsg_free_hdr，
+ *          引用计数由 INIT_VMSG 初始化为 1。
+ *
+ * @param[in] dst 目标节点地址，VMM_VMSG_NODE_ADDR_ANY 表示广播
+ * @param[in] src 源节点地址
+ * @param[in] local 消息携带的本地地址，含义由上层协议解释
+ * @param[in] data 载荷缓冲区指针，所有权归调用者
+ * @param[in] len 载荷长度（字节）
+ * @param[in] private 发送者私有数据
+ * @param[in] free_data 载荷释放回调，引用计数归零时调用，可为 NULL
+ *
+ * @return 成功返回消息指针，内存不足时返回 NULL
+ */
 struct vmm_vmsg *vmm_vmsg_alloc_ext(
     uint32_t dst, uint32_t src, uint32_t local, void *data, size_t len, void *private, void (*free_data)(struct vmm_vmsg *))
 {
-    struct vmm_vmsg *msg; /**< 消息 */
+    struct vmm_vmsg *msg;           /**< 消息 */
 
     msg = vmm_malloc(sizeof(*msg)); /**< 消息 */
 
     if (!msg) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    INIT_VMSG(msg, dst, src, local, data, len, private, free_data, vmsg_free_hdr); /**< vmsg_free_hdr)成员 */
+    INIT_VMSG(msg, dst, src, local, data, len, private, free_data, vmsg_free_hdr);
 
     return msg; /**< 消息 */
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmsg_alloc_ext);
 
+/**
+ * @brief 分配 vmsg 消息及其数据缓冲区
+ *
+ * @param dst 目的节点 ID
+ * @param src 源节点 ID
+ * @param local 本地节点 ID
+ * @param len 数据长度
+ * @param private 消息私有数据
+ * @return 消息指针，失败返回 NULL
+ */
 struct vmm_vmsg *vmm_vmsg_alloc(uint32_t dst, uint32_t src, uint32_t local, size_t len, void *private)
 {
     void            *data; /**< 数据 */
-    struct vmm_vmsg *msg; /**< 消息 */
+    struct vmm_vmsg *msg;  /**< 消息 */
 
     if (!len) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    data = vmm_malloc(len); /**< vmm_malloc(len)成员 */
+    data = vmm_malloc(len);
 
     if (!data) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    msg = vmm_vmsg_alloc_ext(dst, src, local, data, len, private, vmsg_free_data); /**< vmsg_free_data)成员 */
+    msg = vmm_vmsg_alloc_ext(dst, src, local, data, len, private, vmsg_free_data);
 
     if (!msg) {
         vmm_free(data);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     return msg; /**< 消息 */
@@ -201,26 +228,26 @@ struct vmsg_worker;
  * @brief 消息工作任务结构，封装异步消息处理的工作队列条目
  */
 struct vmsg_work {
-    double_list_t           head; /**< 链表头 */
-    struct vmsg_worker     *worker; /**< worker成员 */
-    struct vmm_vmsg_domain *domain; /**< 域 */
-    struct vmm_vmsg        *msg; /**< 消息 */
+    double_list_t           head;                      /**< 链表头 */
+    struct vmsg_worker     *worker;
+    struct vmm_vmsg_domain *domain;                    /**< 域 */
+    struct vmm_vmsg        *msg;                       /**< 消息 */
     char                    name[VMM_FIELD_NAME_SIZE]; /**< 名称 */
-    uint32_t                addr; /**< 地址 */
-    int (*func)(struct vmsg_work *work); /**< 函数指针 */
-    void (*free)(struct vmsg_work *work); /**< 可用量 */
+    uint32_t                addr;                      /**< 地址 */
+    int (*func)(struct vmsg_work *work);               /**< 函数指针 */
+    void (*free)(struct vmsg_work *work);              /**< 可用量 */
 };
 
 /**
  * @brief 消息工作线程结构，维护处理消息的工作线程和队列
  */
 struct vmsg_worker {
-    struct mempool  *work_pool; /**< work_pool成员 */
-    vmm_thread_t    *thread; /**< 线程 */
-    vmm_completion_t bh_avail; /**< bh_avail成员 */
-    vmm_spinlock_t   bh_lock; /**< bh_lock成员 */
+    struct mempool  *work_pool;
+    vmm_thread_t    *thread;    /**< 线程 */
+    vmm_completion_t bh_avail;
+    vmm_spinlock_t   bh_lock;
     double_list_t    work_list; /**< 工作列表 */
-    double_list_t    lazy_list; /**< lazy_list成员 */
+    double_list_t    lazy_list;
 };
 
 static DEFINE_PER_CPU(struct vmsg_worker, vworker);
@@ -249,7 +276,7 @@ static void vmsg_free_heap_work(struct vmsg_work *work)
  * @param msg 消息字符串
  * @param name 目标对象的名称
  * @param addr 地址值
- * @param (*func 指针参数
+ * @param func 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 static int vmsg_enqueue_work(struct vmm_vmsg_domain *domain, struct vmm_vmsg *msg, const char *name, uint32_t addr, int (*func)(struct vmsg_work *))
@@ -259,7 +286,7 @@ static int vmsg_enqueue_work(struct vmm_vmsg_domain *domain, struct vmm_vmsg *ms
     struct vmsg_worker *worker = &this_cpu(vworker);
 
     if (!domain || !func) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     work = mempool_malloc(worker->work_pool);
@@ -308,7 +335,7 @@ static int vmsg_enqueue_lazy(struct vmm_vmsg_node_lazy *lazy)
     struct vmsg_worker *worker = &this_cpu(vworker);
 
     if (!lazy) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_spin_lock_irq_save(&worker->bh_lock, flags);
@@ -366,26 +393,26 @@ static void vmsg_force_stop_lazy(struct vmm_vmsg_node_lazy *lazy_orig)
     bool                       done = FALSE;
     irq_flags_t                flags;
     struct vmsg_worker        *worker;
-    struct vmm_vmsg_node_lazy *lazy = NULL;
+    struct vmm_vmsg_node_lazy *lazy  = NULL;
     struct vmm_vmsg_node_lazy *lazy1 = NULL;
 
     for_each_online_cpu(cpu)
     {
-        worker = &per_cpu(vworker, cpu); /**< cpu)成员 */
+        worker = &per_cpu(vworker, cpu);
 
-        vmm_spin_lock_irq_save(&worker->bh_lock, flags); /**< flags)成员 */
+        vmm_spin_lock_irq_save(&worker->bh_lock, flags);
 
         list_for_each_entry_safe(lazy, lazy1, &worker->lazy_list, head)
         {
             if (lazy == lazy_orig) {
                 list_del(&lazy->head);
-                arch_atomic_write(&lazy->sched_count, 0); /**< 0) */
-                done = TRUE; /**< TRUE成员 */
+                arch_atomic_write(&lazy->sched_count, 0);
+                done = TRUE;
                 break;
             }
         }
 
-        vmm_spin_unlock_irq_restore(&worker->bh_lock, flags); /**< flags)成员 */
+        vmm_spin_unlock_irq_restore(&worker->bh_lock, flags);
 
         if (done) {
             break;
@@ -406,10 +433,10 @@ static int vmsg_worker_main(void *data)
     struct vmm_vmsg_node_lazy *lazy;
     struct vmsg_worker        *worker = data;
 
-    while (1) {
-        lazy = NULL; /**< NULL成员 */
-        work = NULL; /**< NULL成员 */
-        rc   = vmsg_dequeue(worker, &lazy, &work); /**< &work)成员 */
+    for (;;) {
+        lazy = NULL;
+        work = NULL;
+        rc   = vmsg_dequeue(worker, &lazy, &work);
 
         if (rc) {
             continue;
@@ -417,12 +444,12 @@ static int vmsg_worker_main(void *data)
 
         if (work) {
             /* Call work function */
-            rc = work->func(work); /**< work->func(work)成员 */
+            rc = work->func(work);
 
             if (rc == VMM_ERR_AGAIN) {
-                vmm_spin_lock_irq_save(&worker->bh_lock, f); /**< f) */
-                list_add_tail(&work->head, &worker->work_list); /**< &worker->work_list)成员 */
-                vmm_spin_unlock_irq_restore(&worker->bh_lock, f); /**< f) */
+                vmm_spin_lock_irq_save(&worker->bh_lock, f);
+                list_add_tail(&work->head, &worker->work_list);
+                vmm_spin_unlock_irq_restore(&worker->bh_lock, f);
 
                 vmm_completion_complete(&worker->bh_avail);
 
@@ -432,7 +459,7 @@ static int vmsg_worker_main(void *data)
             /* Free-up msg */
             if (work->msg) {
                 vmm_vmsg_dref(work->msg);
-                work->msg = NULL; /**< NULL成员 */
+                work->msg = NULL;
             }
 
             /* Free-up work */
@@ -441,13 +468,13 @@ static int vmsg_worker_main(void *data)
 
         if (lazy) {
             /* Call lazy xfer function */
-            lazy->xfer(lazy->node, lazy->arg, lazy->budget); /**< lazy->budget)成员 */
+            lazy->xfer(lazy->node, lazy->arg, lazy->budget);
 
             /* Add back to netswitch bh queue if required */
             if (arch_atomic_sub_return(&lazy->sched_count, 1) > 0) {
-                vmm_spin_lock_irq_save(&worker->bh_lock, f); /**< f) */
-                list_add_tail(&lazy->head, &worker->lazy_list); /**< &worker->lazy_list)成员 */
-                vmm_spin_unlock_irq_restore(&worker->bh_lock, f); /**< f) */
+                vmm_spin_lock_irq_save(&worker->bh_lock, f);
+                list_add_tail(&lazy->head, &worker->lazy_list);
+                vmm_spin_unlock_irq_restore(&worker->bh_lock, f);
 
                 vmm_completion_complete(&worker->bh_avail);
             }
@@ -500,10 +527,10 @@ static int vmsg_node_peer_down(struct vmm_vmsg_node *node)
     DPRINTF("%s: node=%s\n", __func__, node->name);
 
     if (arch_atomic_cmpxchg(&node->is_ready, 1, 0)) {
-        err = vmsg_enqueue_work(domain, NULL, node->name, node->addr, vmsg_node_peer_down_func); /**< vmsg_node_peer_down_func)成员 */
+        err = vmsg_enqueue_work(domain, NULL, node->name, node->addr, vmsg_node_peer_down_func);
 
         if (err) {
-            vmm_printf("%s: node=%s error=%d\n", __func__, node->name, err); /**< err)成员 */
+            vmm_printf("%s: node=%s error=%d\n", __func__, node->name, err);
             return err; /**< 错误码 */
         }
     }
@@ -518,8 +545,8 @@ static int vmsg_node_peer_down(struct vmm_vmsg_node *node)
  */
 static int vmsg_node_peer_up_func(struct vmsg_work *work)
 {
-    struct vmm_vmsg_node *node = NULL;
-    struct vmm_vmsg_node *peer_node = NULL;
+    struct vmm_vmsg_node   *node      = NULL;
+    struct vmm_vmsg_node   *peer_node = NULL;
     struct vmm_vmsg_domain *domain    = work->domain;
     const char             *peer_name = work->name;
     uint32_t                peer_addr = work->addr;
@@ -568,10 +595,10 @@ static int vmsg_node_peer_up(struct vmm_vmsg_node *node)
     DPRINTF("%s: node=%s\n", __func__, node->name);
 
     if (!arch_atomic_cmpxchg(&node->is_ready, 0, 1)) {
-        err = vmsg_enqueue_work(domain, NULL, node->name, node->addr, vmsg_node_peer_up_func); /**< vmsg_node_peer_up_func)成员 */
+        err = vmsg_enqueue_work(domain, NULL, node->name, node->addr, vmsg_node_peer_up_func);
 
         if (err) {
-            vmm_printf("%s: node=%s error=%d\n", __func__, node->name, err); /**< err)成员 */
+            vmm_printf("%s: node=%s error=%d\n", __func__, node->name, err);
             return err; /**< 错误码 */
         }
     }
@@ -665,7 +692,7 @@ static int vmsg_node_start_lazy(struct vmm_vmsg_node_lazy *lazy)
     long                  sched_count;
 
     if (!lazy || !lazy->node) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     node = lazy->node;
@@ -705,53 +732,60 @@ static int vmsg_node_stop_lazy(struct vmm_vmsg_node_lazy *lazy)
     return VMM_OK;
 }
 
+/**
+ * @brief 创建 vmsg 域
+ *
+ * @param name 域名
+ * @param private 域私有数据
+ * @return 域指针，失败返回 NULL
+ */
 struct vmm_vmsg_domain *vmm_vmsg_domain_create(const char *name, void *private)
 {
-    bool                    found; /**< found成员 */
+    bool                    found;
     struct vmm_vmsg_event   event; /**< 事件 */
-    struct vmm_vmsg_domain *vmd, *new_vmd; /**< new_vmd成员 */
+    struct vmm_vmsg_domain *vmd, *new_vmd;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     vmm_mutex_lock(&vmctrl.lock);
 
-    found = FALSE; /**< FALSE成员 */
+    found = FALSE;
     list_for_each_entry(vmd, &vmctrl.domain_list, head)
     {
         if (strcmp(vmd->name, name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
 
     if (found) {
         vmm_mutex_unlock(&vmctrl.lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    new_vmd = vmm_zalloc(sizeof(*new_vmd)); /**< new_vmd成员 */
+    new_vmd = vmm_zalloc(sizeof(*new_vmd));
 
     if (!new_vmd) {
         vmm_mutex_unlock(&vmctrl.lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_LIST_HEAD(&new_vmd->head);
-    strncpy(new_vmd->name, name, sizeof(new_vmd->name)); /**< sizeof(new_vmd->name))成员 */
+    strncpy(new_vmd->name, name, sizeof(new_vmd->name));
     new_vmd->private = private; /**< 私有数据 */
     INIT_MUTEX(&new_vmd->node_lock);
     INIT_LIST_HEAD(&new_vmd->node_list);
 
-    list_add_tail(&new_vmd->head, &vmctrl.domain_list); /**< &vmctrl.domain_list)成员 */
+    list_add_tail(&new_vmd->head, &vmctrl.domain_list);
 
     vmm_mutex_unlock(&vmctrl.lock);
 
-    event.data = new_vmd; /**< new_vmd成员 */
-    vmm_blocking_notifier_call(&vmctrl.notifier_chain, VMM_VMSG_EVENT_CREATE_DOMAIN, &event); /**< &event)成员 */
+    event.data = new_vmd;
+    vmm_blocking_notifier_call(&vmctrl.notifier_chain, VMM_VMSG_EVENT_CREATE_DOMAIN, &event);
 
-    return new_vmd; /**< new_vmd成员 */
+    return new_vmd;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmsg_domain_create);
@@ -768,7 +802,7 @@ int vmm_vmsg_domain_destroy(struct vmm_vmsg_domain *domain)
     struct vmm_vmsg_domain *vmd;
 
     if (!domain) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     event.data = domain;
@@ -814,7 +848,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vmsg_domain_destroy);
  * @brief 虚拟消息 域 遍历
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vmsg_domain_iterate(struct vmm_vmsg_domain *start, void *data, int (*fn)(struct vmm_vmsg_domain *, void *))
@@ -824,7 +858,7 @@ int vmm_vmsg_domain_iterate(struct vmm_vmsg_domain *start, void *data, int (*fn)
     struct vmm_vmsg_domain *vmd         = NULL;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&vmctrl.lock);
@@ -857,7 +891,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vmsg_domain_iterate);
  * @brief 消息域查找控制结构，在域列表中搜索目标域的上下文
  */
 struct vmsg_domain_find_ctrl {
-    const char             *name; /**< 名称 */
+    const char             *name;   /**< 名称 */
     struct vmm_vmsg_domain *domain; /**< 域 */
 };
 
@@ -873,25 +907,31 @@ static int vmsg_domain_find(struct vmm_vmsg_domain *domain, void *data)
 
     if ((strcmp(domain->name, c->name) == 0)) {
         c->domain = domain; /**< 域 */
-        return 1; /**< 1 */
+        return 1;
     }
 
     return 0;
 }
 
+/**
+ * @brief 按名称查找 vmsg 域
+ *
+ * @param name 域名
+ * @return 域指针，未找到返回 NULL
+ */
 struct vmm_vmsg_domain *vmm_vmsg_domain_find(const char *name)
 {
-    struct vmsg_domain_find_ctrl c; /**< c */
+    struct vmsg_domain_find_ctrl c;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     c.name   = name; /**< 名称 */
-    c.domain = NULL; /**< NULL成员 */
-    vmm_vmsg_domain_iterate(NULL, &c, vmsg_domain_find); /**< vmsg_domain_find)成员 */
+    c.domain = NULL;
+    vmm_vmsg_domain_iterate(NULL, &c, vmsg_domain_find);
 
-    return c.domain; /**< c.domain成员 */
+    return c.domain;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmsg_domain_find);
@@ -931,7 +971,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vmsg_domain_count);
  * @param domain 域结构体指针
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vmsg_domain_node_iterate(struct vmm_vmsg_domain *domain, struct vmm_vmsg_node *start, void *data, int (*fn)(struct vmm_vmsg_node *, void *))
@@ -941,7 +981,7 @@ int vmm_vmsg_domain_node_iterate(struct vmm_vmsg_domain *domain, struct vmm_vmsg
     struct vmm_vmsg_node *vmn;
 
     if (!domain || !fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&domain->node_lock);
@@ -980,87 +1020,106 @@ const char *vmm_vmsg_domain_get_name(struct vmm_vmsg_domain *domain)
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmsg_domain_get_name);
 
+/**
+ * @brief 创建虚拟消息节点并加入全局及所属域链表
+ *
+ * @details 在 vmctrl.lock 保护下按名称查重；domain 为 NULL 时使用默认域。
+ *          节点地址通过 IDA 分配：addr 为 VMM_VMSG_NODE_ADDR_ANY 时从
+ *          VMM_VMSG_NODE_ADDR_MIN 起自动选取，否则必须大于该最小值且只申请
+ *          addr 这一个编号。节点初始 is_ready 为 0，随后同时挂入全局
+ *          node_list 和域的 node_list，并以 VMM_VMSG_EVENT_CREATE_NODE
+ *          事件通知订阅者。
+ *
+ * @param[in] name 节点名称，全局唯一
+ * @param[in] addr 期望的节点地址，或 VMM_VMSG_NODE_ADDR_ANY 表示自动分配
+ * @param[in] max_data_len 单条消息允许的最大载荷长度
+ * @param[in] ops 节点操作集，不可为 NULL
+ * @param[in] domain 节点所属消息域，NULL 表示默认域
+ * @param[in] private 调用者私有数据
+ *
+ * @return 成功返回节点指针，参数非法、重名、地址不可用或内存不足时返回 NULL
+ */
 struct vmm_vmsg_node *vmm_vmsg_node_create(
     const char *name, uint32_t addr, uint32_t max_data_len, struct vmm_vmsg_node_ops *ops, struct vmm_vmsg_domain *domain, void *private)
 {
-    bool                  found; /**< found成员 */
-    int                   id_min, id_max, a; /**< a */
+    bool                  found;
+    int                   id_min, id_max, a;
     struct vmm_vmsg_event event; /**< 事件 */
-    struct vmm_vmsg_node *vmn, *new_vmn; /**< new_vmn成员 */
+    struct vmm_vmsg_node *vmn, *new_vmn;
 
     if (!name || !ops) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     if (!domain) {
-        domain = vmctrl.default_domain; /**< vmctrl.default_domain成员 */
+        domain = vmctrl.default_domain;
     }
 
     vmm_mutex_lock(&vmctrl.lock);
 
-    found = FALSE; /**< FALSE成员 */
+    found = FALSE;
     list_for_each_entry(vmn, &vmctrl.node_list, head)
     {
         if (strcmp(vmn->name, name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
 
     if (found) {
         vmm_mutex_unlock(&vmctrl.lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    new_vmn = vmm_zalloc(sizeof(*new_vmn)); /**< new_vmn成员 */
+    new_vmn = vmm_zalloc(sizeof(*new_vmn));
 
     if (!new_vmn) {
         vmm_mutex_unlock(&vmctrl.lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     if (addr == VMM_VMSG_NODE_ADDR_ANY) {
-        id_min = VMM_VMSG_NODE_ADDR_MIN; /**< VMM_VMSG_NODE_ADDR_MIN成员 */
-        id_max = 0; /**< 0 */
+        id_min = VMM_VMSG_NODE_ADDR_MIN;
+        id_max = 0;
     } else if (addr > VMM_VMSG_NODE_ADDR_MIN) {
         id_min = addr; /**< 地址 */
-        id_max = addr + 1; /**< 1 */
+        id_max = addr + 1;
     } else {
         vmm_free(new_vmn);
         vmm_mutex_unlock(&vmctrl.lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    a = ida_simple_get(&vmctrl.node_ida, id_min, id_max, 0); /**< 0) */
+    a = ida_simple_get(&vmctrl.node_ida, id_min, id_max, 0);
 
     if (a < 0) {
         vmm_free(new_vmn);
         vmm_mutex_unlock(&vmctrl.lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    new_vmn->addr = a; /**< a */
+    new_vmn->addr = a;
     INIT_LIST_HEAD(&new_vmn->head);
     INIT_LIST_HEAD(&new_vmn->domain_head);
-    strncpy(new_vmn->name, name, sizeof(new_vmn->name)); /**< sizeof(new_vmn->name))成员 */
-    new_vmn->max_data_len = max_data_len; /**< max_data_len成员 */
+    strncpy(new_vmn->name, name, sizeof(new_vmn->name));
+    new_vmn->max_data_len = max_data_len;
     new_vmn->private      = private; /**< 私有数据 */
-    arch_atomic_write(&new_vmn->is_ready, 0); /**< 0) */
-    new_vmn->domain = domain; /**< 域 */
-    new_vmn->ops    = ops; /**< 操作集 */
+    arch_atomic_write(&new_vmn->is_ready, 0);
+    new_vmn->domain = domain;        /**< 域 */
+    new_vmn->ops    = ops;           /**< 操作集 */
 
-    list_add_tail(&new_vmn->head, &vmctrl.node_list); /**< &vmctrl.node_list)成员 */
+    list_add_tail(&new_vmn->head, &vmctrl.node_list);
 
     vmm_mutex_lock(&domain->node_lock);
-    list_add_tail(&new_vmn->domain_head, &domain->node_list); /**< &domain->node_list)成员 */
+    list_add_tail(&new_vmn->domain_head, &domain->node_list);
     vmm_mutex_unlock(&domain->node_lock);
 
     vmm_mutex_unlock(&vmctrl.lock);
 
-    event.data = new_vmn; /**< new_vmn成员 */
-    vmm_blocking_notifier_call(&vmctrl.notifier_chain, VMM_VMSG_EVENT_CREATE_NODE, &event); /**< &event)成员 */
+    event.data = new_vmn;
+    vmm_blocking_notifier_call(&vmctrl.notifier_chain, VMM_VMSG_EVENT_CREATE_NODE, &event);
 
-    return new_vmn; /**< new_vmn成员 */
+    return new_vmn;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmsg_node_create);
@@ -1077,7 +1136,7 @@ int vmm_vmsg_node_destroy(struct vmm_vmsg_node *node)
     struct vmm_vmsg_event   event;
 
     if (!node) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     domain = node->domain;
@@ -1114,7 +1173,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vmsg_node_destroy);
  * @brief 虚拟消息 节点 遍历
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vmsg_node_iterate(struct vmm_vmsg_node *start, void *data, int (*fn)(struct vmm_vmsg_node *, void *))
@@ -1124,7 +1183,7 @@ int vmm_vmsg_node_iterate(struct vmm_vmsg_node *start, void *data, int (*fn)(str
     struct vmm_vmsg_node *vmn;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&vmctrl.lock);
@@ -1173,25 +1232,31 @@ static int vmsg_node_find(struct vmm_vmsg_node *node, void *data)
 
     if ((strcmp(node->name, c->name) == 0)) {
         c->node = node; /**< 节点 */
-        return 1; /**< 1 */
+        return 1;
     }
 
     return 0;
 }
 
+/**
+ * @brief 按名称查找 vmsg 节点
+ *
+ * @param name 节点名
+ * @return 节点指针，未找到返回 NULL
+ */
 struct vmm_vmsg_node *vmm_vmsg_node_find(const char *name)
 {
-    struct vmsg_node_find_ctrl c; /**< c */
+    struct vmsg_node_find_ctrl c;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     c.name = name; /**< 名称 */
-    c.node = NULL; /**< NULL成员 */
-    vmm_vmsg_node_iterate(NULL, &c, vmsg_node_find); /**< vmsg_node_find)成员 */
+    c.node = NULL;
+    vmm_vmsg_node_iterate(NULL, &c, vmsg_node_find);
 
-    return c.node; /**< c.node成员 */
+    return c.node;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmsg_node_find);
@@ -1382,9 +1447,15 @@ uint32_t vmm_vmsg_node_get_max_data_len(struct vmm_vmsg_node *node)
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmsg_node_get_max_data_len);
 
+/**
+ * @brief 获取 vmsg 节点所属的域
+ *
+ * @param node vmsg 节点
+ * @return 域指针，node 为 NULL 时返回 NULL
+ */
 struct vmm_vmsg_domain *vmm_vmsg_node_get_domain(struct vmm_vmsg_node *node)
 {
-    return (node) ? node->domain : NULL; /**< NULL成员 */
+    return (node) ? node->domain : NULL;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmsg_node_get_domain);

@@ -43,9 +43,17 @@
 /** Driver version. */
 static const char fsp_drv_ver[] = "1.1.0-K";
 
-/*
- * Make sure that the value being sent to FSP will not conflict with
- * possible sample rate values.
+/**
+ * @brief 规避采样率取值：必要时把待发送的寄存器值做高低半字节交换
+ *
+ * @details 若 reg_val 恰为 10、20、40、60、80、100、200 之一（这些值会被固件
+ *          误当作 PS/2 采样率命令），返回交换半字节后的 (reg_val >> 4) |
+ *          (reg_val << 4)；否则原样返回。调用方会配合专用前缀发送交换后的值，
+ *          硬件才不会把它当命令。
+ *
+ * @param[in] reg_val 待检查的字节
+ *
+ * @return 需要交换时返回交换结果，否则返回原值
  */
 static unsigned char fsp_test_swap_cmd(unsigned char reg_val)
 {
@@ -69,9 +77,15 @@ static unsigned char fsp_test_swap_cmd(unsigned char reg_val)
     }
 }
 
-/*
- * Make sure that the value being sent to FSP will not conflict with certain
- * commands.
+/**
+ * @brief 规避特定命令：必要时把待发送的寄存器值按位取反
+ *
+ * @details 若 reg_val 为 0xe9、0xee、0xf2、0xff 之一（与 FSP 的部分命令字冲突），
+ *          返回 ~reg_val；否则原样返回。调用方会改为发送取反值并加上专用前缀。
+ *
+ * @param[in] reg_val 待检查的字节
+ *
+ * @return 需要取反时返回其按位取反值，否则返回原值
  */
 static unsigned char fsp_test_invert_cmd(unsigned char reg_val)
 {
@@ -91,6 +105,26 @@ static unsigned char fsp_test_invert_cmd(unsigned char reg_val)
             return reg_val; /* inversion isn't necessary */
     }
 }
+
+/**
+ * @brief 读取 FSP 的一个寄存器
+ *
+ * @details 先把设备置为非活动态并进入命令序列，依次发送 0xf3、0x66、0x88、
+ *          0xf3 作为读寄存器前缀；随后视 reg_addr 的取值选择地址编码方式：
+ *          需取反时发 0x68、需交换半字节时发 0xcc、否则发 0x66，再发送编码后的
+ *          地址并用 GETINFO 取回 3 字节响应，其中第 3 字节即寄存器值。结束时统一
+ *          退出命令序列并重新激活设备。首、末两个 0xf3 的发送失败会直接判为
+ *          失败，中间几个字节的发送结果不检查。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] reg_addr 寄存器地址
+ * @param[out] reg_val 接收读到的寄存器值
+ *
+ * @return 0 成功，-1 表示进入命令序列失败或 GETINFO 失败
+ *
+ * @note 失败路径上仍会把未赋值的 *reg_val 交给 psmouse_dbg 打印。属代码现状，
+ *       本批仅登记不改。
+ */
 
 static int fsp_reg_read(struct psmouse *psmouse, int reg_addr, int *reg_val)
 {
@@ -151,6 +185,22 @@ out:
     return rc;
 }
 
+/**
+ * @brief 写入 FSP 的一个寄存器
+ *
+ * @details 进入命令序列后先发 0xf3，再按 reg_addr 选择地址编码前缀（需取反发
+ *          0x74、需交换发 0x77、否则发 0x55）并发送编码后的地址；接着再发
+ *          0xf3，按 reg_val 选择数值编码前缀（需取反发 0x47、需交换发 0x44、
+ *          否则发 0x33）并发送编码后的值。首、末两个 0xf3 的失败会返回 -1，
+ *          中间字节的发送结果不检查；全部发送完成即认为成功。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] reg_addr 寄存器地址
+ * @param[in] reg_val 待写入的值
+ *
+ * @return 0 成功，-1 表示命令序列起始或中间 0xf3 发送失败
+ */
+
 static int fsp_reg_write(struct psmouse *psmouse, int reg_addr, int reg_val)
 {
     struct ps2dev *ps2dev = &psmouse->ps2dev;
@@ -204,7 +254,18 @@ out:
     return rc;
 }
 
-/* Enable register clock gating for writing certain registers */
+/**
+ * @brief 打开或关闭 FSP 的寄存器写时钟门控
+ *
+ * @details 先读 SYSCTL1 寄存器，按 enable 置位或清除 FSP_BIT_EN_REG_CLK；只有
+ *          新值与读回值不同才真正写回，以减少不必要的硬件访问。读或写失败均
+ *          返回 -1。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] enable true 表示允许写寄存器，false 表示关闭门控
+ *
+ * @return 0 成功（含无需写入的情况），-1 读写寄存器失败
+ */
 static int fsp_reg_write_enable(struct psmouse *psmouse, bool enable)
 {
     int v, nv;
@@ -230,6 +291,19 @@ static int fsp_reg_write_enable(struct psmouse *psmouse, bool enable)
 }
 
 #if 0
+/**
+ * @brief 读取 FSP 当前页寄存器的值（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 把设备置为非活动态后进入命令序列，依次发送 0xf3、0x66、0x88、
+ *          0xf3、0x83、0x88，再用 GETINFO 读回 3 字节响应，取第 3 字节作为页
+ *          寄存器值。结束时统一退出命令序列并重新激活设备。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] reg_val 接收页寄存器值
+ *
+ * @return 0 成功，-1 表示命令发送或读取失败
+ */
+
 static int fsp_page_reg_read(struct psmouse *psmouse, int *reg_val)
 {
     struct ps2dev *ps2dev = &psmouse->ps2dev;
@@ -269,6 +343,20 @@ out:
 }
 #endif
 
+/**
+ * @brief 写入 FSP 的页寄存器（用于切换后续寄存器读写的页）
+ *
+ * @details 进入命令序列后发送 0xf3、0x38、0x88、0xf3，再按 reg_val 选择数值
+ *          编码前缀（需取反发 0x47、需交换发 0x44、否则发 0x33）并发送编码后
+ *          的值；首末两个 0xf3 发送失败返回 -1，其余发送结果不检查，发送完成即
+ *          认为成功。结束时退出命令序列。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] reg_val 待写入的页寄存器值
+ *
+ * @return 0 成功，-1 表示 0xf3 发送失败
+ */
+
 static int fsp_page_reg_write(struct psmouse *psmouse, int reg_val)
 {
     struct ps2dev *ps2dev = &psmouse->ps2dev;
@@ -307,6 +395,17 @@ out:
     return rc;
 }
 
+/**
+ * @brief 读取 FSP 的硬件版本寄存器
+ *
+ * @details 调用 fsp_reg_read 读 FSP_REG_VERSION，失败时统一返回 -EIO。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] version 接收版本字节
+ *
+ * @return 0 成功，-EIO 读取失败
+ */
+
 static int fsp_get_version(struct psmouse *psmouse, int *version)
 {
     if (fsp_reg_read(psmouse, FSP_REG_VERSION, version)) {
@@ -316,6 +415,17 @@ static int fsp_get_version(struct psmouse *psmouse, int *version)
     return 0;
 }
 
+/**
+ * @brief 读取 FSP 的硬件修订寄存器
+ *
+ * @details 调用 fsp_reg_read 读 FSP_REG_REVISION，失败时统一返回 -EIO。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] rev 接收修订号
+ *
+ * @return 0 成功，-EIO 读取失败
+ */
+
 static int fsp_get_revision(struct psmouse *psmouse, int *rev)
 {
     if (fsp_reg_read(psmouse, FSP_REG_REVISION, rev)) {
@@ -324,6 +434,19 @@ static int fsp_get_revision(struct psmouse *psmouse, int *rev)
 
     return 0;
 }
+
+/**
+ * @brief 读取 FSP 的出厂序列号（仅 Cx 及以后硬件提供）
+ *
+ * @details 先把页寄存器切到 FSP_PAGE_0B，再依次读取 SN0、SN1、SN2 三个字节，
+ *          拼成 (v0 << 16) | (v1 << 8) | v2 写入 sn；无论成功与否，退出前都会
+ *          把页寄存器恢复为 FSP_PAGE_DEFAULT。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] sn 接收 24 位序列号
+ *
+ * @return 0 成功，-EIO 表示切页或任一字节读取失败
+ */
 
 static int fsp_get_sn(struct psmouse *psmouse, int *sn)
 {
@@ -354,6 +477,19 @@ out:
     return rc;
 }
 
+/**
+ * @brief 由 TMOD 状态寄存器推断触摸板支持的按键组合
+ *
+ * @details 读取 FSP_REG_TMOD_STATUS，取其 bit5:4 作为索引（0～3）查静态表：
+ *          0x16 表示左中右加前进/后退及上下滚动，0x06 表示左中右加上下左右
+ *          滚动，0x04 表示左中右加上下滚动，0x02 表示仅左中右。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] btn 接收查表得到的能力编码
+ *
+ * @return 0 成功，-EIO 读取失败
+ */
+
 static int fsp_get_buttons(struct psmouse *psmouse, int *btn)
 {
     static const int buttons[] = {
@@ -372,7 +508,18 @@ static int fsp_get_buttons(struct psmouse *psmouse, int *btn)
     return 0;
 }
 
-/* Enable on-pad command tag output */
+/**
+ * @brief 打开或关闭 FSP 的 on-pad 命令标签（OPC tag）输出
+ *
+ * @details 先读 FSP_REG_OPC_QDOWN，按 enable 置位或清除 FSP_BIT_EN_OPC_TAG；
+ *          仅当值发生变化时才在临时打开寄存器写时钟门控后写回，随后立即关闭
+ *          门控。写回失败时打印错误并统一返回 -EIO。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] enable true 表示启用 OPC 标签
+ *
+ * @return 0 成功，-EIO 表示读取或写入失败
+ */
 static int fsp_opc_tag_enable(struct psmouse *psmouse, bool enable)
 {
     int v, nv;
@@ -404,6 +551,19 @@ static int fsp_opc_tag_enable(struct psmouse *psmouse, bool enable)
     return res;
 }
 
+/**
+ * @brief 打开或关闭触摸板上的纵向滚动区
+ *
+ * @details 读取 ONPAD_CTL 后先把 enable 记入 pad->vscroll；启用时置位
+ *          FSP_BIT_FIX_VSCR 与 FSP_BIT_ONPAD_ENABLE，禁用时只清除
+ *          FSP_BIT_FIX_VSCR（ONPAD_ENABLE 保持不变），然后写回寄存器。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] enable 是否启用纵向滚动
+ *
+ * @return 0 成功，-EIO 读写失败
+ */
+
 static int fsp_onpad_vscr(struct psmouse *psmouse, bool enable)
 {
     struct fsp_data *pad = psmouse->private;
@@ -427,6 +587,21 @@ static int fsp_onpad_vscr(struct psmouse *psmouse, bool enable)
 
     return 0;
 }
+
+/**
+ * @brief 打开或关闭触摸板上的横向滚动区
+ *
+ * @details 读取 ONPAD_CTL 与 SYSCTL5 后把 enable 记入 pad->hscroll。启用时置位
+ *          FSP_BIT_FIX_HSCR 与 FSP_BIT_ONPAD_ENABLE，并在 SYSCTL5 中置位
+ *          FSP_BIT_EN_MSID6；禁用时清除 FSP_BIT_FIX_HSCR，并清掉
+ *          FSP_BIT_EN_MSID6、MSID7、MSID8。随后先写 ONPAD_CTL、再写 SYSCTL5，
+ *          以重新配置水平滚动包输出。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] enable 是否启用横向滚动
+ *
+ * @return 0 成功，-EIO 读写失败
+ */
 
 static int fsp_onpad_hscr(struct psmouse *psmouse, bool enable)
 {
@@ -464,10 +639,23 @@ static int fsp_onpad_hscr(struct psmouse *psmouse, bool enable)
 }
 
 #if 0
-/*
- * Write device specific initial parameters.
+/**
+ * @brief 通过 sysfs 写入任意寄存器的回调（当前被 \#if 0 屏蔽，不参与编译）
  *
- * ex: 0xab 0xcd - write oxcd into register 0xab
+ * @details 文本格式为 "寄存器 值"（均为十六进制）：先用 simple_strtoul 解析
+ *          寄存器号，要求后随空格且不超过 0xff；再解析空格后的值，同样要求不
+ *          超过 0xff。随后临时打开寄存器写门控、调用 fsp_reg_write 写寄存器，
+ *          再关闭门控。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[in] buf 形如 "ab cd" 的十六进制文本
+ * @param[in] count buf 的有效长度
+ *
+ * @return 参数非法时返回 -EINVAL，解析失败返回对应错误码；正常路径恒返回 count
+ *
+ * @note 写入结果已算入 retval，但函数最终仍无条件返回 count，未把写失败
+ *       （-EIO）反馈给调用者。属代码现状，本批仅登记不改。
  */
 static ssize_t fsp_attr_set_setreg(struct psmouse *psmouse, void *data,
                                    const char *buf, size_t count)
@@ -501,6 +689,19 @@ static ssize_t fsp_attr_set_setreg(struct psmouse *psmouse, void *data,
 
 PSMOUSE_DEFINE_WO_ATTR(setreg, S_IWUSR, NULL, fsp_attr_set_setreg);
 
+/**
+ * @brief 显示最近一次寄存器读取结果的回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 把 pad->last_reg 与 pad->last_val 以 "%02x%02x\n" 的十六进制格式
+ *          写入 buf，两者由 fsp_attr_set_getreg 在读取成功后更新。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t fsp_attr_show_getreg(struct psmouse *psmouse,
                                     void *data, char *buf)
 {
@@ -509,10 +710,19 @@ static ssize_t fsp_attr_show_getreg(struct psmouse *psmouse,
     return sprintf(buf, "%02x%02x\n", pad->last_reg, pad->last_val);
 }
 
-/*
- * Read a register from device.
+/**
+ * @brief 触发一次寄存器读取的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
  *
- * ex: 0xab -- read content from register 0xab
+ * @details 以十六进制解析寄存器号，大于 0xff 返回 -EINVAL；随后调用 fsp_reg_read
+ *          读取该寄存器，失败返回 -EIO；成功时把寄存器号与读到的值记入
+ *          pad->last_reg 与 pad->last_val，供 fsp_attr_show_getreg 展示。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[in] buf 十六进制寄存器号文本
+ * @param[in] count buf 的有效长度
+ *
+ * @return 成功返回 count；参数非法返回 -EINVAL；读取失败返回 -EIO
  */
 static ssize_t fsp_attr_set_getreg(struct psmouse *psmouse, void *data,
                                    const char *buf, size_t count)
@@ -540,6 +750,19 @@ static ssize_t fsp_attr_set_getreg(struct psmouse *psmouse, void *data,
 PSMOUSE_DEFINE_ATTR(getreg, S_IWUSR | S_IRUGO, NULL,
                     fsp_attr_show_getreg, fsp_attr_set_getreg);
 
+/**
+ * @brief 显示页寄存器当前值的回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 调用 fsp_page_reg_read 读取页寄存器，失败返回 -EIO；成功时以
+ *          "%02x\n" 的十六进制格式写入 buf。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数，或 -EIO
+ */
+
 static ssize_t fsp_attr_show_pagereg(struct psmouse *psmouse,
                                      void *data, char *buf)
 {
@@ -550,6 +773,20 @@ static ssize_t fsp_attr_show_pagereg(struct psmouse *psmouse,
 
     return sprintf(buf, "%02x\n", val);
 }
+
+/**
+ * @brief 写入页寄存器的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 以十六进制解析输入，大于 0xff 返回 -EINVAL；随后调用
+ *          fsp_page_reg_write 写页寄存器，失败返回 -EIO，成功返回 count。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[in] buf 十六进制页寄存器值文本
+ * @param[in] count buf 的有效长度
+ *
+ * @return 成功返回 count；参数非法返回 -EINVAL；写入失败返回 -EIO
+ */
 
 static ssize_t fsp_attr_set_pagereg(struct psmouse *psmouse, void *data,
                                     const char *buf, size_t count)
@@ -573,6 +810,18 @@ static ssize_t fsp_attr_set_pagereg(struct psmouse *psmouse, void *data,
 PSMOUSE_DEFINE_ATTR(page, S_IWUSR | S_IRUGO, NULL,
                     fsp_attr_show_pagereg, fsp_attr_set_pagereg);
 
+/**
+ * @brief 显示纵向滚动开关状态的回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 把 pad->vscroll 以十进制加换行写入 buf。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t fsp_attr_show_vscroll(struct psmouse *psmouse,
                                      void *data, char *buf)
 {
@@ -580,6 +829,20 @@ static ssize_t fsp_attr_show_vscroll(struct psmouse *psmouse,
 
     return sprintf(buf, "%d\n", pad->vscroll);
 }
+
+/**
+ * @brief 设置纵向滚动开关的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 以十进制解析输入，大于 1 返回 -EINVAL；随后调用 fsp_onpad_vscr
+ *          下发设置。硬件操作的返回值被忽略，函数恒返回 count。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[in] buf 十进制 0/1 文本
+ * @param[in] count buf 的有效长度
+ *
+ * @return 成功返回 count；解析失败返回错误码；取值大于 1 返回 -EINVAL
+ */
 
 static ssize_t fsp_attr_set_vscroll(struct psmouse *psmouse, void *data,
                                     const char *buf, size_t count)
@@ -603,6 +866,18 @@ static ssize_t fsp_attr_set_vscroll(struct psmouse *psmouse, void *data,
 PSMOUSE_DEFINE_ATTR(vscroll, S_IWUSR | S_IRUGO, NULL,
                     fsp_attr_show_vscroll, fsp_attr_set_vscroll);
 
+/**
+ * @brief 显示横向滚动开关状态的回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 把 pad->hscroll 以十进制加换行写入 buf。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t fsp_attr_show_hscroll(struct psmouse *psmouse,
                                      void *data, char *buf)
 {
@@ -610,6 +885,20 @@ static ssize_t fsp_attr_show_hscroll(struct psmouse *psmouse,
 
     return sprintf(buf, "%d\n", pad->hscroll);
 }
+
+/**
+ * @brief 设置横向滚动开关的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 以十进制解析输入，大于 1 返回 -EINVAL；随后调用 fsp_onpad_hscr
+ *          下发设置。硬件操作的返回值被忽略，函数恒返回 count。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[in] buf 十进制 0/1 文本
+ * @param[in] count buf 的有效长度
+ *
+ * @return 成功返回 count；解析失败返回错误码；取值大于 1 返回 -EINVAL
+ */
 
 static ssize_t fsp_attr_set_hscroll(struct psmouse *psmouse, void *data,
                                     const char *buf, size_t count)
@@ -633,6 +922,19 @@ static ssize_t fsp_attr_set_hscroll(struct psmouse *psmouse, void *data,
 PSMOUSE_DEFINE_ATTR(hscroll, S_IWUSR | S_IRUGO, NULL,
                     fsp_attr_show_hscroll, fsp_attr_set_hscroll);
 
+/**
+ * @brief 显示驱动标志位的回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 依据 pad->flags 是否置有 FSPDRV_FLAG_EN_OPC，输出 'C'（启用 on-pad
+ *          点击）或 'c'（过滤 on-pad 点击），并附加换行。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t fsp_attr_show_flags(struct psmouse *psmouse,
                                    void *data, char *buf)
 {
@@ -641,6 +943,21 @@ static ssize_t fsp_attr_show_flags(struct psmouse *psmouse,
     return sprintf(buf, "%c\n",
                    pad->flags & FSPDRV_FLAG_EN_OPC ? 'C' : 'c');
 }
+
+/**
+ * @brief 逐字符设置驱动标志位的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 遍历 buf 的每个字符：'C' 置位 FSPDRV_FLAG_EN_OPC，'c' 清除该标志，
+ *          其他字符立即返回 -EINVAL（已处理的字符不会回滚）；全部合法时返回
+ *          count。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[in] buf 由 'C'/'c' 组成的文本
+ * @param[in] count buf 的有效长度
+ *
+ * @return 成功返回 count，遇到非法字符返回 -EINVAL
+ */
 
 static ssize_t fsp_attr_set_flags(struct psmouse *psmouse, void *data,
                                   const char *buf, size_t count)
@@ -669,6 +986,18 @@ static ssize_t fsp_attr_set_flags(struct psmouse *psmouse, void *data,
 PSMOUSE_DEFINE_ATTR(flags, S_IWUSR | S_IRUGO, NULL,
                     fsp_attr_show_flags, fsp_attr_set_flags);
 
+/**
+ * @brief 显示驱动版本的回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 以 "Sentelic FSP kernel module %s\n" 的格式把 fsp_drv_ver 写入 buf。
+ *
+ * @param[in] psmouse 目标设备，本函数未使用
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t fsp_attr_show_ver(struct psmouse *psmouse,
                                  void *data, char *buf)
 {
@@ -694,6 +1023,18 @@ static struct attribute_group fsp_attribute_group = {
 #endif
 
 #ifdef FSP_DEBUG
+/**
+ * @brief 调试输出一个 FSP 数据包并统计每秒包数（仅在定义 FSP_DEBUG 时编译）
+ *
+ * @details 按 packet[0] 高 2 位的类型字段把包标记为 Absolute、Normal、Notify、
+ *          Normal-OPC 或 UNKNOWN，绝对包还会用 GET_ABS_X/GET_ABS_Y 解出坐标。
+ *          随后把累计包数加一，打印当前毫秒时间、类型、4 个字节与坐标；当距上次
+ *          统计超过 1000 ms 时额外打印这段时间内的包数并清零计数。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] packet 已凑满的 4 字节数据包
+ */
+
 static void fsp_packet_debug(struct psmouse *psmouse, unsigned char packet[])
 {
     static uint32_t ps2_packet_cnt;
@@ -721,6 +1062,8 @@ static void fsp_packet_debug(struct psmouse *psmouse, unsigned char packet[])
         case FSP_PKT_TYPE_NORMAL_OPC:
             packet_type = "Normal-OPC";
             break;
+        default:
+            break;
     }
 
     ps2_packet_cnt++;
@@ -738,8 +1081,29 @@ static void fsp_packet_debug(struct psmouse *psmouse, unsigned char packet[])
     }
 }
 #else
+
+/**
+ * @brief 未启用报文调试输出时的空实现
+ *
+ * @param[in] psmouse PS/2 设备，未使用
+ * @param[in] packet  原始报文，未使用
+ */
 static void fsp_packet_debug(struct psmouse *psmouse, unsigned char packet[]) {}
 #endif
+
+/**
+ * @brief 选择 MT 槽并上报其触点的按下/抬起状态与坐标
+ *
+ * @details 先通过 input_mt_slot 切到指定槽，再以 MT_TOOL_FINGER 上报槽状态；
+ *          active 为真时继续上报 ABS_MT_POSITION_X 与 ABS_MT_POSITION_Y，为假
+ *          时只上报抬起。
+ *
+ * @param[in,out] dev 输入设备
+ * @param[in] slot 槽序号
+ * @param[in] active 触点是否处于按下状态
+ * @param[in] x 触点横坐标（active 为假时忽略）
+ * @param[in] y 触点纵坐标（active 为假时忽略）
+ */
 
 static void fsp_set_slot(input_device_t *dev, int slot, bool active, uint32_t x, uint32_t y)
 {
@@ -751,6 +1115,31 @@ static void fsp_set_slot(input_device_t *dev, int slot, bool active, uint32_t x,
         input_report_abs(dev, ABS_MT_POSITION_Y, y);
     }
 }
+
+/**
+ * @brief FSP 协议入口：凑满 4 字节后解析并上报输入事件
+ *
+ * @details pktcnt 小于 4 时返回 @c PSMOUSE_GOOD_DATA 继续等待。凑满后先做调试
+ *          输出，再按 packet[0] 高 2 位的类型分发：
+ *          - 绝对包：先对 (0x48|0x49, 0, 0) 的抬指噪声包清掉 packet[3] 低 4 位，
+ *            避免光标跳到左上角；解出 abs_x/abs_y。若置有 MFMC 位则按两指处理：
+ *            第二指包依据 last_mt_fgr 修补"第一指抬起但 MFMC 位未清"的固件缺陷
+ *            （降级为单指并释放槽 0），第一指包则修补相反情形（释放槽 1），
+ *            然后更新对应槽；否则按 SFAC 单指处理：清掉 on-pad 左键位（交给
+ *            用户态）、重置 last_mt_fgr、仅在 x/y 均非零时认定有手指，并释放
+ *            槽 1。随后按条件上报 ABS_X/ABS_Y、左右键、BTN_TOUCH 及单指/双指
+ *            工具键。
+ *          - NORMAL_OPC：未启用 OPC 标志时清掉左键位，然后落穿到普通包处理；
+ *          - 普通包：若 packet[3] 非零，把其中的滚轮/水平滚动位翻译成
+ *            button_status 并写回 packet[3] 作为相对位移输出，同时算出左右滚动
+ *            标志；随后上报 REL_WHEEL、REL_HWHEEL、BTN_BACK/BTN_FORWARD、左中
+ *            右键，并由字节 0 的符号位扩展出 REL_X、REL_Y 上报。
+ *          最后 input_sync 并返回 @c PSMOUSE_FULL_PACKET。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return @c PSMOUSE_GOOD_DATA（未凑满）或 @c PSMOUSE_FULL_PACKET（已处理）
+ */
 
 static psmouse_ret_t fsp_process_byte(struct psmouse *psmouse)
 {
@@ -917,12 +1306,32 @@ static psmouse_ret_t fsp_process_byte(struct psmouse *psmouse)
             input_report_rel(dev, REL_X, rel_x);
             input_report_rel(dev, REL_Y, rel_y);
             break;
+        default:
+            break;
     }
 
     input_sync(dev);
 
     return PSMOUSE_FULL_PACKET;
 }
+
+/**
+ * @brief 激活 FSP 的扩展协议模式
+ *
+ * @details 先按标准流程连续发送采样率 200、200、80 进入 Intellimouse 模式，再用
+ *          GETID 确认返回 0x04（4 字节包格式），否则报错返回 -EIO。随后按硬件
+ *          版本分两路：
+ *          - C0 之前的旧硬件：读 SYSCTL5，调用 fsp_get_buttons 取按键能力，
+ *            清掉 MSID7/MSID8/AUTO_MSID8 与 EN_PKT_G0 以确保不在绝对模式；若
+ *            能力为 0x06（带水平滚动）则置 MSID6，写回 SYSCTL5；启用 OPC 标签
+ *            （失败仅告警），打开 OPC 标志，并启用纵向与横向滚动区。
+ *          - Cx/Dx 新硬件：写 SWC1，一次性使能单指/双指绝对坐标、抬指输出与
+ *            绝对坐标转换位。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return 0 成功，-EIO 表示模式切换或寄存器访问失败
+ */
 
 static int fsp_activate_protocol(struct psmouse *psmouse)
 {
@@ -1009,6 +1418,20 @@ static int fsp_activate_protocol(struct psmouse *psmouse)
     return 0;
 }
 
+/**
+ * @brief 按硬件版本登记输入设备的按键与坐标轴能力
+ *
+ * @details C0 之前的旧硬件走相对模式：登记 BTN_MIDDLE、BTN_BACK、BTN_FORWARD
+ *          与 REL_WHEEL、REL_HWHEEL。Cx/Dx 新硬件走绝对模式：置 EV_ABS、清
+ *          EV_REL，登记 BTN_TOUCH、BTN_TOOL_FINGER、BTN_TOOL_DOUBLETAP 与
+ *          INPUT_PROPERTIES_SEMI_MT，以 967×711（扫描线数乘 64 再减 57）作为
+ *          ABS_X/ABS_Y 与 MT 位置轴量程，并初始化 2 个 MT 槽。
+ *
+ * @param[in,out] psmouse psmouse 设备
+ *
+ * @return 恒返回 0
+ */
+
 static int fsp_set_input_params(struct psmouse *psmouse)
 {
     input_device_t  *dev = psmouse->dev;
@@ -1051,6 +1474,19 @@ static int fsp_set_input_params(struct psmouse *psmouse)
     return 0;
 }
 
+/**
+ * @brief 读取设备 ID 寄存器判断是否为 Sentelic FSP
+ *
+ * @details 读 FSP_REG_DEVICE_ID，读取失败返回 -EIO；值不为 0x01 返回 -ENODEV。
+ *          判定成功且 set_properties 为真时登记厂商 "Sentelic" 与名称
+ *          "FingerSensingPad"。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] set_properties 是否把厂商与名称写入 psmouse
+ *
+ * @return 0 表示是 FSP，-ENODEV 表示 ID 不匹配，-EIO 表示读取失败
+ */
+
 int fsp_detect(struct psmouse *psmouse, bool set_properties)
 {
     int id;
@@ -1071,12 +1507,32 @@ int fsp_detect(struct psmouse *psmouse, bool set_properties)
     return 0;
 }
 
+/**
+ * @brief 关闭 FSP 的 OPC 标签与纵向、横向滚动区，恢复默认状态
+ *
+ * @details 依次调用 fsp_opc_tag_enable(false)、fsp_onpad_vscr(false)、
+ *          fsp_onpad_hscr(false)，各步骤的返回值均忽略。该函数同时作为
+ *          psmouse 的 cleanup 回调与断开流程的一部分。
+ *
+ * @param[in] psmouse psmouse 设备
+ */
+
 static void fsp_reset(struct psmouse *psmouse)
 {
     fsp_opc_tag_enable(psmouse, false);
     fsp_onpad_vscr(psmouse, false);
     fsp_onpad_hscr(psmouse, false);
 }
+
+/**
+ * @brief FSP 断开回调：恢复设备默认状态并释放私有数据
+ *
+ * @details 移除 sysfs 属性组的动作被 \#if 0 屏蔽；实际先调用 fsp_reset 关闭
+ *          OPC 标签与滚动区，再释放 psmouse->private。与部分其他协议不同，这里
+ *          没有把 private 指针置空。
+ *
+ * @param[in,out] psmouse psmouse 设备
+ */
 
 static void fsp_disconnect(struct psmouse *psmouse)
 {
@@ -1088,6 +1544,18 @@ static void fsp_disconnect(struct psmouse *psmouse)
     fsp_reset(psmouse);
     kfree(psmouse->private);
 }
+
+/**
+ * @brief FSP 重连回调：重新探测并激活扩展协议
+ *
+ * @details 依次执行 fsp_detect（不登记属性）、fsp_get_version 与
+ *          fsp_activate_protocol；探测或读版本失败返回 -ENODEV，激活失败返回
+ *          -EIO，全部成功返回 0。
+ *
+ * @param[in] psmouse psmouse 设备
+ *
+ * @return 0 成功，-ENODEV 表示设备不再匹配，-EIO 表示激活失败
+ */
 
 static int fsp_reconnect(struct psmouse *psmouse)
 {
@@ -1107,6 +1575,24 @@ static int fsp_reconnect(struct psmouse *psmouse)
 
     return 0;
 }
+
+/**
+ * @brief 初始化 Sentelic FSP 触摸板并登记协议回调
+ *
+ * @details 先读硬件版本与修订号，任一失败返回 -ENODEV；版本不低于 C0 时尝试
+ *          读取序列号（失败不致命，sn 保持 0）。打印硬件版本、修订号、序列号与
+ *          驱动版本后，分配并清零 fsp_data 挂到 psmouse->private（失败返回
+ *          -ENOMEM），记录版本与修订号，设置协议处理函数 fsp_process_byte、
+ *          disconnect/reconnect/cleanup 回调与 4 字节包长。接着激活扩展协议、
+ *          登记输入设备参数，创建 sysfs 属性组（实际被 \#if 0 禁用，error 恒为
+ *          0）；任一步失败都跳到 err_out 释放私有数据、把 private 置空并返回
+ *          该错误码。
+ *
+ * @param[in,out] psmouse psmouse 设备
+ *
+ * @return 0 成功；-ENODEV 读版本失败；-ENOMEM 内存不足；其余为激活协议或参数
+ *         登记返回的错误码
+ */
 
 int fsp_init(struct psmouse *psmouse)
 {

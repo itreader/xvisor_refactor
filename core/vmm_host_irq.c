@@ -40,10 +40,10 @@
  * 活动中断回调等全局状态。
  */
 struct vmm_host_irqs_ctrl {
-    vmm_spinlock_t       lock;            /**< 保护对全局结构访问的自旋锁 */
-    vmm_host_irq_t *irq;                  /**< 指向vmm_host_irq_t数组的指针 */
+    vmm_spinlock_t  lock;                   /**< 保护对全局结构访问的自旋锁 */
+    vmm_host_irq_t *irq;                    /**< 指向vmm_host_irq_t数组的指针 */
     uint32_t (*active)(uint32_t, uint32_t); /**< 平台回调，获取活跃的主机中断号 */
-    vmm_cpumask_t default_affinity;       /**< 默认的CPU亲和性掩码 */
+    vmm_cpumask_t default_affinity;         /**< 默认的CPU亲和性掩码 */
 };
 
 /* 全局主机中断控制实例 */
@@ -59,7 +59,7 @@ static struct vmm_host_irqs_ctrl hirqctrl;
  */
 void vmm_handle_per_cpu_irq(vmm_host_irq_t *irq, uint32_t cpu, void *data)
 {
-    irq_flags_t                 flags;
+    irq_flags_t            flags;
     vmm_host_irq_action_t *act;
 
     if (irq->chip && irq->chip->irq_ack) {
@@ -91,7 +91,7 @@ void vmm_handle_per_cpu_irq(vmm_host_irq_t *irq, uint32_t cpu, void *data)
  */
 void vmm_handle_fast_eoi(vmm_host_irq_t *irq, uint32_t cpu, void *data)
 {
-    irq_flags_t                 flags;
+    irq_flags_t            flags;
     vmm_host_irq_action_t *act;
 
     vmm_read_lock_irq_save_lite(&irq->action_lock[cpu], flags);
@@ -120,18 +120,18 @@ void vmm_handle_fast_eoi(vmm_host_irq_t *irq, uint32_t cpu, void *data)
  */
 void vmm_handle_level_irq(vmm_host_irq_t *irq, uint32_t cpu, void *data)
 {
-    irq_flags_t                 flags;
+    irq_flags_t            flags;
     vmm_host_irq_action_t *act;
 
-    if (irq->chip) {
-        if (irq->chip->irq_mask_ack) {
+    if (irq->chip != NULL) {
+        if (irq->chip->irq_mask_ack != NULL) {
             irq->chip->irq_mask_ack(irq);
         } else {
-            if (irq->chip->irq_mask) {
+            if (irq->chip->irq_mask != NULL) {
                 irq->chip->irq_mask(irq);
             }
 
-            if (irq->chip->irq_ack) {
+            if (irq->chip->irq_ack != NULL) {
                 irq->chip->irq_ack(irq);
             }
         }
@@ -146,7 +146,7 @@ void vmm_handle_level_irq(vmm_host_irq_t *irq, uint32_t cpu, void *data)
     }
     vmm_read_unlock_irq_restore_lite(&irq->action_lock[cpu], flags);
 
-    if (irq->chip) {
+    if (irq->chip != NULL) {
         if (!(irq->per_cpu_state[cpu] & VMM_PERCPU_IRQ_STATE_MASKED) && irq->chip->irq_unmask) {
             irq->chip->irq_unmask(irq);
         }
@@ -163,7 +163,7 @@ void vmm_handle_level_irq(vmm_host_irq_t *irq, uint32_t cpu, void *data)
  */
 void vmm_handle_simple_irq(vmm_host_irq_t *irq, uint32_t cpu, void *data)
 {
-    irq_flags_t                 flags;
+    irq_flags_t            flags;
     vmm_host_irq_action_t *act;
 
     vmm_read_lock_irq_save_lite(&irq->action_lock[cpu], flags);
@@ -203,7 +203,7 @@ vmm_host_irq_t *vmm_host_irq_get(uint32_t hirq)
  */
 int vmm_host_generic_irq_exec(uint32_t hirq_no)
 {
-    uint32_t             cpu;
+    uint32_t        cpu;
     vmm_host_irq_t *irq = NULL;
 
     if (NULL == (irq = vmm_host_irq_get(hirq_no))) {
@@ -214,7 +214,7 @@ int vmm_host_generic_irq_exec(uint32_t hirq_no)
     irq->count[cpu]++;
     irq->per_cpu_state[cpu] |= VMM_PERCPU_IRQ_STATE_IN_PROG;
 
-    if (irq->handler) {
+    if (irq->handler != NULL) {
         irq->handler(irq, cpu, irq->handler_data);
     }
 
@@ -500,10 +500,14 @@ void *vmm_host_irq_get_handler_data(uint32_t hirq)
  *
  * @brief 设置指定主机中断的 CPU 亲和性。若芯片提供 `中断亲和性设置`，
  * 则会调用芯片实现并更新本地亲和性拷贝。
+ * @param hirq 宿主中断号
+ * @param dest 目标 CPU 掩码
+ * @param force 是否强制设置亲和性
+ * @return 成功返回VMM_OK；中断不可用返回VMM_ERR_NOTAVAIL；掩码为空或为每CPU中断返回VMM_ERR_INVALID；否则返回中断控制器芯片实现的错误码
  */
 int vmm_host_irq_set_affinity(uint32_t hirq, const vmm_cpumask_t *dest, bool force)
 {
-    int                  rc = VMM_OK;
+    int             rc = VMM_OK;
     vmm_host_irq_t *irq;
 
     if (NULL == (irq = vmm_host_irq_get(hirq))) {
@@ -530,10 +534,13 @@ int vmm_host_irq_set_affinity(uint32_t hirq, const vmm_cpumask_t *dest, bool for
  * vmm_host_irq_set_type
  *
  * @brief 为指定主机中断设置触发类型（边沿/电平等），并更新中断状态位。
+ * @param hirq 宿主中断号
+ * @param type 中断触发类型（边沿/电平等）
+ * @return 成功返回VMM_OK；中断不可用返回VMM_ERR_NOTAVAIL；芯片未提供实现时返回VMM_OK；否则返回中断控制器芯片irq_set_type的错误码
  */
 int vmm_host_irq_set_type(uint32_t hirq, uint32_t type)
 {
-    int                  rc = VMM_ERR_FAIL;
+    int             rc = VMM_ERR_FAIL;
     vmm_host_irq_t *irq;
 
     if (NULL == (irq = vmm_host_irq_get(hirq))) {
@@ -570,6 +577,8 @@ int vmm_host_irq_set_type(uint32_t hirq, uint32_t type)
  * vmm_host_irq_mark_per_cpu
  *
  * @brief 将指定中断标记为每 CPU 类型（每CPU），用于区分是否需要针对单个 CPU 注册动作。
+ * @param hirq 宿主中断号
+ * @return 成功返回VMM_OK；中断不可用返回VMM_ERR_NOTAVAIL
  */
 int vmm_host_irq_mark_per_cpu(uint32_t hirq)
 {
@@ -784,21 +793,22 @@ bool vmm_host_irq_is_masked(vmm_host_irq_t *irq)
  */
 int vmm_host_irq_unmask(uint32_t hirq)
 {
-    uint32_t             cpu;
+    uint32_t        cpu;
     vmm_host_irq_t *irq;
 
     if (NULL == (irq = vmm_host_irq_get(hirq))) {
         return VMM_ERR_NOTAVAIL;
     }
 
-    if (irq->chip) {
-        if (irq->chip->irq_enable) {
+    if (irq->chip != NULL) {
+        if (irq->chip->irq_enable != NULL) {
             irq->chip->irq_enable(irq);
-        } else if (irq->chip->irq_unmask) {
+        } else if (irq->chip->irq_unmask != NULL) {
             irq->chip->irq_unmask(irq);
+        } else {
         }
 
-        if (vmm_host_irq_is_per_cpu(irq)) {
+        if (vmm_host_irq_is_per_cpu(irq) != 0U) {
             irq->per_cpu_state[vmm_smp_processor_id()] &= ~VMM_PERCPU_IRQ_STATE_MASKED;
         } else {
             for (cpu = 0; cpu < CONFIG_CPU_COUNT; cpu++) {
@@ -817,21 +827,22 @@ int vmm_host_irq_unmask(uint32_t hirq)
  */
 int vmm_host_irq_mask(uint32_t hirq)
 {
-    uint32_t             cpu;
+    uint32_t        cpu;
     vmm_host_irq_t *irq;
 
     if (NULL == (irq = vmm_host_irq_get(hirq))) {
         return VMM_ERR_NOTAVAIL;
     }
 
-    if (irq->chip) {
-        if (irq->chip->irq_disable) {
+    if (irq->chip != NULL) {
+        if (irq->chip->irq_disable != NULL) {
             irq->chip->irq_disable(irq);
-        } else if (irq->chip->irq_mask) {
+        } else if (irq->chip->irq_mask != NULL) {
             irq->chip->irq_mask(irq);
+        } else {
         }
 
-        if (vmm_host_irq_is_per_cpu(irq)) {
+        if (vmm_host_irq_is_per_cpu(irq) != 0U) {
             irq->per_cpu_state[vmm_smp_processor_id()] |= VMM_PERCPU_IRQ_STATE_MASKED;
         } else {
             for (cpu = 0; cpu < CONFIG_CPU_COUNT; cpu++) {
@@ -844,12 +855,12 @@ int vmm_host_irq_mask(uint32_t hirq)
 }
 
 /**
- * vmm_host_irq_unmask
+ * @brief 通过软件方式触发指定主机中断
  *
- * @brief 解除对指定主机中断的屏蔽，使该中断在目标 CPU 上可被触发并分发。
+ * @param hirq 主机中断号
+ * @param dest 目标 CPU 掩码（可为 NULL）
+ * @return VMM_OK 表示成功，否则返回错误码
  */
-
-
 int vmm_host_irq_raise(uint32_t hirq, const vmm_cpumask_t *dest)
 {
     vmm_host_irq_t *irq;
@@ -866,12 +877,12 @@ int vmm_host_irq_raise(uint32_t hirq, const vmm_cpumask_t *dest)
 }
 
 /**
- * vmm_host_irq_mask
+ * @brief 为指定主机中断组装 MSI 消息
  *
- * @brief 屏蔽（禁用）指定主机中断，阻止其被分发到 CPU。
+ * @param hirq 主机中断号
+ * @param msg 输出的 MSI 消息
+ * @return VMM_OK 表示成功，芯片不支持时返回 VMM_ERR_NOSYS
  */
-
-
 int vmm_host_irq_compose_msi_msg(uint32_t hirq, struct vmm_msi_msg *msg)
 {
     vmm_host_irq_t *irq;
@@ -893,16 +904,17 @@ int vmm_host_irq_compose_msi_msg(uint32_t hirq, struct vmm_msi_msg *msg)
 }
 
 /**
- * vmm_host_irq_raise
+ * @brief 从起始中断号开始查找符合状态掩码的主机中断
  *
- * @brief 通过软件方式触发指定主机中断，`dest` 指定目标 CPU 掩码（可为 NULL）。
+ * @param hirq_start 起始中断号
+ * @param state_mask 状态掩码
+ * @param hirq 返回找到的中断号
+ * @return VMM_OK 表示成功，未找到返回 VMM_ERR_NOTAVAIL
  */
-
-
 int vmm_host_irq_find(uint32_t hirq_start, uint32_t state_mask, uint32_t *hirq)
 {
-    uint32_t             ite;
-    bool                 found = FALSE;
+    uint32_t        ite;
+    bool            found = FALSE;
     vmm_host_irq_t *irq;
 
     if ((CONFIG_HOST_IRQ_COUNT <= hirq_start) || !hirq) {
@@ -929,16 +941,19 @@ int vmm_host_irq_find(uint32_t hirq_start, uint32_t state_mask, uint32_t *hirq)
 }
 
 /**
- * vmm_host_irq_compose_msi_msg
+ * @brief 在指定 CPU 的中断动作链表上注册回调
  *
- * @brief 为给定主机中断组装 MSI 消息，填充 `msg` 结构，若芯片不支持则返回错误码。
+ * @param irq 主机中断描述符
+ * @param name 中断名称
+ * @param func 回调函数
+ * @param dev 设备标识
+ * @param cpu CPU 编号
+ * @return VMM_OK 表示成功，否则返回错误码
  */
-
-
 static int host_irq_register(vmm_host_irq_t *irq, const char *name, vmm_host_irq_function_t func, void *dev, uint32_t cpu)
 {
-    bool                        found;
-    irq_flags_t                 flags;
+    bool                   found;
+    irq_flags_t            flags;
     vmm_host_irq_action_t *act;
 
     vmm_write_lock_irq_save_lite(&irq->action_lock[cpu], flags);
@@ -977,33 +992,35 @@ static int host_irq_register(vmm_host_irq_t *irq, const char *name, vmm_host_irq
 }
 
 /**
- * vmm_host_irq_find
+ * @brief 为指定主机中断注册回调，注册后解除中断屏蔽
  *
- * @brief 从指定起始中断号开始查找符合 状态掩码 的中断，找到则通过 `hirq` 返回中断号。
+ * @param hirq 主机中断号
+ * @param name 中断名称
+ * @param func 回调函数
+ * @param dev 设备标识
+ * @return VMM_OK 表示成功，否则返回错误码
  */
-
-
 int vmm_host_irq_register(uint32_t hirq, const char *name, vmm_host_irq_function_t func, void *dev)
 {
-    int                  rc;
-    uint32_t             cpu;
+    int             rc;
+    uint32_t        cpu;
     vmm_host_irq_t *irq;
 
     if (NULL == (irq = vmm_host_irq_get(hirq))) {
         return VMM_ERR_NOTAVAIL;
     }
 
-    if (vmm_host_irq_is_per_cpu(irq)) {
+    if (vmm_host_irq_is_per_cpu(irq) != 0U) {
         rc = host_irq_register(irq, name, func, dev, vmm_smp_processor_id());
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     } else {
         for (cpu = 0; cpu < CONFIG_CPU_COUNT; cpu++) {
             rc = host_irq_register(irq, name, func, dev, cpu);
 
-            if (rc) {
+            if (rc != 0) {
                 return rc;
             }
         }
@@ -1013,16 +1030,18 @@ int vmm_host_irq_register(uint32_t hirq, const char *name, vmm_host_irq_function
 }
 
 /**
- * host_irq_register
+ * @brief 从指定 CPU 的中断动作链表注销回调
  *
- * @brief 在指定CPU的动作链表上注册中断回调函数
+ * @param irq 主机中断描述符
+ * @param dev 设备标识
+ * @param cpu CPU 编号
+ * @param disable 返回是否需要禁用中断
+ * @return VMM_OK 表示成功，否则返回错误码
  */
-
-
 static int host_irq_unregister(vmm_host_irq_t *irq, void *dev, uint32_t cpu, bool *disable)
 {
-    bool                        found;
-    irq_flags_t                 flags;
+    bool                   found;
+    irq_flags_t            flags;
     vmm_host_irq_action_t *act;
 
     vmm_write_lock_irq_save_lite(&irq->action_lock[cpu], flags);
@@ -1043,7 +1062,7 @@ static int host_irq_unregister(vmm_host_irq_t *irq, void *dev, uint32_t cpu, boo
     list_del(&act->head);
     vmm_free(act);
 
-    if (list_empty(&irq->action_list[cpu])) {
+    if (list_empty(&irq->action_list[cpu]) != 0) {
         *disable = TRUE;
     }
 
@@ -1053,18 +1072,17 @@ static int host_irq_unregister(vmm_host_irq_t *irq, void *dev, uint32_t cpu, boo
 }
 
 /**
- * vmm_host_irq_register
+ * @brief 注销指定主机中断上由某个设备注册的回调
  *
- * @brief 为指定中断注册一个函数回调（对所有 CPU 或针对每 CPU），
- * 注册成功后通常会解除该中断的屏蔽。
+ * @param hirq 主机中断号
+ * @param dev 设备标识
+ * @return VMM_OK 表示成功，否则返回错误码
  */
-
-
 int vmm_host_irq_unregister(uint32_t hirq, void *dev)
 {
-    int                  rc;
-    uint32_t             cpu;
-    bool                 disable;
+    int             rc;
+    uint32_t        cpu;
+    bool            disable;
     vmm_host_irq_t *irq;
 
     if (NULL == (irq = vmm_host_irq_get(hirq))) {
@@ -1073,17 +1091,17 @@ int vmm_host_irq_unregister(uint32_t hirq, void *dev)
 
     disable = FALSE;
 
-    if (vmm_host_irq_is_per_cpu(irq)) {
+    if (vmm_host_irq_is_per_cpu(irq) != 0U) {
         rc = host_irq_unregister(irq, dev, vmm_smp_processor_id(), &disable);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     } else {
         for (cpu = 0; cpu < CONFIG_CPU_COUNT; cpu++) {
             rc = host_irq_unregister(irq, dev, cpu, &disable);
 
-            if (rc) {
+            if (rc != 0) {
                 return rc;
             }
         }
@@ -1097,12 +1115,10 @@ int vmm_host_irq_unregister(uint32_t hirq, void *dev)
 }
 
 /**
- * host_irq_unregister
+ * @brief 弱符号：体系结构可覆盖以完成板级 PIC/中断控制器初始化
  *
- * @brief 从指定CPU的动作链表上注销中断回调，并判断是否需禁用中断
+ * @return VMM_OK
  */
-
-
 int __weak arch_host_irq_init(void)
 {
     /* Default weak implementation in-case
@@ -1111,14 +1127,13 @@ int __weak arch_host_irq_init(void)
     return VMM_OK;
 }
 
-
-
 /**
- * Initialize a vmm_host_irq structure
- * Warning: The associated IRQ must be disabled!
- *
  * @brief 初始化单个 `中断结构` 描述符的字段（供内部使用），包括编号、
  * 硬件 IRQ 编号、状态、亲和性、每 CPU 状态与动作链表的初始化。
+ * @param irq 待初始化的宿主中断描述符，为空时直接返回
+ * @param hirq 宿主中断号
+ * @param hw_irq_num 硬件中断号
+ * @param state 描述符的初始状态位
  */
 void __vmm_host_irq_init_desc(vmm_host_irq_t *irq, uint32_t hirq, uint32_t hw_irq_num, uint32_t state)
 {
@@ -1128,10 +1143,10 @@ void __vmm_host_irq_init_desc(vmm_host_irq_t *irq, uint32_t hirq, uint32_t hw_ir
         return;
     }
 
-    irq->num   = hirq;
+    irq->num        = hirq;
     irq->hw_irq_num = hw_irq_num;
-    irq->name  = NULL;
-    irq->state = state;
+    irq->name       = NULL;
+    irq->state      = state;
     irq->state |= VMM_IRQ_TYPE_NONE;
     vmm_cpumask_copy(&irq->affinity, &hirqctrl.default_affinity);
 
@@ -1184,18 +1199,19 @@ static int host_irq_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
  * @brief（弱符号）：体系结构可以覆盖此函数以完成板级 PIC/中断控制器初始化。
  */
 
-
 static vmm_cpu_hotplug_notify_t host_irq_cpu_hotplug = {
     .name    = "HOST_IRQ",
     .state   = VMM_CPU_HOTPLUG_STATE_HOST_IRQ,
     .startup = host_irq_startup,
 };
 
-/*
- * @brief CPU 热插拔回调结构，注册后在 CPU 启动时会执行 `主机中断启动`，
- * 用于初始化每个 CPU 的中断相关设置。
+/**
+ * @brief 设备树节点 ID 匹配回调：调用匹配表项关联的中断初始化函数
+ *
+ * @param node 匹配的设备树节点
+ * @param match 匹配的节点 ID 表项
+ * @param data 回调私有数据（当前未使用）
  */
-
 static void __init host_irq_nidtable_found(vmm_device_tree_node_t *node, const struct vmm_device_tree_nodeid *match, void *data)
 {
     int                 err;
@@ -1218,12 +1234,10 @@ static void __init host_irq_nidtable_found(vmm_device_tree_node_t *node, const s
 }
 
 /**
- * host_irq_nidtable_found
+ * @brief 初始化主机中断子系统
  *
- * @brief 在设备树匹配到主机中断节点时调用的回调，调用对应的nodeid表初始化函数
+ * @return VMM_OK 表示成功，否则返回错误码
  */
-
-
 int __init vmm_host_irq_init(void)
 {
     int                                  ret;
@@ -1270,7 +1284,7 @@ int __init vmm_host_irq_init(void)
      */
     matches = vmm_device_tree_nidtable_create_matches("host_irq");
 
-    if (matches) {
+    if (matches != NULL) {
         vmm_device_tree_iterate_matching(NULL, matches, host_irq_nidtable_found, NULL);
     }
 

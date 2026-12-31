@@ -27,6 +27,20 @@
 #include <vmm_device_emulate.h>
 #include <vmm_error.h>
 
+/**
+ * @brief 模拟虚拟 CPU 对客户机内存的读访问
+ *
+ * @param vcpu 虚拟 CPU 指针
+ * @param regs 虚拟 CPU 当前寄存器组；依据 CPSR.BE 位决定数据端序
+ * @param addr 客户机虚拟地址，经硬件页表转换为客户机物理地址
+ * @param dst 输出缓冲区；读取失败时填 0（长度非法时不写入）
+ * @param dst_len 读取长度，仅支持 1、2、4 字节
+ * @param force_unprivate 是否强制非私有访问（未使用）
+ * @return 成功返回 0；长度非法返回 VMM_ERR_FAIL；否则返回设备模拟读取的结果
+ *
+ * @details 先用 virtualAddr_to_physicalAddr 转换地址并从 PAR 寄存器取物理基址，
+ *          保留虚拟地址低 12 位偏移，再按长度调用 vmm_device_emulate_emulate_read。
+ */
 int cpu_vcpu_mem_read(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr, void *dst, uint32_t dst_len, bool force_unprivate)
 {
     int                                rc;
@@ -74,6 +88,20 @@ int cpu_vcpu_mem_read(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr, 
     return rc;
 }
 
+/**
+ * @brief 模拟虚拟 CPU 对客户机内存的写访问
+ *
+ * @param vcpu 虚拟 CPU 指针
+ * @param regs 虚拟 CPU 当前寄存器组；依据 CPSR.BE 位决定数据端序
+ * @param addr 客户机虚拟地址，经硬件页表转换为客户机物理地址
+ * @param src 输入缓冲区，按长度取其首地址处的数据
+ * @param src_len 写入长度，仅支持 1、2、4 字节
+ * @param force_unprivate 是否强制非私有访问（未使用）
+ * @return 成功返回 0；长度非法返回 VMM_ERR_FAIL；否则返回设备模拟写入的结果
+ *
+ * @details 地址转换方式与 cpu_vcpu_mem_read 相同，随后按长度调用
+ *          vmm_device_emulate_emulate_write 完成写入。
+ */
 int cpu_vcpu_mem_write(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr, void *src, uint32_t src_len, bool force_unprivate)
 {
     int                                rc;
@@ -121,12 +149,34 @@ int cpu_vcpu_mem_write(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr,
     return rc;
 }
 
+/**
+ * @brief 带排他语义的客户机内存读模拟（ARM32-VE 不支持）
+ *
+ * @param vcpu 虚拟 CPU 指针（未使用）
+ * @param regs 虚拟 CPU 当前寄存器组（未使用）
+ * @param addr 客户机虚拟地址（未使用）
+ * @param dst 输出缓冲区（未使用）
+ * @param dst_len 读取长度（未使用）
+ * @param force_unprivate 是否强制非私有访问（未使用）
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 int cpu_vcpu_mem_readex(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr, void *dst, uint32_t dst_len, bool force_unprivate)
 {
     /* Not supported */
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 带排他语义的客户机内存写模拟（ARM32-VE 不支持）
+ *
+ * @param vcpu 虚拟 CPU 指针（未使用）
+ * @param regs 虚拟 CPU 当前寄存器组（未使用）
+ * @param addr 客户机虚拟地址（未使用）
+ * @param src 输入缓冲区（未使用）
+ * @param src_len 写入长度（未使用）
+ * @param force_unprivate 是否强制非私有访问（未使用）
+ * @return 始终返回 VMM_ERR_FAIL
+ */
 int cpu_vcpu_mem_writeex(vmm_vcpu_t *vcpu, arch_regs_t *regs, virtual_addr_t addr, void *src, uint32_t src_len, bool force_unprivate)
 {
     /* Not supported */

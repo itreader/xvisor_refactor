@@ -108,10 +108,10 @@
  */
 struct vmm_netswitch_bh_ctrl {
     vmm_thread_t    *thread; /**< 线程 */
-    vmm_completion_t bh_cmpl; /**< bh_cmpl成员 */
-    vmm_spinlock_t   bh_list_lock; /**< bh_list_lock成员 */
-    double_list_t    mbuf_list; /**< mbuf_list成员 */
-    double_list_t    lazy_list; /**< lazy_list成员 */
+    vmm_completion_t bh_cmpl;
+    vmm_spinlock_t   bh_list_lock;
+    double_list_t    mbuf_list;
+    double_list_t    lazy_list;
 };
 
 static DEFINE_PER_CPU(struct vmm_netswitch_bh_ctrl, nbctrl);
@@ -208,9 +208,9 @@ static int netswitch_bh_dequeue(struct vmm_netswitch_bh_ctrl *nbp, struct vmm_mb
 static void netswitch_bh_port_flush(struct vmm_netswitch_bh_ctrl *nbp, struct vmm_netport *port)
 {
     irq_flags_t              flags;
-    struct vmm_mbuf *mbuf = NULL;
-    struct vmm_mbuf *nmbuf = NULL;
-    struct vmm_netport_lazy *lazy = NULL;
+    struct vmm_mbuf         *mbuf  = NULL;
+    struct vmm_mbuf         *nmbuf = NULL;
+    struct vmm_netport_lazy *lazy  = NULL;
     struct vmm_netport_lazy *nlazy = NULL;
 
     vmm_spin_lock_irq_save_lite(&nbp->bh_list_lock, flags);
@@ -248,11 +248,11 @@ static int netswitch_bh_main(void *param)
     struct vmm_netport_lazy      *lazy;
     struct vmm_netswitch_bh_ctrl *nbp = param;
 
-    while (1) {
+    for (;;) {
         /* Try to get next request from list or block if empty */
-        lazy = NULL; /**< NULL成员 */
-        mbuf = NULL; /**< NULL成员 */
-        rc   = netswitch_bh_dequeue(nbp, &mbuf, &lazy); /**< &lazy)成员 */
+        lazy = NULL;
+        mbuf = NULL;
+        rc   = netswitch_bh_dequeue(nbp, &mbuf, &lazy);
 
         if (rc) {
             continue;
@@ -261,9 +261,9 @@ static int netswitch_bh_main(void *param)
         /* Process mbuf request */
         if (mbuf) {
             /* Extract port from mbuf */
-            port                 = mbuf->m_list_private; /**< mbuf->m_list_private成员 */
-            nsw                  = port->nsw; /**< port->nsw成员 */
-            mbuf->m_list_private = NULL; /**< NULL成员 */
+            port                 = mbuf->m_list_private;
+            nsw                  = port->nsw;
+            mbuf->m_list_private = NULL;
 
             /* Port might have been removed from netswitch */
             if (!port || !nsw) {
@@ -275,13 +275,13 @@ static int netswitch_bh_main(void *param)
             }
 
             /* Print debug info */
-            DPRINTF("%s: nsw=%s port=%s mbuf\n", __func__, nsw->name, port->name); /**< port->name)成员 */
+            DPRINTF("%s: nsw=%s port=%s mbuf\n", __func__, nsw->name, port->name);
 
             /* Dump packet */
             DUMP_NETSWITCH_PKT(mbuf);
 
             /* Call the rx function of net switch */
-            nsw->port2switch_xfer(nsw, port, mbuf); /**< mbuf)成员 */
+            nsw->port2switch_xfer(nsw, port, mbuf);
 
             /* Free mbuf */
             m_freem(mbuf);
@@ -290,25 +290,25 @@ static int netswitch_bh_main(void *param)
         /* Process lazy request */
         if (lazy) {
             /* Extract info from lazy request */
-            port = lazy->port; /**< lazy->port成员 */
-            nsw  = port->nsw; /**< port->nsw成员 */
+            port = lazy->port;
+            nsw  = port->nsw;
 
             /* Print debug info */
-            DPRINTF("%s: nsw=%s port=%s lazy\n", __func__, nsw->name, port->name); /**< port->name)成员 */
+            DPRINTF("%s: nsw=%s port=%s lazy\n", __func__, nsw->name, port->name);
 
             /* Call lazy xfer function */
-            lazy->xfer(port, lazy->arg, lazy->budget); /**< lazy->budget)成员 */
+            lazy->xfer(port, lazy->arg, lazy->budget);
 
             /* Add back to netswitch bh queue if required */
             if (arch_atomic_sub_return(&lazy->sched_count, 1) > 0) {
                 /* Enqueue lazy request */
-                rc = netswitch_bh_enqueue(nbp, NULL, lazy); /**< lazy)成员 */
+                rc = netswitch_bh_enqueue(nbp, NULL, lazy);
 
                 if (rc) {
                     vmm_printf(
                         "%s: nsw=%s src=%s lazy bh "
-                        "enqueue failed.\n", /**< failed.\n"成员 */
-                        __func__, nsw->name, port->name); /**< port->name)成员 */
+                        "enqueue failed.\n",
+                        __func__, nsw->name, port->name);
                 }
             }
         }
@@ -330,7 +330,7 @@ int vmm_port2switch_xfer_mbuf(struct vmm_netport *src, struct vmm_mbuf *mbuf)
     struct vmm_netswitch_bh_ctrl *nbp;
 
     if (!mbuf) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     if (!src || !src->nsw) {
@@ -438,38 +438,45 @@ int vmm_switch2port_xfer_mbuf(struct vmm_netswitch *nsw, struct vmm_netport *dst
 
 VMM_ERR_XPORT_SYMBOL(vmm_switch2port_xfer_mbuf);
 
+/**
+ * @brief 分配网络交换机实例并绑定策略
+ *
+ * @param nsp 网络交换机策略
+ * @param name 实例名称
+ * @return 交换机指针，失败返回 NULL
+ */
 struct vmm_netswitch *vmm_netswitch_alloc(struct vmm_netswitch_policy *nsp, const char *name)
 {
-    struct vmm_netswitch *nsw = NULL; /**< NULL成员 */
+    struct vmm_netswitch *nsw = NULL;
 
     if (!nsp || !name) {
-        goto vmm_netswitch_alloc_done; /**< vmm_netswitch_alloc_done成员 */
+        goto vmm_netswitch_alloc_done;
     }
 
-    nsw = vmm_zalloc(sizeof(struct vmm_netswitch)); /**< vmm_netswitch))成员 */
+    nsw = vmm_zalloc(sizeof(struct vmm_netswitch));
 
     if (!nsw) {
-        vmm_printf("%s Failed to allocate net switch\n", __func__); /**< __func__)成员 */
-        goto vmm_netswitch_alloc_failed; /**< vmm_netswitch_alloc_failed成员 */
+        vmm_printf("%s Failed to allocate net switch\n", __func__);
+        goto vmm_netswitch_alloc_failed;
     }
 
-    nsw->policy = nsp; /**< nsp成员 */
-    strncpy(nsw->name, name, VMM_FIELD_NAME_SIZE); /**< VMM_FIELD_NAME_SIZE)成员 */
+    nsw->policy = nsp;
+    strncpy(nsw->name, name, VMM_FIELD_NAME_SIZE);
 
     INIT_RW_LOCK(&nsw->port_list_lock);
     INIT_LIST_HEAD(&nsw->port_list);
 
-    goto vmm_netswitch_alloc_done; /**< vmm_netswitch_alloc_done成员 */
+    goto vmm_netswitch_alloc_done;
 
 vmm_netswitch_alloc_failed:
 
     if (nsw) {
         vmm_free(nsw);
-        nsw = NULL; /**< NULL成员 */
+        nsw = NULL;
     }
 
 vmm_netswitch_alloc_done:
-    return nsw; /**< nsw成员 */
+    return nsw;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_netswitch_alloc);
@@ -659,7 +666,7 @@ int vmm_netswitch_unregister(struct vmm_netswitch *nsw)
     struct vmm_netport *port;
 
     if (!nsw) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     vmm_read_lock_irq_save_lite(&nsw->port_list_lock, f);
@@ -679,17 +686,23 @@ int vmm_netswitch_unregister(struct vmm_netswitch *nsw)
 
 VMM_ERR_XPORT_SYMBOL(vmm_netswitch_unregister);
 
+/**
+ * @brief 按名称查找网络交换机
+ *
+ * @param name 交换机名称
+ * @return 交换机指针，未找到返回 NULL
+ */
 struct vmm_netswitch *vmm_netswitch_find(const char *name)
 {
     vmm_device_t *dev; /**< 设备 */
 
-    dev = vmm_device_driver_class_find_device_by_name(&nsw_class, name); /**< name)成员 */
+    dev = vmm_device_driver_class_find_device_by_name(&nsw_class, name);
 
     if (!dev) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return vmm_device_driver_get_data(dev); /**< vmm_device_driver_get_data(dev)成员 */
+    return vmm_device_driver_get_data(dev);
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_netswitch_find);
@@ -698,7 +711,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_netswitch_find);
  * @brief 网络交换机遍历上下文结构，私有上下文
  */
 struct netswitch_iterate_priv {
-    void *data; /**< 数据 */
+    void *data;                                       /**< 数据 */
     int (*fn)(struct vmm_netswitch *nsw, void *data); /**< 函数指针 */
 };
 
@@ -720,7 +733,7 @@ static int netswitch_iterate(vmm_device_t *dev, void *data)
  * @brief 网络交换机 遍历
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_netswitch_iterate(struct vmm_netswitch *start, void *data, int (*fn)(struct vmm_netswitch *nsw, void *data))
@@ -729,7 +742,7 @@ int vmm_netswitch_iterate(struct vmm_netswitch *start, void *data, int (*fn)(str
     struct netswitch_iterate_priv p;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     p.data = data;
@@ -757,13 +770,18 @@ static int netswitch_default_iterate(struct vmm_netswitch *nsw, void *data)
     return VMM_OK;
 }
 
+/**
+ * @brief 获取默认网络交换机
+ *
+ * @return 默认交换机指针，不存在返回 NULL
+ */
 struct vmm_netswitch *vmm_netswitch_default(void)
 {
-    struct vmm_netswitch *nsw = NULL; /**< NULL成员 */
+    struct vmm_netswitch *nsw = NULL;
 
-    vmm_netswitch_iterate(NULL, &nsw, netswitch_default_iterate); /**< netswitch_default_iterate)成员 */
+    vmm_netswitch_iterate(NULL, &nsw, netswitch_default_iterate);
 
-    return nsw; /**< nsw成员 */
+    return nsw;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_netswitch_default);
@@ -789,7 +807,7 @@ int vmm_netswitch_policy_register(struct vmm_netswitch_policy *nsp)
     struct vmm_netswitch_policy *nsp1;
 
     if (!nsp || !nsp->create || !nsp->destroy) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&policy_list_lock);
@@ -829,7 +847,7 @@ int netswitch_policy_unregister_find(struct vmm_netswitch *nsw, void *data)
     struct netswitch_policy_unregister_priv *private = data;
 
     if (nsw->policy == private->nsp) {
-        private->nsw = nsw; /**< nsw成员 */
+        private->nsw = nsw;
     }
 
     return VMM_OK;
@@ -850,7 +868,7 @@ void vmm_netswitch_policy_unregister(struct vmm_netswitch_policy *nsp)
 
     vmm_mutex_lock(&policy_list_lock);
 
-    do {
+    for (;;) {
         private.nsw = NULL;
         private.nsp = nsp;
         ret         = vmm_netswitch_iterate(NULL, &private, netswitch_policy_unregister_find);
@@ -860,7 +878,7 @@ void vmm_netswitch_policy_unregister(struct vmm_netswitch_policy *nsp)
         }
 
         nsp->destroy(nsp, private.nsw);
-    } while (1);
+    }
 
     list_del(&nsp->head);
 
@@ -873,7 +891,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_netswitch_policy_unregister);
  * @brief 按策略遍历网络交换机
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_netswitch_policy_iterate(struct vmm_netswitch_policy *start, void *data, int (*fn)(struct vmm_netswitch_policy *, void *))
@@ -912,7 +930,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_netswitch_policy_iterate);
  */
 struct netswitch_policy_find_priv {
     const char                  *name; /**< 名称 */
-    struct vmm_netswitch_policy *nsp; /**< 网络端口 */
+    struct vmm_netswitch_policy *nsp;  /**< 网络端口 */
 };
 
 /**
@@ -926,20 +944,26 @@ static int netswitch_policy_find(struct vmm_netswitch_policy *nsp, void *data)
     struct netswitch_policy_find_priv *private = data;
 
     if (strcmp(private->name, nsp->name) == 0) {
-        private->nsp = nsp; /**< nsp成员 */
+        private->nsp = nsp;
     }
 
     return VMM_OK;
 }
 
+/**
+ * @brief 按名称查找网络交换机策略
+ *
+ * @param name 策略名称
+ * @return 策略指针，未找到返回 NULL
+ */
 struct vmm_netswitch_policy *vmm_netswitch_policy_find(const char *name)
 {
     int ret; /**< 返回值 */
-    struct netswitch_policy_find_priv private = {.name = name, .nsp = NULL}; /**< NULL}成员 */
+    struct netswitch_policy_find_priv private = {.name = name, .nsp = NULL};
 
-    ret                                       = vmm_netswitch_policy_iterate(NULL, &private, netswitch_policy_find); /**< netswitch_policy_find)成员 */
+    ret                                       = vmm_netswitch_policy_iterate(NULL, &private, netswitch_policy_find);
 
-    return (ret) ? NULL : private.nsp; /**< private.nsp成员 */
+    return (ret) ? NULL : private.nsp;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_netswitch_policy_find);
@@ -989,7 +1013,7 @@ int vmm_netswitch_policy_create_switch(const char *policy_name, const char *swit
     struct vmm_netswitch_policy *nsp;
 
     if (!policy_name || !switch_name || ((argc > 0) && !argv)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&policy_list_lock);

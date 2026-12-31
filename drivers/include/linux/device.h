@@ -1,3 +1,12 @@
+/**
+ * @file linux/device.h
+ * @brief Linux `struct device` 兼容层到 Xvisor 设备模型的映射
+ *
+ * 用宏把 `dev_*` 日志、`devm_*` 资源管理、bus 遍历与 driver 匹配等
+ * Linux 名字直接接到 `vmm_device_*` 实现上，仅提供驱动移植所需的
+ * 最小名字集；NUMA 相关的 `dev_to_node()`/`set_dev_node()` 是空桩。
+ */
+
 #ifndef _LINUX_DEVICE_H
 #define _LINUX_DEVICE_H
 
@@ -108,6 +117,14 @@
 
 #define device_for_each_child(dev, data, fn)                     vmm_device_driver_for_each_child(dev, data, fn)
 
+/**
+ * @brief 查询设备所属的 NUMA 节点
+ *
+ * Xvisor 无 NUMA 内存模型，本桩始终报告"节点未知"。
+ *
+ * @param[in] dev 目标设备（桩内未使用）
+ * @return 恒为 -1
+ */
 static inline int dev_to_node(struct device *dev)
 {
     return -1;
@@ -119,14 +136,14 @@ static inline void set_dev_node(struct device *dev, int node) {}
 #define dev_WARN_ONCE(dev, condition, format, arg...) dev_warn(dev, format, ##arg)
 
 /**
- * module_driver() - Helper macro for drivers that don't do anything
+ * @brief Helper macro for drivers that don't do anything
  * special in module init/exit. This eliminates a lot of boilerplate.
  * Each module may only use this macro once, and calling it replaces
  * module_init() and module_exit().
  *
- * @__driver: driver name
- * @__register: register function for this driver type
- * @__unregister: unregister function for this driver type
+ * - __driver：driver name
+ * - __register：register function for this driver type
+ * - __unregister：unregister function for this driver type
  * @...: Additional arguments to be passed to __register and __unregister.
  *
  * Use this macro to construct bus specific macros for registering

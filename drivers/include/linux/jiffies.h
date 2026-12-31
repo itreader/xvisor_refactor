@@ -1,3 +1,18 @@
+/**
+ * @file jiffies.h
+ * @brief Linux jiffies 时基兼容层
+ *
+ * 用 vmm_timer_timestamp() 得到的纳秒时间戳乘一个定点系数换算成节拍，
+ * 本头固定 HZ 为 1000，因此一个节拍就是一毫秒：
+ * - jiffies_64 与 jiffies：当前节拍数；
+ * - time_after 系列宏：靠有符号差值判断先后，从而正确处理回绕；
+ * - time_is_before_jiffies 系列宏：与当前节拍比较的便捷写法；
+ * - 毫秒、微秒与节拍之间的四个换算内联函数。
+ *
+ * @note 时间比较宏同时依赖 typecheck() 做类型检查；64 位变体改用 __s64 强制转换。
+ *       属代码现状，本批仅登记不改。
+ */
+
 #ifndef _LINUX_JIFFIES_H
 #define _LINUX_JIFFIES_H
 
@@ -101,24 +116,68 @@
 /*
  * Convert various time units to each other:
  */
+/**
+ * @brief 把节拍数换算成毫秒
+ *
+ * 乘数为整型常数 1000 除以 HZ；本头 HZ 取 1000，所以结果在数值上等于原节拍数。
+ * 结果收窄为 32 位，超出 32 位表示范围的输入会静默截断。
+ *
+ * @param[in] j 节拍数
+ *
+ * @return 对应的毫秒数
+ */
 static inline uint32_t jiffies_to_msecs(const uint64_t j)
 {
     uint64_t __r = j;
     return (uint32_t)(__r * (1000 / HZ));
 }
 
+/**
+ * @brief 把节拍数换算成微秒
+ *
+ * 乘数为整型常数 1000000 除以 HZ，本头下等于 1000。结果收窄为 32 位，
+ * 超出 32 位表示范围的输入会静默截断。
+ *
+ * @param[in] j 节拍数
+ *
+ * @return 对应的微秒数
+ */
 static inline uint32_t jiffies_to_usecs(const uint64_t j)
 {
     uint64_t __r = j;
     return (uint32_t)(__r * (1000000 / HZ));
 }
 
+/**
+ * @brief 把毫秒换算成节拍数
+ *
+ * HZ 为 1000 时结果在数值上等于入参，换算实际是乘一千后再除一千。
+ *
+ * @param[in] m 毫秒数
+ *
+ * @return 对应的节拍数
+ *
+ * @note 乘法在赋值给 64 位变量之前仍按 32 位进行，超过约 4294967 毫秒的入参会先溢出。
+ *       属代码现状，本批仅登记不改。
+ */
 static inline uint64_t msecs_to_jiffies(const uint32_t m)
 {
     uint64_t __r = (m * HZ);
     return (__r / 1000);
 }
 
+/**
+ * @brief 把微秒换算成节拍数
+ *
+ * HZ 为 1000 时每 1000 微秒凑成一个节拍，小于 1000 的微秒数向下取整为零。
+ *
+ * @param[in] u 微秒数
+ *
+ * @return 对应的节拍数
+ *
+ * @note 乘法同样在 32 位下进行，超过约 4294967 微秒的入参会先溢出。
+ *       属代码现状，本批仅登记不改。
+ */
 static inline uint64_t usecs_to_jiffies(const uint32_t u)
 {
     uint64_t __r = (u * HZ);

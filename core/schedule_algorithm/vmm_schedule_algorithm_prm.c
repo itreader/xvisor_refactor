@@ -30,17 +30,17 @@
  * @brief 周期性实时调度算法的运行队列条目，包含红黑树节点、关联VCPU及周期性参数
  */
 struct vmm_schedule_algorithm_rq_entry {
-    red_black_node_t rb; /**< 运行块指针 */
-    vmm_vcpu_t           *vcpu; /**< 虚拟CPU */
-    uint64_t              periodicity; /**< 周期性 */
+    red_black_node_t rb;          /**< 运行块指针 */
+    vmm_vcpu_t      *vcpu;        /**< 虚拟CPU */
+    uint64_t         periodicity; /**< 周期性 */
 };
 
 /**
  * @brief 周期性实时调度算法的运行队列，按优先级管理各红黑树根节点和VCPU计数
  */
 struct vmm_schedule_algorithm_rq {
-    uint32_t              count[VMM_VCPU_MAX_PRIORITY + 1]; /**< 计数 */
-    red_black_root_t root[VMM_VCPU_MAX_PRIORITY + 1]; /**< 根节点 */
+    uint32_t         count[VMM_VCPU_MAX_PRIORITY + 1]; /**< 计数 */
+    red_black_root_t root[VMM_VCPU_MAX_PRIORITY + 1];  /**< 根节点 */
 };
 
 /**
@@ -53,7 +53,7 @@ int vmm_schedule_algorithm_vcpu_setup(vmm_vcpu_t *vcpu)
     struct vmm_schedule_algorithm_rq_entry *rq_entry;
 
     if (!vcpu) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     rq_entry = vmm_malloc(sizeof(struct vmm_schedule_algorithm_rq_entry));
@@ -81,7 +81,7 @@ int vmm_schedule_algorithm_vcpu_cleanup(vmm_vcpu_t *vcpu)
         return VMM_ERR_FAIL;
     }
 
-    if (vcpu->sched_private) {
+    if (vcpu->sched_private != NULL) {
         vmm_free(vcpu->sched_private);
         vcpu->sched_private = NULL;
     }
@@ -100,7 +100,7 @@ int vmm_schedule_algorithm_ready_queue_length(void *rq, uint8_t priority)
     struct vmm_schedule_algorithm_rq *rqi = rq;
 
     if (!rqi) {
-        return -1; /**< -1 */
+        return -1;
     }
 
     return rqi->count[priority];
@@ -116,12 +116,12 @@ int vmm_schedule_algorithm_ready_queue_enqueue(void *rq, vmm_vcpu_t *vcpu)
 {
     struct vmm_schedule_algorithm_rq_entry *rq_entry = NULL;
     struct vmm_schedule_algorithm_rq_entry *parent_e = NULL;
-    struct vmm_schedule_algorithm_rq       *rqi = rq;
-    red_black_node_t *new = NULL;
-    red_black_node_t *parent = NULL;
+    struct vmm_schedule_algorithm_rq       *rqi      = rq;
+    red_black_node_t *new                            = NULL;
+    red_black_node_t *parent                         = NULL;
 
     if (!rqi || !vcpu) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     rq_entry = vcpu->sched_private;
@@ -132,7 +132,7 @@ int vmm_schedule_algorithm_ready_queue_enqueue(void *rq, vmm_vcpu_t *vcpu)
 
     new = &(rqi->root[vcpu->priority].red_black_node);
 
-    while (*new) {
+    while ((*new) != 0) {
         parent   = *new;
         parent_e = rb_entry(parent, struct vmm_schedule_algorithm_rq_entry, rb);
 
@@ -163,18 +163,18 @@ int vmm_schedule_algorithm_ready_queue_enqueue(void *rq, vmm_vcpu_t *vcpu)
 int vmm_schedule_algorithm_ready_queue_dequeue(void *rq, vmm_vcpu_t **next, uint64_t *next_time_slice)
 {
     int                                     p;
-    red_black_node_t                  *n;
+    red_black_node_t                       *n;
     struct vmm_schedule_algorithm_rq_entry *rq_entry;
     struct vmm_schedule_algorithm_rq       *rqi = rq;
 
     if (!rqi) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     p = VMM_VCPU_MAX_PRIORITY + 1;
 
-    while (p) {
-        if (rqi->count[p - 1]) {
+    while (p != 0) {
+        if ((rqi->count[p - 1]) != 0U) {
             break;
         }
 
@@ -203,11 +203,11 @@ int vmm_schedule_algorithm_ready_queue_dequeue(void *rq, vmm_vcpu_t **next, uint
     rq_entry->periodicity = 0;
     rqi->count[p]--;
 
-    if (next) {
+    if (next != NULL) {
         *next = rq_entry->vcpu;
     }
 
-    if (next_time_slice) {
+    if (next_time_slice != NULL) {
         *next_time_slice = rq_entry->vcpu->time_slice;
     }
 
@@ -226,7 +226,7 @@ int vmm_schedule_algorithm_ready_queue_detach(void *rq, vmm_vcpu_t *vcpu)
     struct vmm_schedule_algorithm_rq       *rqi = rq;
 
     if (!vcpu || !rqi) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     rq_entry = vcpu->sched_private;
@@ -255,7 +255,7 @@ bool vmm_schedule_algorithm_ready_queue_prempt_needed(void *rq, vmm_vcpu_t *curr
     struct vmm_schedule_algorithm_rq *rqi;
 
     if (!rq || !current) {
-        return FALSE; /**< FALSE成员 */
+        return FALSE;
     }
 
     rqi = rq;
@@ -263,7 +263,7 @@ bool vmm_schedule_algorithm_ready_queue_prempt_needed(void *rq, vmm_vcpu_t *curr
     p   = VMM_VCPU_MAX_PRIORITY;
 
     while (p > current->priority) {
-        if (rqi->count[p]) {
+        if (rqi->count[p] != 0U) {
             ret = TRUE;
             break;
         }
@@ -286,7 +286,7 @@ void *vmm_schedule_algorithm_ready_queue_create(void)
     struct vmm_schedule_algorithm_rq *rq = vmm_zalloc(sizeof(struct vmm_schedule_algorithm_rq));
 
     if (!rq) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     for (p = 0; p <= VMM_VCPU_MAX_PRIORITY; p++) {

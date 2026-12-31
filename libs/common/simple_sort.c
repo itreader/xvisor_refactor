@@ -18,7 +18,7 @@
  *
  * @file simple_sort.c
  * @author Himanshu Chauhan (hchauhan@xvisor-x86.org)
- * @brief A fast, small, non-recursive O(nlog n) sort
+ * @brief 快速、小巧、非递归的 O(n log n) 排序
  *
  * This has been adapted from linux kernel. The implemenation
  * in Linux is done by
@@ -29,12 +29,36 @@
 #include <vmm_error.h>
 #include <vmm_types.h>
 
+/**
+ * @brief 以 32 位字为单位交换两个元素
+ *
+ * @details 元素大小为 4 字节时使用的快速交换实现, 只交换首字。
+ *
+ * @param[in,out] a 指向第一个元素
+ * @param[in,out] b 指向第二个元素
+ * @param[in] size 元素字节数; 本函数固定按 4 字节处理, 不读取该参数
+ */
+
 static void u32_swap(void *a, void *b, int size)
 {
     uint32_t t     = *(uint32_t *)a;
     *(uint32_t *)a = *(uint32_t *)b;
     *(uint32_t *)b = t;
 }
+
+/**
+ * @brief 按字节逐个交换两个任意大小的元素
+ *
+ * @details 由尾向前逐字节交换, 共处理 size 个字节, 适用于
+ *          大小不是 4 字节的元素。
+ *
+ * @param[in,out] a 指向第一个元素
+ * @param[in,out] b 指向第二个元素
+ * @param[in] size 元素字节数
+ *
+ * @note size 小于等于 0 时 do-while 仍会执行一次, 即多交换 1 个字节,
+ *       调用者必须保证 size > 0。属代码现状，本批仅登记不改。
+ */
 
 static void generic_swap(void *a, void *b, int size)
 {
@@ -48,20 +72,21 @@ static void generic_swap(void *a, void *b, int size)
 }
 
 /**
- * sort - sort an array of elements
- * @base: pointer to data to sort
- * @num: number of elements
- * @size: size of each element
- * @cmp_func: pointer to comparison function
- * @swap_func: pointer to swap function or NULL
+ * @brief 对数组做堆排序 (heapsort)
  *
- * This function does a heapsort on the given array. You may provide a
- * swap_func function optimized to your element type.
+ * @details 先用自底向上的方式建大顶堆, 再反复把堆顶换到末尾并下沉调整,
+ *          平均与最坏时间复杂度均为 O(n log n), 且不需要额外内存。
+ *          swap_func 为 NULL 时按元素大小自动选择 u32_swap() 或
+ *          generic_swap()。
  *
- * Sorting time is O(n log n) both on average and worst-case. While
- * qsort is about 20% faster on average, it suffers from exploitable
- * O(n*n) worst-case behavior and extra memory requirements that make
- * it less suitable for kernel use.
+ * @param[in,out] base 待排序数组首地址
+ * @param[in] num 元素个数
+ * @param[in] size 单个元素的字节数
+ * @param[in] cmp_func 比较函数, 返回负数表示第一个参数应排在前面
+ * @param[in] swap_func 可选的元素交换函数, 为 NULL 时使用内置实现
+ *
+ * @note 内部以下标偏移用 int 保存 num * size, 元素总字节数超过
+ *       INT_MAX 时会溢出。属代码现状，本批仅登记不改。
  */
 
 void simple_sort(void *base, size_t num, size_t size, int (*cmp_func)(const void *, const void *), void (*swap_func)(void *, void *, int size))

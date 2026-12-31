@@ -18,7 +18,7 @@
  *
  * @file red_black_tree_augmented.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief Interface for Red Back Tree extensions.
+ * @brief 红黑树增强结点的扩展接口
  *
  * The header has been largely adapted from:
  * linux-xxx/include/linux/red_black_tree_augmented.h
@@ -54,13 +54,24 @@ struct rb_augment_callbacks {
 extern void __rb_insert_augmented(
     red_black_node_t *node, red_black_root_t *root, void (*augment_rotate)(red_black_node_t *old, red_black_node_t *new));
 
+/**
+ * @brief 插入结点并维护增强信息
+ *
+ * @param[in,out] node    已用 rb_link_node 链接好的新结点
+ * @param[in,out] root    红黑树根
+ * @param[in]     augment 增强回调集合，此处只用到其中的 rotate 回调
+ *
+ * @details 转调 __rb_insert_augmented 完成重平衡，并在旋转时回调
+ *          augment->rotate 更新增强字段。
+ */
+
 static inline void rb_insert_augmented(red_black_node_t *node, red_black_root_t *root, const struct rb_augment_callbacks *augment)
 {
     __rb_insert_augmented(node, root, augment->rotate);
 }
 
 #define RB_DECLARE_CALLBACKS(rbstatic, rbname, rbstruct, rbfield, rbtype, rbaugmented, rbcompute)                                                    \
-    static inline void rbname##_propagate(red_black_node_t *rb, red_black_node_t *stop)                                                    \
+    static inline void rbname##_propagate(red_black_node_t *rb, red_black_node_t *stop)                                                              \
     {                                                                                                                                                \
         while (rb != stop) {                                                                                                                         \
             rbstruct *node      = rb_entry(rb, rbstruct, rbfield);                                                                                   \
@@ -71,13 +82,13 @@ static inline void rb_insert_augmented(red_black_node_t *node, red_black_root_t 
             rb                = rb_parent(&node->rbfield);                                                                                           \
         }                                                                                                                                            \
     }                                                                                                                                                \
-    static inline void rbname##_copy(red_black_node_t *rb_old, red_black_node_t *rb_new)                                                   \
+    static inline void rbname##_copy(red_black_node_t *rb_old, red_black_node_t *rb_new)                                                             \
     {                                                                                                                                                \
         rbstruct *old    = rb_entry(rb_old, rbstruct, rbfield);                                                                                      \
         rbstruct *new    = rb_entry(rb_new, rbstruct, rbfield);                                                                                      \
         new->rbaugmented = old->rbaugmented;                                                                                                         \
     }                                                                                                                                                \
-    static void rbname##_rotate(red_black_node_t *rb_old, red_black_node_t *rb_new)                                                        \
+    static void rbname##_rotate(red_black_node_t *rb_old, red_black_node_t *rb_new)                                                                  \
     {                                                                                                                                                \
         rbstruct *old    = rb_entry(rb_old, rbstruct, rbfield);                                                                                      \
         rbstruct *new    = rb_entry(rb_new, rbstruct, rbfield);                                                                                      \
@@ -98,18 +109,45 @@ static inline void rb_insert_augmented(red_black_node_t *node, red_black_root_t 
 #define rb_is_red(rb)     __rb_is_red((rb)->red_black_parent_color)
 #define rb_is_black(rb)   __rb_is_black((rb)->red_black_parent_color)
 
+/**
+ * @brief 设置父结点指针并保留原颜色位
+ *
+ * @param[out] rb 目标结点
+ * @param[in]  p  新父结点，必须至少 4 字节对齐
+ */
+
 static inline void rb_set_parent(red_black_node_t *rb, red_black_node_t *p)
 {
     rb->red_black_parent_color = rb_color(rb) | (uint64_t)p;
 }
+
+/**
+ * @brief 同时设置父结点指针与颜色
+ *
+ * @param[out] rb    目标结点
+ * @param[in]  p     新父结点，必须至少 4 字节对齐
+ * @param[in]  color RB_RED 或 RB_BLACK
+ *
+ * @details 低位直接与父指针按位或，因此 p 的低 2 位必须为 0。
+ */
 
 static inline void rb_set_parent_color(red_black_node_t *rb, red_black_node_t *p, int color)
 {
     rb->red_black_parent_color = (uint64_t)p | color;
 }
 
-static inline void __rb_change_child(
-    red_black_node_t *old, red_black_node_t *new, red_black_node_t *parent, red_black_root_t *root)
+/**
+ * @brief 用新结点替换父结点中的旧孩子指针
+ *
+ * @param[in]     old    被替换的旧孩子
+ * @param[in]     new    新孩子
+ * @param[in,out] parent 父结点，为 NULL 表示 old 是根结点
+ * @param[in,out] root   红黑树根，parent 为 NULL 时更新根指针
+ *
+ * @details 只比较 rb_left 决定方向，不相等即认为是 rb_right。
+ */
+
+static inline void __rb_change_child(red_black_node_t *old, red_black_node_t *new, red_black_node_t *parent, red_black_root_t *root)
 {
     if (parent) {
         if (parent->rb_left == old) {
@@ -122,15 +160,27 @@ static inline void __rb_change_child(
     }
 }
 
-extern void __rb_erase_color(
-    red_black_node_t *parent, red_black_root_t *root, void (*augment_rotate)(red_black_node_t *old, red_black_node_t *new));
+extern void __rb_erase_color(red_black_node_t *parent, red_black_root_t *root, void (*augment_rotate)(red_black_node_t *old, red_black_node_t *new));
 
-static inline red_black_node_t *__rb_erase_augmented(
-    red_black_node_t *node, red_black_root_t *root, const struct rb_augment_callbacks *augment)
+/**
+ * @brief 摘除结点并维护增强信息（不处理最终重平衡）
+ *
+ * @param[in]     node    待删除结点
+ * @param[in,out] root    红黑树根
+ * @param[in]     augment 增强回调集合（copy 与 propagate）
+ *
+ * @return 需要进行颜色重平衡的起始结点；无需重平衡时返回 NULL
+ *
+ * @details 按“至多一个孩子”“后继是右孩子”“后继在右子树最左侧”三种
+ *          情形就地调整指针与颜色，并用 augment->copy/propagate 同步增强
+ *          字段；重平衡本身留给调用者处理。
+ */
+
+static inline red_black_node_t *__rb_erase_augmented(red_black_node_t *node, red_black_root_t *root, const struct rb_augment_callbacks *augment)
 {
     red_black_node_t *child = node->rb_right, *tmp = node->rb_left;
     red_black_node_t *parent, *rebalance;
-    uint64_t               pc;
+    uint64_t          pc;
 
     if (!tmp) {
         /*
@@ -146,7 +196,7 @@ static inline red_black_node_t *__rb_erase_augmented(
 
         if (child) {
             child->red_black_parent_color = pc;
-            rebalance                       = NULL;
+            rebalance                     = NULL;
         } else {
             rebalance = __rb_is_black(pc) ? parent : NULL;
         }
@@ -155,13 +205,13 @@ static inline red_black_node_t *__rb_erase_augmented(
     } else if (!child) {
         /* Still case 1, but this time the child is node->rb_left */
         tmp->red_black_parent_color = pc = node->red_black_parent_color;
-        parent                             = __rb_parent(pc);
+        parent                           = __rb_parent(pc);
         __rb_change_child(node, tmp, parent, root);
         rebalance = NULL;
         tmp       = parent;
     } else {
         red_black_node_t *successor = child, *child2;
-        tmp                              = child->rb_left;
+        tmp                         = child->rb_left;
 
         if (!tmp) {
             /*
@@ -216,9 +266,9 @@ static inline red_black_node_t *__rb_erase_augmented(
             rb_set_parent_color(child2, parent, RB_BLACK);
             rebalance = NULL;
         } else {
-            uint64_t pc2                        = successor->red_black_parent_color;
+            uint64_t pc2                      = successor->red_black_parent_color;
             successor->red_black_parent_color = pc;
-            rebalance                           = __rb_is_black(pc2) ? parent : NULL;
+            rebalance                         = __rb_is_black(pc2) ? parent : NULL;
         }
 
         tmp = successor;
@@ -227,6 +277,17 @@ static inline red_black_node_t *__rb_erase_augmented(
     augment->propagate(tmp, NULL);
     return rebalance;
 }
+
+/**
+ * @brief 从红黑树中删除结点并维护增强信息
+ *
+ * @param[in]     node    待删除结点
+ * @param[in,out] root    红黑树根
+ * @param[in]     augment 增强回调集合
+ *
+ * @details 先由 __rb_erase_augmented 完成摘除，若返回值非 NULL 再调用
+ *          __rb_erase_color 恢复红黑性质。
+ */
 
 static inline void rb_erase_augmented(red_black_node_t *node, red_black_root_t *root, const struct rb_augment_callbacks *augment)
 {

@@ -89,14 +89,14 @@ enum {
 
 /**
  * struct i2c_spec_values:
- * @min_hold_start_ns: min hold time (repeated) START condition
- * @min_low_ns: min LOW period of the SCL clock
- * @min_high_ns: min HIGH period of the SCL cloc
- * @min_setup_start_ns: min set-up time for a repeated START conditio
- * @max_data_hold_ns: max data hold time
- * @min_data_setup_ns: min data set-up time
- * @min_setup_stop_ns: min set-up time for STOP condition
- * @min_hold_buffer_ns: min bus free time between a STOP and
+ * - min_hold_start_ns: min hold time (repeated) START condition
+ * - min_low_ns: min LOW period of the SCL clock
+ * - min_high_ns: min HIGH period of the SCL cloc
+ * - min_setup_start_ns: min set-up time for a repeated START conditio
+ * - max_data_hold_ns: max data hold time
+ * - min_data_setup_ns: min data set-up time
+ * - min_setup_stop_ns: min set-up time for STOP condition
+ * - min_hold_buffer_ns: min bus free time between a STOP and
  * START condition
  */
 struct i2c_spec_values {
@@ -145,9 +145,9 @@ static const struct i2c_spec_values fast_mode_plus_spec = {
 
 /**
  * struct rk3x_i2c_calced_timings:
- * @div_low: Divider output for low
- * @div_high: Divider output for high
- * @tuning: Used to adjust setup/hold data time,
+ * - div_low: Divider output for low
+ * - div_high: Divider output for high
+ * - tuning: Used to adjust setup/hold data time,
  * setup/hold start time and setup stop time for
  * v1's calc_timings, the tuning should all be 0
  * for old hardware anyone using v0's calc_timings.
@@ -167,8 +167,8 @@ enum rk3x_i2c_state {
 };
 
 /**
- * @grf_offset: offset inside the grf regmap for setting the i2c type
- * @calc_timings: Callback function for i2c timing information calculated
+ * - grf_offset: offset inside the grf regmap for setting the i2c type
+ * - calc_timings: Callback function for i2c timing information calculated
  */
 struct rk3x_i2c_soc_data {
     int grf_offset;
@@ -177,25 +177,25 @@ struct rk3x_i2c_soc_data {
 
 /**
  * struct rk3x_i2c - private data of the controller
- * @adap: corresponding I2C adapter
- * @dev: device for this controller
- * @soc_data: related soc data struct
- * @regs: virtual memory area
- * @clk: function clk for rk3399 or function & Bus clks for others
- * @pclk: Bus clk for rk3399
- * @clock_rate_nb: i2c clk rate change notify
- * @t: I2C known timing information
- * @lock: spinlock for the i2c bus
- * @wait: the waitqueue to wait for i2c transfer
- * @busy: the condition for the event to wait for
- * @msg: current i2c message
- * @addr: addr of i2c slave device
- * @mode: mode of i2c transfer
- * @is_last_msg: flag determines whether it is the last msg in this transfer
- * @state: state of i2c transfer
- * @processed: byte length which has been send or received
- * @error: error code for i2c transfer
- * @i2c_restart_nb: make sure the i2c transfer to be finished
+ * - adap: corresponding I2C adapter
+ * - dev: device for this controller
+ * - soc_data: related soc data struct
+ * - regs: virtual memory area
+ * - clk: function clk for rk3399 or function & Bus clks for others
+ * - pclk: Bus clk for rk3399
+ * - clock_rate_nb: i2c clk rate change notify
+ * - t: I2C known timing information
+ * - lock: spinlock for the i2c bus
+ * - wait: the waitqueue to wait for i2c transfer
+ * - busy: the condition for the event to wait for
+ * - msg: current i2c message
+ * - addr: addr of i2c slave device
+ * - mode: mode of i2c transfer
+ * - is_last_msg: flag determines whether it is the last msg in this transfer
+ * - state: state of i2c transfer
+ * - processed: byte length which has been send or received
+ * - error: error code for i2c transfer
+ * - i2c_restart_nb: make sure the i2c transfer to be finished
  */
 struct rk3x_i2c {
     struct i2c_adapter        adap;
@@ -231,26 +231,68 @@ struct rk3x_i2c {
     struct notifier_block i2c_restart_nb;
 };
 
+/**
+ * @brief 写 RK3x I2C 控制器寄存器
+ *
+ * @details 把 value 写入 i2c->regs 加 offset 处。
+ *
+ * @param[in] i2c    控制器私有数据
+ * @param[in] value  要写入的 32 位值
+ * @param[in] offset 寄存器偏移
+ */
+
 static inline void i2c_writel(struct rk3x_i2c *i2c, uint32_t value, uint32_t offset)
 {
     writel(value, i2c->regs + offset);
 }
+
+/**
+ * @brief 读 RK3x I2C 控制器寄存器
+ *
+ * @param[in] i2c    控制器私有数据
+ * @param[in] offset 寄存器偏移
+ *
+ * @return 寄存器当前值
+ */
 
 static inline uint32_t i2c_readl(struct rk3x_i2c *i2c, uint32_t offset)
 {
     return readl(i2c->regs + offset);
 }
 
-/* Reset all interrupt pending bits */
+/**
+ * @brief 清除全部中断挂起位
+ *
+ * @details 向 REG_IPD 写入 REG_INT_ALL（0xff），该寄存器为写 1 清零。
+ *
+ * @param[in] i2c 控制器私有数据
+ */
 static inline void rk3x_i2c_clean_ipd(struct rk3x_i2c *i2c)
 {
     i2c_writel(i2c, REG_INT_ALL, REG_IPD);
 }
 
+/**
+ * @brief 关闭控制器的全部中断
+ *
+ * @details 向 REG_IEN 写入 IEN_ALL_DISABLE（0）。
+ *
+ * @param[in] i2c 控制器私有数据
+ */
+
 static inline void rk3x_i2c_disable_irq(struct rk3x_i2c *i2c)
 {
     i2c_writel(i2c, IEN_ALL_DISABLE, REG_IEN);
 }
+
+/**
+ * @brief 关闭 I2C 控制器
+ *
+ * @details 读 REG_CON，仅保留 tuning 字段（bit15:8），其余位
+ *          （EN、模式、START、STOP、ACK 控制）全部清零后写回。
+ *
+ * @param[in] i2c 控制器私有数据
+ */
 
 static inline void rk3x_i2c_disable(struct rk3x_i2c *i2c)
 {
@@ -260,7 +302,16 @@ static inline void rk3x_i2c_disable(struct rk3x_i2c *i2c)
 }
 
 /**
- * Generate a START condition, which triggers a REG_INT_START interrupt.
+ * @brief 发起 START 条件
+ *
+ * @details 实现要点：
+ *          - 保留 REG_CON 的 tuning 字段，使能 START 中断；
+ *          - 置 EN、当前传输模式与 START 位；
+ *          - 若消息未设置 I2C_M_IGNORE_NAK，则同时置 ACTACK，
+ *            收到 NACK 时硬件自动停止；
+ *          - 硬件产生 START 条件后触发 REG_INT_START 中断。
+ *
+ * @param[in] i2c 控制器私有数据，i2c->msg 与 i2c->mode 必须已设置
  */
 static void rk3x_i2c_start(struct rk3x_i2c *i2c)
 {
@@ -280,9 +331,18 @@ static void rk3x_i2c_start(struct rk3x_i2c *i2c)
 }
 
 /**
- * Generate a STOP condition, which triggers a REG_INT_STOP interrupt.
+ * @brief 结束当前消息或整个传输
  *
- * @error: Error code to return in rk3x_i2c_xfer
+ * @details 实现要点：
+ *          - 先复位 processed、msg 并记录 error；
+ *          - 若 is_last_msg 为真：使能 STOP 中断、状态转为 STATE_STOP，
+ *            并在 REG_CON 中置 STOP 位，等待中断确认；
+ *          - 否则：清 busy、状态回到 STATE_IDLE，仅保留 tuning 字段
+ *            以复位硬件内部状态（硬件不支持重复 START，用普通 START
+ *            模拟），然后唤醒等待队列让 rk3x_i2c_xfer() 继续下一条消息。
+ *
+ * @param[in] i2c   控制器私有数据
+ * @param[in] error 本次传输要上报的错误码，0 表示成功
  */
 static void rk3x_i2c_stop(struct rk3x_i2c *i2c, int error)
 {
@@ -320,7 +380,16 @@ static void rk3x_i2c_stop(struct rk3x_i2c *i2c, int error)
 }
 
 /**
- * Setup a read according to i2c->msg
+ * @brief 为当前消息准备一次读取
+ *
+ * @details 实现要点：
+ *          - 计算剩余长度，硬件单次最多读 32 字节：超过 32 时截断为 32
+ *            并清除 LASTACK（读完本块后回 ACK）；不超过 32 时置 LASTACK
+ *            （最后一个字节回 NACK）；
+ *          - 若不是首块（processed 非 0），强制切换到普通 RX 模式；
+ *          - 写回 REG_CON 并把块长度写入 REG_MRXCNT。
+ *
+ * @param[in] i2c 控制器私有数据，i2c->msg 必须有效
  */
 static void rk3x_i2c_prepare_read(struct rk3x_i2c *i2c)
 {
@@ -351,7 +420,17 @@ static void rk3x_i2c_prepare_read(struct rk3x_i2c *i2c)
 }
 
 /**
- * Fill the transmit buffer with data from i2c->msg
+ * @brief 把待发送数据装入硬件发送缓冲
+ *
+ * @details 实现要点：
+ *          - 发送缓冲为 8 个 32 位字，每字最多打包 4 字节；
+ *          - 首个字节位置填入从机地址 (addr & 0x7f) << 1，其余字节
+ *            从 msg->buf 依次取出并推进 processed；
+ *          - 内层遇到“已到消息末尾且已装入过字节”即停止，外层在
+ *            processed 达到 msg->len 时提前结束；
+ *          - 最后把实际装入的字节数写入 REG_MTXCNT 启动发送。
+ *
+ * @param[in] i2c 控制器私有数据，i2c->msg 必须有效
  */
 static void rk3x_i2c_fill_transmit_buf(struct rk3x_i2c *i2c)
 {
@@ -388,7 +467,21 @@ static void rk3x_i2c_fill_transmit_buf(struct rk3x_i2c *i2c)
     i2c_writel(i2c, cnt, REG_MTXCNT);
 }
 
-/* IRQ handlers for individual states */
+/**
+ * @brief 处理 STATE_START 状态的中断
+ *
+ * @details 实现要点：
+ *          - 若挂起位中没有 START，说明时序异常：以 -EIO 结束传输、
+ *            打印告警并清除全部挂起位；
+ *          - 正常时确认 START 中断、清除 REG_CON 的 START 位；
+ *          - 发送模式：使能 MBTF 与 NAKRCV 中断，状态转 STATE_WRITE，
+ *            并填充发送缓冲；
+ *          - 其余模式一律按接收处理：使能 MBRF 与 NAKRCV 中断，
+ *            状态转 STATE_READ，并调用 rk3x_i2c_prepare_read()。
+ *
+ * @param[in] i2c 控制器私有数据
+ * @param[in] ipd 本次读到的中断挂起位
+ */
 
 static void rk3x_i2c_handle_start(struct rk3x_i2c *i2c, uint32_t ipd)
 {
@@ -418,6 +511,19 @@ static void rk3x_i2c_handle_start(struct rk3x_i2c *i2c, uint32_t ipd)
     }
 }
 
+/**
+ * @brief 处理 STATE_WRITE 状态的中断
+ *
+ * @details 实现要点：
+ *          - 若不是 MBTF（发送完成）中断，以 -EIO 结束传输、打印错误
+ *            并清除挂起位；
+ *          - 确认 MBTF 后，若 processed 已达消息长度则调用
+ *            rk3x_i2c_stop() 收尾，否则继续填充发送缓冲。
+ *
+ * @param[in] i2c 控制器私有数据
+ * @param[in] ipd 本次读到的中断挂起位
+ */
+
 static void rk3x_i2c_handle_write(struct rk3x_i2c *i2c, uint32_t ipd)
 {
     if (!(ipd & REG_INT_MBTF)) {
@@ -437,6 +543,21 @@ static void rk3x_i2c_handle_write(struct rk3x_i2c *i2c, uint32_t ipd)
         rk3x_i2c_fill_transmit_buf(i2c);
     }
 }
+
+/**
+ * @brief 处理 STATE_READ 状态的中断
+ *
+ * @details 实现要点：
+ *          - 只关心 MBRF（接收完成）中断，其他挂起位直接忽略并返回；
+ *          - 确认中断后按剩余长度截断到最多 32 字节；
+ *          - 每 4 字节从接收缓冲取一个 32 位字，按小端顺序拆成字节
+ *            写入 msg->buf 并推进 processed；
+ *          - 若已收满则 rk3x_i2c_stop() 收尾，否则为下一块调用
+ *            rk3x_i2c_prepare_read()。
+ *
+ * @param[in] i2c 控制器私有数据
+ * @param[in] ipd 本次读到的中断挂起位
+ */
 
 static void rk3x_i2c_handle_read(struct rk3x_i2c *i2c, uint32_t ipd)
 {
@@ -480,6 +601,19 @@ static void rk3x_i2c_handle_read(struct rk3x_i2c *i2c, uint32_t ipd)
     }
 }
 
+/**
+ * @brief 处理 STATE_STOP 状态的中断
+ *
+ * @details 实现要点：
+ *          - 若不是 STOP 中断，以 -EIO 结束传输、打印错误并清挂起位；
+ *          - 确认 STOP 中断并清除 REG_CON 的 STOP 位；
+ *          - 清 busy、状态回到 STATE_IDLE，唤醒等待传输完成的
+ *            rk3x_i2c_xfer()。
+ *
+ * @param[in] i2c 控制器私有数据
+ * @param[in] ipd 本次读到的中断挂起位
+ */
+
 static void rk3x_i2c_handle_stop(struct rk3x_i2c *i2c, uint32_t ipd)
 {
     uint32_t con;
@@ -505,6 +639,24 @@ static void rk3x_i2c_handle_stop(struct rk3x_i2c *i2c, uint32_t ipd)
     /* signal rk3x_i2c_xfer that we are finished */
     wake_up(&i2c->wait);
 }
+
+/**
+ * @brief RK3x I2C 中断处理函数
+ *
+ * @details 实现要点：
+ *          - 取锁后读取 REG_IPD；若状态为 IDLE，打印告警、清挂起位
+ *            并直接返回；
+ *          - 忽略 BRF/BTF 位；若出现 NAKRCV，先确认并清除该位，
+ *            在未设置 I2C_M_IGNORE_NAK 时以 -ENXIO 结束传输；
+ *          - 若已无待处理位则返回；
+ *          - 否则按 state 分派到 START/WRITE/READ/STOP 处理函数；
+ *          - 全程持锁，返回 IRQ_HANDLED。
+ *
+ * @param[in] irqno  中断号（未使用）
+ * @param[in] dev_id 注册时传入的 rk3x_i2c 指针
+ *
+ * @return IRQ_HANDLED
+ */
 
 static irqreturn_t rk3x_i2c_irq(int irqno, void *dev_id)
 {
@@ -566,6 +718,8 @@ static irqreturn_t rk3x_i2c_irq(int irqno, void *dev_id)
 
         case STATE_IDLE:
             break;
+        default:
+            break;
     }
 
 out:
@@ -574,11 +728,14 @@ out:
 }
 
 /**
- * Get timing values of I2C specification
+ * @brief 按目标速率选择 I2C 规范时序参数
  *
- * @speed: Desired SCL frequency
+ * @details 速率不超过 100kHz 用标准模式；不超过 400kHz 用快速模式；
+ *          更高则用快速模式增强（Fast-mode Plus）。
  *
- * Returns: Matched i2c spec values.
+ * @param[in] speed 目标 SCL 频率（Hz）
+ *
+ * @return 指向对应静态规范表的指针
  */
 static const struct i2c_spec_values *rk3x_i2c_get_spec(uint32_t speed)
 {
@@ -592,15 +749,24 @@ static const struct i2c_spec_values *rk3x_i2c_get_spec(uint32_t speed)
 }
 
 /**
- * Calculate divider values for desired SCL frequency
+ * @brief 计算 v0 硬件所需的分频值
  *
- * @clock_rate: I2C input clock rate
- * @t: Known I2C timing information
- * @t_calc: Caculated rk3x private timings that would be written into regs
+ * @details 实现要点：
+ *          - 仅支持标准/快速模式：bus_freq_hz 被钳位到 1000..400000，
+ *            越界时触发 WARN 并就地修正；
+ *          - 计入上升/下降时间，并按“SDA 在 7/8 高电平处释放、SCL 保持
+ *            2 倍高电平”的硬件行为修正最小高电平时间；
+ *          - 由时钟频率与目标速率求最小总分频，由保持时间要求求
+ *            最小低/高分频；保持时间占优时直接采用，否则把多余分频
+ *            按低电平优先的比例分配；
+ *          - 减去硬件隐含的 +1，tuning 置 0（v0 不更新 tuning 字段）；
+ *          - 分频超过 0xffff 时截断并返回 -EINVAL。
  *
- * Returns: 0 on success, -EINVAL if the goal SCL rate is too slow. In that case
- * a best-effort divider value is returned in divs. If the target rate is
- * too high, we silently use the highest possible rate.
+ * @param[in]  clock_rate I2C 输入时钟频率（Hz）
+ * @param[in]  t          已知时序信息，可能被就地钳位修正
+ * @param[out] t_calc     计算出的低/高分频与 tuning 值
+ *
+ * @return 0 表示成功；-EINVAL 表示目标速率过低，已返回尽力而为的分频
  */
 static int rk3x_i2c_v0_calc_timings(uint64_t clock_rate, struct i2c_timings *t, struct rk3x_i2c_calced_timings *t_calc)
 {
@@ -750,34 +916,26 @@ static int rk3x_i2c_v0_calc_timings(uint64_t clock_rate, struct i2c_timings *t, 
 }
 
 /**
- * Calculate timing values for desired SCL frequency
+ * @brief 计算 v1 硬件所需的分频与 tuning 值
  *
- * @clock_rate: I2C input clock rate
- * @t: Known I2C timing information
- * @t_calc: Caculated rk3x private timings that would be written into regs
+ * @details 实现要点：
+ *          - 支持标准/快速/快速增强模式：bus_freq_hz 被钳位到
+ *            1000..1000000，越界时触发 WARN 并就地修正；
+ *          - 最小高/低分频均不小于 2（否则硬件不输出 SCL）；
+ *          - 保持时间需求不小于总需求时直接采用最小分频，否则按
+ *            最小低/高分频的比例分配多余分频；
+ *          - 从 3 递减搜索 SDA 更新配置，使数据保持时间小于规范上限
+ *            且建立时间大于规范下限；
+ *          - 由上升时间与规范值推导 START/STOP 建立配置，并按
+ *            REG_CON_SDA_CFG/STA_CFG/STO_CFG 编码（各自先减 1）后
+ *            写入 tuning；
+ *          - 分频减 1，超过 0xffff 时截断并返回 -EINVAL。
  *
- * Returns: 0 on success, -EINVAL if the goal SCL rate is too slow. In that case
- * a best-effort divider value is returned in divs. If the target rate is
- * too high, we silently use the highest possible rate.
- * The following formulas are v1's method to calculate timings.
+ * @param[in]  clock_rate I2C 输入时钟频率（Hz）
+ * @param[in]  t          已知时序信息，可能被就地钳位修正
+ * @param[out] t_calc     计算出的低/高分频与 tuning 值
  *
- * l = divl + 1;
- * h = divh + 1;
- * s = sda_update_config + 1;
- * u = start_setup_config + 1;
- * p = stop_setup_config + 1;
- * T = Tclock_i2c;
- *
- * tHigh = 8 * h * T;
- * tLow = 8 * l * T;
- *
- * tHD;sda = (l * s + 1) * T;
- * tSU;sda = [(8 - s) * l + 1] * T;
- * tI2C = 8 * (l + h) * T;
- *
- * tSU;sta = (8h * u + 1) * T;
- * tHD;sta = [8h * (u + 1) - 1] * T;
- * tSU;sto = (8h * p + 1) * T;
+ * @return 0 表示成功；-EINVAL 表示目标速率过低，已返回尽力而为的分频
  */
 static int rk3x_i2c_v1_calc_timings(uint64_t clock_rate, struct i2c_timings *t, struct rk3x_i2c_calced_timings *t_calc)
 {
@@ -901,6 +1059,20 @@ static int rk3x_i2c_v1_calc_timings(uint64_t clock_rate, struct i2c_timings *t, 
     return ret;
 }
 
+/**
+ * @brief 按给定输入时钟重新配置 SCL 分频
+ *
+ * @details 实现要点：
+ *          - 调用 SoC 相关的 calc_timings 计算分频，失败仅告警；
+ *          - 临时使能 pclk，在锁内保留 REG_CON 的 tuning 字段并写入
+ *            新 tuning，再把高/低分频写入 REG_CLKDIV
+ *            （高 16 位为 div_high，低 16 位为 div_low）；
+ *          - 解锁后关闭 pclk；调试构建下额外打印实际低/高电平时间。
+ *
+ * @param[in] i2c        控制器私有数据
+ * @param[in] clock_rate 当前 I2C 输入时钟频率（Hz）
+ */
+
 static void rk3x_i2c_adapt_div(struct rk3x_i2c *i2c, uint64_t clock_rate)
 {
     struct i2c_timings            *t = &i2c->t;
@@ -935,21 +1107,23 @@ static void rk3x_i2c_adapt_div(struct rk3x_i2c *i2c, uint64_t clock_rate)
 }
 
 /**
- * rk3x_i2c_clock_notifier_cb - Clock rate change callback
- * @nb:     Pointer to notifier block
- * @event:  Notification reason
- * @data:   Pointer to notification data object
+ * @brief 时钟频率变化通知回调
  *
- * The callback checks whether a valid bus frequency can be generated after the
- * change. If so, the change is acknowledged, otherwise the change is aborted.
- * New dividers are written to the HW in the pre- or post change notification
- * depending on the scaling direction.
+ * @details 实现要点：
+ *          - PRE_RATE_CHANGE：先用新速率试算分频，失败则返回
+ *            NOTIFY_STOP 阻止时钟变更；成功且为升频时，在变更前
+ *            就写入新分频；
+ *          - POST_RATE_CHANGE：降频时在变更后写入新分频；
+ *          - ABORT_RATE_CHANGE：若此前已按升频改过分频，则用旧速率
+ *            重新配置恢复；
+ *          - 其他事件返回 NOTIFY_DONE。
  *
- * Code adapted from i2c-cadence.c.
+ * @param[in] nb    通知块，由此取得 rk3x_i2c
+ * @param[in] event 时钟通知事件
+ * @param[in] data  clock_notifier_data，含新旧速率
  *
- * Return:  NOTIFY_STOP if the rate change should be aborted, NOTIFY_OK
- *      to acknowedge the change, NOTIFY_DONE if the notification is
- *      considered irrelevant.
+ * @return NOTIFY_STOP 表示应中止变更，NOTIFY_OK 表示确认，
+ *         NOTIFY_DONE 表示与本驱动无关
  */
 static int rk3x_i2c_clock_notifier_cb(struct notifier_block *nb, uint64_t event, void *data)
 {
@@ -1000,14 +1174,24 @@ static int rk3x_i2c_clock_notifier_cb(struct notifier_block *nb, uint64_t event,
 }
 
 /**
- * Setup I2C registers for an I2C operation specified by msgs, num.
+ * @brief 为一批消息配置硬件并返回本次可处理的消息数
  *
- * Must be called with i2c->lock held.
+ * @details 实现要点（调用者必须持有 i2c->lock）：
+ *          - 硬件加速路径：当至少两条消息、第一条为长度小于 4 的写、
+ *            第二条为读时，把第一条的寄存器地址逐字节装入 MRXRADDR
+ *            并置 VALID 位，用 REG_CON_MOD_REGISTER_TX 由硬件先写地址
+ *            再读，此时只处理 msgs[1]，返回 2；
+ *          - 通用路径：逐条处理，读消息把地址置读位后借助
+ *            REG_CON_MOD_REGISTER_TX 先发地址，写消息用普通 TX 模式，
+ *            返回 1；
+ *          - 两条路径都记录从机地址，置 busy、状态 STATE_START，
+ *            复位 processed/error 并清除全部中断挂起位。
  *
- * @msgs: I2C msgs to process
- * @num: Number of msgs
+ * @param[in] i2c  控制器私有数据
+ * @param[in] msgs 待处理消息数组
+ * @param[in] num  数组中剩余消息数
  *
- * returns: Number of I2C msgs processed or negative in case of error
+ * @return 本次已配置并消费的消息条数（1 或 2），失败时为负错误码
  */
 static int rk3x_i2c_setup(struct rk3x_i2c *i2c, struct i2c_msg *msgs, int num)
 {
@@ -1077,6 +1261,27 @@ static int rk3x_i2c_setup(struct rk3x_i2c *i2c, struct i2c_msg *msgs, int num)
 
     return ret;
 }
+
+/**
+ * @brief 执行一次 I2C 传输
+ *
+ * @details 实现要点：
+ *          - 控制器挂起时返回 -EACCES；
+ *          - 取锁并使能总线与外围时钟，循环调用 rk3x_i2c_setup() 配置
+ *            消息；在最后一批时置 is_last_msg 以产生 STOP；
+ *          - 每次 rk3x_i2c_start() 后释放锁，等待 busy 清零（超时
+ *            WAIT_TIMEOUT 毫秒），再重新取锁；
+ *          - 超时时关闭中断、直接置 EN|STOP 强制产生停止条件、状态
+ *            转 IDLE 并返回 -ETIMEDOUT；中断处理记录的错误则原样返回；
+ *          - 结束后关闭中断、关闭控制器、关闭两个时钟并释放锁；
+ *            成功时返回已处理的消息数 num。
+ *
+ * @param[in] adap I2C 适配器，algo_data 指向 rk3x_i2c
+ * @param[in] msgs 消息数组
+ * @param[in] num  消息条数
+ *
+ * @return 成功时为 num，否则为负错误码
+ */
 
 static int rk3x_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 {
@@ -1153,6 +1358,20 @@ static int rk3x_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num
     return ret < 0 ? ret : num;
 }
 
+/**
+ * @brief 重启前的 I2C 总线收尾通知
+ *
+ * @details 若控制器不处于 IDLE，则在最多 WAIT_TIMEOUT*1000 微秒内
+ *          轮询 busy 并手工调用中断处理函数，推动未完成的事务结束；
+ *          若仍超时，则关闭中断、直接置 EN|STOP 强制停止并转 IDLE。
+ *
+ * @param[in] this 通知块，由此取得 rk3x_i2c
+ * @param[in] mode 重启模式（未使用）
+ * @param[in] cmd  重启命令（未使用）
+ *
+ * @return NOTIFY_DONE
+ */
+
 static int rk3x_i2c_restart_notify(struct notifier_block *this, uint64_t mode, void *cmd)
 {
     struct rk3x_i2c *i2c = container_of(this, struct rk3x_i2c, i2c_restart_nb);
@@ -1183,6 +1402,17 @@ static int rk3x_i2c_restart_notify(struct notifier_block *this, uint64_t mode, v
     return NOTIFY_DONE;
 }
 
+/**
+ * @brief no-IRQ 阶段挂起回调
+ *
+ * @details 在适配器锁保护下置 suspended 标志，阻止挂起期间新的
+ *          I2C 传输进入，避免总线活动导致超时。
+ *
+ * @param[in] dev 设备，drvdata 指向 rk3x_i2c
+ *
+ * @return 恒为 0
+ */
+
 static __maybe_unused int rk3x_i2c_suspend_noirq(struct device *dev)
 {
     struct rk3x_i2c *i2c = dev_get_drvdata(dev);
@@ -1201,6 +1431,17 @@ static __maybe_unused int rk3x_i2c_suspend_noirq(struct device *dev)
     return 0;
 }
 
+/**
+ * @brief no-IRQ 阶段恢复回调
+ *
+ * @details 先按当前时钟频率重新配置 SCL 分频，再在适配器锁保护下
+ *          清除 suspended 标志，允许新的传输。
+ *
+ * @param[in] dev 设备，drvdata 指向 rk3x_i2c
+ *
+ * @return 恒为 0
+ */
+
 static __maybe_unused int rk3x_i2c_resume_noirq(struct device *dev)
 {
     struct rk3x_i2c *i2c = dev_get_drvdata(dev);
@@ -1214,6 +1455,16 @@ static __maybe_unused int rk3x_i2c_resume_noirq(struct device *dev)
 
     return 0;
 }
+
+/**
+ * @brief 报告适配器支持的功能
+ *
+ * @details 支持普通 I2C、SMBus 模拟以及协议改造（protocol mangling）。
+ *
+ * @param[in] adap I2C 适配器（未使用）
+ *
+ * @return 功能位掩码
+ */
 
 static uint32_t rk3x_i2c_func(struct i2c_adapter *adap)
 {
@@ -1271,6 +1522,32 @@ static const struct of_device_id rk3x_i2c_match[] = {
     {},
 };
 MODULE_DEVICE_TABLE(of, rk3x_i2c_match);
+
+/**
+ * @brief 探测并注册 RK3x I2C 控制器
+ *
+ * @details 实现要点：
+ *          - 分配并清零私有结构，按设备树匹配项取得 SoC 数据与时序；
+ *          - 初始化适配器字段、自旋锁、等待队列与重启通知块
+ *            （重启处理器的注册在移植时被 \#if 0 关闭）；
+ *          - 通过 vmm_device_tree_request_regmap() 映射寄存器；
+ *          - 若 SoC 需要，则通过 "rockchip,grf" 系统控制器写入
+ *            切换位，使能新寄存器接口，此路径要求存在 i2cX 别名；
+ *          - 解析并申请共享中断，设置 drvdata；
+ *          - v0 硬件只取一个时钟同时作为总线与外围时钟，v1 硬件
+ *            分别取 "i2c" 与 "pclk"；
+ *          - 准备时钟、注册时钟频率变化通知、按当前频率配置分频，
+ *            最后注册 I2C 适配器。
+ *
+ * @param[in] dev 平台设备
+ *
+ * @return 0 表示成功，否则为内存、映射、GRF、中断、时钟或适配器
+ *         注册错误码
+ *
+ * @note 属代码现状，本批仅登记不改：request_irq 之后的多个失败分支
+ *       （中断申请失败、取时钟/准备时钟失败、适配器注册失败）直接返回，
+ *       未注销已申请的中断，也未释放已获取的寄存器映射。
+ */
 
 static int rk3x_i2c_probe(vmm_device_t *dev)
 {
@@ -1479,6 +1756,17 @@ err_clock:
     return ret;
 }
 
+/**
+ * @brief 注销 RK3x I2C 控制器
+ *
+ * @details 删除 I2C 适配器，注销时钟频率变化通知（重启通知的注销在
+ *          移植时被 \#if 0 关闭），最后解除两个时钟的 prepare。
+ *
+ * @param[in] dev 平台设备，drvdata 指向 rk3x_i2c
+ *
+ * @return 恒为 0
+ */
+
 static int rk3x_i2c_remove(vmm_device_t *dev)
 {
     struct rk3x_i2c *i2c = platform_get_drvdata(dev);
@@ -1523,10 +1811,25 @@ static vmm_driver_t rk3x_i2c_driver = {
     .match_table = rk3x_i2c_match,
 };
 
+/**
+ * @brief 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 rk3x_i2c_driver，匹配表覆盖
+ *          rv1108/rk3066/rk3188/rk3228/rk3288/rk3328/rk3399。
+ *
+ * @return 注册结果，0 表示成功
+ */
+
 static int __init rk3x_i2c_driver_init(void)
 {
     return vmm_device_driver_register_driver(&rk3x_i2c_driver);
 }
+
+/**
+ * @brief 驱动模块退出
+ *
+ * @details 从设备驱动框架注销 rk3x_i2c_driver。
+ */
 
 static void __exit rk3x_i2c_driver_exit(void)
 {

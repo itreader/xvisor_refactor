@@ -26,27 +26,85 @@
 #include <cpu_vcpu_cp14.h>
 #include <cpu_vcpu_cp15.h>
 
+/**
+ * @brief LDC/STC 起始阶段的空操作回调：无条件接受该指令
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param D LDC/STC 扩展操作码中的 D 位（本实现未使用）
+ * @param CRd 协处理器目标寄存器编号（本实现未使用）
+ * @param uopt 编码中的 U/操作控制位（本实现未使用）
+ * @param imm8 LDC/STC 指令的 8 位扩展操作码（本实现未使用）
+ * @return 恒返回 TRUE，表示接受该 LDC/STC 指令而不注入未定义指令异常
+ */
 static bool cpu_vcpu_cpx_ldcstc_accept_nop(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t D, uint32_t CRd, uint32_t uopt, uint32_t imm8)
 {
     return TRUE;
 }
 
+/**
+ * @brief LDC/STC 逐字阶段的空操作回调：立即判定传输完成
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param index 块传输中的字索引（本实现未使用）
+ * @param D LDC/STC 扩展操作码中的 D 位（本实现未使用）
+ * @param CRd 协处理器目标寄存器编号（本实现未使用）
+ * @param uopt 编码中的 U/操作控制位（本实现未使用）
+ * @param imm8 LDC/STC 指令的 8 位扩展操作码（本实现未使用）
+ * @return 恒返回 TRUE，表示块传输立即完成，因而不进行任何字的读写
+ */
 static bool cpu_vcpu_cpx_ldcstc_done_nop(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t index, uint32_t D, uint32_t CRd, uint32_t uopt, uint32_t imm8)
 {
     return TRUE;
 }
 
+/**
+ * @brief LDC/STC 逐字读取回调：按读零（RAZ）返回数据
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param index 块传输中的字索引（本实现未使用）
+ * @param D LDC/STC 扩展操作码中的 D 位（本实现未使用）
+ * @param CRd 协处理器目标寄存器编号（本实现未使用）
+ * @param uopt 编码中的 U/操作控制位（本实现未使用）
+ * @param imm8 LDC/STC 指令的 8 位扩展操作码（本实现未使用）
+ * @return 恒返回 0x0，即读出的协处理器字始终为零
+ */
 static uint32_t cpu_vcpu_cpx_ldcstc_read_zero(
     vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t index, uint32_t D, uint32_t CRd, uint32_t uopt, uint32_t imm8)
 {
     return 0;
 }
 
+/**
+ * @brief LDC/STC 逐字写入回调：忽略写入（写忽略 WI）
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param index 块传输中的字索引（本实现未使用）
+ * @param D LDC/STC 扩展操作码中的 D 位（本实现未使用）
+ * @param CRd 协处理器目标寄存器编号（本实现未使用）
+ * @param uopt 编码中的 U/操作控制位（本实现未使用）
+ * @param imm8 LDC/STC 指令的 8 位扩展操作码（本实现未使用）
+ * @param data 待写入协处理器的字（本实现忽略）
+ */
 static void cpu_vcpu_cpx_ldcstc_ignore_write(
     vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t index, uint32_t D, uint32_t CRd, uint32_t uopt, uint32_t imm8, uint32_t data)
 {
 }
 
+/**
+ * @brief MRRC 双字读取回调：返回两个零字
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param opc1 MRRC 操作码 1（本实现未使用）
+ * @param CRm 协处理器寄存器 m（本实现未使用）
+ * @param data 输出参数，写入第一个数据字，固定为 0x0
+ * @param data2 输出参数，写入第二个数据字，固定为 0x0
+ * @return 恒返回 TRUE，表示 MRRC 读操作已处理而不注入未定义指令异常
+ */
 static bool cpu_vcpu_cpx_read2_zero(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t opc1, uint32_t CRm, uint32_t *data, uint32_t *data2)
 {
     *data  = 0x0;
@@ -55,22 +113,69 @@ static bool cpu_vcpu_cpx_read2_zero(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_
     return TRUE;
 }
 
+/**
+ * @brief MCRR 双字写入回调：忽略写入（写忽略 WI）
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param opc1 MCRR 操作码 1（本实现未使用）
+ * @param CRm 协处理器寄存器 m（本实现未使用）
+ * @param data 第一个数据字（本实现忽略）
+ * @param data2 第二个数据字（本实现忽略）
+ * @return 恒返回 TRUE，表示 MCRR 写操作已处理而不注入未定义指令异常
+ */
 static bool cpu_vcpu_cpx_ignore_write2(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t opc1, uint32_t CRm, uint32_t data, uint32_t data2)
 {
     return TRUE;
 }
 
+/**
+ * @brief CDP 数据处理回调：空操作
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param opc1 CDP 操作码 1（本实现未使用）
+ * @param opc2 CDP 操作码 2（本实现未使用）
+ * @param CRd 协处理器目标寄存器（本实现未使用）
+ * @param CRn 协处理器寄存器 n（本实现未使用）
+ * @param CRm 协处理器寄存器 m（本实现未使用）
+ * @return 恒返回 TRUE，表示 CDP 操作已处理而不注入未定义指令异常
+ */
 static bool cpu_vcpu_cpx_data_process_nop(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t opc1, uint32_t opc2, uint32_t CRd, uint32_t CRn, uint32_t CRm)
 {
     return TRUE;
 }
 
+/**
+ * @brief MRC 单字读取回调：按读零（RAZ）返回数据
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param opc1 MRC 操作码 1（本实现未使用）
+ * @param opc2 MRC 操作码 2（本实现未使用）
+ * @param CRn 协处理器寄存器 n（本实现未使用）
+ * @param CRm 协处理器寄存器 m（本实现未使用）
+ * @param data 输出参数，写入读出的协处理器字，固定为 0x0
+ * @return 恒返回 TRUE，表示 MRC 读操作已处理而不注入未定义指令异常
+ */
 static bool cpu_vcpu_cpx_read_zero(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t opc1, uint32_t opc2, uint32_t CRn, uint32_t CRm, uint32_t *data)
 {
     *data = 0x0;
     return TRUE;
 }
 
+/**
+ * @brief MCR 单字写入回调：忽略写入（写忽略 WI）
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU（本实现未使用）
+ * @param regs 陷入时的架构寄存器集合（本实现未使用）
+ * @param opc1 MCR 操作码 1（本实现未使用）
+ * @param opc2 MCR 操作码 2（本实现未使用）
+ * @param CRn 协处理器寄存器 n（本实现未使用）
+ * @param CRm 协处理器寄存器 m（本实现未使用）
+ * @param data 待写入协处理器的字（本实现忽略）
+ * @return 恒返回 TRUE，表示 MCR 写操作已处理而不注入未定义指令异常
+ */
 static bool cpu_vcpu_cpx_ignore_write(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t opc1, uint32_t opc2, uint32_t CRn, uint32_t CRm, uint32_t data)
 {
     return TRUE;
@@ -283,6 +388,12 @@ static struct cpu_vcpu_coproc cp_array[CPU_COPROC_COUNT] = {
      },
 };
 
+/**
+ * @brief 按编号获取协处理器仿真描述表项
+ *
+ * @param cpnum 协处理器编号（0 至 CPU_COPROC_COUNT-1）
+ * @return 编号有效时返回对应 cpu_vcpu_coproc 表项指针，越界时返回 NULL
+ */
 struct cpu_vcpu_coproc *cpu_vcpu_coproc_get(uint32_t cpnum)
 {
     if (cpnum < CPU_COPROC_COUNT) {

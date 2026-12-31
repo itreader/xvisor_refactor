@@ -39,10 +39,10 @@
  * @brief 虚拟输入控制结构（内部），管理输入设备的运行时状态
  */
 struct vmm_virtual_input_ctrl {
-    vmm_mutex_t                   vkbd_list_lock; /**< vkbd_list_lock成员 */
-    double_list_t                 vkbd_list; /**< vkbd_list成员 */
-    vmm_mutex_t                   vmou_list_lock; /**< vmou_list_lock成员 */
-    double_list_t                 vmou_list; /**< vmou_list成员 */
+    vmm_mutex_t                   vkbd_list_lock;
+    double_list_t                 vkbd_list;
+    vmm_mutex_t                   vmou_list_lock;
+    double_list_t                 vmou_list;
     vmm_blocking_notifier_chain_t notifier_chain; /**< 通知器链 */
 };
 
@@ -72,39 +72,47 @@ int vmm_virtual_input_unregister_client(vmm_notifier_block_t *nb)
 
 VMM_ERR_XPORT_SYMBOL(vmm_virtual_input_unregister_client);
 
+/**
+ * @brief 创建虚拟键盘
+ *
+ * @param name 键盘名称
+ * @param kbd_event 键盘事件回调
+ * @param private 设备私有数据
+ * @return 虚拟键盘指针，失败返回 NULL
+ */
 struct vmm_vkeyboard *vmm_vkeyboard_create(const char *name, void (*kbd_event)(struct vmm_vkeyboard *, int, int), void *private)
 {
-    bool                           found; /**< found成员 */
-    struct vmm_vkeyboard          *vkbd; /**< vkbd成员 */
+    bool                           found;
+    struct vmm_vkeyboard          *vkbd;
     struct vmm_virtual_input_event event; /**< 事件 */
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vkbd  = NULL; /**< NULL成员 */
-    found = FALSE; /**< FALSE成员 */
+    vkbd  = NULL;
+    found = FALSE;
 
     vmm_mutex_lock(&victrl.vkbd_list_lock);
 
     list_for_each_entry(vkbd, &victrl.vkbd_list, head)
     {
         if (strcmp(name, vkbd->name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
 
     if (found) {
         vmm_mutex_unlock(&victrl.vkbd_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vkbd = vmm_malloc(sizeof(struct vmm_vkeyboard)); /**< vmm_vkeyboard))成员 */
+    vkbd = vmm_malloc(sizeof(struct vmm_vkeyboard));
 
     if (!vkbd) {
         vmm_mutex_unlock(&victrl.vkbd_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_LIST_HEAD(&vkbd->head);
@@ -112,24 +120,24 @@ struct vmm_vkeyboard *vmm_vkeyboard_create(const char *name, void (*kbd_event)(s
     if (strlcpy(vkbd->name, name, sizeof(vkbd->name)) >= sizeof(vkbd->name)) {
         vmm_free(vkbd);
         vmm_mutex_unlock(&victrl.vkbd_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_SPIN_LOCK(&vkbd->ledstate_lock);
-    vkbd->ledstate = 0; /**< 0 */
+    vkbd->ledstate = 0;
     INIT_LIST_HEAD(&vkbd->led_handler_list);
-    vkbd->kbd_event = kbd_event; /**< kbd_event成员 */
+    vkbd->kbd_event = kbd_event;
     vkbd->private   = private; /**< 私有数据 */
 
-    list_add_tail(&vkbd->head, &victrl.vkbd_list); /**< &victrl.vkbd_list)成员 */
+    list_add_tail(&vkbd->head, &victrl.vkbd_list);
 
     vmm_mutex_unlock(&victrl.vkbd_list_lock);
 
     /* Broadcast create event */
-    event.data = vkbd; /**< vkbd成员 */
-    vmm_blocking_notifier_call(&victrl.notifier_chain, VMM_VINPUT_EVENT_CREATE_KEYBOARD, &event); /**< &event)成员 */
+    event.data = vkbd;
+    vmm_blocking_notifier_call(&victrl.notifier_chain, VMM_VINPUT_EVENT_CREATE_KEYBOARD, &event);
 
-    return vkbd; /**< vkbd成员 */
+    return vkbd;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vkeyboard_create);
@@ -148,7 +156,7 @@ int vmm_vkeyboard_destroy(struct vmm_vkeyboard *vkbd)
     struct vmm_virtual_input_event    event;
 
     if (!vkbd) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     /* Broadcast destroy event */
@@ -167,7 +175,7 @@ int vmm_vkeyboard_destroy(struct vmm_vkeyboard *vkbd)
 
     vmm_mutex_lock(&victrl.vkbd_list_lock);
 
-    if (list_empty(&victrl.vkbd_list)) {
+    if (list_empty(&victrl.vkbd_list) != 0) {
         vmm_mutex_unlock(&victrl.vkbd_list_lock);
         return VMM_ERR_FAIL;
     }
@@ -220,7 +228,8 @@ VMM_ERR_XPORT_SYMBOL(vmm_vkeyboard_event);
 /**
  * @brief 为虚拟键盘添加LED状态处理器
  * @param vkbd 虚拟键盘设备指针
- * @param (*led_change 指针参数
+ * @param led_change 指针参数
+ * @param private 传递给led_change回调的私有数据指针
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vkeyboard_add_led_handler(struct vmm_vkeyboard *vkbd, void (*led_change)(struct vmm_vkeyboard *, int, void *), void *private)
@@ -230,7 +239,7 @@ int vmm_vkeyboard_add_led_handler(struct vmm_vkeyboard *vkbd, void (*led_change)
     struct vmm_vkeyboard_led_handler *vklh;
 
     if (!vkbd || !led_change) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_spin_lock_irq_save(&vkbd->ledstate_lock, flags);
@@ -272,7 +281,8 @@ VMM_ERR_XPORT_SYMBOL(vmm_vkeyboard_add_led_handler);
 /**
  * @brief 从虚拟键盘删除LED状态处理器
  * @param vkbd 虚拟键盘设备指针
- * @param (*led_change 指针参数
+ * @param led_change 指针参数
+ * @param private 注册时传入的私有数据指针，与led_change共同匹配待删除的处理器
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vkeyboard_del_led_handler(struct vmm_vkeyboard *vkbd, void (*led_change)(struct vmm_vkeyboard *, int, void *), void *private)
@@ -282,7 +292,7 @@ int vmm_vkeyboard_del_led_handler(struct vmm_vkeyboard *vkbd, void (*led_change)
     struct vmm_vkeyboard_led_handler *vklh;
 
     if (!vkbd || !led_change) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_spin_lock_irq_save(&vkbd->ledstate_lock, flags);
@@ -360,24 +370,30 @@ int vmm_vkeyboard_get_ledstate(struct vmm_vkeyboard *vkbd)
 
 VMM_ERR_XPORT_SYMBOL(vmm_vkeyboard_get_ledstate);
 
+/**
+ * @brief 按名称查找虚拟键盘
+ *
+ * @param name 键盘名称
+ * @return 虚拟键盘指针，未找到返回 NULL
+ */
 struct vmm_vkeyboard *vmm_vkeyboard_find(const char *name)
 {
-    bool                  found; /**< found成员 */
-    struct vmm_vkeyboard *vk; /**< vk */
+    bool                  found;
+    struct vmm_vkeyboard *vk;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    found = FALSE; /**< FALSE成员 */
-    vk    = NULL; /**< NULL成员 */
+    found = FALSE;
+    vk    = NULL;
 
     vmm_mutex_lock(&victrl.vkbd_list_lock);
 
     list_for_each_entry(vk, &victrl.vkbd_list, head)
     {
         if (strcmp(vk->name, name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
@@ -385,10 +401,10 @@ struct vmm_vkeyboard *vmm_vkeyboard_find(const char *name)
     vmm_mutex_unlock(&victrl.vkbd_list_lock);
 
     if (!found) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return vk; /**< vk */
+    return vk;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vkeyboard_find);
@@ -397,7 +413,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vkeyboard_find);
  * @brief 遍历虚拟键盘实例
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vkeyboard_iterate(struct vmm_vkeyboard *start, void *data, int (*fn)(struct vmm_vkeyboard *vk, void *data))
@@ -407,7 +423,7 @@ int vmm_vkeyboard_iterate(struct vmm_vkeyboard *start, void *data, int (*fn)(str
     struct vmm_vkeyboard *vk          = NULL;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&victrl.vkbd_list_lock);
@@ -424,7 +440,7 @@ int vmm_vkeyboard_iterate(struct vmm_vkeyboard *start, void *data, int (*fn)(str
 
         rc = fn(vk, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }
@@ -459,40 +475,54 @@ uint32_t vmm_vkeyboard_count(void)
 
 VMM_ERR_XPORT_SYMBOL(vmm_vkeyboard_count);
 
+/**
+ * @brief 创建虚拟鼠标并注册到全局鼠标链表
+ *
+ * @details 在 victrl.vmou_list_lock 保护下查重，分配并初始化鼠标结构：清零绝对
+ *          坐标与图形尺寸，保存绝对/相对模式标志和事件回调，挂入全局链表后以
+ *          VMM_VINPUT_EVENT_CREATE_MOUSE 事件通知订阅者。
+ *
+ * @param[in] name 虚拟鼠标名称，全局唯一
+ * @param[in] absolute TRUE 表示绝对坐标模式，FALSE 表示相对位移模式
+ * @param[in] mouse_event 鼠标事件回调（位移与按键状态）
+ * @param[in] private 调用者私有数据
+ *
+ * @return 成功返回虚拟鼠标指针，参数非法、重名或内存不足时返回 NULL
+ */
 struct vmm_vmouse *vmm_vmouse_create(
     const char *name, bool absolute, void (*mouse_event)(struct vmm_vmouse *vmou, int dx, int dy, int dz, int buttons_state), void *private)
 {
-    bool                           found; /**< found成员 */
-    struct vmm_vmouse             *vmou; /**< vmou成员 */
+    bool                           found;
+    struct vmm_vmouse             *vmou;
     struct vmm_virtual_input_event event; /**< 事件 */
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vmou  = NULL; /**< NULL成员 */
-    found = FALSE; /**< FALSE成员 */
+    vmou  = NULL;
+    found = FALSE;
 
     vmm_mutex_lock(&victrl.vmou_list_lock);
 
     list_for_each_entry(vmou, &victrl.vmou_list, head)
     {
         if (strcmp(name, vmou->name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
 
     if (found) {
         vmm_mutex_unlock(&victrl.vmou_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vmou = vmm_malloc(sizeof(struct vmm_vmouse)); /**< vmm_vmouse))成员 */
+    vmou = vmm_malloc(sizeof(struct vmm_vmouse));
 
     if (!vmou) {
         vmm_mutex_unlock(&victrl.vmou_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     INIT_LIST_HEAD(&vmou->head);
@@ -500,28 +530,28 @@ struct vmm_vmouse *vmm_vmouse_create(
     if (strlcpy(vmou->name, name, sizeof(vmou->name)) >= sizeof(vmou->name)) {
         vmm_free(vmou);
         vmm_mutex_unlock(&victrl.vmou_list_lock);
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vmou->absolute          = absolute; /**< absolute成员 */
-    vmou->graphics_width    = 0; /**< 0 */
-    vmou->graphics_height   = 0; /**< 0 */
-    vmou->graphics_rotation = 0; /**< 0 */
-    vmou->abs_x             = 0; /**< 0 */
-    vmou->abs_y             = 0; /**< 0 */
-    vmou->abs_z             = 0; /**< 0 */
-    vmou->mouse_event       = mouse_event; /**< mouse_event成员 */
+    vmou->absolute          = absolute;
+    vmou->graphics_width    = 0;
+    vmou->graphics_height   = 0;
+    vmou->graphics_rotation = 0;
+    vmou->abs_x             = 0;
+    vmou->abs_y             = 0;
+    vmou->abs_z             = 0;
+    vmou->mouse_event       = mouse_event;
     vmou->private           = private; /**< 私有数据 */
 
-    list_add_tail(&vmou->head, &victrl.vmou_list); /**< &victrl.vmou_list)成员 */
+    list_add_tail(&vmou->head, &victrl.vmou_list);
 
     vmm_mutex_unlock(&victrl.vmou_list_lock);
 
     /* Broadcast create event */
-    event.data = vmou; /**< vmou成员 */
-    vmm_blocking_notifier_call(&victrl.notifier_chain, VMM_VINPUT_EVENT_CREATE_MOUSE, &event); /**< &event)成员 */
+    event.data = vmou;
+    vmm_blocking_notifier_call(&victrl.notifier_chain, VMM_VINPUT_EVENT_CREATE_MOUSE, &event);
 
-    return vmou; /**< vmou成员 */
+    return vmou;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmouse_create);
@@ -538,7 +568,7 @@ int vmm_vmouse_destroy(struct vmm_vmouse *vmou)
     struct vmm_virtual_input_event event;
 
     if (!vmou) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     /* Broadcast destroy event */
@@ -547,7 +577,7 @@ int vmm_vmouse_destroy(struct vmm_vmouse *vmou)
 
     vmm_mutex_lock(&victrl.vmou_list_lock);
 
-    if (list_empty(&victrl.vmou_list)) {
+    if (list_empty(&victrl.vmou_list) != 0) {
         vmm_mutex_unlock(&victrl.vmou_list_lock);
         return VMM_ERR_FAIL;
     }
@@ -629,6 +659,9 @@ int vmm_vmouse_event(struct vmm_vmouse *vmou, int dx, int dy, int dz, int button
         case 270:
             vmou->mouse_event(vmou, dy, h - dx, dz, buttons_state);
             break;
+
+        default:
+            break;
     };
 
     return VMM_OK;
@@ -708,7 +741,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vmouse_is_absolute);
  */
 void vmm_vmouse_set_graphics_width(struct vmm_vmouse *vmou, uint32_t width)
 {
-    if (vmou) {
+    if (vmou != NULL) {
         vmou->graphics_width = width;
     }
 }
@@ -734,7 +767,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vmouse_get_graphics_width);
  */
 void vmm_vmouse_set_graphics_height(struct vmm_vmouse *vmou, uint32_t height)
 {
-    if (vmou) {
+    if (vmou != NULL) {
         vmou->graphics_height = height;
     }
 }
@@ -779,24 +812,30 @@ uint32_t vmm_vmouse_get_graphics_rotation(struct vmm_vmouse *vmou)
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmouse_get_graphics_rotation);
 
+/**
+ * @brief 按名称查找虚拟鼠标
+ *
+ * @param name 鼠标名称
+ * @return 虚拟鼠标指针，未找到返回 NULL
+ */
 struct vmm_vmouse *vmm_vmouse_find(const char *name)
 {
-    bool               found; /**< found成员 */
-    struct vmm_vmouse *vm; /**< vm */
+    bool               found;
+    struct vmm_vmouse *vm;
 
     if (!name) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    found = FALSE; /**< FALSE成员 */
-    vm    = NULL; /**< NULL成员 */
+    found = FALSE;
+    vm    = NULL;
 
     vmm_mutex_lock(&victrl.vmou_list_lock);
 
     list_for_each_entry(vm, &victrl.vmou_list, head)
     {
         if (strcmp(vm->name, name) == 0) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
     }
@@ -804,10 +843,10 @@ struct vmm_vmouse *vmm_vmouse_find(const char *name)
     vmm_mutex_unlock(&victrl.vmou_list_lock);
 
     if (!found) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return vm; /**< vm */
+    return vm;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_vmouse_find);
@@ -816,7 +855,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_vmouse_find);
  * @brief 遍历虚拟鼠标实例
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_vmouse_iterate(struct vmm_vmouse *start, void *data, int (*fn)(struct vmm_vmouse *vmou, void *data))
@@ -826,7 +865,7 @@ int vmm_vmouse_iterate(struct vmm_vmouse *start, void *data, int (*fn)(struct vm
     struct vmm_vmouse *vm          = NULL;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&victrl.vmou_list_lock);
@@ -843,7 +882,7 @@ int vmm_vmouse_iterate(struct vmm_vmouse *start, void *data, int (*fn)(struct vm
 
         rc = fn(vm, data);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
     }

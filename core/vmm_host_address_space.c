@@ -41,21 +41,21 @@ static virtual_addr_t host_mem_rw_va[CONFIG_CPU_COUNT];
 
 /* 映射关系 */
 struct host_memory_hash_entry {
-    red_black_node_t rb;//红黑树节点
-    physical_addr_t       pa;//物理地址
-    virtual_addr_t        va;//虚拟地址
-    virtual_size_t        size;//映射大小
-    uint32_t              memory_flags;//内存属性
-    uint32_t              ref_count;//应用次数
+    red_black_node_t rb;            // 红黑树节点
+    physical_addr_t  pa;            // 物理地址
+    virtual_addr_t   va;            // 虚拟地址
+    virtual_size_t   size;          // 映射大小
+    uint32_t         memory_flags;  // 内存属性
+    uint32_t         ref_count;     // 应用次数
 };
 
 /* 内存映射控制器 */
 struct host_memory_hash_ctrl {
-    vmm_rwlock_t             lock;//访问读写锁
-    virtual_addr_t           start;
-    virtual_size_t           size;
-    uint32_t                 count;
-    red_black_root_t    root;//红黑树根节点
+    vmm_rwlock_t                   lock;  // 访问读写锁
+    virtual_addr_t                 start;
+    virtual_size_t                 size;
+    uint32_t                       count;
+    red_black_root_t               root;  // 红黑树根节点
     struct host_memory_hash_entry *entry;
 };
 
@@ -68,13 +68,13 @@ static struct host_memory_hash_ctrl host_memory_hash;
  */
 static struct host_memory_hash_entry *__host_memory_hash_alloc(void)
 {
-    uint32_t                 i;
+    uint32_t                       i;
     struct host_memory_hash_entry *e = NULL;
 
     for (i = 0; i < host_memory_hash.count; i++) {
         if (!host_memory_hash.entry[i].ref_count) {
             e            = &host_memory_hash.entry[i]; /**< 链表入口 */
-            e->ref_count = 1; /**< 1 */
+            e->ref_count = 1;
             break;
         }
     }
@@ -119,25 +119,25 @@ static uint32_t __host_memory_hash_free_count(void)
  */
 static struct host_memory_hash_entry *__host_memory_hash_find(physical_addr_t pa)
 {
-    red_black_node_t   *n;
+    red_black_node_t              *n;
     struct host_memory_hash_entry *ret = NULL;
 
-    n                            = host_memory_hash.root.red_black_node;
+    n                                  = host_memory_hash.root.red_black_node;
 
-    while (n) {
-        struct host_memory_hash_entry *e = rb_entry(n, struct host_memory_hash_entry, rb); /**< rb)成员 */
+    while (n != NULL) {
+        struct host_memory_hash_entry *e = rb_entry(n, struct host_memory_hash_entry, rb);
 
         if ((e->pa <= pa) && (pa < (e->pa + e->size))) {
-            ret = e; /**< e */
+            ret = e;
             break;
-        } 
-        
+        }
+
         if (pa < e->pa) {
-            n = n->rb_left; /**< n->rb_left成员 */
+            n = n->rb_left;
         } else if ((e->pa + e->size) <= pa) {
-            n = n->rb_right; /**< n->rb_right成员 */
+            n = n->rb_right;
         } else {
-            vmm_panic("%s: can't find physical address\n", __func__); /**< __func__)成员 */
+            vmm_panic("%s: can't find physical address\n", __func__);
         }
     }
 
@@ -188,16 +188,16 @@ static int host_memory_hash_add(physical_addr_t pa, virtual_addr_t va, virtual_s
 {
     int         rc = VMM_OK;
     irq_flags_t flags;
-    red_black_node_t **new = NULL;
-    red_black_node_t *parent = NULL;
-    struct host_memory_hash_entry *e = NULL;
+    red_black_node_t **new                  = NULL;
+    red_black_node_t              *parent   = NULL;
+    struct host_memory_hash_entry *e        = NULL;
     struct host_memory_hash_entry *parent_e = NULL;
 
     vmm_write_lock_irq_save(&host_memory_hash.lock, flags);
 
     e = __host_memory_hash_find(pa);
 
-    if (e) {
+    if (e != NULL) {
         if ((va < e->va) || ((e->va + e->size) <= va) || ((va + size) < e->va) || ((e->va + e->size) < (va + size)) ||
             ((e->pa + e->size) < (pa + size)) || (e->memory_flags != memory_flags)) {
             rc = VMM_ERR_INVALID;
@@ -213,14 +213,14 @@ static int host_memory_hash_add(physical_addr_t pa, virtual_addr_t va, virtual_s
             goto done;
         }
 
-        e->pa        = pa;
-        e->va        = va;
-        e->size      = size;
+        e->pa           = pa;
+        e->va           = va;
+        e->size         = size;
         e->memory_flags = memory_flags;
 
-        new          = &(host_memory_hash.root.red_black_node);
+        new             = &(host_memory_hash.root.red_black_node);
 
-        while (*new) {
+        while ((*new) != NULL) {
             parent   = *new;
             parent_e = rb_entry(parent, struct host_memory_hash_entry, rb);
 
@@ -252,12 +252,12 @@ done:
  */
 static int host_memory_hash_delete(physical_addr_t pa, virtual_addr_t va, virtual_size_t size)
 {
-    int                      rc     = VMM_OK;
-    uint32_t                 rflags = 0;
-    physical_addr_t          rpa[2] = {0, 0};
-    virtual_addr_t           rva[2] = {0, 0};
-    virtual_size_t           rsz[2] = {0, 0};
-    irq_flags_t              flags;
+    int                            rc     = VMM_OK;
+    uint32_t                       rflags = 0;
+    physical_addr_t                rpa[2] = {0, 0};
+    virtual_addr_t                 rva[2] = {0, 0};
+    virtual_size_t                 rsz[2] = {0, 0};
+    irq_flags_t                    flags;
     struct host_memory_hash_entry *e;
 
     vmm_write_lock_irq_save(&host_memory_hash.lock, flags);
@@ -277,7 +277,7 @@ static int host_memory_hash_delete(physical_addr_t pa, virtual_addr_t va, virtua
 
     e->ref_count--;
 
-    if (e->ref_count) {
+    if (e->ref_count != 0U) {
         rc = VMM_ERR_BUSY;
         goto done;
     }
@@ -298,13 +298,13 @@ static int host_memory_hash_delete(physical_addr_t pa, virtual_addr_t va, virtua
 done:
     vmm_write_unlock_irq_restore(&host_memory_hash.lock, flags);
 
-    if (rsz[0]) {
+    if (rsz[0] != 0U) {
         if ((rc = host_memory_hash_add(rpa[0], rva[0], rsz[0], rflags))) {
             vmm_panic("%s: can't add left residue error=%d\n", __func__, rc);
         }
     }
 
-    if (rsz[1]) {
+    if (rsz[1] != 0U) {
         if ((rc = host_memory_hash_add(rpa[1], rva[1], rsz[1], rflags))) {
             vmm_panic("%s: can't add right residue error=%d\n", __func__, rc);
         }
@@ -323,24 +323,24 @@ done:
  */
 static int host_memory_hash_physicalAddr_to_virtualAddr(physical_addr_t pa, virtual_addr_t *va, virtual_size_t *size, uint32_t *memory_flags)
 {
-    int                      rc = VMM_ERR_NOTAVAIL;
-    irq_flags_t              flags;
+    int                            rc = VMM_ERR_NOTAVAIL;
+    irq_flags_t                    flags;
     struct host_memory_hash_entry *e;
 
     vmm_read_lock_irq_save(&host_memory_hash.lock, flags);
 
     e = __host_memory_hash_find(pa);
 
-    if (e) {
-        if (va) {
+    if (e != NULL) {
+        if (va != NULL) {
             *va = e->va + (pa - e->pa);
         }
 
-        if (size) {
+        if (size != NULL) {
             *size = e->size - (pa - e->pa);
         }
 
-        if (memory_flags) {
+        if (memory_flags != NULL) {
             *memory_flags = e->memory_flags;
         }
 
@@ -370,7 +370,7 @@ static virtual_size_t host_memory_hash_estimate_hksize(virtual_size_t entry_coun
  */
 static int host_memory_hash_init(virtual_addr_t mhash_start, virtual_size_t mhash_size)
 {
-    uint32_t                 i;
+    uint32_t                       i;
     struct host_memory_hash_entry *e;
 
     INIT_RW_LOCK(&host_memory_hash.lock);
@@ -403,8 +403,8 @@ static int host_memory_hash_init(virtual_addr_t mhash_start, virtual_size_t mhas
  */
 static virtual_addr_t host_memory_map(physical_addr_t pa, virtual_size_t size, uint32_t memory_flags, bool use_huge_page)
 {
-    int rc;
-    int page_shift;
+    int             rc;
+    int             page_shift;
     virtual_addr_t  ite;
     virtual_addr_t  page_size;
     virtual_addr_t  page_mask;
@@ -453,7 +453,7 @@ static virtual_addr_t host_memory_map(physical_addr_t pa, virtual_size_t size, u
         }
 
         /* Sanity check on VA */
-        if (va & page_mask) {
+        if ((va & page_mask) != 0U) {
             /* Don't have space */
             vmm_panic(
                 "%s: virtual_address_pool alloc returned VA not aligned "
@@ -464,7 +464,7 @@ static virtual_addr_t host_memory_map(physical_addr_t pa, virtual_size_t size, u
         for (ite = 0; ite < (size >> page_shift); ite++) {
             rc = arch_cpu_addr_space_map(va + ite * page_size, page_size, tpa + ite * page_size, memory_flags);
 
-            if (rc) {
+            if (rc != 0) {
                 /* We were not able to map physical address */
                 vmm_panic(
                     "%s: failed to create VA->PA "
@@ -492,10 +492,10 @@ static virtual_addr_t host_memory_map(physical_addr_t pa, virtual_size_t size, u
 static int host_memory_unmap(virtual_addr_t va, virtual_size_t size, bool use_huge_page)
 {
     int             rc;
-    int page_shift;
+    int             page_shift;
     virtual_addr_t  ite;
-    virtual_addr_t page_size;
-    virtual_addr_t page_mask;
+    virtual_addr_t  page_size;
+    virtual_addr_t  page_mask;
     physical_addr_t pa = 0x0;
 
     if (use_huge_page) {
@@ -520,12 +520,13 @@ static int host_memory_unmap(virtual_addr_t va, virtual_size_t size, bool use_hu
         return VMM_OK;
     } else if (rc != VMM_OK) {
         vmm_panic("%s: unhandled error=%d\n", __func__, rc);
+    } else {
     }
 
     for (ite = 0; ite < (size >> page_shift); ite++) {
         rc = arch_cpu_addr_space_unmap(va + ite * page_size);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     }
@@ -581,8 +582,8 @@ static int host_free_pages(virtual_addr_t page_va, uint32_t page_count, bool use
 {
     int             rc = VMM_OK;
     uint32_t        page_shift;
-    virtual_addr_t page_size;
-    virtual_addr_t page_mask;
+    virtual_addr_t  page_size;
+    virtual_addr_t  page_mask;
     physical_addr_t pa = 0x0;
 
     if (use_huge_page) {
@@ -650,7 +651,7 @@ int vmm_host_memory_unmap(virtual_addr_t va)
 
     rc = vmm_host_virtual_address_pool_find(va, &alloc_va, &alloc_sz);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -746,7 +747,7 @@ int vmm_host_virtualAddr_to_physicalAddr(virtual_addr_t va, physical_addr_t *pa)
         return rc;
     }
 
-    if (pa) {
+    if (pa != NULL) {
         *pa = _pa;
     }
 
@@ -766,11 +767,11 @@ int vmm_host_physicalAddr_to_virtualAddr(physical_addr_t pa, virtual_addr_t *va)
 
     rc                 = host_memory_hash_physicalAddr_to_virtualAddr(pa, &_va, NULL, NULL);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
-    if (va) {
+    if (va != NULL) {
         *va = _va;
     }
 
@@ -789,10 +790,10 @@ uint32_t vmm_host_memory_read(physical_addr_t hpa, void *dst, uint32_t len, bool
 {
     int            rc;
     irq_flags_t    flags;
-    uint32_t bytes_read = 0;
-    uint32_t page_offset;
-    uint32_t page_read;
-    virtual_addr_t tmp_va     = host_mem_rw_va[vmm_smp_processor_id()];
+    uint32_t       bytes_read = 0;
+    uint32_t       page_offset;
+    uint32_t       page_read;
+    virtual_addr_t tmp_va = host_mem_rw_va[vmm_smp_processor_id()];
 
     /* Read one page at time with irqs disabled since, we use
      * one virtual address per-host CPU to do read/write.
@@ -824,7 +825,7 @@ uint32_t vmm_host_memory_read(physical_addr_t hpa, void *dst, uint32_t len, bool
 #else
         rc = arch_cpu_addr_space_memory_read(tmp_va, hpa, dst, page_read, cacheable);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
 
@@ -852,10 +853,10 @@ uint32_t vmm_host_memory_write(physical_addr_t hpa, void *src, uint32_t len, boo
 {
     int            rc;
     irq_flags_t    flags;
-    uint32_t bytes_written = 0;
-    uint32_t page_offset;
-    uint32_t page_write;
-    virtual_addr_t tmp_va        = host_mem_rw_va[vmm_smp_processor_id()];
+    uint32_t       bytes_written = 0;
+    uint32_t       page_offset;
+    uint32_t       page_write;
+    virtual_addr_t tmp_va = host_mem_rw_va[vmm_smp_processor_id()];
 
     /* Write one page at time with irqs disabled since, we use
      * one virtual address per-host CPU to do read/write.
@@ -887,7 +888,7 @@ uint32_t vmm_host_memory_write(physical_addr_t hpa, void *src, uint32_t len, boo
 #else
         rc = arch_cpu_addr_space_memory_write(tmp_va, hpa, src, page_write, cacheable);
 
-        if (rc) {
+        if (rc != 0) {
             break;
         }
 
@@ -914,9 +915,9 @@ uint32_t vmm_host_memory_write(physical_addr_t hpa, void *src, uint32_t len, boo
 uint32_t vmm_host_memory_set(physical_addr_t hpa, uint8_t byte, uint32_t len, bool cacheable)
 {
     uint8_t         buf[256];
-    uint32_t to_wr;
-    uint32_t wr;
-    uint32_t total_written = 0;
+    uint32_t        to_wr;
+    uint32_t        wr;
+    uint32_t        total_written = 0;
     physical_addr_t pos;
     physical_addr_t end;
 
@@ -973,7 +974,7 @@ static int __cpuinit host_addr_space_init_secondary(void)
     /* For Non-Boot CPU just call arch code and return */
     rc = arch_cpu_addr_space_secondary_init();
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -981,7 +982,7 @@ static int __cpuinit host_addr_space_init_secondary(void)
     /* Initialize memory read/write for Non-Boot CPU */
     rc = arch_cpu_addr_space_memory_rwinit(host_mem_rw_va[vmm_smp_processor_id()]);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -996,33 +997,33 @@ static int __cpuinit host_addr_space_init_secondary(void)
  */
 static int __init host_addr_space_init_primary(void)
 {
-    int rc;
-    int cpu;
-    int bank_found = 0;
-    uint32_t resv;
-    uint32_t resv_count;
-    uint32_t bank;
-    uint32_t bank_count = 0x0;
+    int             rc;
+    int             cpu;
+    int             bank_found = 0;
+    uint32_t        resv;
+    uint32_t        resv_count;
+    uint32_t        bank;
+    uint32_t        bank_count = 0x0;
     uint64_t        ram_end;
     physical_addr_t ram_start;
     physical_addr_t core_resv_pa = 0x0;
     physical_addr_t arch_resv_pa = 0x0;
     physical_size_t ram_size;
     physical_size_t ram_total_size;
-    virtual_addr_t virtual_address_pool_start;
-    virtual_addr_t virtual_address_pool_hkstart;
-    virtual_addr_t ram_hkstart;
-    virtual_addr_t mhash_hkstart;
-    virtual_size_t virtual_address_pool_size;
-    virtual_size_t virtual_address_pool_hksize;
-    virtual_size_t ram_hksize;
-    virtual_size_t mhash_entry_count;
-    virtual_size_t mhash_hksize;
+    virtual_addr_t  virtual_address_pool_start;
+    virtual_addr_t  virtual_address_pool_hkstart;
+    virtual_addr_t  ram_hkstart;
+    virtual_addr_t  mhash_hkstart;
+    virtual_size_t  virtual_address_pool_size;
+    virtual_size_t  virtual_address_pool_hksize;
+    virtual_size_t  ram_hksize;
+    virtual_size_t  mhash_entry_count;
+    virtual_size_t  mhash_hksize;
     virtual_size_t  hk_total_size = 0x0;
-    virtual_addr_t core_resv_va = 0x0;
-    virtual_addr_t arch_resv_va = 0x0;
-    virtual_size_t core_resv_sz = 0x0;
-    virtual_size_t arch_resv_sz = 0x0;
+    virtual_addr_t  core_resv_va  = 0x0;
+    virtual_addr_t  arch_resv_va  = 0x0;
+    virtual_size_t  core_resv_sz  = 0x0;
+    virtual_size_t  arch_resv_sz  = 0x0;
 
     /* Setup RAM banks */
     if ((rc = arch_device_tree_ram_bank_setup())) {
@@ -1255,7 +1256,7 @@ static int __init host_addr_space_init_primary(void)
     for (cpu = 0; cpu < CONFIG_CPU_COUNT; cpu++) {
         rc = vmm_host_virtual_address_pool_alloc(&host_mem_rw_va[cpu], VMM_PAGE_SIZE);
 
-        if (rc) {
+        if (rc != 0) {
             return rc;
         }
     }
@@ -1264,7 +1265,7 @@ static int __init host_addr_space_init_primary(void)
     /* Initialize memory read/write for Boot CPU */
     rc = arch_cpu_addr_space_memory_rwinit(host_mem_rw_va[vmm_smp_bootcpu_id()]);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 

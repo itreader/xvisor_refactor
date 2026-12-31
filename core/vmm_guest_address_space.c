@@ -1,9 +1,10 @@
 /**
- * @brief
- *     客户机地址空间管理、虚拟地址池维护、客户机物理地址与主机物理地址的映射等功能
  * @file vmm_guest_address_space.c
  * @author Anup Patel (anup@brainfault.org)
  * @brief 客户机地址空间实现
+ *
+ * @details 负责客户机地址空间管理、虚拟地址池维护，以及客户机物理地址
+ * 与主机物理地址之间的映射。
  */
 
 #include <arch_guest.h>
@@ -56,37 +57,38 @@ void vmm_guest_iterate_region(
     struct vmm_guest *guest, uint32_t reg_flags, void (*func)(struct vmm_guest *, struct vmm_region *, void *), void *private)
 {
     irq_flags_t                     flags; /**< 标志位 */
-    vmm_rwlock_t                   *root_lock = NULL; /**< NULL成员 */
-    red_black_root_t          *root      = NULL; /**< NULL成员 */
-    struct vmm_region              *reg = NULL, *n = NULL; /**< NULL成员 */
+    vmm_rwlock_t                   *root_lock = NULL;
+    red_black_root_t               *root      = NULL;
+    struct vmm_region              *reg       = NULL;
+    struct vmm_region              *n         = NULL;
     struct vmm_guest_address_space *addr_space; /**< 地址空间 */
 
     if (!guest || !func) {
         return;
     }
 
-    addr_space = &guest->addr_space; /**< &guest->addr_space成员 */
+    addr_space = &guest->addr_space;
 
     /* Find out region tree root */
     if (reg_flags & VMM_REGION_IO) {
-        root      = &addr_space->reg_iotree; /**< &addr_space->reg_iotree成员 */
-        root_lock = &addr_space->reg_iotree_lock; /**< &addr_space->reg_iotree_lock成员 */
+        root      = &addr_space->reg_iotree;
+        root_lock = &addr_space->reg_iotree_lock;
     } else {
-        root      = &addr_space->reg_memtree; /**< &addr_space->reg_memtree成员 */
-        root_lock = &addr_space->reg_memory_tree_lock; /**< &addr_space->reg_memory_tree_lock成员 */
+        root      = &addr_space->reg_memtree;
+        root_lock = &addr_space->reg_memory_tree_lock;
     }
 
     /* Post-order traversal for red_black_tree nodes */
-    vmm_read_lock_irq_save_lite(root_lock, flags); /**< flags)成员 */
+    vmm_read_lock_irq_save_lite(root_lock, flags);
     red_black_tree_postorder_for_each_entry_safe(reg, n, root, head)
     {
         if ((reg->flags & reg_flags) == reg_flags) {
-            vmm_read_unlock_irq_restore_lite(root_lock, flags); /**< flags)成员 */
-            func(guest, reg, private); /**< private)成员 */
-            vmm_read_lock_irq_save_lite(root_lock, flags); /**< flags)成员 */
+            vmm_read_unlock_irq_restore_lite(root_lock, flags);
+            func(guest, reg, private);
+            vmm_read_lock_irq_save_lite(root_lock, flags);
         }
     }
-    vmm_read_unlock_irq_restore_lite(root_lock, flags); /**< flags)成员 */
+    vmm_read_unlock_irq_restore_lite(root_lock, flags);
 }
 
 /**
@@ -99,102 +101,102 @@ void vmm_guest_iterate_region(
  */
 struct vmm_region *vmm_guest_find_region(struct vmm_guest *guest, physical_addr_t guest_physical_addr, uint32_t reg_flags, bool resolve_alias)
 {
-    bool                            found = FALSE; /**< FALSE成员 */
-    uint32_t                        cmp_flags; /**< cmp_flags成员 */
+    bool                            found = FALSE;
+    uint32_t                        cmp_flags;
     irq_flags_t                     flags; /**< 标志位 */
-    vmm_rwlock_t                   *root_lock = NULL; /**< NULL成员 */
-    red_black_root_t          *root      = NULL; /**< NULL成员 */
-    red_black_node_t          *pos       = NULL; /**< NULL成员 */
-    struct vmm_region              *reg       = NULL; /**< NULL成员 */
+    vmm_rwlock_t                   *root_lock = NULL;
+    red_black_root_t               *root      = NULL;
+    red_black_node_t               *pos       = NULL;
+    struct vmm_region              *reg       = NULL;
     struct vmm_guest_address_space *addr_space; /**< 地址空间 */
 
     if (!guest) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    addr_space    = &guest->addr_space; /**< &guest->addr_space成员 */
+    addr_space = &guest->addr_space;
 
     /* Determine flags we need to compare */
-    cmp_flags = reg_flags & ~VMM_REGION_MANIFEST_MASK; /**< ~VMM_REGION_MANIFEST_MASK成员 */
+    cmp_flags  = reg_flags & ~VMM_REGION_MANIFEST_MASK;
 
     /* Find out region tree root */
     if (reg_flags & VMM_REGION_IO) {
-        root      = &addr_space->reg_iotree; /**< &addr_space->reg_iotree成员 */
-        root_lock = &addr_space->reg_iotree_lock; /**< &addr_space->reg_iotree_lock成员 */
+        root      = &addr_space->reg_iotree;
+        root_lock = &addr_space->reg_iotree_lock;
     } else {
-        root      = &addr_space->reg_memtree; /**< &addr_space->reg_memtree成员 */
-        root_lock = &addr_space->reg_memory_tree_lock; /**< &addr_space->reg_memory_tree_lock成员 */
+        root      = &addr_space->reg_memtree;
+        root_lock = &addr_space->reg_memory_tree_lock;
     }
 
     /* Try to find region ignoring required manifest flags */
-    reg   = NULL; /**< NULL成员 */
-    found = FALSE; /**< FALSE成员 */
-    vmm_read_lock_irq_save_lite(root_lock, flags); /**< flags)成员 */
-    pos = root->red_black_node; /**< root->red_black_node成员 */
+    reg   = NULL;
+    found = FALSE;
+    vmm_read_lock_irq_save_lite(root_lock, flags);
+    pos = root->red_black_node;
 
-    while (pos) {
-        reg = rb_entry(pos, struct vmm_region, head); /**< head)成员 */
+    while (pos != NULL) {
+        reg = rb_entry(pos, struct vmm_region, head);
 
         if (guest_physical_addr < VMM_REGION_GPHYS_START(reg)) {
-            pos = pos->rb_left; /**< pos->rb_left成员 */
+            pos = pos->rb_left;
         } else if (VMM_REGION_GPHYS_END(reg) <= guest_physical_addr) {
-            pos = pos->rb_right; /**< pos->rb_right成员 */
+            pos = pos->rb_right;
         } else {
             if ((reg->flags & cmp_flags) == cmp_flags) {
-                found = TRUE; /**< TRUE成员 */
+                found = TRUE;
             }
 
             break;
         }
     }
 
-    vmm_read_unlock_irq_restore_lite(root_lock, flags); /**< flags)成员 */
+    vmm_read_unlock_irq_restore_lite(root_lock, flags);
 
     if (!found) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     /* Check if we can skip resolve alias */
     if (!resolve_alias) {
-        goto done; /**< done成员 */
+        goto done;
     }
 
     /* Resolve aliased regions */
     while (reg->flags & VMM_REGION_ALIAS) {
-        guest_physical_addr = VMM_REGION_GPHYS_TO_APHYS(reg, guest_physical_addr); /**< guest_physical_addr)成员 */
-        reg                 = NULL; /**< NULL成员 */
-        found               = FALSE; /**< FALSE成员 */
-        vmm_read_lock_irq_save_lite(root_lock, flags); /**< flags)成员 */
-        pos = root->red_black_node; /**< root->red_black_node成员 */
+        guest_physical_addr = VMM_REGION_GPHYS_TO_APHYS(reg, guest_physical_addr);
+        reg                 = NULL;
+        found               = FALSE;
+        vmm_read_lock_irq_save_lite(root_lock, flags);
+        pos = root->red_black_node;
 
-        while (pos) {
-            reg = rb_entry(pos, struct vmm_region, head); /**< head)成员 */
+        while (pos != NULL) {
+            reg = rb_entry(pos, struct vmm_region, head);
 
             if (guest_physical_addr < VMM_REGION_GPHYS_START(reg)) {
-                pos = pos->rb_left; /**< pos->rb_left成员 */
+                pos = pos->rb_left;
             } else if (VMM_REGION_GPHYS_END(reg) <= guest_physical_addr) {
-                pos = pos->rb_right; /**< pos->rb_right成员 */
+                pos = pos->rb_right;
             } else {
                 if ((reg->flags & cmp_flags) == cmp_flags) {
-                    found = TRUE; /**< TRUE成员 */
+                    found = TRUE;
                 }
 
                 break;
             }
         }
 
-        vmm_read_unlock_irq_restore_lite(root_lock, flags); /**< flags)成员 */
+        vmm_read_unlock_irq_restore_lite(root_lock, flags);
 
         if (!found) {
-            return NULL; /**< NULL成员 */
+            return NULL;
         }
     }
 
 done:
-    cmp_flags = reg_flags & VMM_REGION_MANIFEST_MASK; /**< VMM_REGION_MANIFEST_MASK成员 */
+    cmp_flags = reg_flags & VMM_REGION_MANIFEST_MASK;
 
     if ((reg->flags & cmp_flags) != cmp_flags) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
     return reg; /**< 寄存器 */
@@ -239,20 +241,24 @@ static physical_size_t mapping_phys_size(struct vmm_region *reg, uint32_t map_in
 
 /**
  * @brief 查找地址映射
+ * @param guest 客户机指针，当前实现未使用
+ * @param reg 待查找的客户机区域
+ * @param map_index 输出映射块在 reg->maps 中的索引，可为 NULL
+ * @param guest_physical_addr 客户机物理地址，须位于 reg 范围内
  * @return 成功返回目标指针，失败返回NULL
  */
 static struct vmm_region_mapping *mapping_find(
     struct vmm_guest *guest, struct vmm_region *reg, uint32_t *map_index, physical_addr_t guest_physical_addr)
 {
-    uint32_t i; /**< i */
+    uint32_t i;
 
     if ((guest_physical_addr < VMM_REGION_GPHYS_START(reg)) || (VMM_REGION_GPHYS_END(reg) <= guest_physical_addr)) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    i = (guest_physical_addr - VMM_REGION_GPHYS_START(reg)) >> reg->map_order; /**< reg->map_order成员 */
+    i = (guest_physical_addr - VMM_REGION_GPHYS_START(reg)) >> reg->map_order;
 
-    if (map_index) {
+    if (map_index != NULL) {
         *map_index = i;
     }
 
@@ -261,44 +267,55 @@ static struct vmm_region_mapping *mapping_find(
 
 /**
  * @brief 查找客户机物理地址对应的映射条目
+ * @param guest 客户机指针
+ * @param reg 客户机物理地址所属的区域
+ * @param guest_physical_addr 客户机物理地址，须位于 reg 范围内
+ * @param hphys_addr 输出对应的主机物理地址，可为 NULL
+ * @param avail_size 输出从该地址到所在映射块末尾的可用字节数，可为 NULL
+ *
+ * @note 参数无效或地址不在区域内时，两个输出均置为 0
  */
 void vmm_guest_find_mapping(
     struct vmm_guest *guest, struct vmm_region *reg, physical_addr_t guest_physical_addr, physical_addr_t *hphys_addr, physical_size_t *avail_size)
 {
-    uint32_t                   i; /**< i */
-    physical_addr_t            map_gphys_addr; /**< map_gphys_addr成员 */
-    physical_addr_t            hphys = 0; /**< 0 */
-    physical_size_t            size  = 0; /**< 0 */
+    uint32_t                   i;
+    physical_addr_t            map_gphys_addr;
+    physical_addr_t            hphys = 0;
+    physical_size_t            size  = 0;
     struct vmm_region_mapping *map; /**< 映射 */
 
     if (!guest || !reg) {
-        goto done; /**< done成员 */
+        goto done;
     }
 
-    map = mapping_find(guest, reg, &i, guest_physical_addr); /**< guest_physical_addr)成员 */
+    map = mapping_find(guest, reg, &i, guest_physical_addr);
 
     if (!map) {
-        goto done; /**< done成员 */
+        goto done;
     }
 
-    map_gphys_addr = reg->guest_physical_addr + mapping_gphys_offset(reg, i); /**< i) */
+    map_gphys_addr = reg->guest_physical_addr + mapping_gphys_offset(reg, i);
 
-    hphys          = map->hphys_addr + (guest_physical_addr - map_gphys_addr); /**< map_gphys_addr)成员 */
-    size           = map->hphys_addr + mapping_phys_size(reg, i) - hphys; /**< hphys成员 */
+    hphys          = map->hphys_addr + (guest_physical_addr - map_gphys_addr);
+    size           = map->hphys_addr + mapping_phys_size(reg, i) - hphys;
 
 done:
 
-    if (hphys_addr) {
+    if (hphys_addr != NULL) {
         *hphys_addr = hphys;
     }
 
-    if (avail_size) {
+    if (avail_size != NULL) {
         *avail_size = size;
     }
 }
 
 /**
  * @brief 客户机 遍历 映射
+ * @param guest 客户机指针
+ * @param reg 客户机区域指针
+ * @param func 映射回调，参数依次为客户机、区域、映射块起始客户机物理地址、主机物理地址、映射块大小和 private
+ * @param private 传给回调的私有数据
  */
 void vmm_guest_iterate_mapping(
     struct vmm_guest *guest, struct vmm_region *reg,
@@ -307,20 +324,26 @@ void vmm_guest_iterate_mapping(
         void *private),
     void *private)
 {
-    uint32_t i; /**< i */
+    uint32_t i;
 
     if (!guest || !reg || !func) {
         return;
     }
 
     for (i = 0; i < reg->maps_count; i++) {
-        func(guest, reg, reg->guest_physical_addr + mapping_gphys_offset(reg, i), reg->maps[i].hphys_addr, mapping_phys_size(reg, i), private); /**< 映射数组 */
+        func(
+            guest, reg, reg->guest_physical_addr + mapping_gphys_offset(reg, i), reg->maps[i].hphys_addr, mapping_phys_size(reg, i),
+            private); /**< 映射数组 */
     }
 }
 
 /**
  * @brief 用真实设备地址覆盖客户机的设备映射
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param guest 客户机指针
+ * @param reg 客户机区域指针，必须是 VMM_REGION_REAL 且为设备区域
+ * @param guest_physical_addr 要覆盖的客户机物理地址
+ * @param hphys_addr 新的主机物理地址
+ * @return 成功返回VMM_OK，参数为空、区域类型不符或地址不在区域内返回VMM_ERR_INVALID
  */
 int vmm_guest_overwrite_real_device_mapping(
     struct vmm_guest *guest, struct vmm_region *reg, physical_addr_t guest_physical_addr, physical_addr_t hphys_addr)
@@ -328,22 +351,22 @@ int vmm_guest_overwrite_real_device_mapping(
     struct vmm_region_mapping *map; /**< 映射 */
 
     if (!guest || !reg) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     if (!(reg->flags & VMM_REGION_REAL) || !(reg->flags & VMM_REGION_IS_DEVICE)) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
-    map = mapping_find(guest, reg, NULL, guest_physical_addr); /**< guest_physical_addr)成员 */
+    map = mapping_find(guest, reg, NULL, guest_physical_addr);
 
     if (!map) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     map->hphys_addr = hphys_addr; /**< 主机物理地址 */
 
-    return VMM_OK; /**< VMM_OK成员 */
+    return VMM_OK;
 }
 
 /**
@@ -357,14 +380,14 @@ int vmm_guest_overwrite_real_device_mapping(
  */
 uint32_t vmm_guest_memory_read(struct vmm_guest *guest, physical_addr_t guest_physical_addr, void *dst, uint32_t len, bool cacheable)
 {
-    uint32_t bytes_read = 0;
-    uint32_t to_read;
+    uint32_t           bytes_read = 0;
+    uint32_t           to_read;
     physical_size_t    avail_size;
     physical_addr_t    hphys_addr;
     struct vmm_region *reg = NULL;
 
     if (!guest || !dst || !len) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     while (bytes_read < len) {
@@ -403,14 +426,14 @@ uint32_t vmm_guest_memory_read(struct vmm_guest *guest, physical_addr_t guest_ph
  */
 uint32_t vmm_guest_memory_write(struct vmm_guest *guest, physical_addr_t guest_physical_addr, void *src, uint32_t len, bool cacheable)
 {
-    uint32_t bytes_written = 0;
-    uint32_t to_write;
+    uint32_t           bytes_written = 0;
+    uint32_t           to_write;
     physical_size_t    avail_size;
     physical_addr_t    hphys_addr;
     struct vmm_region *reg = NULL;
 
     if (!guest || !src || !len) {
-        return 0; /**< 0 */
+        return 0;
     }
 
     while (bytes_written < len) {
@@ -440,54 +463,60 @@ uint32_t vmm_guest_memory_write(struct vmm_guest *guest, physical_addr_t guest_p
 
 /**
  * @brief 客户机 物理 映射
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param guest 客户机指针
+ * @param guest_physical_addr 待解析的客户机物理地址
+ * @param gphys_size 请求解析的最大字节数，返回长度不会超过它
+ * @param hphys_addr 输出主机物理地址，不能为空
+ * @param phys_size 输出实际可映射的字节数，可为 NULL
+ * @param reg_flags 输出最终区域的标志，可为 NULL
+ * @return 成功返回VMM_OK，guest 或 hphys_addr 为空、找不到内存区域时返回VMM_ERR_FAIL
  */
 int vmm_guest_physical_map(
     struct vmm_guest *guest, physical_addr_t guest_physical_addr, physical_size_t gphys_size, physical_addr_t *hphys_addr, physical_size_t *phys_size,
     uint32_t *reg_flags)
 {
-    physical_addr_t    hphys; /**< hphys成员 */
+    physical_addr_t    hphys;
     physical_size_t    size; /**< 大小 */
-    struct vmm_region *reg = NULL; /**< NULL成员 */
+    struct vmm_region *reg = NULL;
 
     if (!guest || !hphys_addr) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
-    reg = vmm_guest_find_region(guest, guest_physical_addr, VMM_REGION_MEMORY, FALSE); /**< FALSE)成员 */
+    reg = vmm_guest_find_region(guest, guest_physical_addr, VMM_REGION_MEMORY, FALSE);
 
     if (!reg) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     while (reg->flags & VMM_REGION_ALIAS) {
-        guest_physical_addr = VMM_REGION_GPHYS_TO_APHYS(reg, guest_physical_addr); /**< guest_physical_addr)成员 */
-        reg                 = vmm_guest_find_region(guest, guest_physical_addr, VMM_REGION_MEMORY, FALSE); /**< FALSE)成员 */
+        guest_physical_addr = VMM_REGION_GPHYS_TO_APHYS(reg, guest_physical_addr);
+        reg                 = vmm_guest_find_region(guest, guest_physical_addr, VMM_REGION_MEMORY, FALSE);
 
         if (!reg) {
-            return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+            return VMM_ERR_FAIL;
         }
     }
 
-    vmm_guest_find_mapping(guest, reg, guest_physical_addr, &hphys, &size); /**< &size)成员 */
+    vmm_guest_find_mapping(guest, reg, guest_physical_addr, &hphys, &size);
 
     if (gphys_size < size) {
-        size = gphys_size; /**< gphys_size成员 */
+        size = gphys_size;
     }
 
-    if (hphys_addr) {
+    if (hphys_addr != NULL) {
         *hphys_addr = hphys;
     }
 
-    if (phys_size) {
+    if (phys_size != NULL) {
         *phys_size = size;
     }
 
-    if (reg_flags) {
+    if (reg_flags != NULL) {
         *reg_flags = reg->flags;
     }
 
-    return VMM_OK; /**< VMM_OK成员 */
+    return VMM_OK;
 }
 
 /**
@@ -514,23 +543,23 @@ bool is_region_node_valid(vmm_device_tree_node_t *rnode)
 {
     const char         *aval;
     vmm_share_memory_t *share_memory;
-    bool                is_real         = FALSE;
-    bool                is_alias        = FALSE;
-    bool                is_alloced      = FALSE;
-    bool                is_colored      = FALSE;
-    bool                is_shared       = FALSE;
-    physical_size_t     size            = 0;
-    bool                shm_available   = FALSE;
-    physical_size_t     shm_size        = 0;
-    uint32_t            shm_align_order = 0;
-    uint32_t first_color = 0;
-    uint32_t num_colors = 0;
-    uint32_t align_order = 0;
-    physical_addr_t guest_physical_addr = 0;
-    physical_addr_t alias_physical_addr = 0;
-    physical_addr_t hphys_addr = 0;
+    bool                is_real             = FALSE;
+    bool                is_alias            = FALSE;
+    bool                is_alloced          = FALSE;
+    bool                is_colored          = FALSE;
+    bool                is_shared           = FALSE;
+    physical_size_t     size                = 0;
+    bool                shm_available       = FALSE;
+    physical_size_t     shm_size            = 0;
+    uint32_t            shm_align_order     = 0;
+    uint32_t            first_color         = 0;
+    uint32_t            num_colors          = 0;
+    uint32_t            align_order         = 0;
+    physical_addr_t     guest_physical_addr = 0;
+    physical_addr_t     alias_physical_addr = 0;
+    physical_addr_t     hphys_addr          = 0;
 
-    if (vmm_device_tree_read_string(rnode, VMM_DEVICE_TREE_MANIFEST_TYPE_ATTR_NAME, &aval)) {
+    if (vmm_device_tree_read_string(rnode, VMM_DEVICE_TREE_MANIFEST_TYPE_ATTR_NAME, &aval) != 0) {
         return FALSE;
     }
 
@@ -547,7 +576,7 @@ bool is_region_node_valid(vmm_device_tree_node_t *rnode)
         is_alias = TRUE;
     }
 
-    if (vmm_device_tree_read_string(rnode, VMM_DEVICE_TREE_ADDRESS_TYPE_ATTR_NAME, &aval)) {
+    if (vmm_device_tree_read_string(rnode, VMM_DEVICE_TREE_ADDRESS_TYPE_ATTR_NAME, &aval) != 0) {
         return FALSE;
     }
 
@@ -555,7 +584,7 @@ bool is_region_node_valid(vmm_device_tree_node_t *rnode)
         return FALSE;
     }
 
-    if (vmm_device_tree_read_string(rnode, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, &aval)) {
+    if (vmm_device_tree_read_string(rnode, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, &aval) != 0) {
         return FALSE;
     }
 
@@ -571,38 +600,38 @@ bool is_region_node_valid(vmm_device_tree_node_t *rnode)
         is_shared = TRUE;
     }
 
-    if (vmm_device_tree_read_physaddr(rnode, VMM_DEVICE_TREE_GUEST_PHYS_ATTR_NAME, &guest_physical_addr)) {
+    if (vmm_device_tree_read_physaddr(rnode, VMM_DEVICE_TREE_GUEST_PHYS_ATTR_NAME, &guest_physical_addr) != 0) {
         return FALSE;
     }
 
     if (is_real && !is_alloced && !is_colored && !is_shared) {
-        if (vmm_device_tree_read_physaddr(rnode, VMM_DEVICE_TREE_HOST_PHYS_ATTR_NAME, &hphys_addr)) {
+        if (vmm_device_tree_read_physaddr(rnode, VMM_DEVICE_TREE_HOST_PHYS_ATTR_NAME, &hphys_addr) != 0) {
             return FALSE;
         }
     }
 
     if (is_alias) {
-        if (vmm_device_tree_read_physaddr(rnode, VMM_DEVICE_TREE_ALIAS_PHYS_ATTR_NAME, &alias_physical_addr)) {
+        if (vmm_device_tree_read_physaddr(rnode, VMM_DEVICE_TREE_ALIAS_PHYS_ATTR_NAME, &alias_physical_addr) != 0) {
             return FALSE;
         }
     }
 
-    if (vmm_device_tree_read_physsize(rnode, VMM_DEVICE_TREE_PHYS_SIZE_ATTR_NAME, &size)) {
+    if (vmm_device_tree_read_physsize(rnode, VMM_DEVICE_TREE_PHYS_SIZE_ATTR_NAME, &size) != 0) {
         return FALSE;
     }
 
-    if (vmm_device_tree_read_u32(rnode, VMM_DEVICE_TREE_FIRST_COLOR_ATTR_NAME, &first_color)) {
+    if (vmm_device_tree_read_u32(rnode, VMM_DEVICE_TREE_FIRST_COLOR_ATTR_NAME, &first_color) != 0) {
         first_color = 0;
     }
 
-    if (vmm_device_tree_read_u32(rnode, VMM_DEVICE_TREE_NUM_COLORS_ATTR_NAME, &num_colors)) {
+    if (vmm_device_tree_read_u32(rnode, VMM_DEVICE_TREE_NUM_COLORS_ATTR_NAME, &num_colors) != 0) {
         num_colors = 0;
     }
 
     if (!vmm_device_tree_read_string(rnode, VMM_DEVICE_TREE_SHARED_MEM_ATTR_NAME, &aval)) {
         share_memory = vmm_share_memory_find_byname(aval);
 
-        if (share_memory) {
+        if (share_memory != NULL) {
             shm_available   = TRUE;
             shm_size        = vmm_share_memory_get_size(share_memory);
             shm_align_order = vmm_share_memory_get_align_order(share_memory);
@@ -643,7 +672,7 @@ bool is_region_node_valid(vmm_device_tree_node_t *rnode)
             return FALSE;
         }
     } else {
-        if (vmm_device_tree_read_u32(rnode, VMM_DEVICE_TREE_ALIGN_ORDER_ATTR_NAME, &align_order)) {
+        if (vmm_device_tree_read_u32(rnode, VMM_DEVICE_TREE_ALIGN_ORDER_ATTR_NAME, &align_order) != 0) {
             align_order = 0;
         }
     }
@@ -682,15 +711,15 @@ static bool is_region_overlapping(struct vmm_guest *guest, struct vmm_region *re
 {
     bool                            ret = FALSE;
     irq_flags_t                     flags;
-    vmm_rwlock_t                   *root_lock = NULL;
-    red_black_root_t          *root      = NULL;
-    red_black_node_t          *pos       = NULL;
-    struct vmm_region              *treg      = NULL;
-    struct vmm_guest_address_space *addr_space    = &guest->addr_space;
+    vmm_rwlock_t                   *root_lock  = NULL;
+    red_black_root_t               *root       = NULL;
+    red_black_node_t               *pos        = NULL;
+    struct vmm_region              *treg       = NULL;
+    struct vmm_guest_address_space *addr_space = &guest->addr_space;
 
     if (reg->flags & VMM_REGION_IO) {
-        root      = &addr_space->reg_iotree; /**< &addr_space->reg_iotree成员 */
-        root_lock = &addr_space->reg_iotree_lock; /**< &addr_space->reg_iotree_lock成员 */
+        root      = &addr_space->reg_iotree;
+        root_lock = &addr_space->reg_iotree_lock;
     } else {
         root      = &addr_space->reg_memtree;
         root_lock = &addr_space->reg_memory_tree_lock;
@@ -700,7 +729,7 @@ static bool is_region_overlapping(struct vmm_guest *guest, struct vmm_region *re
 
     pos = root->red_black_node;
 
-    while (pos) {
+    while (pos != NULL) {
         treg = rb_entry(pos, struct vmm_region, head);
 
         if (VMM_REGION_GPHYS_END(reg) <= VMM_REGION_GPHYS_START(treg)) {
@@ -708,7 +737,7 @@ static bool is_region_overlapping(struct vmm_guest *guest, struct vmm_region *re
         } else if (VMM_REGION_GPHYS_END(treg) <= VMM_REGION_GPHYS_START(reg)) {
             pos = pos->rb_right;
         } else {
-            if (overlapping) {
+            if (overlapping != NULL) {
                 *overlapping = treg;
             }
 
@@ -753,18 +782,18 @@ static void region_overlap_message(const char *func, struct vmm_guest *guest, st
  */
 static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, struct vmm_region **new_reg, void *rprivate, bool add_probe_list)
 {
-    uint32_t               i;
-    int                    rc;
-    const char            *aval;
-    irq_flags_t            flags;
-    vmm_rwlock_t          *root_lock  = NULL;
-    double_list_t         *root_plist = NULL;
-    red_black_root_t *root       = NULL;
-    red_black_node_t **new = NULL;
-    red_black_node_t *pnode = NULL;
-    struct vmm_region *reg = NULL;
-    struct vmm_region *pnode_reg = NULL;
-    struct vmm_guest_address_space *addr_space      = &guest->addr_space;
+    uint32_t          i;
+    int               rc;
+    const char       *aval;
+    irq_flags_t       flags;
+    vmm_rwlock_t     *root_lock                 = NULL;
+    double_list_t    *root_plist                = NULL;
+    red_black_root_t *root                      = NULL;
+    red_black_node_t **new                      = NULL;
+    red_black_node_t               *pnode       = NULL;
+    struct vmm_region              *reg         = NULL;
+    struct vmm_region              *pnode_reg   = NULL;
+    struct vmm_guest_address_space *addr_space  = &guest->addr_space;
     struct vmm_region              *reg_overlap = NULL;
 
     /* Increment ref count of region node */
@@ -782,14 +811,14 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     INIT_LIST_HEAD(&reg->phead);
 
     /* Fillup region details */
-    reg->node   = rnode;
+    reg->node       = rnode;
     reg->addr_space = addr_space;
-    reg->flags  = 0x0;
+    reg->flags      = 0x0;
 
     /* Determine manifest_type */
-    rc          = vmm_device_tree_read_string(reg->node, VMM_DEVICE_TREE_MANIFEST_TYPE_ATTR_NAME, &aval);
+    rc              = vmm_device_tree_read_string(reg->node, VMM_DEVICE_TREE_MANIFEST_TYPE_ATTR_NAME, &aval);
 
-    if (rc) {
+    if (rc != 0) {
         goto region_free_fail;
     }
 
@@ -805,7 +834,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     /* Determine address_type */
     rc = vmm_device_tree_read_string(reg->node, VMM_DEVICE_TREE_ADDRESS_TYPE_ATTR_NAME, &aval);
 
-    if (rc) {
+    if (rc != 0) {
         goto region_free_fail;
     }
 
@@ -819,7 +848,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     /* Determine device_type */
     rc = vmm_device_tree_read_string(reg->node, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, &aval);
 
-    if (rc) {
+    if (rc != 0) {
         goto region_free_fail;
     }
 
@@ -860,7 +889,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     /* Determine region guest physical address */
     rc = vmm_device_tree_read_physaddr(reg->node, VMM_DEVICE_TREE_GUEST_PHYS_ATTR_NAME, &reg->guest_physical_addr);
 
-    if (rc) {
+    if (rc != 0) {
         goto region_free_fail;
     }
 
@@ -868,7 +897,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     if (reg->flags & VMM_REGION_ALIAS) {
         rc = vmm_device_tree_read_physaddr(reg->node, VMM_DEVICE_TREE_ALIAS_PHYS_ATTR_NAME, &reg->alias_physical_addr);
 
-        if (rc) {
+        if (rc != 0) {
             goto region_free_fail;
         }
     } else {
@@ -878,7 +907,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     /* Determine region size */
     rc = vmm_device_tree_read_physsize(reg->node, VMM_DEVICE_TREE_PHYS_SIZE_ATTR_NAME, &reg->phys_size);
 
-    if (rc) {
+    if (rc != 0) {
         goto region_free_fail;
     }
 
@@ -886,7 +915,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     if (reg->flags & VMM_REGION_IS_COLORED) {
         rc = vmm_device_tree_read_u32(rnode, VMM_DEVICE_TREE_FIRST_COLOR_ATTR_NAME, &reg->first_color);
 
-        if (rc) {
+        if (rc != 0) {
             goto region_free_fail;
         }
     } else {
@@ -897,7 +926,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     if (reg->flags & VMM_REGION_IS_COLORED) {
         rc = vmm_device_tree_read_u32(rnode, VMM_DEVICE_TREE_NUM_COLORS_ATTR_NAME, &reg->num_colors);
 
-        if (rc) {
+        if (rc != 0) {
             goto region_free_fail;
         }
     } else {
@@ -908,7 +937,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     if (reg->flags & VMM_REGION_IS_SHARED) {
         rc = vmm_device_tree_read_string(reg->node, VMM_DEVICE_TREE_SHARED_MEM_ATTR_NAME, &aval);
 
-        if (rc) {
+        if (rc != 0) {
             goto region_free_fail;
         }
 
@@ -940,7 +969,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     } else {
         rc = vmm_device_tree_read_u32(reg->node, VMM_DEVICE_TREE_ALIGN_ORDER_ATTR_NAME, &reg->align_order);
 
-        if (rc) {
+        if (rc != 0) {
             reg->align_order = 0;
         }
     }
@@ -1025,7 +1054,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
         !(reg->flags & VMM_REGION_IS_SHARED)) {
         rc = vmm_device_tree_read_physaddr(reg->node, VMM_DEVICE_TREE_HOST_PHYS_ATTR_NAME, &reg->maps[0].hphys_addr);
 
-        if (rc) {
+        if (rc != 0) {
             goto region_free_maps_fail;
         }
     }
@@ -1045,7 +1074,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
         for (i = 0; i < reg->maps_count; i++) {
             rc = vmm_host_ram_reserve(reg->maps[i].hphys_addr, mapping_phys_size(reg, i));
 
-            if (rc) {
+            if (rc != 0) {
                 vmm_printf(
                     "%s: Failed to reserve "
                     "host RAM for %s/%s\n",
@@ -1109,7 +1138,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     /* Call arch specific add region callback */
     rc = arch_guest_add_region(guest, reg);
 
-    if (rc) {
+    if (rc != 0) {
         goto region_unprobe_fail;
     }
 
@@ -1127,7 +1156,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
     vmm_write_lock_irq_save_lite(root_lock, flags);
     new = &root->red_black_node;
 
-    while (*new) {
+    while ((*new) != NULL) {
         pnode     = *new;
         pnode_reg = rb_entry(pnode, struct vmm_region, head);
 
@@ -1151,7 +1180,7 @@ static int region_add(struct vmm_guest *guest, vmm_device_tree_node_t *rnode, st
 
     vmm_write_unlock_irq_restore_lite(root_lock, flags);
 
-    if (new_reg) {
+    if (new_reg != NULL) {
         *new_reg = reg;
     }
 
@@ -1182,7 +1211,7 @@ region_free_maps_fail:
     vmm_free(reg->maps);
 region_dref_shm_fail:
 
-    if (reg->share_memory) {
+    if (reg->share_memory != NULL) {
         vmm_share_memory_dref(reg->share_memory);
         reg->share_memory = NULL;
     }
@@ -1208,23 +1237,23 @@ static int region_del(struct vmm_guest *guest, struct vmm_region *reg, bool del_
     int                             rc = VMM_OK;
     irq_flags_t                     flags;
     vmm_rwlock_t                   *root_lock;
-    red_black_root_t          *root   = NULL;
-    vmm_device_tree_node_t         *rnode  = reg->node;
+    red_black_root_t               *root       = NULL;
+    vmm_device_tree_node_t         *rnode      = reg->node;
     struct vmm_guest_address_space *addr_space = &guest->addr_space;
 
     /* Remove it from region tree if not removed already */
     if (del_reg_tree) {
         if (reg->flags & VMM_REGION_IO) {
-            root      = &addr_space->reg_iotree; /**< &addr_space->reg_iotree成员 */
-            root_lock = &addr_space->reg_iotree_lock; /**< &addr_space->reg_iotree_lock成员 */
+            root      = &addr_space->reg_iotree;
+            root_lock = &addr_space->reg_iotree_lock;
         } else {
-            root      = &addr_space->reg_memtree; /**< &addr_space->reg_memtree成员 */
-            root_lock = &addr_space->reg_memory_tree_lock; /**< &addr_space->reg_memory_tree_lock成员 */
+            root      = &addr_space->reg_memtree;
+            root_lock = &addr_space->reg_memory_tree_lock;
         }
 
-        vmm_write_lock_irq_save_lite(root_lock, flags); /**< flags)成员 */
-        rb_erase(&reg->head, root); /**< root)成员 */
-        vmm_write_unlock_irq_restore_lite(root_lock, flags); /**< flags)成员 */
+        vmm_write_lock_irq_save_lite(root_lock, flags);
+        rb_erase(&reg->head, root);
+        vmm_write_unlock_irq_restore_lite(root_lock, flags);
     }
 
     /* Remove it from probe list if not removed already */
@@ -1243,7 +1272,7 @@ static int region_del(struct vmm_guest *guest, struct vmm_region *reg, bool del_
     /* Call arch specific del region callback */
     rc = arch_guest_del_region(guest, reg);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf(
             "%s: arch_guest_del_region() failed for %s/%s "
             "(error %d)\n",
@@ -1264,7 +1293,7 @@ static int region_del(struct vmm_guest *guest, struct vmm_region *reg, bool del_
 
             rc = vmm_host_ram_free(reg->maps[i].hphys_addr, mapping_phys_size(reg, i));
 
-            if (rc) {
+            if (rc != 0) {
                 vmm_printf(
                     "%s: Failed to free host RAM "
                     "for %s/%s (error %d)\n",
@@ -1279,7 +1308,7 @@ static int region_del(struct vmm_guest *guest, struct vmm_region *reg, bool del_
     vmm_free(reg->maps);
 
     /* De-reference shared memory */
-    if (reg->share_memory) {
+    if (reg->share_memory != NULL) {
         vmm_share_memory_dref(reg->share_memory);
         reg->share_memory = NULL;
     }
@@ -1302,22 +1331,22 @@ int vmm_guest_address_space_reset(struct vmm_guest *guest)
 {
     irq_flags_t                          flags;
     vmm_rwlock_t                        *root_lock = NULL;
-    red_black_root_t               *root      = NULL;
+    red_black_root_t                    *root      = NULL;
     struct vmm_guest_address_space      *addr_space;
-    struct vmm_region *reg = NULL;
-    struct vmm_region *next_reg = NULL;
+    struct vmm_region                   *reg      = NULL;
+    struct vmm_region                   *next_reg = NULL;
     struct vmm_guest_address_space_event evt;
 
     /* Sanity Check */
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
-    addr_space    = &guest->addr_space;
+    addr_space = &guest->addr_space;
 
     /* Reset device emulation for io regions */
-    root      = &addr_space->reg_iotree;
-    root_lock = &addr_space->reg_iotree_lock;
+    root       = &addr_space->reg_iotree;
+    root_lock  = &addr_space->reg_iotree_lock;
     vmm_read_lock_irq_save_lite(root_lock, flags);
     red_black_tree_postorder_for_each_entry_safe(reg, next_reg, root, head)
     {
@@ -1373,7 +1402,7 @@ int vmm_guest_add_region_from_node(struct vmm_guest *guest, vmm_device_tree_node
 
     /* Sanity checks */
     if (!guest || !guest->addr_space.node || !node) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     /* TODO: Make sure addr_space node is not parent of given node */
@@ -1382,7 +1411,7 @@ int vmm_guest_add_region_from_node(struct vmm_guest *guest, vmm_device_tree_node
     /* Add region */
     rc = region_add(guest, node, &reg, rprivate, FALSE);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -1394,21 +1423,35 @@ int vmm_guest_add_region_from_node(struct vmm_guest *guest, vmm_device_tree_node
 
 /**
  * @brief 客户机 添加 区域
- * @return 成功返回VMM_OK，失败返回错误码
+ * @param guest 客户机指针
+ * @param parent 新区域节点的父设备树节点
+ * @param name 新区域节点名称
+ * @param device_type 设备类型字符串（ram、rom、device 及其变体）
+ * @param mainfest_type 清单类型字符串（real、virtual 或 alias）
+ * @param address_type 地址类型字符串（memory 或 io）
+ * @param compatible 兼容字符串，可为 NULL
+ * @param compatible_len compatible 的长度（字节）
+ * @param guest_physical_addr 客户机物理地址
+ * @param alias_physical_addr 别名物理地址，仅在 alias 清单类型下使用
+ * @param phys_size 区域大小（字节）
+ * @param align_order 区域对齐阶
+ * @param hphys_addr 主机物理地址，仅在 real 清单类型下使用
+ * @param rprivate 区域私有数据
+ * @return 成功返回VMM_OK，参数或设备树操作失败返回VMM_ERR_INVALID，其它为区域添加错误码
  */
 int vmm_guest_add_region(
     struct vmm_guest *guest, vmm_device_tree_node_t *parent, const char *name, const char *device_type, const char *mainfest_type,
-    const char *address_type, const char *compatible, uint32_t compatible_len, physical_addr_t guest_physical_addr, physical_addr_t alias_physical_addr,
-    physical_size_t phys_size, uint32_t align_order, physical_addr_t hphys_addr, void *rprivate)
+    const char *address_type, const char *compatible, uint32_t compatible_len, physical_addr_t guest_physical_addr,
+    physical_addr_t alias_physical_addr, physical_size_t phys_size, uint32_t align_order, physical_addr_t hphys_addr, void *rprivate)
 {
-    int                     rc; /**< rc */
-    struct vmm_region      *reg = NULL; /**< NULL成员 */
-    vmm_device_tree_node_t *rnode; /**< rnode成员 */
+    int                     rc;
+    struct vmm_region      *reg = NULL;
+    vmm_device_tree_node_t *rnode;
 
     /* Sanity checks */
     if (!guest || !guest->addr_space.node || !parent || !name || !device_type || !mainfest_type || !address_type) {
-        rc = VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
-        goto failed; /**< failed成员 */
+        rc = VMM_ERR_INVALID;
+        goto failed;
     }
 
     /* TODO: Make sure addr_space node is parent/ancestor of given
@@ -1416,104 +1459,105 @@ int vmm_guest_add_region(
      */
 
     /* Create region node */
-    rnode = vmm_device_tree_addnode(parent, name); /**< name)成员 */
+    rnode = vmm_device_tree_addnode(parent, name);
 
     if (!rnode) {
-        rc = VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
-        goto failed; /**< failed成员 */
+        rc = VMM_ERR_INVALID;
+        goto failed;
     }
 
     /* Set device type */
     rc = vmm_device_tree_setattr(
-        rnode, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, (void *)device_type, VMM_DEVICE_TREE_ATTRTYPE_STRING, strlen(device_type) + 1, FALSE); /**< FALSE)成员 */
+        rnode, VMM_DEVICE_TREE_DEVICE_TYPE_ATTR_NAME, (void *)device_type, VMM_DEVICE_TREE_ATTRTYPE_STRING, strlen(device_type) + 1, FALSE);
 
-    if (rc) {
-        goto failed_delnode; /**< failed_delnode成员 */
+    if (rc != 0) {
+        goto failed_delnode;
     }
 
     /* Set manifest type */
     rc = vmm_device_tree_setattr(
-        rnode, VMM_DEVICE_TREE_MANIFEST_TYPE_ATTR_NAME, (void *)mainfest_type, VMM_DEVICE_TREE_ATTRTYPE_STRING, strlen(mainfest_type) + 1, FALSE); /**< FALSE)成员 */
+        rnode, VMM_DEVICE_TREE_MANIFEST_TYPE_ATTR_NAME, (void *)mainfest_type, VMM_DEVICE_TREE_ATTRTYPE_STRING, strlen(mainfest_type) + 1, FALSE);
 
-    if (rc) {
-        goto failed_delnode; /**< failed_delnode成员 */
+    if (rc != 0) {
+        goto failed_delnode;
     }
 
     /* Set address type */
     rc = vmm_device_tree_setattr(
-        rnode, VMM_DEVICE_TREE_ADDRESS_TYPE_ATTR_NAME, (void *)address_type, VMM_DEVICE_TREE_ATTRTYPE_STRING, strlen(address_type) + 1, FALSE); /**< FALSE)成员 */
+        rnode, VMM_DEVICE_TREE_ADDRESS_TYPE_ATTR_NAME, (void *)address_type, VMM_DEVICE_TREE_ATTRTYPE_STRING, strlen(address_type) + 1, FALSE);
 
-    if (rc) {
-        goto failed_delnode; /**< failed_delnode成员 */
+    if (rc != 0) {
+        goto failed_delnode;
     }
 
     /* Set compatible */
-    if (compatible) {
+    if (compatible != NULL) {
         rc = vmm_device_tree_setattr(
-            rnode, VMM_DEVICE_TREE_COMPATIBLE_ATTR_NAME, (void *)compatible, VMM_DEVICE_TREE_ATTRTYPE_STRING, compatible_len, FALSE); /**< FALSE)成员 */
+            rnode, VMM_DEVICE_TREE_COMPATIBLE_ATTR_NAME, (void *)compatible, VMM_DEVICE_TREE_ATTRTYPE_STRING, compatible_len, FALSE);
 
-        if (rc) {
-            goto failed_delnode; /**< failed_delnode成员 */
+        if (rc != 0) {
+            goto failed_delnode;
         }
     }
 
     /* Set guest physical address */
     rc = vmm_device_tree_setattr(
-        rnode, VMM_DEVICE_TREE_GUEST_PHYS_ATTR_NAME, &guest_physical_addr, VMM_DEVICE_TREE_ATTRTYPE_PHYSADDR, sizeof(guest_physical_addr), FALSE); /**< FALSE)成员 */
+        rnode, VMM_DEVICE_TREE_GUEST_PHYS_ATTR_NAME, &guest_physical_addr, VMM_DEVICE_TREE_ATTRTYPE_PHYSADDR, sizeof(guest_physical_addr), FALSE);
 
-    if (rc) {
-        goto failed_delnode; /**< failed_delnode成员 */
+    if (rc != 0) {
+        goto failed_delnode;
     }
 
     if (!strcmp(mainfest_type, VMM_DEVICE_TREE_MANIFEST_TYPE_VAL_REAL)) {
         /* Set host physical address */
         rc = vmm_device_tree_setattr(
-            rnode, VMM_DEVICE_TREE_HOST_PHYS_ATTR_NAME, &hphys_addr, VMM_DEVICE_TREE_ATTRTYPE_PHYSADDR, sizeof(hphys_addr), FALSE); /**< FALSE)成员 */
+            rnode, VMM_DEVICE_TREE_HOST_PHYS_ATTR_NAME, &hphys_addr, VMM_DEVICE_TREE_ATTRTYPE_PHYSADDR, sizeof(hphys_addr), FALSE);
 
-        if (rc) {
-            goto failed_delnode; /**< failed_delnode成员 */
+        if (rc != 0) {
+            goto failed_delnode;
         }
     } else if (!strcmp(mainfest_type, VMM_DEVICE_TREE_MANIFEST_TYPE_VAL_ALIAS)) {
         /* Set alias physical address */
         rc = vmm_device_tree_setattr(
-            rnode, VMM_DEVICE_TREE_ALIAS_PHYS_ATTR_NAME, &alias_physical_addr, VMM_DEVICE_TREE_ATTRTYPE_PHYSADDR, sizeof(alias_physical_addr), FALSE); /**< FALSE)成员 */
+            rnode, VMM_DEVICE_TREE_ALIAS_PHYS_ATTR_NAME, &alias_physical_addr, VMM_DEVICE_TREE_ATTRTYPE_PHYSADDR, sizeof(alias_physical_addr), FALSE);
 
-        if (rc) {
-            goto failed_delnode; /**< failed_delnode成员 */
+        if (rc != 0) {
+            goto failed_delnode;
         }
+    } else {
     }
 
     /* Set physical size */
-    rc = vmm_device_tree_setattr(rnode, VMM_DEVICE_TREE_PHYS_SIZE_ATTR_NAME, &phys_size, VMM_DEVICE_TREE_ATTRTYPE_PHYSSIZE, sizeof(phys_size), FALSE); /**< FALSE)成员 */
+    rc = vmm_device_tree_setattr(rnode, VMM_DEVICE_TREE_PHYS_SIZE_ATTR_NAME, &phys_size, VMM_DEVICE_TREE_ATTRTYPE_PHYSSIZE, sizeof(phys_size), FALSE);
 
-    if (rc) {
-        goto failed_delnode; /**< failed_delnode成员 */
+    if (rc != 0) {
+        goto failed_delnode;
     }
 
     /* Set alignment order */
     rc = vmm_device_tree_setattr(
-        rnode, VMM_DEVICE_TREE_ALIGN_ORDER_ATTR_NAME, &align_order, VMM_DEVICE_TREE_ATTRTYPE_UINT32, sizeof(align_order), FALSE); /**< FALSE)成员 */
+        rnode, VMM_DEVICE_TREE_ALIGN_ORDER_ATTR_NAME, &align_order, VMM_DEVICE_TREE_ATTRTYPE_UINT32, sizeof(align_order), FALSE);
 
-    if (rc) {
-        goto failed_delnode; /**< failed_delnode成员 */
+    if (rc != 0) {
+        goto failed_delnode;
     }
 
     /* Add region */
-    rc = region_add(guest, rnode, &reg, rprivate, FALSE); /**< FALSE)成员 */
+    rc = region_add(guest, rnode, &reg, rprivate, FALSE);
 
-    if (rc) {
-        goto failed_delnode; /**< failed_delnode成员 */
+    if (rc != 0) {
+        goto failed_delnode;
     }
 
     /* Mark this region as dynamically added */
-    reg->flags |= VMM_REGION_IS_DYNAMIC; /**< VMM_REGION_IS_DYNAMIC成员 */
+    reg->flags |= VMM_REGION_IS_DYNAMIC;
 
-    return VMM_OK; /**< VMM_OK成员 */
+    return VMM_OK;
 
 failed_delnode:
     vmm_device_tree_delnode(rnode);
 failed:
-    return rc; /**< rc */
+    return rc;
 }
 
 /**
@@ -1546,7 +1590,7 @@ int vmm_guest_del_region(struct vmm_guest *guest, struct vmm_region *reg, bool d
     /* Delete region */
     rc    = region_del(guest, reg, TRUE, FALSE);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -1572,7 +1616,7 @@ int vmm_guest_address_space_init(struct vmm_guest *guest)
 
     /* Sanity Check */
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     if (guest->addr_space.initialized) {
@@ -1611,7 +1655,7 @@ int vmm_guest_address_space_init(struct vmm_guest *guest)
     {
         rc = region_add(guest, rnode, NULL, NULL, TRUE);
 
-        if (rc) {
+        if (rc != 0) {
             vmm_device_tree_dref_node(rnode);
             return rc;
         }
@@ -1624,8 +1668,8 @@ int vmm_guest_address_space_init(struct vmm_guest *guest)
      * Notify the listeners that init is complete.
      * No locks taken at this point.
      */
-    evt.guest           = guest;
-    evt.data            = NULL;
+    evt.guest               = guest;
+    evt.data                = NULL;
     vmm_blocking_notifier_call(&guest_address_space_notifier_chain, VMM_GUEST_ADDRESS_SPACE_EVENT_INIT, &evt);
 
     return VMM_OK;
@@ -1641,7 +1685,7 @@ int vmm_guest_address_space_deinit(struct vmm_guest *guest)
     int                                  rc;
     irq_flags_t                          flags;
     vmm_rwlock_t                        *root_lock;
-    red_black_root_t               *root;
+    red_black_root_t                    *root;
     double_list_t                       *root_plist;
     struct vmm_guest_address_space      *addr_space;
     struct vmm_region                   *reg = NULL;
@@ -1649,27 +1693,27 @@ int vmm_guest_address_space_deinit(struct vmm_guest *guest)
 
     /* Sanity Check */
     if (!guest) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
-    addr_space    = &guest->addr_space;
+    addr_space = &guest->addr_space;
 
     /*
      * About to deinit the guest address space. Regions
      * are still valid. Handler should take care of
      * internal locking, none taken at this point.
      */
-    evt.guest = guest;
-    evt.data  = NULL;
+    evt.guest  = guest;
+    evt.data   = NULL;
     vmm_blocking_notifier_call(&guest_address_space_notifier_chain, VMM_GUEST_ADDRESS_SPACE_EVENT_DEINIT, &evt);
 
     /* Mark address space as uninitialized */
     addr_space->initialized = FALSE;
 
     /* One-by-one remove all io regions in reverse probing order */
-    root                = &addr_space->reg_iotree;
-    root_plist          = &addr_space->reg_ioprobe_list;
-    root_lock           = &addr_space->reg_iotree_lock;
+    root                    = &addr_space->reg_iotree;
+    root_plist              = &addr_space->reg_ioprobe_list;
+    root_lock               = &addr_space->reg_iotree_lock;
     vmm_write_lock_irq_save_lite(root_lock, flags);
 
     while (!list_empty(root_plist)) {
@@ -1718,7 +1762,7 @@ int vmm_guest_address_space_deinit(struct vmm_guest *guest)
     guest->addr_space.device_emulate_private = NULL;
 
     /* De-reference address space node */
-    if (guest->addr_space.node) {
+    if (guest->addr_space.node != NULL) {
         vmm_device_tree_dref_node(guest->addr_space.node);
         guest->addr_space.node = NULL;
     }

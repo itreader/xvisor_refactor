@@ -80,18 +80,53 @@ static struct gic_chip_data gic_data[GIC_MAX_NR];
 #define gic_write(val, addr) vmm_writel_relaxed((val), (void *)(addr))
 #define gic_read(addr)       vmm_readl_relaxed((void *)(addr))
 
+/**
+ * @brief 在分发器位图寄存器中置位某中断对应的位
+ *
+ * @details GIC 分发器中同类寄存器按 32 个中断一个字组织：用中断号除以
+ *          32 定位字偏移，用中断号对 32 取模定位位号，然后把该位写入
+ *          dist_base + offset 处。写入采用 relaxed 语义。offset 通常为
+ *          GICD_ENABLE_SET/CLEAR 或 ACTIVE_SET/CLEAR。
+ *
+ * @param[in] gic GIC 实例
+ * @param[in] d 主机中断描述符，使用 hw_irq_num
+ * @param[in] offset 寄存器组相对分发器基址的偏移
+ */
 static void gic_poke_irq(struct gic_chip_data *gic, vmm_host_irq_t *d, uint32_t offset)
 {
     uint32_t mask = 1 << (d->hw_irq_num % 32);
     gic_write(mask, gic->dist_base + offset + (d->hw_irq_num / 32) * 4);
 }
 
+/**
+ * @brief 读取分发器位图寄存器中某中断对应的位
+ *
+ * @details 与 gic_poke_irq 相同的定位方式，读出后只返回目标位。
+ *
+ * @param[in] gic GIC 实例
+ * @param[in] d 主机中断描述符，使用 hw_irq_num
+ * @param[in] offset 寄存器组相对分发器基址的偏移
+ *
+ * @return 该位为 1 时返回 1，否则返回 0
+ */
 static int gic_peek_irq(struct gic_chip_data *gic, vmm_host_irq_t *d, uint32_t offset)
 {
     uint32_t mask = 1 << (d->hw_irq_num % 32);
     return !!(gic_read(gic->dist_base + offset + (d->hw_irq_num / 32) * 4) & mask);
 }
 
+/**
+ * @brief 从 CPU 接口读取并应答当前最高优先级中断
+ *
+ * @details 读 GICC_INTACK 并取低 10 位得到中断号；小于 1021 的中断号
+ *          经 IRQ 域换算为主机中断号，1021..1023 属于特殊/虚假中断，
+ *          映射为 UINT_MAX。固定使用 gic_data[0] 的 CPU 接口。
+ *
+ * @param[in] cpu_irq_nr 平台给出的 CPU 中断号（本实现未使用）
+ * @param[in] prev_irq 上一次处理的中断号（本实现未使用）
+ *
+ * @return 主机中断号；无有效中断时返回 UINT_MAX
+ */
 static uint32_t gic_active_irq(uint32_t cpu_irq_nr, uint32_t prev_irq)
 {
     uint32_t ret = gic_read(gic_data[0].cpu_base + GICC_INTACK) & 0x3FF;
@@ -105,16 +140,40 @@ static uint32_t gic_active_irq(uint32_t cpu_irq_nr, uint32_t prev_irq)
     return ret;
 }
 
+/**
+ * @brief 屏蔽 GIC 中断
+ *
+ * @details 向 GICD_ENABLE_CLEAR 的对应位写 1，由分发器关闭该中断。
+ *
+ * @param[in] d 主机中断描述符
+ */
 static void gic_mask_irq(vmm_host_irq_t *d)
 {
     gic_poke_irq(vmm_host_irq_get_chip_data(d), d, GICD_ENABLE_CLEAR);
 }
 
+/**
+ * @brief 使能 GIC 中断
+ *
+ * @details 向 GICD_ENABLE_SET 的对应位写 1。
+ *
+ * @param[in] d 主机中断描述符
+ */
 static void gic_unmask_irq(vmm_host_irq_t *d)
 {
     gic_poke_irq(vmm_host_irq_get_chip_data(d), d, GICD_ENABLE_SET);
 }
 
+/**
+ * @brief GIC 中断处理结束
+ *
+ * @details 把硬件中断号写入 GICC_EOI 完成第一级应答。若实例处于
+ *          EOImode=1（拆分优先级下降与去激活），且该中断未路由给客户
+ *          机，则再写 GICC2_DIR 完成去激活。路由给客户机的中断由客户
+ *          机负责后续去激活。
+ *
+ * @param[in] d 主机中断描述符
+ */
 static void gic_eoi_irq(vmm_host_irq_t *d)
 {
     struct gic_chip_data *gic = vmm_host_irq_get_chip_data(d);
@@ -126,6 +185,19 @@ static void gic_eoi_irq(vmm_host_irq_t *d)
     }
 }
 
+/**
+ * @brief 设置 GIC 中断的触发方式
+ *
+ * @details SGU（中断号小于 16）的配置不可改，直接返回错误；仅支持
+ *          电平高有效与上升沿两种类型。按规范要求，若该中断当前已
+ *          使能则先通过 ENABLE_CLEAR 关闭，修改 GICD_CONFIG 中 2 位
+ *          配置字段（每 16 个中断一个字），再恢复使能。
+ *
+ * @param[in] d 主机中断描述符
+ * @param[in] type 目标触发类型
+ *
+ * @return 0 表示成功；SGI 或类型不受支持时返回 VMM_ERR_INVALID
+ */
 static int gic_set_type(vmm_host_irq_t *d, uint32_t type)
 {
     struct gic_chip_data *gic        = vmm_host_irq_get_chip_data(d);
@@ -173,6 +245,17 @@ static int gic_set_type(vmm_host_irq_t *d, uint32_t type)
 }
 
 #ifdef CONFIG_SMP
+/**
+ * @brief 发送软件生成中断（SGI）作为 IPI
+ *
+ * @details 取 CPU 位图的第一个机器字，先执行 arch_wmb 保证此前对普通
+ *          内存的写入对其他 CPU 可见，然后向 GIC0 的 GICD_SOFTINT 写入
+ *          “目标 CPU 位图左移 16 位 | 中断号”。仅支持单字（最多 8 个
+ *          CPU）的位图。仅在 CONFIG_SMP 下编译。
+ *
+ * @param[in] d 主机中断描述符，hw_irq_num 为 SGI 号
+ * @param[in] mask 目标 CPU 位图
+ */
 static void gic_raise(vmm_host_irq_t *d, const vmm_cpumask_t *mask)
 {
     uint64_t map = *vmm_cpumask_bits(mask);
@@ -187,6 +270,21 @@ static void gic_raise(vmm_host_irq_t *d, const vmm_cpumask_t *mask)
     gic_write(map << 16 | d->hw_irq_num, gic_data[0].dist_base + GICD_SOFTINT);
 }
 
+/**
+ * @brief 设置中断的目标 CPU
+ *
+ * @details 取掩码中的第一个 CPU 作为目标，GICv2 每个目标寄存器容纳
+ *          4 个中断、每个中断 8 位，因此按 hw_irq_num & ~3 定位寄存器、
+ *          按 (hw_irq_num % 4) * 8 定位字节，先清除该字节再写入目标
+ *          CPU 位。CPU 编号须小于 8。force 参数被忽略，且不支持多于
+ *          一个目标 CPU。仅在 CONFIG_SMP 下编译。
+ *
+ * @param[in] d 主机中断描述符
+ * @param[in] mask_val 目标 CPU 位图
+ * @param[in] force 是否强制设置（本实现未使用）
+ *
+ * @return 0 表示成功，VMM_ERR_INVALID 表示目标 CPU 编号超出 8
+ */
 static int gic_set_affinity(vmm_host_irq_t *d, const vmm_cpumask_t *mask_val, bool force)
 {
     virtual_addr_t        reg;
@@ -210,6 +308,21 @@ static int gic_set_affinity(vmm_host_irq_t *d, const vmm_cpumask_t *mask_val, bo
 }
 #endif
 
+/**
+ * @brief 查询路由中断在物理 GIC 上的状态
+ *
+ * @details 按 mask 逐项检查：PENDING 读 GICD_ENABLE_SET 对应位，
+ *          ACTIVE 读 GICD_ACTIVE_SET 对应位，MASKED 则取
+ *          GICD_ENABLE_SET 对应位的反。返回实际成立的状态位集合。
+ *
+ * @param[in] d 主机中断描述符
+ * @param[in] mask 需要查询的状态位组合
+ *
+ * @return 由 VMM_ROUTED_IRQ_STATE_* 组成的已成立状态
+ *
+ * @note 查询 PENDING 时读取的是使能寄存器而不是 GICD_PENDING_SET；
+ *       属代码现状，本批仅登记不改。
+ */
 static uint32_t gic_irq_get_routed_state(vmm_host_irq_t *d, uint32_t mask)
 {
     uint32_t              val = 0;
@@ -230,6 +343,20 @@ static uint32_t gic_irq_get_routed_state(vmm_host_irq_t *d, uint32_t mask)
     return val;
 }
 
+/**
+ * @brief 设置路由中断在物理 GIC 上的状态
+ *
+ * @details 按 mask 逐项处理：PENDING 依据 val 置位或清除 ENABLE 位，
+ *          ACTIVE 依据 val 置位或清除 ACTIVE 位，MASKED 则以相反方式
+ *          操作 ENABLE 位（要求屏蔽则清除使能）。
+ *
+ * @param[in] d 主机中断描述符
+ * @param[in] val 目标状态位集合
+ * @param[in] mask 需要修改的状态位组合
+ *
+ * @note 设置 PENDING 时操作的是使能寄存器而不是 GICD_PENDING_SET；
+ *       属代码现状，本批仅登记不改。
+ */
 static void gic_irq_set_routed_state(vmm_host_irq_t *d, uint32_t val, uint32_t mask)
 {
     struct gic_chip_data *gic = vmm_host_irq_get_chip_data(d);
@@ -247,6 +374,19 @@ static void gic_irq_set_routed_state(vmm_host_irq_t *d, uint32_t val, uint32_t m
     }
 }
 
+/**
+ * @brief 级联 GIC 的父中断处理函数
+ *
+ * @details 从 CPU 接口读取中断号：1023 表示虚假中断，直接返回
+ *          VMM_IRQ_NONE；否则换算为主机中断号，仅当硬件中断号位于
+ *          32..1020（SPI 范围）时调用通用中断执行框架分发，SGI/PPI
+ *          不由级联路径处理。
+ *
+ * @param[in] irq 父控制器中断号（本实现未使用）
+ * @param[in] dev 注册时传入的 gic_chip_data 指针
+ *
+ * @return 虚假中断返回 VMM_IRQ_NONE，其余返回 VMM_IRQ_HANDLED
+ */
 static vmm_irq_return_t gic_handle_cascade_irq(int irq, void *dev)
 {
     struct gic_chip_data *gic = dev;
@@ -281,6 +421,15 @@ static vmm_host_irq_chip_t gic_chip = {
     .irq_set_routed_state = gic_irq_set_routed_state,
 };
 
+/**
+ * @brief 把从 GIC 级联到父中断
+ *
+ * @details 以对应 gic_chip_data 为私有数据在 irq 上注册级联处理函数；
+ *          实例号越界或注册失败都视为不可恢复错误，直接 BUG()。
+ *
+ * @param[in] gic_nr GIC 实例编号
+ * @param[in] irq 父控制器上的中断号
+ */
 static void __init gic_cascade_irq(uint32_t gic_nr, uint32_t irq)
 {
     if (gic_nr >= GIC_MAX_NR) {
@@ -292,6 +441,18 @@ static void __init gic_cascade_irq(uint32_t gic_nr, uint32_t irq)
     }
 }
 
+/**
+ * @brief 初始化 GIC 分发器
+ *
+ * @details 先关闭中断分发，然后把 32 号以上的 SPI 全部配置为电平
+ *          高有效、目标 CPU 为当前 CPU（8 位掩码按字节复制），所有
+ *          中断优先级设为 0xa0，并关闭全部中断。随后为全部中断号建立
+ *          域映射：小于 32 的 SGI/PPI 使用 per-CPU 处理方式，其中
+ *          小于 16 的 SGI 额外标记为 IPI；SPI 使用 fast-EOI 方式。
+ *          最后重新打开中断分发。
+ *
+ * @param[in] gic GIC 实例
+ */
 static void __init gic_dist_init(struct gic_chip_data *gic)
 {
     int            hirq;
@@ -364,6 +525,16 @@ static void __init gic_dist_init(struct gic_chip_data *gic)
     gic_write(1, base + GICD_CTRL);
 }
 
+/**
+ * @brief 初始化当前 CPU 的 GIC CPU 接口
+ *
+ * @details 关闭本 CPU 上全部 banked 的 SGI/PPI 中断，把 PPI/SGI 优先级
+ *          设为 0xa0，设置优先级掩码 GICC_PRIMASK 为 0xf0，最后打开
+ *          CPU 接口：eoimode 为真时同时置位 bit0 与 bit9（拆分 EOI），
+ *          否则只置位 bit0。
+ *
+ * @param[in] gic GIC 实例
+ */
 static void gic_cpu_init(struct gic_chip_data *gic)
 {
     int i;
@@ -390,6 +561,24 @@ static void gic_cpu_init(struct gic_chip_data *gic)
     }
 }
 
+/**
+ * @brief 解析 GIC 设备树的三单元中断描述
+ *
+ * @details 要求描述属于本域节点且单元数不少于 3。第一单元为类型
+ *          （0 表示 SPI，1 表示 PPI），第二单元为类型内序号，第三单元
+ *          为触发类型。硬件中断号先加 16 跳过 SGI，SPI 还要再加 16
+ *          跳过 PPI，从而得到 GIC 中断 ID。输出类型只保留
+ *          VMM_IRQ_TYPE_SENSE_MASK 内的位。
+ *
+ * @param[in] d 目标 IRQ 域
+ * @param[in] controller 中断控制器节点
+ * @param[in] intspec 中断描述数组
+ * @param[in] intsize 描述单元个数
+ * @param[out] out_hw_irq 计算出的硬件中断号
+ * @param[out] out_type 中断触发类型
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_INVALID 表示节点或单元数不合法
+ */
 static int gic_of_xlate(
     struct vmm_host_irq_domain *d, vmm_device_tree_node_t *controller, const uint32_t *intspec, uint32_t intsize, uint64_t *out_hw_irq,
     uint32_t *out_type)
@@ -419,6 +608,17 @@ static struct vmm_host_irq_domain_ops gic_ops = {
     .xlate = gic_of_xlate,
 };
 
+/**
+ * @brief CPU 上线时初始化其 GIC CPU 接口
+ *
+ * @details 对 gic_data[0] 调用 gic_cpu_init，使新上线 CPU 的 SGI/PPI
+ *          处于已知状态并打开 CPU 接口。
+ *
+ * @param[in] cpu_hotplug 热插拔通知对象（未使用）
+ * @param[in] cpu 上线的 CPU 编号（未使用）
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int gic_startup(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     gic_cpu_init(&gic_data[0]);
@@ -432,6 +632,24 @@ static vmm_cpu_hotplug_notify_t gic_cpu_hotplug = {
     .startup = gic_startup,
 };
 
+/**
+ * @brief 初始化一个 GIC 实例的基址与中断域
+ *
+ * @details 实例号越界为致命错误。主 GIC（0 号）的硬件中断基址跳过
+ *          16 个 SGI，次级 GIC 再跳过 16 个 PPI。读取 GICD_CTR 低 5 位
+ *          得到中断行数并换算为 (n+1)*32，上限 1020。随后创建域并依次
+ *          初始化分发器与 CPU 接口。
+ *
+ * @param[in] node 设备树节点
+ * @param[in] gic_nr GIC 实例编号
+ * @param[in] eoimode 是否使用拆分 EOI 模式
+ * @param[in] irq_start IRQ 域起始号
+ * @param[in] cpu_base CPU 接口虚拟基址
+ * @param[in] cpu2_base 虚拟 CPU 接口（去激活寄存器）基址
+ * @param[in] dist_base 分发器虚拟基址
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_FAIL 表示域创建失败
+ */
 static int __init gic_init_bases(
     vmm_device_tree_node_t *node, uint32_t gic_nr, bool eoimode, uint32_t irq_start, virtual_addr_t cpu_base, virtual_addr_t cpu2_base,
     virtual_addr_t dist_base)
@@ -477,6 +695,26 @@ static int __init gic_init_bases(
     return VMM_OK;
 }
 
+/**
+ * @brief 由设备树初始化一个 GIC 实例
+ *
+ * @details 映射分发器（reg 0）与 CPU 接口（reg 1）；再尝试映射 reg 4
+ *          作为虚拟 CPU 接口，失败时按 CPU 接口区域大小推断偏移
+ *          （>=0x20000 加 0x10000，>=0x2000 加 0x1000，否则为 0）。
+ *          读取可选 "irq_start" 后调用 gic_init_bases。存在父节点时按
+ *          "parent_irq"（缺省 1020）级联，否则注册全局 active IRQ 回调；
+ *          最后注册 CPU 热插拔通知。
+ *
+ * @param[in] node 设备树节点
+ * @param[in] parent 父中断控制器节点，NULL 表示根控制器
+ * @param[in] eoimode 是否使用拆分 EOI 模式
+ *
+ * @return VMM_OK 表示成功；节点为空、映射或解析失败、域创建失败、
+ *         热插拔注册失败时返回相应错误码
+ *
+ * @note 前两次 request_regmap 失败只 WARN 不返回，仍会继续使用可能
+ *       无效的基址；属代码现状，本批仅登记不改。
+ */
 static int __init gic_device_tree_init(vmm_device_tree_node_t *node, vmm_device_tree_node_t *parent, bool eoimode)
 {
     int             rc;
@@ -539,11 +777,30 @@ static int __init gic_device_tree_init(vmm_device_tree_node_t *node, vmm_device_
     return vmm_cpu_hotplug_register(&gic_cpu_hotplug, FALSE);
 }
 
+/**
+ * @brief GIC（非拆分 EOI）探测入口
+ *
+ * @details 以 parent 为 NULL、eoimode 为 FALSE 调用 gic_device_tree_init。
+ *
+ * @param[in] node 设备树节点
+ *
+ * @return 同 gic_device_tree_init 的返回值
+ */
 static int __init gic_init(vmm_device_tree_node_t *node)
 {
     return gic_device_tree_init(node, NULL, FALSE);
 }
 
+/**
+ * @brief GIC（拆分 EOI 模式）探测入口
+ *
+ * @details 以 parent 为 NULL、eoimode 为 TRUE 调用 gic_device_tree_init，
+ *          适用于 Cortex-A15/GIC-400 这类支持 EOImode 的控制器。
+ *
+ * @param[in] node 设备树节点
+ *
+ * @return 同 gic_device_tree_init 的返回值
+ */
 static int __init gic_eoimode_init(vmm_device_tree_node_t *node)
 {
     return gic_device_tree_init(node, NULL, TRUE);

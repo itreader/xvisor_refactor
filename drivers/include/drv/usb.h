@@ -17,7 +17,7 @@
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  * @file usb.h
- * @author Anup Patel (anup@brainfault.org)
+ * @author Anup Patel (anupbrainfault.org)
  * @brief Interface to the USB core framework.
  */
 
@@ -174,17 +174,19 @@ struct usb_device {
 #define interface_to_usbdev(_i) to_usb_device((_i)->dev.parent)
 
 /**
- * usb_get_device_state - get device's current state (usbcore, hcds)
- * @udev: pointer to device whose state is needed
+ * @brief get device's current state (usbcore, hcds)
+ *
+ * - udev：pointer to device whose state is needed
  *
  * Note: This can be called from any context.
  */
 enum usb_device_state usb_get_device_state(struct usb_device *udev);
 
 /**
- * usb_set_device_state - change a device's current state (usbcore, hcds)
- * @udev: pointer to device whose state should be changed
- * @new_state: new state value to be stored
+ * @brief change a device's current state (usbcore, hcds)
+ *
+ * - udev：pointer to device whose state should be changed
+ * - new_state：new state value to be stored
  *
  * udev->state is _not_ fully protected by the device lock.  Although
  * most transitions are made only while holding the lock, the state can
@@ -207,10 +209,11 @@ enum usb_device_state usb_get_device_state(struct usb_device *udev);
 void usb_set_device_state(struct usb_device *udev, enum usb_device_state new_state);
 
 /**
- * usb_alloc_device - usb device constructor (usbcore-internal)
- * @parent: hub to which device is connected; null to allocate a root hub
- * @hcd: pointer to the HCD representing the controller
- * @port: one-based index of port; ignored for root hubs
+ * @brief usb device constructor (usbcore-internal)
+ *
+ * - parent：hub to which device is connected; null to allocate a root hub
+ * - hcd：pointer to the HCD representing the controller
+ * - port：one-based index of port; ignored for root hubs
  *
  * Only hub drivers (including virtual root hub drivers for host
  * controllers) should ever call this.
@@ -220,25 +223,28 @@ void usb_set_device_state(struct usb_device *udev, enum usb_device_state new_sta
 struct usb_device *usb_alloc_device(struct usb_device *parent, struct usb_hcd *hcd, unsigned port);
 
 /**
- * usb_ref_device - increment reference count of usb device
- * @dev: the usb_device structure of existing device
+ * @brief increment reference count of usb device
+ *
+ * - dev：the usb_device structure of existing device
  *
  * Note: This can be called from any context.
  */
 void usb_ref_device(struct usb_device *dev);
 
 /**
- * usb_dref_device - de-refernce the usb device
- * @dev: the usb_device structure of existing device
+ * @brief de-refernce the usb device
+ *
+ * - dev：the usb_device structure of existing device
  *
  * Note: This should be called from Thread (or Orphan) context.
  */
 void usb_dref_device(struct usb_device *dev);
 
 /**
- * usb_find_child - find child device of a usb device (usbcore, hcds)
- * @hdev: USB device whose child is needed
- * @port1: port number to look for
+ * @brief find child device of a usb device (usbcore, hcds)
+ *
+ * - hdev：USB device whose child is needed
+ * - port1：port number to look for
  *
  * Note: This can be called from any context.
  */
@@ -246,19 +252,19 @@ struct usb_device *usb_find_child(struct usb_device *hdev, int port1);
 
 /**
  * Get USB2 HUB address and port of given usb device (usbcore, hcds)
- * @dev: USB device whose parent address and port is needed
- * @hub_addr: address of hub
- * @hub_port: port of hub
+ * - dev：USB device whose parent address and port is needed
+ * - hub_addr：address of hub
+ * - hub_port：port of hub
  *
  * Note: This can be called from any context.
  */
 int usb_get_usb2_hub_address_port(struct usb_device *dev, uint8_t *hub_addr, uint8_t *hub_port);
 
 /**
- * usb_hub_for_each_child - iterate over all child devices
- * @hdev:  parent USB device
- * @port1: portnum associated with child device
- * @child: child device pointer
+ * @brief iterate over all child devices
+ * - hdev：parent USB device
+ * - port1：portnum associated with child device
+ * - child：child device pointer
  */
 #define usb_for_each_child(hdev, port1, child)                                                                                                       \
     for (port1 = 1, child = usb_find_child(hdev, port1); port1 <= hdev->maxchild; child = usb_find_child(hdev, ++port1))
@@ -268,33 +274,34 @@ int usb_get_usb2_hub_address_port(struct usb_device *dev, uint8_t *hub_addr, uin
  *-------------------------------------------------------------------*/
 
 /**
- * struct usb_device_id - identifies USB devices for probing and hotplugging
- * @match_flags: Bit mask controlling of the other fields are used to match
+ * @brief identifies USB devices for probing and hotplugging
+ *
+ * - match_flags：Bit mask controlling of the other fields are used to match
  *  against new devices.  Any field except for driver_info may be used,
  *  although some only make sense in conjunction with other fields.
  *  This is usually set by a USB_DEVICE_*() macro, which sets all
  *  other fields in this structure except for driver_info.
- * @idVendor: USB vendor ID for a device; numbers are assigned
+ * - idVendor：USB vendor ID for a device; numbers are assigned
  *  by the USB forum to its members.
- * @idProduct: Vendor-assigned product ID.
- * @bcdDevice_lo: Low end of range of vendor-assigned product version numbers.
+ * - idProduct：Vendor-assigned product ID.
+ * - bcdDevice_lo：Low end of range of vendor-assigned product version numbers.
  *  This is also used to identify individual product versions, for
  *  a range consisting of a single device.
- * @bcdDevice_hi: High end of version number range.  The range of product
+ * - bcdDevice_hi：High end of version number range.  The range of product
  *  versions is inclusive.
- * @bDeviceClass: Class of device; numbers are assigned
+ * - bDeviceClass：Class of device; numbers are assigned
  *  by the USB forum.  Products may choose to implement classes,
  *  or be vendor-specific.  Device classes specify behavior of all
  *  the interfaces on a devices.
- * @bDeviceSubClass: Subclass of device; associated with bDeviceClass.
- * @bDeviceProtocol: Protocol of device; associated with bDeviceClass.
- * @bInterfaceClass: Class of interface; numbers are assigned
+ * - bDeviceSubClass：Subclass of device; associated with bDeviceClass.
+ * - bDeviceProtocol：Protocol of device; associated with bDeviceClass.
+ * - bInterfaceClass：Class of interface; numbers are assigned
  *  by the USB forum.  Products may choose to implement classes,
  *  or be vendor-specific.  Interface classes specify behavior only
  *  of a given interface; other interfaces may support other classes.
- * @bInterfaceSubClass: Subclass of interface; associated with bInterfaceClass.
- * @bInterfaceProtocol: Protocol of interface; associated with bInterfaceClass.
- * @driver_info: Holds information used by the driver.  Usually it holds
+ * - bInterfaceSubClass：Subclass of interface; associated with bInterfaceClass.
+ * - bInterfaceProtocol：Protocol of interface; associated with bInterfaceClass.
+ * - driver_info：Holds information used by the driver.  Usually it holds
  *  a pointer to a descriptor understood by the driver, or perhaps
  *  device flags.
  *
@@ -358,20 +365,22 @@ struct usb_device_id {
 #define USB_DEVICE_ID_MATCH_INT_INFO           (USB_DEVICE_ID_MATCH_INT_CLASS | USB_DEVICE_ID_MATCH_INT_SUBCLASS | USB_DEVICE_ID_MATCH_INT_PROTOCOL)
 
 /**
- * USB_DEVICE - macro used to describe a specific usb device
- * @vend: the 16 bit USB Vendor ID
- * @prod: the 16 bit USB Product ID
+ * @brief macro used to describe a specific usb device
+ *
+ * - vend：the 16 bit USB Vendor ID
+ * - prod：the 16 bit USB Product ID
  *
  * This macro is used to create a struct usb_device_id that matches a
  * specific device.
  */
 #define USB_DEVICE(vend, prod)                 .match_flags = USB_DEVICE_ID_MATCH_DEVICE, .idVendor = (vend), .idProduct = (prod)
 /**
- * USB_DEVICE_VER - describe a specific usb device with a version range
- * @vend: the 16 bit USB Vendor ID
- * @prod: the 16 bit USB Product ID
- * @lo: the bcdDevice_lo value
- * @hi: the bcdDevice_hi value
+ * @brief describe a specific usb device with a version range
+ *
+ * - vend：the 16 bit USB Vendor ID
+ * - prod：the 16 bit USB Product ID
+ * - lo：the bcdDevice_lo value
+ * - hi：the bcdDevice_hi value
  *
  * This macro is used to create a struct usb_device_id that matches a
  * specific device, with a version range.
@@ -380,10 +389,11 @@ struct usb_device_id {
     .match_flags = USB_DEVICE_ID_MATCH_DEVICE_AND_VERSION, .idVendor = (vend), .idProduct = (prod), .bcdDevice_lo = (lo), .bcdDevice_hi = (hi)
 
 /**
- * USB_DEVICE_INTERFACE_PROTOCOL - describe a usb device with a specific interface protocol
- * @vend: the 16 bit USB Vendor ID
- * @prod: the 16 bit USB Product ID
- * @pr: bInterfaceProtocol value
+ * @brief describe a usb device with a specific interface protocol
+ *
+ * - vend：the 16 bit USB Vendor ID
+ * - prod：the 16 bit USB Product ID
+ * - pr：bInterfaceProtocol value
  *
  * This macro is used to create a struct usb_device_id that matches a
  * specific interface protocol of devices.
@@ -392,10 +402,11 @@ struct usb_device_id {
     .match_flags = USB_DEVICE_ID_MATCH_DEVICE | USB_DEVICE_ID_MATCH_INT_PROTOCOL, .idVendor = (vend), .idProduct = (prod), .bInterfaceProtocol = (pr)
 
 /**
- * USB_DEVICE_INTERFACE_NUMBER - describe a usb device with a specific interface number
- * @vend: the 16 bit USB Vendor ID
- * @prod: the 16 bit USB Product ID
- * @num: bInterfaceNumber value
+ * @brief describe a usb device with a specific interface number
+ *
+ * - vend：the 16 bit USB Vendor ID
+ * - prod：the 16 bit USB Product ID
+ * - num：bInterfaceNumber value
  *
  * This macro is used to create a struct usb_device_id that matches a
  * specific interface number of devices.
@@ -404,10 +415,11 @@ struct usb_device_id {
     .match_flags = USB_DEVICE_ID_MATCH_DEVICE | USB_DEVICE_ID_MATCH_INT_NUMBER, .idVendor = (vend), .idProduct = (prod), .bInterfaceNumber = (num)
 
 /**
- * USB_DEVICE_INFO - macro used to describe a class of usb devices
- * @cl: bDeviceClass value
- * @sc: bDeviceSubClass value
- * @pr: bDeviceProtocol value
+ * @brief macro used to describe a class of usb devices
+ *
+ * - cl：bDeviceClass value
+ * - sc：bDeviceSubClass value
+ * - pr：bDeviceProtocol value
  *
  * This macro is used to create a struct usb_device_id that matches a
  * specific class of devices.
@@ -416,10 +428,11 @@ struct usb_device_id {
     .match_flags = USB_DEVICE_ID_MATCH_DEVICE_INFO, .bDeviceClass = (cl), .bDeviceSubClass = (sc), .bDeviceProtocol = (pr)
 
 /**
- * USB_INTERFACE_INFO - macro used to describe a class of usb interfaces
- * @cl: bInterfaceClass value
- * @sc: bInterfaceSubClass value
- * @pr: bInterfaceProtocol value
+ * @brief macro used to describe a class of usb interfaces
+ *
+ * - cl：bInterfaceClass value
+ * - sc：bInterfaceSubClass value
+ * - pr：bInterfaceProtocol value
  *
  * This macro is used to create a struct usb_device_id that matches a
  * specific class of interfaces.
@@ -428,12 +441,13 @@ struct usb_device_id {
     .match_flags = USB_DEVICE_ID_MATCH_INT_INFO, .bInterfaceClass = (cl), .bInterfaceSubClass = (sc), .bInterfaceProtocol = (pr)
 
 /**
- * USB_DEVICE_AND_INTERFACE_INFO - describe a specific usb device with a class of usb interfaces
- * @vend: the 16 bit USB Vendor ID
- * @prod: the 16 bit USB Product ID
- * @cl: bInterfaceClass value
- * @sc: bInterfaceSubClass value
- * @pr: bInterfaceProtocol value
+ * @brief describe a specific usb device with a class of usb interfaces
+ *
+ * - vend：the 16 bit USB Vendor ID
+ * - prod：the 16 bit USB Product ID
+ * - cl：bInterfaceClass value
+ * - sc：bInterfaceSubClass value
+ * - pr：bInterfaceProtocol value
  *
  * This macro is used to create a struct usb_device_id that matches a
  * specific device with a specific class of interfaces.
@@ -446,11 +460,12 @@ struct usb_device_id {
     .bInterfaceSubClass = (sc), .bInterfaceProtocol = (pr)
 
 /**
- * USB_VENDOR_AND_INTERFACE_INFO - describe a specific usb vendor with a class of usb interfaces
- * @vend: the 16 bit USB Vendor ID
- * @cl: bInterfaceClass value
- * @sc: bInterfaceSubClass value
- * @pr: bInterfaceProtocol value
+ * @brief describe a specific usb vendor with a class of usb interfaces
+ *
+ * - vend：the 16 bit USB Vendor ID
+ * - cl：bInterfaceClass value
+ * - sc：bInterfaceSubClass value
+ * - pr：bInterfaceProtocol value
  *
  * This macro is used to create a struct usb_device_id that matches a
  * specific vendor with a specific class of interfaces.
@@ -474,37 +489,38 @@ struct usb_dynid {
 };
 
 /**
- * struct usb_driver - identifies USB interface driver to usbcore
- * @drv: used internally to register to device driver framework.
- * @dynids: used internally to hold the list of dynamically added device
+ * @brief identifies USB interface driver to usbcore
+ *
+ * - drv：used internally to register to device driver framework.
+ * - dynids：used internally to hold the list of dynamically added device
  *  ids for this driver.
- * @name: The driver name should be unique among USB drivers,
+ * - name：The driver name should be unique among USB drivers,
  *  and should normally be the same as the module name.
- * @probe: Called to see if the driver is willing to manage a particular
+ * - probe：Called to see if the driver is willing to manage a particular
  *  interface on a device.  If it is, probe returns zero and uses
  *  usb_set_intfdata() to associate driver-specific data with the
  *  interface.  It may also use usb_set_interface() to specify the
  *  appropriate altsetting.  If unwilling to manage the interface,
  *  return VMM_ERR_NODEV, if genuine IO errors occurred, an appropriate
  *  negative errno value.
- * @disconnect: Called when the interface is no longer accessible, usually
+ * - disconnect：Called when the interface is no longer accessible, usually
  *  because its device has been (or is being) disconnected or the
  *  driver module is being unloaded.
- * @pre_reset: Called by usb_reset_device() when the device is about to be
+ * - pre_reset：Called by usb_reset_device() when the device is about to be
  *  reset.  This routine must not return until the driver has no active
  *  URBs for the device, and no more URBs may be submitted until the
  *  post_reset method is called.
- * @post_reset: Called by usb_reset_device() after the device
+ * - post_reset：Called by usb_reset_device() after the device
  *  has been reset
- * @id_table: USB drivers use ID table to support hotplugging.
+ * - id_table：USB drivers use ID table to support hotplugging.
  *  This must be set or your driver's probe function will never get called.
- * @no_dynamic_id: if set to 1, the USB core will not allow dynamic ids to be
+ * - no_dynamic_id：if set to 1, the USB core will not allow dynamic ids to be
  *  added to this driver by preventing the sysfs file from being created.
- * @supports_autosuspend: if set to 0, the USB core will not allow autosuspend
+ * - supports_autosuspend：if set to 0, the USB core will not allow autosuspend
  *  for interfaces bound to this driver.
- * @soft_unbind: if set to 1, the USB core will not kill URBs and disable
+ * - soft_unbind：if set to 1, the USB core will not kill URBs and disable
  *  endpoints before calling the driver's disconnect method.
- * @disable_hub_initiated_lpm: if set to 0, the USB core will not allow hubs
+ * - disable_hub_initiated_lpm：if set to 0, the USB core will not allow hubs
  *  to initiate lower power link state transitions when an idle timeout
  *  occurs.  Device-initiated USB 3.0 link PM will still be allowed.
  *
@@ -543,18 +559,20 @@ struct usb_driver {
 #define to_usb_driver(_d) container_of((_d), struct usb_driver, drv)
 
 /**
- * usb_match_one_id - Try to match usb_device_id with usb interface
- * @intf: the interface of interest
- * @id: array of usb_device_id structures, terminated by zero entry
+ * @brief Try to match usb_device_id with usb interface
+ *
+ * - intf：the interface of interest
+ * - id：array of usb_device_id structures, terminated by zero entry
  *
  * Note: This can be called from any context.
  */
 bool usb_match_one_id(struct usb_interface *intf, const struct usb_device_id *id);
 
 /**
- * usb_match_id - find first usb_device_id matching device or interface
- * @intf: the interface of interest
- * @id: array of usb_device_id structures, terminated by zero entry
+ * @brief find first usb_device_id matching device or interface
+ *
+ * - intf：the interface of interest
+ * - id：array of usb_device_id structures, terminated by zero entry
  *
  * usb_match_id searches an array of usb_device_id's and returns
  * the first one matching the device or interface, or null.
@@ -567,57 +585,62 @@ bool usb_match_one_id(struct usb_interface *intf, const struct usb_device_id *id
 const struct usb_device_id *usb_match_id(struct usb_interface *intf, const struct usb_device_id *id);
 
 /**
- * usb_interface_match - match interface with given usb driver and
+ * @brief match interface with given usb driver and
  *                       return matching usb device id
- * @intf: the interface of interest
- * @drv: usb driver to match
+ * - intf：the interface of interest
+ * - drv：usb driver to match
  *
  * Note: This can be called from any context.
  */
 const struct usb_device_id *usb_match_interface(struct usb_interface *intf, struct usb_driver *drv);
 
 /**
- * usb_add_dynid - add dynamic id to usb driver
- * @drv: usb driver instance
- * @idVendor: usb device vendor
- * @idProduct: usb device product
- * @bInterfaceClass: usb device interface class
+ * @brief add dynamic id to usb driver
+ *
+ * - drv：usb driver instance
+ * - idVendor：usb device vendor
+ * - idProduct：usb device product
+ * - bInterfaceClass：usb device interface class
  *
  * Note: This can be called from any context.
  */
 int usb_add_dynid(struct usb_driver *driver, uint32_t idVendor, uint32_t idProduct, uint32_t bInterfaceClass);
 
 /**
- * usb_del_dynid - delete dynamic id from usb driver
- * @drv: usb driver instance
- * @idVendor: usb device vendor
- * @idProduct: usb device product
+ * @brief delete dynamic id from usb driver
+ *
+ * - drv：usb driver instance
+ * - idVendor：usb device vendor
+ * - idProduct：usb device product
  *
  * Note: This can be called from any context.
  */
 int usb_del_dynid(struct usb_driver *driver, uint32_t idVendor, uint32_t idProduct);
 
 /**
- * usb_pre_reset_driver - pre reset usb driver for given usb interface
- * @intf: interface of a usb device instance
- * @drv: usb driver connected to this interface
+ * @brief pre reset usb driver for given usb interface
+ *
+ * - intf：interface of a usb device instance
+ * - drv：usb driver connected to this interface
  *
  * Note: This should be called from Thread (or Orphan) context.
  */
 int usb_pre_reset_driver(struct usb_interface *intf, struct usb_driver *drv);
 
 /**
- * usb_post_reset_driver - post reset usb driver for given usb interface
- * @intf: interface of a usb device instance
- * @drv: usb driver connected to this interface
+ * @brief post reset usb driver for given usb interface
+ *
+ * - intf：interface of a usb device instance
+ * - drv：usb driver connected to this interface
  *
  * Note: This should be called from Thread (or Orphan) context.
  */
 int usb_post_reset_driver(struct usb_interface *intf, struct usb_driver *drv);
 
 /**
- * usb_register - register a new usb driver
- * @driver: usb driver instance to register
+ * @brief register a new usb driver
+ *
+ * - driver：usb driver instance to register
  *
  * Note: Use this in module_init()
  * Note: This should be called from Thread (or Orphan) context.
@@ -625,8 +648,9 @@ int usb_post_reset_driver(struct usb_interface *intf, struct usb_driver *drv);
 int usb_register(struct usb_driver *driver);
 
 /**
- * usb_deregister - de-register/remove a usb driver
- * @driver: usb driver instance to deregister
+ * @brief de-register/remove a usb driver
+ *
+ * - driver：usb driver instance to deregister
  *
  * Note: Use this in module_exit()
  * Note: This should be called from Thread (or Orphan) context.
@@ -672,18 +696,34 @@ struct urb {
 };
 
 /**
- * usb_fill_control_urb - initializes a control urb
- * @urb: pointer to the urb to initialize.
- * @dev: pointer to the struct usb_device for this urb.
- * @pipe: the endpoint pipe
- * @setup_packet: pointer to the setup_packet buffer
- * @transfer_buffer: pointer to the transfer buffer
- * @buffer_length: length of the transfer buffer
- * @complete_fn: pointer to the usb_complete_t function
- * @context: what to set the urb context to.
+ * @brief initializes a control urb
+ *
+ * - urb：pointer to the urb to initialize.
+ * - dev：pointer to the struct usb_device for this urb.
+ * - pipe：the endpoint pipe
+ * - setup_packet：pointer to the setup_packet buffer
+ * - transfer_buffer：pointer to the transfer buffer
+ * - buffer_length：length of the transfer buffer
+ * - complete_fn：pointer to the usb_complete_t function
+ * - context：what to set the urb context to.
  *
  * Initializes a control urb with the proper information needed to submit
  * it to a device.
+ */
+/**
+ * @brief 初始化一个控制传输 URB
+ *
+ * 逐字段填充设备、管道、setup 包、数据缓冲区及其长度、完成回调与上下文，
+ * 不设置 `transfer_flags`、`number_of_packets` 等传输类型专有字段。
+ *
+ * @param[out] urb            待初始化的 URB
+ * @param[in]  dev            目标 USB 设备
+ * @param[in]  pipe           端点管道值
+ * @param[in]  setup_packet   setup 包缓冲区（8 字节）
+ * @param[in]  transfer_buffer 数据缓冲区
+ * @param[in]  buffer_length  数据缓冲区长度
+ * @param[in]  complete_fn    完成回调
+ * @param[in]  context        回调上下文
  */
 static inline void usb_fill_control_urb(
     struct urb *urb, struct usb_device *dev, uint32_t pipe, uint8_t *setup_packet, void *transfer_buffer, int buffer_length,
@@ -699,17 +739,31 @@ static inline void usb_fill_control_urb(
 }
 
 /**
- * usb_fill_bulk_urb - macro to help initialize a bulk urb
- * @urb: pointer to the urb to initialize.
- * @dev: pointer to the struct usb_device for this urb.
- * @pipe: the endpoint pipe
- * @transfer_buffer: pointer to the transfer buffer
- * @buffer_length: length of the transfer buffer
- * @complete_fn: pointer to the usb_complete_t function
- * @context: what to set the urb context to.
+ * @brief macro to help initialize a bulk urb
+ *
+ * - urb：pointer to the urb to initialize.
+ * - dev：pointer to the struct usb_device for this urb.
+ * - pipe：the endpoint pipe
+ * - transfer_buffer：pointer to the transfer buffer
+ * - buffer_length：length of the transfer buffer
+ * - complete_fn：pointer to the usb_complete_t function
+ * - context：what to set the urb context to.
  *
  * Initializes a bulk urb with the proper information needed to submit it
  * to a device.
+ */
+/**
+ * @brief 初始化一个批量传输 URB
+ *
+ * 与控制 URB 的区别是没有 setup 包字段，其余填充规则一致。
+ *
+ * @param[out] urb            待初始化的 URB
+ * @param[in]  dev            目标 USB 设备
+ * @param[in]  pipe           端点管道值
+ * @param[in]  transfer_buffer 数据缓冲区
+ * @param[in]  buffer_length  数据缓冲区长度
+ * @param[in]  complete_fn    完成回调
+ * @param[in]  context        回调上下文
  */
 static inline void usb_fill_bulk_urb(
     struct urb *urb, struct usb_device *dev, uint32_t pipe, void *transfer_buffer, int buffer_length, usb_complete_t complete_fn, void *context)
@@ -723,15 +777,16 @@ static inline void usb_fill_bulk_urb(
 }
 
 /**
- * usb_fill_int_urb - macro to help initialize a interrupt urb
- * @urb: pointer to the urb to initialize.
- * @dev: pointer to the struct usb_device for this urb.
- * @pipe: the endpoint pipe
- * @transfer_buffer: pointer to the transfer buffer
- * @buffer_length: length of the transfer buffer
- * @complete_fn: pointer to the usb_complete_t function
- * @context: what to set the urb context to.
- * @interval: what to set the urb interval to, encoded like
+ * @brief macro to help initialize a interrupt urb
+ *
+ * - urb：pointer to the urb to initialize.
+ * - dev：pointer to the struct usb_device for this urb.
+ * - pipe：the endpoint pipe
+ * - transfer_buffer：pointer to the transfer buffer
+ * - buffer_length：length of the transfer buffer
+ * - complete_fn：pointer to the usb_complete_t function
+ * - context：what to set the urb context to.
+ * - interval：what to set the urb interval to, encoded like
  *  the endpoint descriptor's bInterval value.
  *
  * Initializes a interrupt urb with the proper information needed to submit
@@ -746,6 +801,21 @@ static inline void usb_fill_bulk_urb(
  * 128us instead of 125us.  For Wireless USB devices, the interval is passed
  * through to the host controller, rather than being translated into microframe
  * units.
+ */
+/**
+ * @brief 初始化一个中断传输 URB
+ *
+ * 在批量 URB 的字段之外额外写入轮询间隔 `interval`，
+ * 该值按全速/低速/高速端点的不同单位编码，由调用方负责换算。
+ *
+ * @param[out] urb            待初始化的 URB
+ * @param[in]  dev            目标 USB 设备
+ * @param[in]  pipe           端点管道值
+ * @param[in]  transfer_buffer 数据缓冲区
+ * @param[in]  buffer_length  数据缓冲区长度
+ * @param[in]  complete_fn    完成回调
+ * @param[in]  context        回调上下文
+ * @param[in]  interval       轮询间隔（帧/微帧编码值）
  */
 static inline void usb_fill_int_urb(
     struct urb *urb, struct usb_device *dev, uint32_t pipe, void *transfer_buffer, int buffer_length, usb_complete_t complete_fn, void *context,
@@ -768,8 +838,9 @@ static inline void usb_fill_int_urb(
 }
 
 /**
- * usb_init_urb - initializes a urb so that it can be used by a USB driver
- * @urb: pointer to the urb to initialize
+ * @brief initializes a urb so that it can be used by a USB driver
+ *
+ * - urb：pointer to the urb to initialize
  *
  * Initializes a urb so that the USB subsystem can use it properly.
  *
@@ -796,8 +867,9 @@ void usb_init_urb(struct urb *urb);
 struct urb *usb_alloc_urb(void);
 
 /**
- * usb_ref_urb - increments the reference count of the urb
- * @urb: pointer to the urb to modify, may be NULL
+ * @brief increments the reference count of the urb
+ *
+ * - urb：pointer to the urb to modify, may be NULL
  *
  * This must be  called whenever a urb is transferred from a device driver to a
  * host controller driver.  This allows proper reference counting to happen
@@ -808,8 +880,9 @@ struct urb *usb_alloc_urb(void);
 void usb_ref_urb(struct urb *urb);
 
 /**
- * usb_free_urb - frees the memory used by a urb when all users of it are finished
- * @urb: pointer to the urb to free, may be NULL
+ * @brief frees the memory used by a urb when all users of it are finished
+ *
+ * - urb：pointer to the urb to free, may be NULL
  *
  * Must be called when a user of a urb is finished with it.  When the last user
  * of the urb calls this function, the memory of the urb is freed.
@@ -820,18 +893,20 @@ void usb_ref_urb(struct urb *urb);
 void usb_free_urb(struct urb *urb);
 
 /**
- * usb_submit_urb - submit URB
- * @urb: urb that is to be submitted.
- * @status: completion status code for the URB.
+ * @brief submit URB
+ *
+ * - urb：urb that is to be submitted.
+ * - status：completion status code for the URB.
  *
  * Note: This can be called from any context.
  */
 int usb_submit_urb(struct urb *urb);
 
 /**
- * usb_unlink_urb - unlink a submitted URB
- * @urb: urb that is already submitted.
- * @status: completion status code for the URB.
+ * @brief unlink a submitted URB
+ *
+ * - urb：urb that is already submitted.
+ * - status：completion status code for the URB.
  *
  * Note: This can be called from any context.
  */
@@ -942,16 +1017,18 @@ int usb_clear_halt(struct usb_device *dev, uint32_t pipe);
 #define USB_HCD_REMOVE    0x0004
 
 /**
- * usb_register_notify - register a notifier callback whenever a usb change happens
- * @nb: pointer to the notifier block for the callback events.
+ * @brief register a notifier callback whenever a usb change happens
+ *
+ * - nb：pointer to the notifier block for the callback events.
  *
  * These changes are either USB devices or busses being added or removed.
  */
 void usb_register_notify(vmm_notifier_block_t *nb);
 
 /**
- * usb_unregister_notify - unregister a notifier callback
- * @nb: pointer to the notifier block for the callback events.
+ * @brief unregister a notifier callback
+ *
+ * - nb：pointer to the notifier block for the callback events.
  *
  * usb_register_notify() must have been previously called for this function
  * to work properly.
@@ -959,8 +1036,9 @@ void usb_register_notify(vmm_notifier_block_t *nb);
 void usb_unregister_notify(vmm_notifier_block_t *nb);
 
 /**
- * usb_notify_add_device - Inform notify listeners about new device
- * @udev: pointer to the usb device.
+ * @brief Inform notify listeners about new device
+ *
+ * - udev：pointer to the usb device.
  *
  * Only hub drivers (including virtual root hub drivers for host
  * controllers) should ever call this.
@@ -982,8 +1060,9 @@ void usb_unregister_notify(vmm_notifier_block_t *nb);
 void usb_notify_add_device(struct usb_device *udev);
 
 /**
- * usb_notify_remove_device - Inform notify listeners about removed device
- * @udev: pointer to the usb device.
+ * @brief Inform notify listeners about removed device
+ *
+ * - udev：pointer to the usb device.
  *
  * Only hub drivers (including virtual root hub drivers for host
  * controllers) should ever call this.
@@ -997,14 +1076,16 @@ void usb_notify_add_device(struct usb_device *udev);
 void usb_notify_remove_device(struct usb_device *udev);
 
 /**
- * usb_notify_add_hcd - Inform notify listeners about new hcd
- * @udev: pointer to the usb hcd.
+ * @brief Inform notify listeners about new hcd
+ *
+ * - udev：pointer to the usb hcd.
  */
 void usb_notify_add_hcd(struct usb_hcd *hcd);
 
 /**
- * usb_notify_remove_hcd - Inform notify listeners about removed hcd
- * @udev: pointer to the usb hcd.
+ * @brief Inform notify listeners about removed hcd
+ *
+ * - udev：pointer to the usb hcd.
  */
 void usb_notify_remove_hcd(struct usb_hcd *hcd);
 

@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
  * Modified by Jimmy Durand Wesolowski <jimmy.durand-wesolowski@openwide.fr>
@@ -25,7 +25,7 @@
  *
  * @file core.c
  * @author Jimmy Durand Wesolowski <jimmy.durand-wesolowski@openwide.fr>
- * @brief Generic pwmlib implementation
+ * @brief 通用 PWM 设备框架：芯片注册、设备申请/配置/使能与设备树解析
  */
 
 /* This header needs to be here, since drv/pwm.h uses 'struct device *' */
@@ -49,10 +49,37 @@ static LIST_HEAD(pwm_chips);
 static DECLARE_BITMAP(allocated_pwms, MAX_PWMS);
 static RADIX_TREE(pwm_tree, GFP_KERNEL);
 
+/**
+ * @brief 按全局编号查找 PWM 设备
+ *
+ * @details 在全局基数树中以编号为键查找已注册的 PWM 设备节点。
+ *
+ * @param[in] pwm 全局 PWM 编号
+ *
+ * @return 找到返回设备指针，否则返回 NULL
+ */
+
 static struct pwm_device *pwm_to_device(uint32_t pwm)
 {
     return radix_tree_lookup(&pwm_tree, pwm);
 }
+
+/**
+ * @brief 为 PWM 芯片分配编号区间
+ *
+ * @details 从全局位图中查找一段空闲编号；pwm 为非负时要求起始编号恰好
+ *          等于该值，否则返回冲突错误。
+ *
+ * @param[in] pwm 期望的起始编号，负数表示由框架动态选择
+ * @param[in] count 需要分配的 PWM 数量
+ *
+ * @return 成功返回起始编号；越界返回 @c -EINVAL，指定编号被占用返回
+ *         @c -EEXIST，数量超出上限返回 @c -ENOSPC
+ *
+ * @note 空闲区查找范围写死为 BITS_PER_LONG 位，与 MAX_PWMS（1024）不一致，
+ *       实际最多只能分配 64 个编号；且在返回 @c -EEXIST 或 @c -ENOSPC 前
+ *       未释放已标记的位图区间。属代码现状，本批仅登记不改。
+ */
 
 static int alloc_pwms(int pwm, uint32_t count)
 {
@@ -79,6 +106,15 @@ static int alloc_pwms(int pwm, uint32_t count)
     return start;
 }
 
+/**
+ * @brief 释放 PWM 芯片占用的编号与设备数组
+ *
+ * @details 逐个把芯片内的 PWM 设备从全局基数树删除，清除位图中的编号
+ *          区间，最后释放设备数组。
+ *
+ * @param[in] chip 待释放的 PWM 芯片
+ */
+
 static void free_pwms(struct pwm_chip *chip)
 {
     uint32_t i;
@@ -93,6 +129,20 @@ static void free_pwms(struct pwm_chip *chip)
     kfree(chip->pwms);
     chip->pwms = NULL;
 }
+
+/**
+ * @brief 按设备名查找 PWM 芯片
+ *
+ * @details 遍历全局芯片链表，比较 @c chip->dev->name 与给定名称；函数
+ *          返回前已释放 pwm_lock。
+ *
+ * @param[in] name 芯片设备名，NULL 时直接返回 NULL
+ *
+ * @return 找到返回芯片指针，否则返回 NULL
+ *
+ * @note 返回的是未加引用的裸指针，调用者使用期间芯片可能被并发注销。
+ *       属代码现状，本批仅登记不改。
+ */
 
 static struct pwm_chip *pwmchip_find_by_name(const char *name)
 {
@@ -118,6 +168,19 @@ static struct pwm_chip *pwmchip_find_by_name(const char *name)
 
     return NULL;
 }
+
+/**
+ * @brief 标记 PWM 设备已被申请
+ *
+ * @details 先检查 PWMF_REQUESTED 位避免重复申请；持有芯片模块引用后
+ *          调用芯片可选的 request 回调，成功后置位并记录标签。
+ *
+ * @param[in] pwm 待申请的 PWM 设备
+ * @param[in] label 申请者标签
+ *
+ * @return 成功返回 0；已被申请返回 @c -EBUSY；模块引用失败返回
+ *         @c -ENODEV；芯片回调失败时透传其错误码
+ */
 
 static int pwm_device_request(struct pwm_device *pwm, const char *label)
 {
@@ -145,6 +208,19 @@ static int pwm_device_request(struct pwm_device *pwm, const char *label)
 
     return 0;
 }
+
+/**
+ * @brief 解析带极性标志的设备树 PWM 描述符
+ *
+ * @details 描述符包含 PWM 索引、周期和标志三个 cell。周期写入设备，
+ *          标志中的 @c PWM_POLARITY_INVERTED 决定采用反相还是正常极性。
+ *
+ * @param[in] pc 提供该 PWM 的芯片
+ * @param[in] args 设备树解析出的参数
+ *
+ * @return 成功返回已申请的 PWM 设备；cell 数量不足或索引越界时返回
+ *         @c ERR_PTR(-EINVAL)
+ */
 
 struct pwm_device *of_pwm_xlate_with_flags(struct pwm_chip *pc, const struct of_phandle_args *args)
 {
@@ -177,6 +253,18 @@ struct pwm_device *of_pwm_xlate_with_flags(struct pwm_chip *pc, const struct of_
 
 EXPORT_SYMBOL_GPL(of_pwm_xlate_with_flags);
 
+/**
+ * @brief 解析简单两 cell 设备树 PWM 描述符
+ *
+ * @details 描述符仅含 PWM 索引和周期，极性保持芯片默认值。
+ *
+ * @param[in] pc 提供该 PWM 的芯片
+ * @param[in] args 设备树解析出的参数
+ *
+ * @return 成功返回已申请的 PWM 设备；cell 数量不足或索引越界时返回
+ *         @c ERR_PTR(-EINVAL)
+ */
+
 static struct pwm_device *of_pwm_simple_xlate(struct pwm_chip *pc, const struct of_phandle_args *args)
 {
     struct pwm_device *pwm;
@@ -200,6 +288,15 @@ static struct pwm_device *of_pwm_simple_xlate(struct pwm_chip *pc, const struct 
     return pwm;
 }
 
+/**
+ * @brief 为 PWM 芯片补齐设备树翻译函数
+ *
+ * @details 仅当芯片绑定到设备树节点时生效：未指定 of_xlate 时安装简单
+ *          两 cell 版本，并持有设备树节点引用。
+ *
+ * @param[in] chip PWM 芯片
+ */
+
 static void of_pwmchip_add(struct pwm_chip *chip)
 {
     if (!chip->dev || !chip->dev->of_node) {
@@ -214,6 +311,12 @@ static void of_pwmchip_add(struct pwm_chip *chip)
     of_node_get(chip->dev->of_node);
 }
 
+/**
+ * @brief 释放 PWM 芯片持有的设备树节点引用
+ *
+ * @param[in] chip PWM 芯片
+ */
+
 static void of_pwmchip_remove(struct pwm_chip *chip)
 {
     if (chip->dev && chip->dev->of_node) {
@@ -222,9 +325,12 @@ static void of_pwmchip_remove(struct pwm_chip *chip)
 }
 
 /**
- * pwm_set_chip_data() - set private chip data for a PWM
- * @pwm: PWM device
- * @data: pointer to chip-specific data
+ * @brief 设置 PWM 设备的芯片私有数据
+ *
+ * @param[in] pwm PWM 设备
+ * @param[in] data 芯片私有数据指针
+ *
+ * @return 成功返回 0，pwm 为 NULL 返回 @c -EINVAL
  */
 int pwm_set_chip_data(struct pwm_device *pwm, void *data)
 {
@@ -240,8 +346,11 @@ int pwm_set_chip_data(struct pwm_device *pwm, void *data)
 EXPORT_SYMBOL_GPL(pwm_set_chip_data);
 
 /**
- * pwm_get_chip_data() - get private chip data for a PWM
- * @pwm: PWM device
+ * @brief 获取 PWM 设备的芯片私有数据
+ *
+ * @param[in] pwm PWM 设备
+ *
+ * @return 私有数据指针；pwm 为 NULL 时返回 NULL
  */
 void *pwm_get_chip_data(struct pwm_device *pwm)
 {
@@ -251,11 +360,20 @@ void *pwm_get_chip_data(struct pwm_device *pwm)
 EXPORT_SYMBOL_GPL(pwm_get_chip_data);
 
 /**
- * pwmchip_add() - register a new PWM chip
- * @chip: the PWM chip to add
+ * @brief 注册一个新的 PWM 芯片
  *
- * Register a new PWM chip. If chip->base < 0 then a dynamically assigned base
- * will be used.
+ * @details 校验芯片操作集（config/enable/disable 必需），在 pwm_lock
+ *          保护下分配编号区间、创建 PWM 设备数组并填入全局基数树与
+ *          位图，再把芯片加入全局链表并完成设备树相关初始化。
+ *
+ * @param[in] chip 待注册的 PWM 芯片，base 为负数表示动态分配编号
+ *
+ * @return 成功返回 0；参数非法返回 @c -EINVAL；编号分配失败返回对应
+ *         错误码（@c -EEXIST 或 @c -ENOSPC）；内存不足返回 @c -ENOMEM
+ *
+ * @note kzalloc 失败时未归还 alloc_pwms() 已占用的位图区间，
+ *       radix_tree_insert() 的返回值也未检查；sysfs 导出代码被
+ *       @c \#if 0 关闭。属代码现状，本批仅登记不改。
  */
 int pwmchip_add(struct pwm_chip *chip)
 {
@@ -317,11 +435,14 @@ out:
 EXPORT_SYMBOL_GPL(pwmchip_add);
 
 /**
- * pwmchip_remove() - remove a PWM chip
- * @chip: the PWM chip to remove
+ * @brief 注销 PWM 芯片
  *
- * Removes a PWM chip. This function may return busy if the PWM chip provides
- * a PWM device that is still requested.
+ * @details 只要芯片内还有被申请的 PWM 就返回忙；否则从全局链表摘除、
+ *          释放设备树引用并回收编号与设备数组。
+ *
+ * @param[in] chip 待注销的 PWM 芯片
+ *
+ * @return 成功返回 0；仍有 PWM 被申请返回 @c -EBUSY
  */
 int pwmchip_remove(struct pwm_chip *chip)
 {
@@ -359,11 +480,16 @@ out:
 EXPORT_SYMBOL_GPL(pwmchip_remove);
 
 /**
- * pwm_request() - request a PWM device
- * @pwm_id: global PWM device index
- * @label: PWM device label
+ * @brief 按全局编号申请 PWM 设备（已废弃）
  *
- * This function is deprecated, use pwm_get() instead.
+ * @details 兼容旧接口，新代码应改用 pwm_get()。申请过程在 pwm_lock
+ *          保护下完成。
+ *
+ * @param[in] pwm 全局 PWM 编号
+ * @param[in] label 申请者标签
+ *
+ * @return 成功返回 PWM 设备；编号越界返回 @c ERR_PTR(-EINVAL)；设备尚未
+ *         注册返回 @c ERR_PTR(-EPROBE_DEFER)；申请失败时返回对应错误指针
  */
 struct pwm_device *pwm_request(int pwm, const char *label)
 {
@@ -398,14 +524,14 @@ out:
 EXPORT_SYMBOL_GPL(pwm_request);
 
 /**
- * pwm_request_from_chip() - request a PWM device relative to a PWM chip
- * @chip: PWM chip
- * @index: per-chip index of the PWM to request
- * @label: a literal description string of this PWM
+ * @brief 相对 PWM 芯片申请设备
  *
- * Returns the PWM at the given index of the given PWM chip. A negative error
- * code is returned if the index is not valid for the specified PWM chip or
- * if the PWM device cannot be requested.
+ * @param[in] chip PWM 芯片
+ * @param[in] index 芯片内索引
+ * @param[in] label 申请者标签
+ *
+ * @return 成功返回 PWM 设备；chip 为空或索引越界返回 @c ERR_PTR(-EINVAL)；
+ *         申请失败时返回对应错误指针
  */
 struct pwm_device *pwm_request_from_chip(struct pwm_chip *chip, uint32_t index, const char *label)
 {
@@ -432,10 +558,11 @@ struct pwm_device *pwm_request_from_chip(struct pwm_chip *chip, uint32_t index, 
 EXPORT_SYMBOL_GPL(pwm_request_from_chip);
 
 /**
- * pwm_free() - free a PWM device
- * @pwm: PWM device
+ * @brief 释放 PWM 设备（已废弃）
  *
- * This function is deprecated, use pwm_put() instead.
+ * @details 直接转发到 pwm_put()。
+ *
+ * @param[in] pwm PWM 设备
  */
 void pwm_free(struct pwm_device *pwm)
 {
@@ -445,10 +572,16 @@ void pwm_free(struct pwm_device *pwm)
 EXPORT_SYMBOL_GPL(pwm_free);
 
 /**
- * pwm_config() - change a PWM device configuration
- * @pwm: PWM device
- * @duty_ns: "on" time (in nanoseconds)
- * @period_ns: duration (in nanoseconds) of one cycle
+ * @brief 配置 PWM 的占空比与周期
+ *
+ * @details 校验占空比非负、周期为正且占空比不超过周期后调用芯片回调，
+ *          成功时在设备上记录新的 duty_cycle 与 period。
+ *
+ * @param[in] pwm PWM 设备
+ * @param[in] duty_ns 高电平时间（纳秒）
+ * @param[in] period_ns 周期（纳秒）
+ *
+ * @return 成功返回 0；参数非法返回 @c -EINVAL；芯片回调失败时透传其错误码
  */
 int pwm_config(struct pwm_device *pwm, int duty_ns, int period_ns)
 {
@@ -473,11 +606,17 @@ int pwm_config(struct pwm_device *pwm, int duty_ns, int period_ns)
 EXPORT_SYMBOL_GPL(pwm_config);
 
 /**
- * pwm_set_polarity() - configure the polarity of a PWM signal
- * @pwm: PWM device
- * @polarity: new polarity of the PWM signal
+ * @brief 设置 PWM 输出极性
  *
- * Note that the polarity cannot be configured while the PWM device is enabled
+ * @details 极性只能在设备未使能时修改；芯片未实现极性回调时直接返回
+ *          不支持。
+ *
+ * @param[in] pwm PWM 设备
+ * @param[in] polarity 新极性
+ *
+ * @return 成功返回 0；参数非法返回 @c -EINVAL；芯片不支持返回
+ *         @c -ENOSYS；设备已使能返回 @c -EBUSY；芯片回调失败时透传其
+ *         错误码
  */
 int pwm_set_polarity(struct pwm_device *pwm, enum pwm_polarity polarity)
 {
@@ -509,8 +648,18 @@ int pwm_set_polarity(struct pwm_device *pwm, enum pwm_polarity polarity)
 EXPORT_SYMBOL_GPL(pwm_set_polarity);
 
 /**
- * pwm_enable() - start a PWM output toggling
- * @pwm: PWM device
+ * @brief 启动 PWM 输出
+ *
+ * @details 以 PWMF_ENABLED 位做幂等：仅首次调用时下发芯片 enable 回调，
+ *          重复调用直接返回 0。
+ *
+ * @param[in] pwm PWM 设备
+ *
+ * @return 成功或已使能返回 0；pwm 为 NULL 返回 @c -EINVAL；芯片回调
+ *         失败时透传其错误码
+ *
+ * @note 芯片 enable 失败时 PWMF_ENABLED 位不会回滚，设备会被误标为使能。
+ *       属代码现状，本批仅登记不改。
  */
 int pwm_enable(struct pwm_device *pwm)
 {
@@ -524,8 +673,12 @@ int pwm_enable(struct pwm_device *pwm)
 EXPORT_SYMBOL_GPL(pwm_enable);
 
 /**
- * pwm_disable() - stop a PWM output toggling
- * @pwm: PWM device
+ * @brief 停止 PWM 输出
+ *
+ * @details 仅当 PWMF_ENABLED 位原为 1 时清除该位并下发芯片 disable 回调，
+ *          因此重复调用是安全的。
+ *
+ * @param[in] pwm PWM 设备，NULL 时直接返回
  */
 void pwm_disable(struct pwm_device *pwm)
 {
@@ -535,6 +688,17 @@ void pwm_disable(struct pwm_device *pwm)
 }
 
 EXPORT_SYMBOL_GPL(pwm_disable);
+
+/**
+ * @brief 由设备树节点查找对应 PWM 芯片
+ *
+ * @param[in] np 设备树节点
+ *
+ * @return 找到返回芯片指针，否则返回 @c ERR_PTR(-EPROBE_DEFER)
+ *
+ * @note 返回时 pwm_lock 已释放，芯片生命周期不受保护。属代码现状，
+ *       本批仅登记不改。
+ */
 
 static struct pwm_chip *of_node_to_pwmchip(struct device_node *np)
 {
@@ -554,20 +718,20 @@ static struct pwm_chip *of_node_to_pwmchip(struct device_node *np)
 }
 
 /**
- * of_pwm_get() - request a PWM via the PWM framework
- * @np: device node to get the PWM from
- * @con_id: consumer name
+ * @brief 按设备树描述获取 PWM 设备
  *
- * Returns the PWM device parsed from the phandle and index specified in the
- * "pwms" property of a device tree node or a negative error-code on failure.
- * Values parsed from the device tree are stored in the returned PWM device
- * object.
+ * @details 可选地先用 "pwm-names" 把消费者名反查成索引，再解析 "pwms"
+ *          属性得到提供者节点与参数，经芯片的 of_xlate 申请设备；未显式
+ *          给出 con_id 时回退到 "pwm-names" 或节点名作为标签。
  *
- * If con_id is NULL, the first PWM device listed in the "pwms" property will
- * be requested. Otherwise the "pwm-names" property is used to do a reverse
- * lookup of the PWM index. This also means that the "pwm-names" property
- * becomes mandatory for devices that look up the PWM device via the con_id
- * parameter.
+ * @param[in] np 消费者设备树节点
+ * @param[in] con_id 消费者连接名，可为 NULL
+ *
+ * @return 成功返回已申请的 PWM 设备；解析、查找或申请失败时返回对应
+ *         错误指针
+ *
+ * @note 函数未检查 np 是否为 NULL，标签还可能直接指向设备树节点的
+ *       name 字段。属代码现状，本批仅登记不改。
  */
 struct pwm_device *of_pwm_get(struct device_node *np, const char *con_id)
 {
@@ -636,9 +800,13 @@ put:
 EXPORT_SYMBOL_GPL(of_pwm_get);
 
 /**
- * pwm_add_table() - register PWM device consumers
- * @table: array of consumers to register
- * @num: number of consumers in table
+ * @brief 注册 PWM 消费者查找表
+ *
+ * @details 把调用者提供的表项逐个追加到全局查找链表，板级代码应在
+ *          pwm_get() 之前调用；函数返回后表项内存仍被框架引用。
+ *
+ * @param[in] table 消费者表项数组
+ * @param[in] num 表项数量
  */
 void __init pwm_add_table(struct pwm_lookup *table, size_t num)
 {
@@ -653,16 +821,18 @@ void __init pwm_add_table(struct pwm_lookup *table, size_t num)
 }
 
 /**
- * pwm_get() - look up and request a PWM device
- * @dev: device for PWM consumer
- * @con_id: consumer name
+ * @brief 查找并申请 PWM 设备
  *
- * Lookup is first attempted using DT. If the device was not instantiated from
- * a device tree, a PWM chip and a relative index is looked up via a table
- * supplied by board setup code (see pwm_add_table()).
+ * @details 消费者绑定设备树时优先走 of_pwm_get()；否则在静态查找表中做
+ *          模糊匹配，权重为设备名+连接名（3）> 仅设备名（2）> 仅连接名
+ *          （1），选中后按提供者名找到芯片并申请对应索引，最后写入表中
+ *          记录的周期与极性。
  *
- * Once a PWM chip has been found the specified PWM device will be requested
- * and is ready to be used.
+ * @param[in] dev 消费者设备，可为 NULL
+ * @param[in] con_id 消费者连接名，可为 NULL
+ *
+ * @return 成功返回 PWM 设备；未匹配到表项或提供者芯片尚未注册时返回
+ *         @c ERR_PTR(-EPROBE_DEFER)；申请失败时返回对应错误指针
  */
 struct pwm_device *pwm_get(struct device *dev, const char *con_id)
 {
@@ -758,8 +928,12 @@ out:
 EXPORT_SYMBOL_GPL(pwm_get);
 
 /**
- * pwm_put() - release a PWM device
- * @pwm: PWM device
+ * @brief 释放 PWM 设备
+ *
+ * @details 清除 PWMF_REQUESTED 位；若设备本未申请则告警并返回。成功
+ *          路径调用芯片可选的 free 回调、清除标签并释放模块引用。
+ *
+ * @param[in] pwm PWM 设备，NULL 时直接返回
  */
 void pwm_put(struct pwm_device *pwm)
 {
@@ -787,18 +961,29 @@ out:
 
 EXPORT_SYMBOL_GPL(pwm_put);
 
+/**
+ * @brief devm 资源释放回调：释放 PWM 设备
+ *
+ * @param[in] dev 资源所属设备（未使用）
+ * @param[in] res 保存 PWM 设备指针的资源槽
+ */
+
 static void devm_pwm_release(struct device *dev, void *res)
 {
     pwm_put(*(struct pwm_device **)res);
 }
 
 /**
- * devm_pwm_get() - resource managed pwm_get()
- * @dev: device for PWM consumer
- * @con_id: consumer name
+ * @brief 受设备生命周期管理的 pwm_get()
  *
- * This function performs like pwm_get() but the acquired PWM device will
- * automatically be released on driver detach.
+ * @details 先分配一个保存 PWM 指针的资源槽，再申请设备；成功时把指针
+ *          挂到设备资源链，驱动解绑时自动调用 pwm_put()。
+ *
+ * @param[in] dev 消费者设备
+ * @param[in] con_id 消费者连接名
+ *
+ * @return 成功返回 PWM 设备；资源槽分配失败返回 @c ERR_PTR(-ENOMEM)；
+ *         否则透传 pwm_get() 的结果
  */
 struct pwm_device *devm_pwm_get(struct device *dev, const char *con_id)
 {
@@ -825,13 +1010,17 @@ struct pwm_device *devm_pwm_get(struct device *dev, const char *con_id)
 EXPORT_SYMBOL_GPL(devm_pwm_get);
 
 /**
- * devm_of_pwm_get() - resource managed of_pwm_get()
- * @dev: device for PWM consumer
- * @np: device node to get the PWM from
- * @con_id: consumer name
+ * @brief 受设备生命周期管理的 of_pwm_get()
  *
- * This function performs like of_pwm_get() but the acquired PWM device will
- * automatically be released on driver detach.
+ * @details 先分配资源槽，再按设备树节点申请 PWM；成功时挂到设备资源链，
+ *          驱动解绑时自动释放。
+ *
+ * @param[in] dev 消费者设备
+ * @param[in] np 消费者设备树节点
+ * @param[in] con_id 消费者连接名
+ *
+ * @return 成功返回 PWM 设备；资源槽分配失败返回 @c ERR_PTR(-ENOMEM)；
+ *         否则透传 of_pwm_get() 的结果
  */
 struct pwm_device *devm_of_pwm_get(struct device *dev, struct device_node *np, const char *con_id)
 {
@@ -857,6 +1046,16 @@ struct pwm_device *devm_of_pwm_get(struct device *dev, struct device_node *np, c
 
 EXPORT_SYMBOL_GPL(devm_of_pwm_get);
 
+/**
+ * @brief devm 资源匹配回调：判断资源槽是否保存指定 PWM
+ *
+ * @param[in] dev 资源所属设备（未使用）
+ * @param[in] res 资源槽
+ * @param[in] data 目标 PWM 设备
+ *
+ * @return 槽内指针等于目标时返回 1，否则返回 0
+ */
+
 static int devm_pwm_match(struct device *dev, void *res, void *data)
 {
     struct pwm_device **p = res;
@@ -869,13 +1068,15 @@ static int devm_pwm_match(struct device *dev, void *res, void *data)
 }
 
 /**
- * devm_pwm_put() - resource managed pwm_put()
- * @dev: device for PWM consumer
- * @pwm: PWM device
+ * @brief 提前释放受管理的 PWM 设备
  *
- * Release a PWM previously allocated using devm_pwm_get(). Calling this
- * function is usually not needed because devm-allocated resources are
- * automatically released on driver detach.
+ * @details 找到并释放对应资源槽；通常无需调用，驱动解绑时会自动释放。
+ *
+ * @param[in] dev 消费者设备
+ * @param[in] pwm 待释放的 PWM 设备
+ *
+ * @note 未找到匹配资源（例如并非通过 devm 接口获取）时触发 WARN_ON。
+ *       属代码现状，本批仅登记不改。
  */
 void devm_pwm_put(struct device *dev, struct pwm_device *pwm)
 {
@@ -885,10 +1086,11 @@ void devm_pwm_put(struct device *dev, struct pwm_device *pwm)
 EXPORT_SYMBOL_GPL(devm_pwm_put);
 
 /**
- * pwm_can_sleep() - report whether PWM access will sleep
- * @pwm: PWM device
+ * @brief 查询访问 PWM 是否会睡眠
  *
- * It returns true if accessing the PWM can sleep, false otherwise.
+ * @param[in] pwm PWM 设备
+ *
+ * @return 芯片的 can_sleep 标志为真时返回 TRUE，否则返回 FALSE
  */
 bool pwm_can_sleep(struct pwm_device *pwm)
 {

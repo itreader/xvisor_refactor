@@ -13,6 +13,15 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rk3308.c
+ * @brief Rockchip RK3308 时钟控制器（CRU）的时钟表与初始化。
+ *
+ * 包含 PLL 速率表、CPU 频率表与大量音频相关分支时钟描述符，并在
+ * rk3308_clock_init 中注册 PLL、分支时钟、ARMCLK、软复位与重启通知，同时
+ * 提供 panic 时的寄存器转储。
+ */
+
 #include <dt-bindings/clock/rk3308-cru.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
@@ -29,6 +38,15 @@
 #define RK3308_SPDIF_FRAC_MAX_PRATE 800000000
 #define RK3308_I2S_FRAC_MAX_PRATE   800000000
 
+/**
+ * @enum rk3308_plls
+ * @brief RK3308 各路 PLL 在 rk3308_pll_clocks 数组中的下标。
+ *
+ * - apll：应用处理器 PLL，ARMCLK 主源。
+ * - dpll：DDR PLL，带完整速率表。
+ * - vpll0：视频/音频 PLL 0，可作 CPU 备用源。
+ * - vpll1：视频/音频 PLL 1，可作 CPU 备用源。
+ */
 enum rk3308_plls {
     apll,
     dpll,
@@ -36,6 +54,12 @@ enum rk3308_plls {
     vpll1,
 };
 
+/*
+ * RK3308 的 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。
+ * 每项由 RK3036_PLL_RATE 展开为 rate、refdiv、fbdiv、postdiv1、postdiv2、dsmpd 与
+ * frac：输出频率等于 24MHz 乘 fbdiv，再除以 refdiv 与两级后分频之积；
+ * dsmpd 为 1 表示关闭小数分频，frac 为小数部分。
+ */
 static struct rockchip_pll_rate_table rk3308_pll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(1608000000, 1, 67, 1, 1, 1, 0), RK3036_PLL_RATE(1584000000, 1, 66, 1, 1, 1, 0),
@@ -62,11 +86,21 @@ static struct rockchip_pll_rate_table rk3308_pll_rates[] = {
     RK3036_PLL_RATE(96000000, 1, 64, 4, 4, 1, 0),   {/* sentinel */},
 };
 
+/*
+ * CPU 频率相关分频位段的掩码与移位：ACLKM 位于 CLKSEL 寄存器第 12 位起的
+ * 3 位，PCLK_DBG 位于第 8 位起的 4 位。常量只描述位段，写入时要与高
+ * 16 位写使能掩码组合。
+ */
 #define RK3308_DIV_ACLKM_MASK     0x7
 #define RK3308_DIV_ACLKM_SHIFT    12
 #define RK3308_DIV_PCLK_DBG_MASK  0xf
 #define RK3308_DIV_PCLK_DBG_SHIFT 8
 
+/*
+ * 构造 CPU 频率表中的一条分频设置：reg 指向 CLKSEL_CON(0)，val 由两次 HIWORD_UPDATE
+ * 相或而成，低 16 位放分频值、高 16 位放同宽度掩码，一次写只改 ACLKM 与
+ * PCLK_DBG 两个位段。
+ */
 #define RK3308_CLKSEL0(_aclock_core, _pclock_dbg)                                                                                                    \
     {                                                                                                                                                \
         .reg = RK3308_CLKSEL_CON(0),                                                                                                                 \
@@ -74,6 +108,10 @@ static struct rockchip_pll_rate_table rk3308_pll_rates[] = {
                HIWORD_UPDATE(_pclock_dbg, RK3308_DIV_PCLK_DBG_MASK, RK3308_DIV_PCLK_DBG_SHIFT),                                                      \
     }
 
+/*
+ * 构造 CPU 频率表条目：prate 为目标主频，divs 数组保存该频率下要同步写入的
+ * 分频寄存器与值，RK3308 只有一项。
+ */
 #define RK3308_CPUCLK_RATE(_prate, _aclock_core, _pclock_dbg)                                                                                        \
     {                                                                                                                                                \
         .prate = _prate,                                                                                                                             \
@@ -82,6 +120,10 @@ static struct rockchip_pll_rate_table rk3308_pll_rates[] = {
         },                                                                                                                                          \
     }
 
+/*
+ * RK3308 的 CPU 频率与配套分频表，按频率降序排列。切换主频时按 prate 查表并
+ * 写入对应分频值，使 ACLKM 与调试口分频随主频同步调整。
+ */
 static struct rockchip_cpuclock_rate_table rk3308_cpuclock_rates[] __initdata = {
     RK3308_CPUCLK_RATE(1608000000, 1, 7), RK3308_CPUCLK_RATE(1512000000, 1, 7), RK3308_CPUCLK_RATE(1488000000, 1, 5),
     RK3308_CPUCLK_RATE(1416000000, 1, 5), RK3308_CPUCLK_RATE(1392000000, 1, 5), RK3308_CPUCLK_RATE(1296000000, 1, 5),
@@ -91,6 +133,11 @@ static struct rockchip_cpuclock_rate_table rk3308_cpuclock_rates[] __initdata = 
     RK3308_CPUCLK_RATE(216000000, 1, 1),  RK3308_CPUCLK_RATE(96000000, 1, 1),
 };
 
+/*
+ * ARMCLK 的寄存器布局：core_reg 指向 CLKSEL_CON(0)；核心分频在第 0 位起、掩码
+ * 0xf；复用器在第 6 位起取 2 位，0 选择主时钟 apll_core，
+ * 1 选择备用时钟路径。
+ */
 static const struct rockchip_cpuclock_reg_data rk3308_cpuclock_data = {
     .core_reg       = RK3308_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -102,6 +149,10 @@ static const struct rockchip_cpuclock_reg_data rk3308_cpuclock_data = {
     .pll_name       = "pll_apll",
 };
 
+/*
+ * 各时钟的父时钟名数组，数组下标就是复用器寄存器中的取值；PNAME 宏把它定义
+ * 为 init 段中的静态常量字符指针数组，供分支描述符按下标引用。
+ */
 PNAME(mux_pll_p)                                                = {"xin24m"};
 PNAME(mux_usb480m_p)                                            = {"xin24m", "usb480m_phy", "clock_rtc32k"};
 PNAME(mux_armclock_p)                                           = {"apll_core", "vpll0_core", "vpll1_core"};
@@ -160,6 +211,11 @@ PNAME(mux_spdif_tx_p)                                           = {"clock_spdif_
 PNAME(mux_spdif_rx_src_p)                                       = {"clock_spdif_rx_div", "clock_spdif_rx_div50"};
 PNAME(mux_spdif_rx_p)                                           = {"clock_spdif_rx_src", "clock_spdif_rx_frac"};
 
+/*
+ * RK3308 的 PLL 描述符数组，下标与 PLL 枚举一致。每项记录 PLL 类型 pll_rk3328、
+ * 平台时钟编号、名字、父时钟名、标志、PLL_CON 偏移、模式寄存器偏移与模式
+ * 位、锁定状态位以及速率表；四路 PLL 均带速率表且都没有速率同步标志。
+ */
 static struct rockchip_pll_clock rk3308_pll_clocks[] __initdata = {
     [apll]  = PLL(pll_rk3328, PLL_APLL, "apll", mux_pll_p, 0, RK3308_PLL_CON(0), RK3308_MODE_CON, 0, 0, 0, rk3308_pll_rates),
     [dpll]  = PLL(pll_rk3328, PLL_DPLL, "dpll", mux_pll_p, 0, RK3308_PLL_CON(8), RK3308_MODE_CON, 2, 1, 0, rk3308_pll_rates),
@@ -167,10 +223,21 @@ static struct rockchip_pll_clock rk3308_pll_clocks[] __initdata = {
     [vpll1] = PLL(pll_rk3328, PLL_VPLL1, "vpll1", mux_pll_p, 0, RK3308_PLL_CON(24), RK3308_MODE_CON, 6, 3, 0, rk3308_pll_rates),
 };
 
+/*
+ * 分支时钟通用标志：
+ * - MFLAGS 为复用器高位掩码写，只改目标位段。
+ * - DFLAGS 为分频器高位掩码写，只改目标位段。
+ * - GFLAGS 为门控高位掩码写加“写 1 关闭门控”极性。
+ */
 #define MFLAGS CLK_MUX_HIWORD_MASK
 #define DFLAGS CLK_DIVIDER_HIWORD_MASK
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在源
+ * 时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT 允许向上游传播
+ * 改频请求。
+ */
 static struct rockchip_clock_branch rk3308_uart0_fracmux __initdata =
     MUX(0, "clock_uart0_mux", mux_uart0_p, CLK_SET_RATE_PARENT, RK3308_CLKSEL_CON(11), 14, 2, MFLAGS);
 
@@ -231,6 +298,15 @@ static struct rockchip_clock_branch rk3308_spdif_tx_fracmux __initdata =
 static struct rockchip_clock_branch rk3308_spdif_rx_fracmux __initdata =
     MUX(0, "clock_spdif_rx_mux", mux_spdif_rx_p, CLK_SET_RATE_PARENT, RK3308_CLKSEL_CON(50), 15, 1, MFLAGS);
 
+/*
+ * RK3308 的主分支时钟表，按芯片时钟架构图分组：
+ * - GATE 在 CLKGATE_CON 的指定偏移与位号建门控。
+ * - COMPOSITE 在同一 CLKSEL_CON 内组合复用器、分频器与门控。
+ * - COMPOSITE_NOMUX 与 COMPOSITE_NODIV 省略复用器或分频器。
+ * - COMPOSITE_FRACMUX 为小数分频器加输出复用器，末尾给出父时钟最大频率。
+ * - DIV、FACTOR、FACTOR_GATE、MMC 分别对应纯分频、固定比例、带门控比例与
+ *   MMC 相位时钟。寄存器偏移由 RK3308_CLKSEL_CON 与 CLKGATE_CON 宏换算。
+ */
 static struct rockchip_clock_branch rk3308_clock_branches[] __initdata = {
     /*
      * Clock-Architecture Diagram 1
@@ -728,24 +804,42 @@ static struct rockchip_clock_branch rk3308_clock_branches[] __initdata = {
     GATE(PCLK_OWIRE, "pclock_owire", "pclock_bus", CLK_IGNORE_UNUSED, RK3308_CLKGATE_CON(7), 15, GFLAGS),
 };
 
+/*
+ * RK3308（非 B 版本）的 VOP 小数分频后级表，父时钟最大频率取
+ * RK3308_VOP_FRAC_MAX_PRATE，即 270MHz。
+ */
 static struct rockchip_clock_branch rk3308_dclock_vop_frac[] __initdata = {
     COMPOSITE_FRACMUX(
         0, "dclock_vop_frac", "dclock_vop_src", CLK_SET_RATE_PARENT, RK3308_CLKSEL_CON(9), 0, RK3308_CLKGATE_CON(1), 7, GFLAGS,
         &rk3308_dclock_vop_fracmux, RK3308_VOP_FRAC_MAX_PRATE),
 };
 
+/*
+ * RK3308B 的 VOP 小数分频后级表，父时钟最大频率取
+ * RK3308B_VOP_FRAC_MAX_PRATE，即 800MHz。
+ */
 static struct rockchip_clock_branch rk3308b_dclock_vop_frac[] __initdata = {
     COMPOSITE_FRACMUX(
         0, "dclock_vop_frac", "dclock_vop_src", CLK_SET_RATE_PARENT, RK3308_CLKSEL_CON(9), 0, RK3308_CLKGATE_CON(1), 7, GFLAGS,
         &rk3308_dclock_vop_fracmux, RK3308B_VOP_FRAC_MAX_PRATE),
 };
 
+/*
+ * 关键时钟名单：包含总线、外设与 DDR 相关时钟。注册后统一提升引用计数并
+ * 禁止关闭，避免时钟框架在晚期初始化时误关这些常开时钟。
+ */
 static const char *const rk3308_critical_clocks[] __initconst = {
     "aclock_bus", "hclock_bus", "pclock_bus", "aclock_peri", "hclock_peri", "pclock_peri", "hclock_audio", "pclock_audio", "sclock_ddrc",
 };
 
 static void __iomem *rk3308_cru_base;
 
+/**
+ * @brief 打印 RK3308 CRU 寄存器快照，用于死机定位。
+ *
+ * 仅当 CRU 基址已成功映射时输出：以 32 字节每行、4 字节分组的格式转储
+ * CRU 起始 0x500 字节。基址为空时直接返回，不产生任何输出。
+ */
 void rk3308_dump_cru(void)
 {
     if (rk3308_cru_base) {
@@ -756,6 +850,17 @@ void rk3308_dump_cru(void)
 
 EXPORT_SYMBOL_GPL(rk3308_dump_cru);
 
+/**
+ * @brief panic 通知回调，触发 CRU 寄存器转储。
+ *
+ * 忽略全部入参，只调用转储函数后返回 NOTIFY_DONE，表示通知链继续执行。
+ *
+ * @param[in] this 通知块自身，未使用。
+ * @param[in] ev 事件编号，未使用。
+ * @param[in] ptr 事件附加数据，未使用。
+ *
+ * @return 固定返回 NOTIFY_DONE。
+ */
 static int rk3308_clock_panic(struct notifier_block *this, uint64_t ev, void *ptr)
 {
     rk3308_dump_cru();
@@ -766,6 +871,27 @@ static struct notifier_block rk3308_clock_panic_block = {
     .notifier_call = rk3308_clock_panic,
 };
 
+/**
+ * @brief 初始化 RK3308 时钟控制器并注册全部时钟。
+ *
+ * 步骤与失败路径：
+ * - 映射 CRU 寄存器区；失败时打印错误后返回。
+ * - 保存基址并调用 rockchip_clock_init 建立提供者上下文；失败时打印错误、
+ *   解除映射并返回。
+ * - 注册三个由 SGRF 直接控制的固定比例时钟：aclock_dmac0 与 aclock_dmac1
+ *   取自 aclock_bus，pclock_wdt 取自 pclock_bus，比例均为 1 比 1；注册成功
+ *   后按 ACLK_DMAC0、ACLK_DMAC1、PCLK_WDT 建立查找项，失败只告警不中断。
+ * - 注册 PLL 表（GRF 状态偏移 0x380）、主分支表与关键时钟保护，再按
+ *   armclk 的父时钟表与 CPU 频率表注册 ARMCLK。
+ * - 注册 10 组软复位（基址偏移 0x400）、0xb8 的重启通知，登记时钟提供者，
+ *   最后把 panic 通知块挂到全局通知链。
+ *
+ * @note 按 SoC 型号选择 VOP 小数分频表时两个分支写反：soc_is_rk3308b 为真
+ *       时注册的是 270MHz 上限的 RK3308 表，为假时注册的是 800MHz 上限的
+ *       RK3308B 表。属代码现状，本批仅登记不改。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3308_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

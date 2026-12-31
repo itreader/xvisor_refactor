@@ -1,17 +1,9 @@
-/*
- *  pci.h
+/**
+ * @file pci.h
+ * @brief PCI核心定义和函数原型
  *
- *  PCI defines and function prototypes
- *  Copyright 1994, Drew Eckhardt
- *  Copyright 1997--1999 Martin Mares <mj@ucw.cz>
- *
- *  For more information, please consult the following manuals (look at
- *  http://www.pcisig.com/ for how to get them):
- *
- *  PCI BIOS Specification
- *  PCI Local Bus Specification
- *  PCI to PCI Bridge Specification
- *  PCI System Design Guide
+ * @defgroup pci PCI子系统核心接口
+ * @{
  */
 #ifndef LINUX_PCI_H
 #define LINUX_PCI_H
@@ -31,7 +23,9 @@
 
 #include <linux/pci_ids.h>
 
+/** @brief PCI核心模块优先级 */
 #define PCI_CORE_IPRIORITY            (1)
+/** @brief PCI主机控制器模块优先级 */
 #define PCI_HOST_CONTROLLER_IPRIORITY (PCI_CORE_IPRIORITY + 1)
 
 /*
@@ -46,90 +40,117 @@
  * In the interest of not exposing interfaces to user-space unnecessarily,
  * the following kernel-only defines are being added here.
  */
+/** @brief 将总线号和设备功能号组合成PCI设备ID
+ *  @param bus 总线号
+ *  @param devfn 设备功能号
+ */
 #define PCI_DEVID(bus, devfn)         ((((uint16_t)(bus)) << 8) | (devfn))
-/* return bus from PCI devid = ((uint16_t)bus_number) << 8) | devfn */
+/** @brief 从PCI设备ID提取总线号 */
 #define PCI_BUS_NUM(x)                (((x) >> 8) & 0xff)
 
+/** @brief 获取64位值的高32位 */
 #define upper_32_bits(n)              ((uint32_t)(((n) >> 16) >> 16))
 
+/**
+ * @brief 设备DMA参数结构体
+ *
+ * 底层驱动可以设置这些值告知IOMMU代码关于scatter-gather的限制。
+ */
 struct device_dma_parameters {
-    /*
-     * a low level driver may set these to teach IOMMU code about
-     * sg limitations.
-     */
-    uint32_t max_segment_size;
-    uint64_t segment_boundary_mask;
+    uint32_t max_segment_size;      /**<  最大段大小 */
+    uint64_t segment_boundary_mask; /**<  段边界掩码 */
 };
 
-/* pci_slot represents a physical slot */
+/**
+ * @brief PCI物理插槽结构体
+ */
 struct pci_slot {
-    char                 name[256];
-    struct pci_bus      *bus;     /* The bus this slot is on */
-    list_head_t          list;    /* node in list of slots on this bus */
-    struct hotplug_slot *hotplug; /* Hotplug info (migrate over time) */
-    unsigned char        number;  /* PCI_SLOT(pci_dev->devfn) */
+    char                 name[256]; /**<  插槽名称 */
+    struct pci_bus      *bus;       /**<  插槽所在的总线 */
+    list_head_t          list;      /**<  总线上插槽链表节点 */
+    struct hotplug_slot *hotplug;   /**<  热插拔信息 */
+    unsigned char        number;    /**<  插槽号 PCI_SLOT(pci_dev->devfn) */
 };
 
+/**
+ * @brief 返回 PCI 物理插槽的名称字符串。
+ * @param[in] slot 插槽结构体指针。
+ * @return 指向 slot 内部 name 数组首元素的常量字符串指针。
+ * @note 纯内联访问器，直接读取 slot->name，不校验 slot 是否为空。
+ */
 static inline const char *pci_slot_name(const struct pci_slot *slot)
 {
     return slot->name;
 }
 
-/* File state for mmap()s on /proc/bus/pci/X/Y */
+/** @brief PCI mmap状态枚举（用于/proc/bus/pci/X/Y的mmap文件状态） */
 enum pci_mmap_state {
-    pci_mmap_io,
-    pci_mmap_mem
+    pci_mmap_io, /**<  I/O空间映射 */
+    pci_mmap_mem /**<  内存空间映射 */
 };
 
-/* This defines the direction arg to the DMA mapping routines. */
-#define PCI_DMA_BIDIRECTIONAL 0
-#define PCI_DMA_TODEVICE      1
-#define PCI_DMA_FROMDEVICE    2
-#define PCI_DMA_NONE          3
+/** @brief PCI DMA方向定义 */
+#define PCI_DMA_BIDIRECTIONAL 0 /**<  双向DMA */
+#define PCI_DMA_TODEVICE      1 /**<  DMA到设备 */
+#define PCI_DMA_FROMDEVICE    2 /**<  DMA从设备 */
+#define PCI_DMA_NONE          3 /**<  无DMA */
 
-/*
- *  For PCI devices, the region numbers are assigned this way:
- */
+/** @brief PCI资源区域编号定义 */
 enum {
-    /* #0-5: standard PCI resources */
+    /** @brief 标准PCI资源（BAR0~BAR5） */
     PCI_STD_RESOURCES,
     PCI_STD_RESOURCE_END = 5,
 
-    /* #6: expansion ROM resource */
+    /** @brief 扩展ROM资源 */
     PCI_ROM_RESOURCE,
 
-    /* device specific resources */
+    /* 设备特定资源 */
 #ifdef CONFIG_PCI_IOV
     PCI_IOV_RESOURCES,
     PCI_IOV_RESOURCE_END = PCI_IOV_RESOURCES + PCI_SRIOV_NUM_BARS - 1,
 #endif
 
-    /* resources assigned to buses behind the bridge */
+    /** @brief 桥接器后面的总线资源 */
 #define PCI_BRIDGE_RESOURCE_NUM 4
 
     PCI_BRIDGE_RESOURCES,
     PCI_BRIDGE_RESOURCE_END = PCI_BRIDGE_RESOURCES + PCI_BRIDGE_RESOURCE_NUM - 1,
 
-    /* total resources associated with a PCI device */
+    /** @brief 与PCI设备关联的总资源数 */
     PCI_NUM_RESOURCES,
 
-    /* preserve this for compatibility */
+    /** @brief 保持兼容性 */
     DEVICE_COUNT_RESOURCE = PCI_NUM_RESOURCES,
 };
 
+/** @brief PCI电源状态类型 */
 typedef int __bitwise pci_power_t;
 
+/** @brief 全功能状态 */
 #define PCI_D0          ((pci_power_t __force)0)
+/** @brief 低功耗状态D1 */
 #define PCI_D1          ((pci_power_t __force)1)
+/** @brief 低功耗状态D2 */
 #define PCI_D2          ((pci_power_t __force)2)
+/** @brief 深度休眠状态D3hot */
 #define PCI_D3hot       ((pci_power_t __force)3)
+/** @brief 深度休眠状态D3cold */
 #define PCI_D3cold      ((pci_power_t __force)4)
+/** @brief 未知电源状态 */
 #define PCI_UNKNOWN     ((pci_power_t __force)5)
+/** @brief 电源状态错误 */
 #define PCI_POWER_ERROR ((pci_power_t __force) - 1)
 
 /* Remember to update this when the list above changes! */
 extern const char *pci_power_names[];
 
+/**
+ * @brief 将 pci_power_t 电源状态转换为对应的名称字符串。
+ * @param[in] state 电源状态（PCI_D0 至 PCI_UNKNOWN，或 PCI_POWER_ERROR）。
+ * @return 指向 pci_power_names[] 中对应表项的常量字符串指针。
+ * @note 实现以 1 加 state 的整数值作下标：数组首项 error 恰好对应 PCI_POWER_ERROR（负一），
+ *       其后依次为 D0、D1、D2、D3hot、D3cold、unknown。state 越界会导致数组越界读取。
+ */
 static inline const char *pci_power_name(pci_power_t state)
 {
     return pci_power_names[1 + (int)state];
@@ -140,38 +161,30 @@ static inline const char *pci_power_name(pci_power_t state)
 #define PCI_PM_D3COLD_WAIT 100
 #define PCI_PM_BUS_WAIT    50
 
-/** The pci_channel state describes connectivity between the CPU and
- *  the pci device.  If some PCI bus between here and the pci device
- *  has crashed or locked up, this info is reflected here.
- */
+/** @brief PCI通道状态类型，描述CPU与PCI设备之间的连接状态 */
 typedef uint32_t __bitwise pci_channel_state_t;
 
+/** @brief PCI通道状态枚举 */
 enum pci_channel_state {
-    /* I/O channel is in normal state */
-    pci_channel_io_normal       = (__force pci_channel_state_t)1,
-
-    /* I/O to channel is blocked */
-    pci_channel_io_frozen       = (__force pci_channel_state_t)2,
-
-    /* PCI card is dead */
-    pci_channel_io_perm_failure = (__force pci_channel_state_t)3,
+    pci_channel_io_normal       = (__force pci_channel_state_t)1, /**<  I/O通道正常 */
+    pci_channel_io_frozen       = (__force pci_channel_state_t)2, /**<  I/O通道被冻结 */
+    pci_channel_io_perm_failure = (__force pci_channel_state_t)3, /**<  PCI设备故障 */
 };
 
+/** @brief PCIe复位状态类型 */
 typedef uint32_t __bitwise pcie_reset_state_t;
 
+/** @brief PCIe复位状态枚举 */
 enum pcie_reset_state {
-    /* Reset is NOT asserted (Use to deassert reset) */
-    pcie_deassert_reset = (__force pcie_reset_state_t)1,
-
-    /* Use #PERST to reset PCIe device */
-    pcie_warm_reset     = (__force pcie_reset_state_t)2,
-
-    /* Use PCIe Hot Reset to reset device */
-    pcie_hot_reset      = (__force pcie_reset_state_t)3
+    pcie_deassert_reset = (__force pcie_reset_state_t)1, /**<  取消复位 */
+    pcie_warm_reset     = (__force pcie_reset_state_t)2, /**<  使用#PERST复位 */
+    pcie_hot_reset      = (__force pcie_reset_state_t)3  /**<  PCIe热复位 */
 };
 
+/** @brief PCI设备标志类型 */
 typedef unsigned short __bitwise pci_dev_flags_t;
 
+/** @brief PCI设备标志枚举 */
 enum pci_dev_flags {
     /* INTX_DISABLE in PCI_COMMAND register disables MSI
      * generation too.
@@ -190,18 +203,20 @@ enum pci_dev_flags {
 };
 
 enum pci_irq_reroute_variant {
-    INTEL_IRQ_REROUTE_VARIANT = 1,
-    MAX_IRQ_REROUTE_VARIANTS  = 3
+    INTEL_IRQ_REROUTE_VARIANT = 1, /**<  Intel IRQ重路由变体 */
+    MAX_IRQ_REROUTE_VARIANTS  = 3  /**<  最大IRQ重路由变体数 */
 };
 
+/** @brief PCI总线标志类型 */
 typedef unsigned short __bitwise pci_bus_flags_t;
 
+/** @brief PCI总线标志枚举 */
 enum pci_bus_flags {
     PCI_BUS_FLAGS_NO_MSI   = (__force pci_bus_flags_t)1,
     PCI_BUS_FLAGS_NO_MMRBC = (__force pci_bus_flags_t)2,
 };
 
-/* These values come from the PCI Express Spec */
+/** @brief PCIe链路宽度枚举（来自PCI Express规范） */
 enum pcie_link_width {
     PCIE_LNK_WIDTH_RESRV   = 0x00,
     PCIE_LNK_X1            = 0x01,
@@ -214,7 +229,7 @@ enum pcie_link_width {
     PCIE_LNK_WIDTH_UNKNOWN = 0xFF,
 };
 
-/* Based on the PCI Hotplug Spec, but some values are made up by us */
+/** @brief PCI总线速度枚举（基于PCI热插拔规范） */
 enum pci_bus_speed {
     PCI_SPEED_33MHz           = 0x00,
     PCI_SPEED_66MHz           = 0x01,
@@ -238,19 +253,27 @@ enum pci_bus_speed {
     PCIE_SPEED_2_5GT          = 0x14,
     PCIE_SPEED_5_0GT          = 0x15,
     PCIE_SPEED_8_0GT          = 0x16,
+    PCIE_SPEED_16GT           = 0x17,
+    PCIE_SPEED_32GT           = 0x18,
     PCI_SPEED_UNKNOWN         = 0xff,
 };
 
+/**
+ * @brief PCI能力保存数据
+ */
 struct pci_cap_saved_data {
-    uint16_t cap_nr;
-    bool     cap_extended;
-    uint32_t size;
-    uint32_t data[0];
+    uint16_t cap_nr;       /**<  能力编号 */
+    bool     cap_extended; /**<  是否为扩展能力 */
+    uint32_t size;         /**<  数据大小 */
+    uint32_t data[0];      /**<  保存的数据（变长） */
 };
 
+/**
+ * @brief PCI能力保存状态
+ */
 struct pci_cap_saved_state {
-    struct hlist_node         next;
-    struct pci_cap_saved_data cap;
+    struct hlist_node         next; /**<  哈希链表节点 */
+    struct pci_cap_saved_data cap;  /**<  能力保存数据 */
 };
 
 struct pcie_link_state;
@@ -258,138 +281,129 @@ struct pci_vpd;
 struct pci_sriov;
 struct pci_ats;
 
-/*
- * The pci_dev structure is used to describe PCI devices.
+/**
+ * @brief PCI设备结构体
+ *
+ * 用于描述一个PCI设备，包含总线关联、配置空间信息、
+ * 电源管理状态、DMA配置、资源等信息。
  */
 struct pci_dev {
-    list_head_t     bus_list;    /* node in per-bus list */
-    struct pci_bus *bus;         /* bus this device is on */
-    struct pci_bus *subordinate; /* bus this device bridges to */
+    list_head_t     bus_list;    /**<  总线上设备链表节点 */
+    struct pci_bus *bus;         /**<  设备所在的总线 */
+    struct pci_bus *subordinate; /**<  桥接器指向的下游总线 */
 
-    void            *sysdata;    /* hook for sys-specific extension */
-    struct pci_slot *slot;       /* Physical slot this device is in */
+    void            *sysdata;    /**<  系统特定扩展数据钩子 */
+    struct pci_slot *slot;       /**<  设备所在的物理插槽 */
 
-    uint32_t       devfn;        /* encoded device & function index */
+    uint32_t       devfn;        /**<  编码的设备和功能索引 */
     unsigned short vendor;
     unsigned short devid;
     unsigned short subsystem_vendor;
     unsigned short subsystem_device;
-    uint32_t class;              /* 3 bytes: (base,sub,prog-if) */
-    uint8_t  revision;           /* PCI revision, low byte of class word */
-    uint8_t  hdr_type;           /* PCI header type (`multi' flag masked out) */
-    uint8_t  pcie_cap;           /* PCIe capability offset */
-    uint8_t  msi_cap;            /* MSI capability offset */
-    uint8_t  msix_cap;           /* MSI-X capability offset */
-    uint8_t  pcie_mpss : 3;      /* PCIe Max Payload Size Supported */
-    uint8_t  rom_base_reg;       /* which config register controls the ROM */
-    uint8_t  pin;                /* which interrupt pin this device uses */
-    uint16_t pcie_flags_reg;     /* cached PCIe Capabilities Register */
-    uint8_t  dma_alias_devfn;    /* devfn of DMA alias, if any */
+    uint32_t class;                                  /**<  类代码（3字节：基类、子类、编程接口） */
+    uint8_t  revision;                               /**<  PCI修订版本 */
+    uint8_t  hdr_type;                               /**<  PCI头部类型（多功能标志已屏蔽） */
+    uint8_t  pcie_cap;                               /**<  PCIe能力偏移 */
+    uint8_t  msi_cap;                                /**<  MSI能力偏移 */
+    uint8_t  msix_cap;                               /**<  MSI-X能力偏移 */
+    uint8_t  pcie_mpss : 3;                          /**<  PCIe最大负载大小 */
+    uint8_t  rom_base_reg;                           /**<  控制ROM的配置寄存器 */
+    uint8_t  pin;                                    /**<  中断引脚 */
+    uint16_t pcie_flags_reg;                         /**<  缓存的PCIe能力寄存器 */
+    uint8_t  dma_alias_devfn;                        /**<  DMA别名的devfn */
 
-    struct pci_driver *driver;   /* which driver has allocated this device */
-    uint64_t           dma_mask; /* Mask of the bits of bus address this
-                        device implements.  Normally this is
-                        0xffffffff.  You only need to change
-                        this if your device has broken DMA
-                        or supports 64-bit transfers.  */
+    struct pci_driver *driver;                       /**<  分配此设备的驱动 */
+    uint64_t           dma_mask;                     /**<  总线地址掩码 */
 
-    struct device_dma_parameters dma_parms;
-    uint64_t                     coherent_dma_mask;
+    struct device_dma_parameters dma_parms;          /**<  DMA参数 */
+    uint64_t                     coherent_dma_mask;  /**<  一致性DMA掩码 */
 
-    pci_power_t             current_state;       /* Current operating state. In ACPI-speak,
-                                    this is D0-D3, D0 being fully functional,
-                                    and D3 being off. */
-    uint8_t                 pm_cap;              /* PM capability offset */
-    uint32_t                pme_support     : 5; /* Bitmask of states from which PME#
-                                        can be generated */
-    uint32_t                pme_interrupt   : 1;
-    uint32_t                pme_poll        : 1; /* Poll device's PME status bit */
-    uint32_t                d1_support      : 1; /* Low power state D1 is supported */
-    uint32_t                d2_support      : 1; /* Low power state D2 is supported */
-    uint32_t                no_d1d2         : 1; /* D1 and D2 are forbidden */
-    uint32_t                no_d3cold       : 1; /* D3cold is forbidden */
-    uint32_t                d3cold_allowed  : 1; /* D3cold is allowed by user */
-    uint32_t                wakeup_prepared : 1;
-    uint32_t                runtime_d3cold  : 1; /* whether go through runtime
-                                        D3cold, not set for devices
-                                        powered on/off by the
-                                        corresponding bridge */
-    uint32_t                ignore_hotplug  : 1; /* Ignore hotplug events */
-    uint32_t                d3_delay;            /* D3->D0 transition time in ms */
-    uint32_t                d3cold_delay;        /* D3cold->D0 transition time in ms */
-    struct pcie_link_state *link_state;          /* ASPM link state */
+    pci_power_t             current_state;           /**<  当前电源状态(D0-D3) */
+    uint8_t                 pm_cap;                  /**<  电源管理能力偏移 */
+    uint32_t                pme_support     : 5;     /**<  支持PME#的状态位掩码 */
+    uint32_t                pme_interrupt   : 1;     /**<  PME中断支持 */
+    uint32_t                pme_poll        : 1;     /**<  轮询PME状态位 */
+    uint32_t                d1_support      : 1;     /**<  支持D1低功耗状态 */
+    uint32_t                d2_support      : 1;     /**<  支持D2低功耗状态 */
+    uint32_t                no_d1d2         : 1;     /**<  禁止D1和D2 */
+    uint32_t                no_d3cold       : 1;     /**<  禁止D3cold */
+    uint32_t                d3cold_allowed  : 1;     /**<  用户允许D3cold */
+    uint32_t                wakeup_prepared : 1;     /**<  唤醒已准备 */
+    uint32_t                runtime_d3cold  : 1;     /**<  是否经过运行时D3cold */
+    uint32_t                ignore_hotplug  : 1;     /**<  忽略热插拔事件 */
+    uint32_t                d3_delay;                /**<  D3->D0转换时间(ms) */
+    uint32_t                d3cold_delay;            /**<  D3cold->D0转换时间(ms) */
+    struct pcie_link_state *link_state;              /**<  ASPM链路状态 */
 
-    uint32_t mmio_always_on : 1;                 /* disallow turning off io/mem
-                                        decoding during bar sizing */
+    uint32_t mmio_always_on : 1;                     /* disallow turning off io/mem
+                                            decoding during bar sizing */
 
-    pci_channel_state_t error_state;             /* current connectivity state */
-    vmm_device_t        dev;                     /* Generic device interface */
+    pci_channel_state_t error_state;                 /**<  当前连接状态 */
+    vmm_device_t        dev;                         /**<  通用设备接口 */
 
-    int cfg_size;                                /* Size of configuration space */
+    int cfg_size;                                    /**<  配置空间大小 */
 
-    /*
-     * Instead of touching interrupt line and base address registers
-     * directly, use the values stored here. They might be different!
-     */
-    uint32_t        irq;
-    struct resource resource[DEVICE_COUNT_RESOURCE]; /* I/O and memory regions + expansion ROMs */
+    uint32_t        irq;                             /**<  中断号 */
+    struct resource resource[DEVICE_COUNT_RESOURCE]; /**<  I/O和内存区域及扩展ROM */
 
-    bool            match_driver;                    /* Skip attaching driver */
-    /* These fields are used by common fixups */
-    uint32_t        transparent                : 1; /* Subtractive decode PCI bridge */
-    uint32_t        multifunction              : 1; /* Part of multi-function device */
-    /* keep track of device state */
-    uint32_t        is_added                   : 1;
-    uint32_t        is_busmaster               : 1; /* device is busmaster */
-    uint32_t        no_msi                     : 1; /* device may not use msi */
-    uint32_t        no_64bit_msi               : 1; /* device may only use 32-bit MSIs */
-    uint32_t        block_cfg_access           : 1; /* config space access is blocked */
-    uint32_t        broken_parity_status       : 1; /* Device generates false positive parity */
-    uint32_t        irq_reroute_variant        : 2; /* device needs IRQ rerouting variant */
-    uint32_t        msi_enabled                : 1;
-    uint32_t        msix_enabled               : 1;
-    uint32_t        ari_enabled                : 1; /* ARI forwarding */
-    uint32_t        is_managed                 : 1;
-    uint32_t        needs_freset               : 1; /* Dev requires fundamental reset */
-    uint32_t        state_saved                : 1;
-    uint32_t        is_physfn                  : 1;
-    uint32_t        is_virtfn                  : 1;
-    uint32_t        reset_fn                   : 1;
-    uint32_t        is_hotplug_bridge          : 1;
-    uint32_t        __aer_firmware_first_valid : 1;
-    uint32_t        __aer_firmware_first       : 1;
-    uint32_t        broken_intx_masking        : 1;
-    uint32_t        io_window_1k               : 1; /* Intel P2P bridge 1K I/O windows */
-    uint32_t        irq_managed                : 1;
-    pci_dev_flags_t dev_flags;
-    atomic_t        enable_cnt;                     /* pci_enable_device has been called */
+    bool            match_driver;                    /**<  是否跳过驱动挂载 */
+    uint32_t        transparent          : 1;        /**<  减法解码PCI桥 */
+    uint32_t        multifunction        : 1;        /**<  多功能设备的一部分 */
+    uint32_t        is_added             : 1;        /**<  已添加 */
+    uint32_t        is_busmaster         : 1;        /**<  设备是总线主控 */
+    uint32_t        no_msi               : 1;        /**<  设备不使用MSI */
+    uint32_t        no_64bit_msi         : 1;        /**<  设备只支持32位MSI */
+    uint32_t        block_cfg_access     : 1;        /**<  配置空间访问被阻塞 */
+    uint32_t        broken_parity_status : 1;        /**<  设备产生假奇偶校验 */
+    uint32_t        irq_reroute_variant  : 2;        /**<  设备需要IRQ重路由 */
+    uint32_t        msi_enabled          : 1;        /**<  MSI已启用 */
+    uint32_t        msix_enabled         : 1;        /**<  MSI-X已启用 */
+    uint32_t        ari_enabled          : 1;        /**<  ARI转发已启用 */
+    uint32_t        is_managed           : 1;        /**<  设备已管理 */
+    uint32_t        needs_freset         : 1;        /**<  设备需要基本复位 */
+    uint32_t        state_saved          : 1;        /**<  状态已保存 */
+    uint32_t        is_physical_func     : 1;        /**<  是物理功能 */
+    uint32_t        is_virtual_func      : 1;        /**<  是虚拟功能 */
+    uint32_t        reset_fn             : 1;        /**<  复位功能 */
+    uint32_t        is_hotplug_bridge    : 1;        /**<  是热插拔桥 */
+    uint32_t        broken_intx_masking  : 1;        /**<  INTx屏蔽损坏 */
+    uint32_t        io_window_1k         : 1;        /**<  Intel P2P桥1K I/O窗口 */
+    uint32_t        irq_managed          : 1;        /**<  IRQ已管理 */
+    pci_dev_flags_t dev_flags;                       /**<  设备标志 */
+    atomic_t        enable_cnt;                      /**<  pci_enable_device调用计数 */
 
-    uint32_t          saved_config_space[16];       /* config space saved at suspend time */
-    struct hlist_head saved_cap_space;
-    int               rom_attr_enabled;             /* has display of the rom attribute been enabled? */
+    uint32_t          saved_config_space[16];        /**<  挂起时保存的配置空间 */
+    struct hlist_head saved_cap_space;               /**<  保存的能力空间 */
+    int               rom_attr_enabled;              /**<  ROM属性显示是否已启用 */
 #ifdef CONFIG_PCI_MSI
     list_head_t                    msi_list;
     const struct attribute_group **msi_irq_groups;
 #endif
-    struct pci_vpd *vpd;
+    struct pci_vpd *vpd;                 /**<  VPD指针 */
 #ifdef CONFIG_PCI_ATS
     union {
-        struct pci_sriov *sriov;  /* SR-IOV capability related */
-        struct pci_dev   *physfn; /* the PF this VF is associated with */
+        struct pci_sriov *sriov;         /**<  SR-IOV能力相关 */
+        struct pci_dev   *physical_func; /**<  关联的物理功能 */
     };
-    struct pci_ats *ats;          /* Address Translation Service */
+    struct pci_ats *ats;                 /**<  地址转换服务 */
 #endif
-    phys_addr_t rom;              /* Physical address of ROM if it's not from the BAR */
-    size_t      romlen;           /* Length of ROM if it's not from the BAR */
-    char       *driver_override;  /* Driver name to force a match */
+    phys_addr_t rom;                     /**<  ROM物理地址（非来自BAR时） */
+    size_t      romlen;                  /**<  ROM长度（非来自BAR时） */
+    char       *driver_override;         /**<  强制匹配的驱动名称 */
 };
 
-static inline struct pci_dev *pci_physfn(struct pci_dev *dev)
+/**
+ * @brief 取回 PCI 功能对应的物理功能（PF）设备。
+ * @param[in] dev 待解析的 PCI 设备，可能是 SR-IOV 虚拟功能（VF）。
+ * @return 启用 CONFIG_PCI_IOV 且 dev 为 VF 时返回 dev 关联的 physical_func；否则原样返回 dev。
+ * @note 未启用 CONFIG_PCI_IOV 时函数体退化为直接返回入参。
+ */
+static inline struct pci_dev *pci_physical_func(struct pci_dev *dev)
 {
 #ifdef CONFIG_PCI_IOV
 
-    if (dev->is_virtfn) {
-        dev = dev->physfn;
+    if (dev->is_virtual_func) {
+        dev = dev->physical_func;
     }
 
 #endif
@@ -401,23 +415,34 @@ struct pci_dev *pci_alloc_dev(struct pci_bus *bus);
 #define to_pci_dev(n)       container_of(n, struct pci_dev, dev)
 #define for_each_pci_dev(d) while ((d = pci_get_device(PCI_ANY_ID, PCI_ANY_ID, d)) != NULL)
 
+/**
+ * @brief 判断设备所在 I/O 通道是否处于离线（非正常）状态。
+ * @param[in] pdev PCI 设备指针。
+ * @return pdev 的 error_state 不等于 pci_channel_io_normal 时返回非零值，正常时返回 0。
+ */
 static inline int pci_channel_offline(struct pci_dev *pdev)
 {
     return (pdev->error_state != pci_channel_io_normal);
 }
 
+/**
+ * @brief PCI主机桥窗口结构体
+ */
 struct pci_host_bridge_window {
-    list_head_t      list;
-    struct resource *res;    /* host bridge aperture (CPU address) */
-    resource_size_t  offset; /* bus address + offset = CPU address */
+    list_head_t      list;   /**<  链表节点 */
+    struct resource *res;    /**<  主机桥孔径（CPU地址） */
+    resource_size_t  offset; /**<  总线地址 + offset = CPU地址 */
 };
 
+/**
+ * @brief PCI主机桥结构体
+ */
 struct pci_host_bridge {
-    struct device   dev;
-    struct pci_bus *bus;     /* root bus */
-    list_head_t     windows; /* pci_host_bridge_windows */
-    void (*release_fn)(struct pci_host_bridge *);
-    void *release_data;
+    struct device   dev;                          /**<  设备结构体 */
+    struct pci_bus *bus;                          /**<  根总线 */
+    list_head_t     windows;                      /**<  窗口链表 */
+    void (*release_fn)(struct pci_host_bridge *); /**<  释放回调 */
+    void *release_data;                           /**<  释放回调数据 */
 };
 
 #define to_pci_host_bridge(n) container_of(n, struct pci_host_bridge, dev)
@@ -440,57 +465,65 @@ int pcibios_root_bridge_prepare(struct pci_host_bridge *bridge);
  */
 #define PCI_SUBTRACTIVE_DECODE 0x1
 
+/**
+ * @brief PCI总线资源结构体
+ */
 struct pci_bus_resource {
-    list_head_t      list;
-    struct resource *res;
-    uint32_t         flags;
+    list_head_t      list;         /**<  链表节点 */
+    struct resource *res;          /**<  资源指针 */
+    uint32_t         flags;        /**<  资源标志 */
 };
 
 #define PCI_REGION_FLAG_MASK 0x0fU /* These bits of resource flags tell us the PCI region flags */
 
+/**
+ * @brief PCI总线结构体
+ *
+ * 描述一条PCI总线，包含父总线、子总线链表、
+ * 设备链表、配置访问操作集、资源等。
+ */
 struct pci_bus {
-    list_head_t      node;         /* node in list of buses */
-    struct pci_bus  *parent;       /* parent bus this bridge is on */
-    list_head_t      children;     /* list of child buses */
-    list_head_t      devices;      /* list of devices on this bus */
-    struct pci_dev  *self;         /* bridge device as seen by parent */
-    list_head_t      slots;        /* list of slots on this bus */
-    struct resource *resource[PCI_BRIDGE_RESOURCE_NUM];
-    list_head_t      resources;    /* address space routed to this bus */
-    struct resource  busn_res;     /* bus numbers routed to this bus */
+    list_head_t      node;                              /**<  总线链表节点 */
+    struct pci_bus  *parent;                            /**<  父总线 */
+    list_head_t      children;                          /**<  子总线链表 */
+    list_head_t      devices;                           /**<  总线上的设备链表 */
+    struct pci_dev  *self;                              /**<  父总线视角的桥接器设备 */
+    list_head_t      slots;                             /**<  总线上的插槽链表 */
+    struct resource *resource[PCI_BRIDGE_RESOURCE_NUM]; /**<  桥接器窗口资源 */
+    list_head_t      resources;                         /**<  路由到此总线的地址空间链表 */
+    struct resource  busn_res;                          /**<  路由到此总线的总线号范围 */
 
-    struct pci_ops *ops;           /* configuration access functions */
+    struct pci_ops *ops;                                /**<  配置空间访问操作集 */
 #ifdef CONFIG_PCI_MSI
-    struct msi_controller *msi;    /* MSI controller */
+    struct msi_controller *msi;                         /* MSI controller */
 #endif
-    void *sysdata;                 /* hook for sys-specific extension */
+    void *sysdata;                                      /**<  系统特定扩展数据钩子 */
 
-    unsigned char number;          /* bus number */
-    unsigned char primary;         /* number of primary bridge */
-    unsigned char max_bus_speed;   /* enum pci_bus_speed */
-    unsigned char cur_bus_speed;   /* enum pci_bus_speed */
+    unsigned char number;                               /**<  总线号 */
+    unsigned char primary;                              /**<  主桥接器号 */
+    unsigned char max_bus_speed;                        /**<  最大总线速度(enum pci_bus_speed) */
+    unsigned char cur_bus_speed;                        /**<  当前总线速度(enum pci_bus_speed) */
 #ifdef CONFIG_PCI_DOMAINS_GENERIC
     int domain_nr;
 #endif
 
-    char name[48];
+    char name[48];                /**<  总线名称 */
 
-    unsigned short  bridge_ctl; /* manage NO_ISA/FBB/et al behaviors */
-    pci_bus_flags_t bus_flags;  /* inherited by child buses */
-    vmm_device_t   *bridge;
-    vmm_device_t    dev;
-    uint32_t        is_added : 1;
+    unsigned short  bridge_ctl;   /**<  管理NO_ISA/FBB等行为 */
+    pci_bus_flags_t bus_flags;    /**<  总线标志（由子总线继承） */
+    vmm_device_t   *bridge;       /**<  桥接器设备指针 */
+    vmm_device_t    dev;          /**<  总线设备结构体 */
+    uint32_t        is_added : 1; /**<  是否已添加 */
 };
 
 #define to_pci_bus(n) container_of(n, struct pci_bus, dev)
 
-/*
- * Returns true if the PCI bus is root (behind host-PCI bridge),
- * false otherwise
- *
- * Some code assumes that "bus->self == NULL" means that bus is a root bus.
- * This is incorrect because "virtual" buses added for SR-IOV (via
- * virtfn_add_bus()) have "bus->self == NULL" but are not root buses.
+/**
+ * @brief 判断给定 PCI 总线是否为根总线（位于主桥之后）。
+ * @param[in] pbus 待判断的 PCI 总线指针。
+ * @return pbus 没有父总线时返回真，否则返回假。
+ * @note 判据是 parent 为空而非 self 为空：部分代码误以为 self 为空即根总线，
+ *       但 SR-IOV 虚拟总线同样 self 为空却不是根总线。
  */
 static inline bool pci_is_root_bus(struct pci_bus *pbus)
 {
@@ -498,20 +531,24 @@ static inline bool pci_is_root_bus(struct pci_bus *pbus)
 }
 
 /**
- * pci_is_bridge - check if the PCI device is a bridge
- * @dev: PCI device
- *
- * Return true if the PCI device is bridge whether it has subordinate
- * or not.
+ * @brief 判断 PCI 设备是否为桥设备。
+ * @param[in] dev PCI 设备指针。
+ * @return 头部类型为桥或 CardBus 时返回真，否则返回假。
+ * @note 纯内联比较 hdr_type 字段，不要求设备已经挂接下游总线。
  */
 static inline bool pci_is_bridge(struct pci_dev *dev)
 {
     return dev->hdr_type == PCI_HEADER_TYPE_BRIDGE || dev->hdr_type == PCI_HEADER_TYPE_CARDBUS;
 }
 
+/**
+ * @brief 取 PCI 设备的上游桥接器设备。
+ * @param[in] dev PCI 设备指针；为 VF 时先解析成物理功能再查找。
+ * @return 设备挂在根总线上时返回 NULL，否则返回所在总线的 self 指针（即父总线上的桥设备）。
+ */
 static inline struct pci_dev *pci_upstream_bridge(struct pci_dev *dev)
 {
-    dev = pci_physfn(dev);
+    dev = pci_physical_func(dev);
 
     if (pci_is_root_bus(dev->bus)) {
         return NULL;
@@ -521,30 +558,44 @@ static inline struct pci_dev *pci_upstream_bridge(struct pci_dev *dev)
 }
 
 #ifdef CONFIG_PCI_MSI
+/**
+ * @brief 判断设备是否已启用 MSI 或 MSI-X 中断。
+ * @param[in] pci_dev PCI 设备指针。
+ * @return msi_enabled 或 msix_enabled 位域任一为真时返回真，否则返回假。
+ */
 static inline bool pci_dev_msi_enabled(struct pci_dev *pci_dev)
 {
     return pci_dev->msi_enabled || pci_dev->msix_enabled;
 }
 #else
+/**
+ * @brief 判断设备是否已启用 MSI 或 MSI-X 中断（无 MSI 支持时的退化桩）。
+ * @param[in] pci_dev PCI 设备指针，未使用。
+ * @return 恒返回 false。
+ * @note 未启用 CONFIG_PCI_MSI 时的编译兼容空桩，不做任何判断。属代码现状，本批仅登记不改。
+ */
 static inline bool pci_dev_msi_enabled(struct pci_dev *pci_dev)
 {
     return false;
 }
 #endif
 
-/*
- * Error values that may be returned by PCI functions.
- */
-#define PCIBIOS_SUCCESSFUL          0x00
-#define PCIBIOS_FUNC_NOT_SUPPORTED  0x81
-#define PCIBIOS_BAD_VENDOR_ID       0x83
-#define PCIBIOS_DEVICE_NOT_FOUND    0x86
-#define PCIBIOS_BAD_REGISTER_NUMBER 0x87
-#define PCIBIOS_SET_FAILED          0x88
-#define PCIBIOS_BUFFER_TOO_SMALL    0x89
+/* PCI BIOS规范错误码 */
+#define PCIBIOS_SUCCESSFUL          0x00 /**<  操作成功 */
+#define PCIBIOS_FUNC_NOT_SUPPORTED  0x81 /**<  功能不支持 */
+#define PCIBIOS_BAD_VENDOR_ID       0x83 /**<  厂商ID无效 */
+#define PCIBIOS_DEVICE_NOT_FOUND    0x86 /**<  设备未找到 */
+#define PCIBIOS_BAD_REGISTER_NUMBER 0x87 /**<  寄存器号无效 */
+#define PCIBIOS_SET_FAILED          0x88 /**<  设置失败 */
+#define PCIBIOS_BUFFER_TOO_SMALL    0x89 /**<  缓冲区太小 */
 
-/*
- * Translate above to generic errno for passing back through non-PCI code.
+/** @brief 将PCI BIOS错误码转换为通用errno */
+/**
+ * @brief 将 PCI BIOS 规范错误码转换为通用 errno 值。
+ * @param[in] err PCIBIOS 错误码，或已经是 errno 语义的值。
+ * @return 小于等于 PCIBIOS_SUCCESSFUL 时原样返回（视为已是 errno）；否则映射为：
+ *         功能不支持返回 -ENOENT，厂商 ID 无效与设备未找到返回 -ENODEV，寄存器号无效返回
+ *         -EFAULT，设置失败返回 -EIO，缓冲区太小返回 -ENOSPC，其余未知码返回 -ERANGE。
  */
 static inline int pcibios_err_to_errno(int err)
 {
@@ -570,33 +621,53 @@ static inline int pcibios_err_to_errno(int err)
 
         case PCIBIOS_BUFFER_TOO_SMALL:
             return -ENOSPC;
+        default:
+            break;
     }
 
     return -ERANGE;
 }
 
-/* Low-level architecture-dependent routines */
+/* 底层架构相关操作例程 */
 
+/**
+ * @brief PCI配置空间访问操作集
+ *
+ * 提供配置空间的映射和读写接口，支持ECAM等机制。
+ */
 struct pci_ops {
-    int (*read)(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t *val);
-    int (*write)(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t val);
+    void __iomem *(*map_bus)(struct pci_bus *bus, unsigned int devfn, int where);         /**<  映射配置空间地址 */
+    int (*add_bus)(struct pci_bus *bus);                                                  /**<  添加总线回调 */
+    void (*remove_bus)(struct pci_bus *bus);                                              /**<  移除总线回调 */
+    int (*read)(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t *val); /**<  读取配置空间 */
+    int (*write)(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t val); /**<  写入配置空间 */
 };
 
-/*
- * ACPI needs to be able to access PCI config space before we've done a
- * PCI bus scan and created pci_bus structures.
- */
+/** @brief 通用PCI配置空间读取（基于map_bus） */
+int pci_generic_config_read(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t *val);
+/** @brief 通用PCI配置空间写入（基于map_bus） */
+int pci_generic_config_write(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t val);
+
+/* ACPI需要在PCI总线扫描之前访问配置空间 */
+/** @brief 原始PCI配置空间读取（无需pci_bus结构） */
 int raw_pci_read(uint32_t domain, uint32_t bus, uint32_t devfn, int reg, int len, uint32_t *val);
+/** @brief 原始PCI配置空间写入（无需pci_bus结构） */
 int raw_pci_write(uint32_t domain, uint32_t bus, uint32_t devfn, int reg, int len, uint32_t val);
 
+/**
+ * @brief PCI总线区域结构体（DMA地址范围）
+ */
 struct pci_bus_region {
-    dma_addr_t start;
-    dma_addr_t end;
+    dma_addr_t start; /**<  起始地址 */
+    dma_addr_t end;   /**<  结束地址 */
 };
 
+/**
+ * @brief PCI动态ID列表
+ */
 struct pci_dynids {
-    spinlock_t  lock; /* protects list, index */
-    list_head_t list; /* for IDs added at runtime */
+    spinlock_t  lock; /**<  保护链表和索引的锁 */
+    list_head_t list; /**<  运行时添加的ID链表 */
 };
 
 /*
@@ -606,8 +677,12 @@ struct pci_dynids {
  * when an error occurs.
  */
 
+/** @brief PCI错误恢复结果类型 */
 typedef uint32_t __bitwise pci_ers_result_t;
 
+/**
+ * @brief PCI错误恢复结果枚举
+ */
 enum pci_ers_result {
     /* no result/none/not supported in device driver */
     PCI_ERS_RESULT_NONE          = (__force pci_ers_result_t)1,
@@ -628,100 +703,96 @@ enum pci_ers_result {
     PCI_ERS_RESULT_NO_AER_DRIVER = (__force pci_ers_result_t)6,
 };
 
-/* PCI bus error event callbacks */
+/**
+ * @brief PCI总线错误事件回调操作集
+ *
+ * 当PCI设备驱动提供pci_error_handlers回调集时，
+ * 会在PCI总线错误发生时被通知并驱动恢复。
+ */
 struct pci_error_handlers {
-    /* PCI bus error detected on this device */
+    /** @brief PCI总线错误检测回调 */
     pci_ers_result_t (*error_detected)(struct pci_dev *dev, enum pci_channel_state error);
-
-    /* MMIO has been re-enabled, but not DMA */
+    /** @brief MMIO已重新启用但DMA未启用时的回调 */
     pci_ers_result_t (*mmio_enabled)(struct pci_dev *dev);
-
-    /* PCI Express link has been reset */
+    /** @brief PCIe链路复位回调 */
     pci_ers_result_t (*link_reset)(struct pci_dev *dev);
-
-    /* PCI slot has been reset */
+    /** @brief PCI插槽复位回调 */
     pci_ers_result_t (*slot_reset)(struct pci_dev *dev);
-
-    /* PCI function reset prepare or completed */
+    /** @brief PCI功能复位准备/完成回调 */
     void (*reset_notify)(struct pci_dev *dev, bool prepare);
-
-    /* Device driver may resume normal operations */
+    /** @brief 设备驱动可恢复正常操作的回调 */
     void (*resume)(struct pci_dev *dev);
 };
 
+/**
+ * @brief PCI驱动结构体
+ *
+ * 描述一个PCI驱动，包含设备匹配表、探测/移除/
+ * 挂起/恢复回调和错误处理等。
+ */
 struct pci_driver {
-    list_head_t                 node;
-    const char                 *name;
-    const struct pci_device_id *id_table;                              /* must be non-NULL for probe to be called */
-    int (*probe)(struct pci_dev *dev, const struct pci_device_id *id); /* New device inserted */
-    void (*remove)(struct pci_dev *dev);                               /* Device removed (NULL if not a hot-plug capable driver) */
-    int (*suspend)(struct pci_dev *dev, pm_message_t state);           /* Device suspended */
-    int (*suspend_late)(struct pci_dev *dev, pm_message_t state);
-    int (*resume_early)(struct pci_dev *dev);
-    int (*resume)(struct pci_dev *dev);                                /* Device woken up */
-    void (*shutdown)(struct pci_dev *dev);
+    list_head_t                 node;                                  /**<  驱动链表节点 */
+    const char                 *name;                                  /**<  驱动名称 */
+    const struct pci_device_id *id_table;                              /**<  设备匹配表（必须非NULL） */
+    int (*probe)(struct pci_dev *dev, const struct pci_device_id *id); /**<  新设备插入时的探测回调 */
+    void (*remove)(struct pci_dev *dev);                               /**<  设备移除回调 */
+    int (*suspend)(struct pci_dev *dev, pm_message_t state);           /**<  设备挂起回调 */
+    int (*suspend_late)(struct pci_dev *dev, pm_message_t state);      /**<  延迟挂起回调 */
+    int (*resume_early)(struct pci_dev *dev);                          /**<  早期恢复回调 */
+    int (*resume)(struct pci_dev *dev);                                /**<  设备恢复回调 */
+    void (*shutdown)(struct pci_dev *dev);                             /**<  设备关闭回调 */
 #ifdef CONFIG_PCI_IOV
     int (*sriov_configure)(struct pci_dev *dev, int num_vfs);          /* PF pdev */
 #endif
-    const struct pci_error_handlers *err_handler;
-    vmm_driver_t                     driver;
-    struct pci_dynids                dynids;
+    const struct pci_error_handlers *err_handler;                      /**<  错误处理回调集 */
+    vmm_driver_t                     driver;                           /**<  底层设备驱动 */
+    struct pci_dynids                dynids;                           /**<  动态ID列表 */
 };
 
 #define to_pci_driver(drv)                         container_of(drv, struct pci_driver, driver)
 
 /**
- * DEFINE_PCI_DEVICE_TABLE - macro used to describe a pci device table
- * @_table: device table name
- *
- * This macro is deprecated and should not be used in new code.
+ * @brief 定义一张 PCI 设备匹配表的宏（已废弃）。
+ * - _table：设备表名。
+ * @note 展开为 const struct pci_device_id 数组声明；新代码不应使用，直接书写数组类型即可。
  */
 #define DEFINE_PCI_DEVICE_TABLE(_table)            const struct pci_device_id _table[]
 
 /**
- * PCI_DEVICE - macro used to describe a specific pci device
- * @vend: the 16 bit PCI Vendor ID
- * @dev: the 16 bit PCI Device ID
- *
- * This macro is used to create a struct pci_device_id that matches a
- * specific device.  The subvendor and subdevice fields will be set to
- * PCI_ANY_ID.
+ * @brief 描述某一具体 PCI 设备的匹配表初始化片段宏。
+ * - vend：16 位厂商 ID。
+ * - dev：16 位设备 ID。
+ * @note 展开为结构体指定初始化片段（不带分号），供花括号内使用；subvendor 与 subdevice
+ *       被填为 PCI_ANY_ID。
  */
 #define PCI_DEVICE(vend, dev)                      .vendor = (vend), .devid = (dev), .subvendor = PCI_ANY_ID, .subdevice = PCI_ANY_ID
 
 /**
- * PCI_DEVICE_SUB - macro used to describe a specific pci device with subsystem
- * @vend: the 16 bit PCI Vendor ID
- * @dev: the 16 bit PCI Device ID
- * @subvend: the 16 bit PCI Subvendor ID
- * @subdev: the 16 bit PCI Subdevice ID
- *
- * This macro is used to create a struct pci_device_id that matches a
- * specific device with subsystem information.
+ * @brief 描述带子系统信息的具体 PCI 设备的匹配表初始化片段宏。
+ * - vend：16 位厂商 ID。
+ * - dev：16 位设备 ID。
+ * - subvend：16 位子系统厂商 ID。
+ * - subdev：16 位子系统设备 ID。
+ * @note 展开为结构体指定初始化片段（不带分号），四个 ID 字段全部按实参填写。
  */
 #define PCI_DEVICE_SUB(vend, dev, subvend, subdev) .vendor = (vend), .devid = (dev), .subvendor = (subvend), .subdevice = (subdev)
 
 /**
- * PCI_DEVICE_CLASS - macro used to describe a specific pci device class
- * @dev_class: the class, subclass, prog-if triple for this device
- * @dev_class_mask: the class mask for this device
- *
- * This macro is used to create a struct pci_device_id that matches a
- * specific PCI class.  The vendor, device, subvendor, and subdevice
- * fields will be set to PCI_ANY_ID.
+ * @brief 按设备类代码匹配 PCI 设备的初始化片段宏。
+ * - dev_class：类三元组（基类、子类、编程接口）。
+ * - dev_class_mask：类代码匹配掩码。
+ * @note 展开为结构体指定初始化片段（不带分号）；厂商、设备、子系统厂商、子系统设计字段
+ *       均被填为 PCI_ANY_ID。
  */
 #define PCI_DEVICE_CLASS(dev_class, dev_class_mask)                                                                                                  \
     .class = (dev_class), .class_mask = (dev_class_mask), .vendor = PCI_ANY_ID, .devid = PCI_ANY_ID, .subvendor = PCI_ANY_ID, .subdevice = PCI_ANY_ID
 
 /**
- * PCI_VDEVICE - macro used to describe a specific pci device in short form
- * @vend: the vendor name
- * @dev: the 16 bit PCI Device ID
- *
- * This macro is used to create a struct pci_device_id that matches a
- * specific PCI device.  The subvendor, and subdevice fields will be set
- * to PCI_ANY_ID. The macro allows the next field to follow as the device
- * private data.
+ * @brief 以厂商名简写形式描述具体 PCI 设备的初始化片段宏。
+ * - vend：厂商名（不带前缀，展开后拼接成 PCI_VENDOR_ID_ 前缀的宏名）。
+ * - dev：16 位设备 ID。
+ * @note 展开为结构体指定初始化片段（不带分号）；subvendor、subdevice 填 PCI_ANY_ID，
+ *       末尾附加两个 0 用于类代码与驱动私有数据字段，后续字段须以逗号继续书写。
  */
 
 #define PCI_VDEVICE(vend, dev) .vendor = PCI_VENDOR_ID_##vend, .devid = (dev), .subvendor = PCI_ANY_ID, .subdevice = PCI_ANY_ID, 0, 0
@@ -791,7 +862,7 @@ void             pci_remove_root_bus(struct pci_bus *bus);
 void             pci_setup_cardbus(struct pci_bus *bus);
 void             pci_sort_breadthfirst(void);
 #define dev_is_pci(d) ((d)->bus == &pci_bus_type)
-#define dev_is_pf(d)  ((dev_is_pci(d) ? to_pci_dev(d)->is_physfn : false))
+#define dev_is_pf(d)  ((dev_is_pci(d) ? to_pci_dev(d)->is_physical_func : false))
 #define dev_num_vf(d) ((dev_is_pci(d) ? pci_num_vf(to_pci_dev(d)) : 0))
 
 /* Generic PCI functions exported to card drivers */
@@ -816,6 +887,13 @@ struct pci_dev *pci_get_subsys(uint32_t vendor, uint32_t device, uint32_t ss_ven
 struct pci_dev *pci_get_slot(struct pci_bus *bus, uint32_t devfn);
 struct pci_dev *pci_get_domain_bus_and_slot(int domain, uint32_t bus, uint32_t devfn);
 
+/**
+ * @brief 按总线号与设备功能号查找设备（假定域 0）。
+ * @param[in] bus PCI 总线号。
+ * @param[in] devfn 编码后的设备与功能号。
+ * @return 匹配到的 pci_dev 指针，其引用计数已加一；未找到返回 NULL。
+ * @note 转接 pci_get_domain_bus_and_slot，域号固定为 0；调用方用完后须以 pci_dev_put 释放。
+ */
 static inline struct pci_dev *pci_get_bus_and_slot(uint32_t bus, uint32_t devfn)
 {
     return pci_get_domain_bus_and_slot(0, bus, devfn);
@@ -831,58 +909,134 @@ int             pci_bus_write_config_word(struct pci_bus *bus, uint32_t devfn, i
 int             pci_bus_write_config_dword(struct pci_bus *bus, uint32_t devfn, int where, uint32_t val);
 struct pci_ops *pci_bus_set_ops(struct pci_bus *bus, struct pci_ops *ops);
 
+/**
+ * @brief 读取设备配置空间中的一个字节。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] where 配置空间内偏移。
+ * @param[out] val 读取结果输出指针。
+ * @return 直接转接 pci_bus_read_config_byte（以 dev 的 bus 与 devfn 为参数），返回 PCIBIOS 状态码。
+ */
 static inline int pci_read_config_byte(const struct pci_dev *dev, int where, uint8_t *val)
 {
     return pci_bus_read_config_byte(dev->bus, dev->devfn, where, val);
 }
 
+/**
+ * @brief 读取设备配置空间中的一个 16 位字。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] where 配置空间内偏移。
+ * @param[out] val 读取结果输出指针。
+ * @return 直接转接 pci_bus_read_config_word（以 dev 的 bus 与 devfn 为参数），返回 PCIBIOS 状态码。
+ */
 static inline int pci_read_config_word(const struct pci_dev *dev, int where, uint16_t *val)
 {
     return pci_bus_read_config_word(dev->bus, dev->devfn, where, val);
 }
 
+/**
+ * @brief 读取设备配置空间中的一个 32 位双字。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] where 配置空间内偏移。
+ * @param[out] val 读取结果输出指针。
+ * @return 直接转接 pci_bus_read_config_dword（以 dev 的 bus 与 devfn 为参数），返回 PCIBIOS 状态码。
+ */
 static inline int pci_read_config_dword(const struct pci_dev *dev, int where, uint32_t *val)
 {
     return pci_bus_read_config_dword(dev->bus, dev->devfn, where, val);
 }
 
+/**
+ * @brief 向设备配置空间写入一个字节。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] where 配置空间内偏移。
+ * @param[in] val 待写入的字节值。
+ * @return 直接转接 pci_bus_write_config_byte（以 dev 的 bus 与 devfn 为参数），返回 PCIBIOS 状态码。
+ */
 static inline int pci_write_config_byte(const struct pci_dev *dev, int where, uint8_t val)
 {
     return pci_bus_write_config_byte(dev->bus, dev->devfn, where, val);
 }
 
+/**
+ * @brief 向设备配置空间写入一个 16 位字。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] where 配置空间内偏移。
+ * @param[in] val 待写入的字值。
+ * @return 直接转接 pci_bus_write_config_word（以 dev 的 bus 与 devfn 为参数），返回 PCIBIOS 状态码。
+ */
 static inline int pci_write_config_word(const struct pci_dev *dev, int where, uint16_t val)
 {
     return pci_bus_write_config_word(dev->bus, dev->devfn, where, val);
 }
 
+/**
+ * @brief 向设备配置空间写入一个 32 位双字。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] where 配置空间内偏移。
+ * @param[in] val 待写入的双字值。
+ * @return 直接转接 pci_bus_write_config_dword（以 dev 的 bus 与 devfn 为参数），返回 PCIBIOS 状态码。
+ */
 static inline int pci_write_config_dword(const struct pci_dev *dev, int where, uint32_t val)
 {
     return pci_bus_write_config_dword(dev->bus, dev->devfn, where, val);
 }
 
+/** @brief PCIe能力寄存器读取（16位） */
 int pcie_capability_read_word(struct pci_dev *dev, int pos, uint16_t *val);
+/** @brief PCIe能力寄存器读取（32位） */
 int pcie_capability_read_dword(struct pci_dev *dev, int pos, uint32_t *val);
+/** @brief PCIe能力寄存器写入（16位） */
 int pcie_capability_write_word(struct pci_dev *dev, int pos, uint16_t val);
+/** @brief PCIe能力寄存器写入（32位） */
 int pcie_capability_write_dword(struct pci_dev *dev, int pos, uint32_t val);
+/** @brief PCIe能力寄存器清除并设置（16位） */
 int pcie_capability_clear_and_set_word(struct pci_dev *dev, int pos, uint16_t clear, uint16_t set);
+/** @brief PCIe能力寄存器清除并设置（32位） */
 int pcie_capability_clear_and_set_dword(struct pci_dev *dev, int pos, uint32_t clear, uint32_t set);
 
+/**
+ * @brief 置位 PCIe 能力寄存器中的指定比特。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] pos PCIe 能力内的寄存器偏移。
+ * @param[in] set 需要置位的掩码。
+ * @return 转接 pcie_capability_clear_and_set_word(dev, pos, 0, set) 的执行结果。
+ */
 static inline int pcie_capability_set_word(struct pci_dev *dev, int pos, uint16_t set)
 {
     return pcie_capability_clear_and_set_word(dev, pos, 0, set);
 }
 
+/**
+ * @brief 置位 PCIe 能力寄存器中的指定比特（32 位宽度）。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] pos PCIe 能力内的寄存器偏移。
+ * @param[in] set 需要置位的掩码。
+ * @return 转接 pcie_capability_clear_and_set_dword(dev, pos, 0, set) 的执行结果。
+ */
 static inline int pcie_capability_set_dword(struct pci_dev *dev, int pos, uint32_t set)
 {
     return pcie_capability_clear_and_set_dword(dev, pos, 0, set);
 }
 
+/**
+ * @brief 清除 PCIe 能力寄存器中的指定比特。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] pos PCIe 能力内的寄存器偏移。
+ * @param[in] clear 需要清除的掩码。
+ * @return 转接 pcie_capability_clear_and_set_word(dev, pos, clear, 0) 的执行结果。
+ */
 static inline int pcie_capability_clear_word(struct pci_dev *dev, int pos, uint16_t clear)
 {
     return pcie_capability_clear_and_set_word(dev, pos, clear, 0);
 }
 
+/**
+ * @brief 清除 PCIe 能力寄存器中的指定比特（32 位宽度）。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] pos PCIe 能力内的寄存器偏移。
+ * @param[in] clear 需要清除的掩码。
+ * @return 转接 pcie_capability_clear_and_set_dword(dev, pos, clear, 0) 的执行结果。
+ */
 static inline int pcie_capability_clear_dword(struct pci_dev *dev, int pos, uint32_t clear)
 {
     return pcie_capability_clear_and_set_dword(dev, pos, clear, 0);
@@ -903,11 +1057,22 @@ int __must_check pci_reenable_device(struct pci_dev *);
 int __must_check pcim_enable_device(struct pci_dev *pdev);
 void             pcim_pin_device(struct pci_dev *pdev);
 
+/**
+ * @brief 判断 PCI 设备当前是否已使能。
+ * @param[in] pdev PCI 设备指针。
+ * @return enable_cnt 原子计数大于 0 时返回 1，否则返回 0。
+ * @note enable_cnt 由 pci_enable_device 系列递增、pci_disable_device 递减。
+ */
 static inline int pci_is_enabled(struct pci_dev *pdev)
 {
     return (atomic_read(&pdev->enable_cnt) > 0);
 }
 
+/**
+ * @brief 判断 PCI 设备是否为受驱动管理生命周期的 managed 设备。
+ * @param[in] pdev PCI 设备指针。
+ * @return 返回 pdev 的 is_managed 位域值（0 或 1）。
+ */
 static inline int pci_is_managed(struct pci_dev *pdev)
 {
     return pdev->is_managed;
@@ -993,30 +1158,66 @@ bool                        pci_dev_run_wake(struct pci_dev *dev);
 bool                        pci_check_pme_status(struct pci_dev *dev);
 void                        pci_pme_wakeup_bus(struct pci_bus *bus);
 
+/**
+ * @brief 标记设备的配置空间访问锁不允许热插拔事件干扰。
+ * @param[in,out] dev PCI 设备指针，其 ignore_hotplug 位域被置 1。
+ * @note 启用 CONFIG_PCI_PM 分支仍会真实置位该位域，并非空桩。
+ */
 static inline void pci_ignore_hotplug(struct pci_dev *dev)
 {
     dev->ignore_hotplug = 1;
 }
 
+/**
+ * @brief 使能或关闭设备在指定电源状态下的唤醒能力（便捷封装）。
+ * @param[in] dev PCI 设备指针。
+ * @param[in] state 目标电源状态。
+ * @param[in] enable 非零表示使能唤醒，零表示关闭。
+ * @return 转接 __pci_enable_wake（runtime 参数固定为 false）的执行结果。
+ */
 static inline int pci_enable_wake(struct pci_dev *dev, pci_power_t state, bool enable)
 {
     return __pci_enable_wake(dev, state, false, enable);
 }
 #else
+/**
+ * @brief 保存设备配置空间状态（无电源管理支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 0。
+ * @note 未启用 CONFIG_PCI_PM 时为空桩，不保存任何寄存器。属代码现状，本批仅登记不改。
+ */
 static inline int pci_save_state(struct pci_dev *dev)
 {
     return 0;
 }
 
+/**
+ * @brief 恢复设备配置空间状态（无电源管理支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 未启用 CONFIG_PCI_PM 时为空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_restore_state(struct pci_dev *dev) {}
 
 /*static int pci_set_power_state(struct pci_dev *dev, pci_power_t state)
   { return 0; }*/
+/**
+ * @brief 置位忽略热插拔标记（无电源管理支持分支）。
+ * @param[in,out] dev PCI 设备指针，其 ignore_hotplug 位域被置 1。
+ * @note 此分支同样真实写入位域，并非空桩。
+ */
 static inline void pci_ignore_hotplug(struct pci_dev *dev)
 {
     dev->ignore_hotplug = 1;
 }
 
+/**
+ * @brief 使能或关闭指定电源状态下的唤醒（无电源管理支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] state 目标电源状态，未使用。
+ * @param[in] enable 是否使能唤醒，未使用。
+ * @return 恒返回 0。
+ * @note 未启用 CONFIG_PCI_PM 时空桩，唤醒使能请求被静默丢弃。属代码现状，本批仅登记不改。
+ */
 static inline int pci_enable_wake(struct pci_dev *dev, pci_power_t state, bool enable)
 {
     return 0;
@@ -1084,6 +1285,13 @@ int __must_check pci_bus_alloc_resource(
 
 int pci_remap_iospace(const struct resource *res, phys_addr_t phys_addr);
 
+/**
+ * @brief 获取设备某个 BAR 对应资源在总线地址空间的起始地址。
+ * @param[in] pdev PCI 设备指针。
+ * @param[in] bar 资源下标（BAR 序号）。
+ * @return 换算后总线地址区间 region.start 的值。
+ * @note 内部调用 pcibios_resource_to_bus 将 CPU 侧资源区间换算为 PCI 总线侧区间。
+ */
 static inline dma_addr_t pci_bus_address(struct pci_dev *pdev, int bar)
 {
     struct pci_bus_region region;
@@ -1133,18 +1341,21 @@ int pci_set_vga_state(struct pci_dev *pdev, bool decode, uint32_t command_bits, 
 #define pci_pool_free(pool, vaddr, addr)                     dma_pool_free(pool, vaddr, addr)
 #endif
 
+/**
+ * @brief PCI DMA突发策略枚举
+ */
 enum pci_dma_burst_strategy {
-    PCI_DMA_BURST_INFINITY, /* make bursts as large as possible,
-                   strategy_parameter is N/A */
-    PCI_DMA_BURST_BOUNDARY, /* disconnect at every strategy_parameter
-                   byte boundaries */
-    PCI_DMA_BURST_MULTIPLE, /* disconnect at some multiple of
-                   strategy_parameter byte boundaries */
+    PCI_DMA_BURST_INFINITY, /**<  尽可能大的突发，strategy_parameter不适用 */
+    PCI_DMA_BURST_BOUNDARY, /**<  在每个strategy_parameter字节边界断开 */
+    PCI_DMA_BURST_MULTIPLE, /**<  在strategy_parameter的倍数字节边界断开 */
 };
 
+/**
+ * @brief MSI-X表项结构体
+ */
 struct msix_entry {
-    uint32_t vector; /* kernel uses to write allocated vector */
-    uint16_t entry;  /* driver uses to specify entry, OS writes */
+    uint32_t vector; /**<  内核写入的中断向量 */
+    uint16_t entry;  /**<  驱动指定的表项索引 */
 };
 
 #ifdef CONFIG_PCI_MSI
@@ -1159,6 +1370,13 @@ void pci_restore_msi_state(struct pci_dev *dev);
 int  pci_msi_enabled(void);
 int  pci_enable_msi_range(struct pci_dev *dev, int minvec, int maxvec);
 
+/**
+ * @brief 精确申请 nvec 个 MSI 向量。
+ * @param[in,out] dev PCI 设备指针，成功时中断配置被更新。
+ * @param[in] nvec 期望的向量个数。
+ * @return 成功返回 0；失败返回 pci_enable_msi_range 给出的负 errno。
+ * @note 转接 pci_enable_msi_range（上下界同为 nvec），并把正数分配结果归一为 0。
+ */
 static inline int pci_enable_msi_exact(struct pci_dev *dev, int nvec)
 {
     int rc = pci_enable_msi_range(dev, nvec, nvec);
@@ -1172,6 +1390,14 @@ static inline int pci_enable_msi_exact(struct pci_dev *dev, int nvec)
 
 int pci_enable_msix_range(struct pci_dev *dev, struct msix_entry *entries, int minvec, int maxvec);
 
+/**
+ * @brief 精确申请 nvec 个 MSI-X 向量并回填表项数组。
+ * @param[in,out] dev PCI 设备指针。
+ * @param[in,out] entries 表项数组，成功时被内核回填 vector 字段。
+ * @param[in] nvec 期望的向量个数。
+ * @return 成功返回 0；失败返回 pci_enable_msix_range 给出的负 errno。
+ * @note 转接 pci_enable_msix_range（上下界同为 nvec），并把正数分配结果归一为 0。
+ */
 static inline int pci_enable_msix_exact(struct pci_dev *dev, struct msix_entry *entries, int nvec)
 {
     int rc = pci_enable_msix_range(dev, entries, nvec, nvec);
@@ -1183,6 +1409,12 @@ static inline int pci_enable_msix_exact(struct pci_dev *dev, struct msix_entry *
     return 0;
 }
 #else
+/**
+ * @brief 查询设备 MSI 能力支持的向量个数（无 MSI 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 -ENOSYS。
+ * @note 未启用 CONFIG_PCI_MSI 时空桩，功能不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_msi_vec_count(struct pci_dev *dev)
 {
     return -ENOSYS;
@@ -1192,11 +1424,25 @@ static inline void pci_msi_shutdown(struct pci_dev *dev) {}
 
 static inline void pci_disable_msi(struct pci_dev *dev) {}
 
+/**
+ * @brief 查询设备 MSI-X 表的表项个数（无 MSI 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 -ENOSYS。
+ * @note 未启用 CONFIG_PCI_MSI 时空桩，功能不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_msix_vec_count(struct pci_dev *dev)
 {
     return -ENOSYS;
 }
 
+/**
+ * @brief 申请一组 MSI-X 向量（无 MSI 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] entries 表项数组，未使用。
+ * @param[in] nvec 向量个数，未使用。
+ * @return 恒返回 -ENOSYS。
+ * @note 未启用 CONFIG_PCI_MSI 时空桩，功能不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_enable_msix(struct pci_dev *dev, struct msix_entry *entries, int nvec)
 {
     return -ENOSYS;
@@ -1208,26 +1454,63 @@ static inline void pci_disable_msix(struct pci_dev *dev) {}
 
 static inline void pci_restore_msi_state(struct pci_dev *dev) {}
 
+/**
+ * @brief 查询系统是否允许使用 MSI（无 MSI 支持时的退化桩）。
+ * @return 恒返回 0，表示 MSI 未启用。
+ * @note 未启用 CONFIG_PCI_MSI 时空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_msi_enabled(void)
 {
     return 0;
 }
 
+/**
+ * @brief 在给定区间内为设备分配 MSI 向量（无 MSI 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] minvec 向量个数下界，未使用。
+ * @param[in] maxvec 向量个数上界，未使用。
+ * @return 恒返回 -ENOSYS。
+ * @note 未启用 CONFIG_PCI_MSI 时空桩，功能不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_enable_msi_range(struct pci_dev *dev, int minvec, int maxvec)
 {
     return -ENOSYS;
 }
 
+/**
+ * @brief 精确申请 nvec 个 MSI 向量（无 MSI 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] nvec 向量个数，未使用。
+ * @return 恒返回 -ENOSYS。
+ * @note 未启用 CONFIG_PCI_MSI 时空桩，功能不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_enable_msi_exact(struct pci_dev *dev, int nvec)
 {
     return -ENOSYS;
 }
 
+/**
+ * @brief 在给定区间内为设备分配 MSI-X 向量（无 MSI 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] entries 表项数组，未使用。
+ * @param[in] minvec 向量个数下界，未使用。
+ * @param[in] maxvec 向量个数上界，未使用。
+ * @return 恒返回 -ENOSYS。
+ * @note 未启用 CONFIG_PCI_MSI 时空桩，功能不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_enable_msix_range(struct pci_dev *dev, struct msix_entry *entries, int minvec, int maxvec)
 {
     return -ENOSYS;
 }
 
+/**
+ * @brief 精确申请 nvec 个 MSI-X 向量（无 MSI 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] entries 表项数组，未使用。
+ * @param[in] nvec 向量个数，未使用。
+ * @return 恒返回 -ENOSYS。
+ * @note 未启用 CONFIG_PCI_MSI 时空桩，功能不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_enable_msix_exact(struct pci_dev *dev, struct msix_entry *entries, int nvec)
 {
     return -ENOSYS;
@@ -1245,6 +1528,11 @@ extern bool pcie_ports_auto;
 #ifdef CONFIG_PCIEASPM
 bool pcie_aspm_support_enabled(void);
 #else
+/**
+ * @brief 查询内核是否启用 PCIe ASPM 支持（无 ASPM 时的退化桩）。
+ * @return 恒返回 false。
+ * @note 未启用 CONFIG_PCIEASPM 时空桩。属代码现状，本批仅登记不改。
+ */
 static inline bool pcie_aspm_support_enabled(void)
 {
     return false;
@@ -1257,6 +1545,11 @@ bool pci_aer_available(void);
 #else
 static inline void pci_no_aer(void) {}
 
+/**
+ * @brief 查询 PCIe AER 错误报告是否可用（无 AER 时的退化桩）。
+ * @return 恒返回 false。
+ * @note 未启用 CONFIG_PCIEAER 时空桩。属代码现状，本批仅登记不改。
+ */
 static inline bool pci_aer_available(void)
 {
     return false;
@@ -1297,16 +1590,33 @@ enum {
     pci_domains_supported = 0
 };
 
+/**
+ * @brief 获取总线所属 PCI 域号（无 PCI 域支持时的退化桩）。
+ * @param[in] bus PCI 总线指针，未使用。
+ * @return 恒返回 0，即单域系统。
+ * @note 未启用 CONFIG_PCI_DOMAINS 时空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_domain_nr(struct pci_bus *bus)
 {
     return 0;
 }
 
+/**
+ * @brief 判断总线是否需要 /proc 下按域展示（无 PCI 域支持时的退化桩）。
+ * @param[in] bus PCI 总线指针，未使用。
+ * @return 恒返回 0，表示单域、无需域前缀。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_proc_domain(struct pci_bus *bus)
 {
     return 0;
 }
 
+/**
+ * @brief 分配新的 PCI 域号（无 PCI 域支持时的退化桩）。
+ * @return 恒返回 -ENOSYS。
+ * @note 空桩，动态域分配不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_get_new_domain_nr(void)
 {
     return -ENOSYS;
@@ -1319,6 +1629,11 @@ static inline int pci_get_new_domain_nr(void)
  * domains then this implementation will be used
  */
 #ifdef CONFIG_PCI_DOMAINS_GENERIC
+/**
+ * @brief 获取总线所属 PCI 域号（泛型域支持分支）。
+ * @param[in] bus PCI 总线指针。
+ * @return 返回 bus 的 domain_nr 字段，由 pci_bus_assign_domain_nr 预先分配。
+ */
 static inline int pci_domain_nr(struct pci_bus *bus)
 {
     return bus->domain_nr;
@@ -1353,16 +1668,41 @@ void pci_register_set_vga_state(arch_set_vga_state_t func);
 _PCI_NOP_ALL(read, *)
 _PCI_NOP_ALL(write, )
 
+/**
+ * @brief 按厂商与设备 ID 遍历查找 PCI 设备（未启用 PCI 时的退化桩）。
+ * @param[in] vendor 厂商 ID，未使用。
+ * @param[in] device 设备 ID，未使用。
+ * @param[in] from 上次命中的设备指针，未使用。
+ * @return 恒返回 NULL。
+ * @note 未启用 CONFIG_PCI 时空桩，查找永不命中。属代码现状，本批仅登记不改。
+ */
 static inline struct pci_dev *pci_get_device(uint32_t vendor, uint32_t device, struct pci_dev *from)
 {
     return NULL;
 }
 
+/**
+ * @brief 按厂商、设备及子系统 ID 遍历查找（未启用 PCI 时的退化桩）。
+ * @param[in] vendor 厂商 ID，未使用。
+ * @param[in] device 设备 ID，未使用。
+ * @param[in] ss_vendor 子系统厂商 ID，未使用。
+ * @param[in] ss_device 子系统设备 ID，未使用。
+ * @param[in] from 上次命中的设备指针，未使用。
+ * @return 恒返回 NULL。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline struct pci_dev *pci_get_subsys(uint32_t vendor, uint32_t device, uint32_t ss_vendor, uint32_t ss_device, struct pci_dev *from)
 {
     return NULL;
 }
 
+/**
+ * @brief 按类代码遍历查找 PCI 设备（未启用 PCI 时的退化桩）。
+ * @param[in] class 类代码，未使用。
+ * @param[in] from 上次命中的设备指针，未使用。
+ * @return 恒返回 NULL。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline struct pci_dev *pci_get_class(uint32_t class, struct pci_dev *from)
 {
     return NULL;
@@ -1374,140 +1714,336 @@ static inline struct pci_dev *pci_get_class(uint32_t class, struct pci_dev *from
     do {                                                                                                                                             \
     } while (0)
 
+/**
+ * @brief 使能设备总线主控能力（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_set_master(struct pci_dev *dev) {}
 
+/**
+ * @brief 使能 PCI 设备（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 -EIO。
+ * @note 空桩，调用总失败。属代码现状，本批仅登记不改。
+ */
 static inline int pci_enable_device(struct pci_dev *dev)
 {
     return -EIO;
 }
 
+/**
+ * @brief 关闭 PCI 设备（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_disable_device(struct pci_dev *dev) {}
 
+/**
+ * @brief 设置设备流式 DMA 地址掩码（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] mask 地址位掩码，未使用。
+ * @return 恒返回 -EIO。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_set_dma_mask(struct pci_dev *dev, uint64_t mask)
 {
     return -EIO;
 }
 
+/**
+ * @brief 设置设备一致性 DMA 地址掩码（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] mask 地址位掩码，未使用。
+ * @return 恒返回 -EIO。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_set_consistent_dma_mask(struct pci_dev *dev, uint64_t mask)
 {
     return -EIO;
 }
 
+/**
+ * @brief 设置设备 scatter-gather 最大段长（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] size 段长字节数，未使用。
+ * @return 恒返回 -EIO。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_set_dma_max_seg_size(struct pci_dev *dev, uint32_t size)
 {
     return -EIO;
 }
 
+/**
+ * @brief 设置设备 DMA 段边界掩码（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] mask 段边界掩码，未使用。
+ * @return 恒返回 -EIO。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_set_dma_seg_boundary(struct pci_dev *dev, uint64_t mask)
 {
     return -EIO;
 }
 
+/**
+ * @brief 为设备资源项分配地址空间（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] i 资源下标，未使用。
+ * @return 恒返回 -EBUSY。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_assign_resource(struct pci_dev *dev, int i)
 {
     return -EBUSY;
 }
 
+/**
+ * @brief 注册 PCI 驱动（未启用 PCI 时的退化桩）。
+ * @param[in] drv PCI 驱动结构体指针，未使用。
+ * @param[in] owner 所属模块指针，未使用。
+ * @return 恒返回 0，伪注册成功。
+ * @note 空桩，驱动不会真正挂到任何设备上。属代码现状，本批仅登记不改。
+ */
 static inline int __pci_register_driver(struct pci_driver *drv, struct module *owner)
 {
     return 0;
 }
 
+/**
+ * @brief 注册 PCI 驱动（未启用 PCI 时的退化桩）。
+ * @param[in] drv PCI 驱动结构体指针，未使用。
+ * @return 恒返回 0，伪注册成功。
+ * @note 与 CONFIG_PCI 分支下的同名宏不同，此处是内联函数。空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_register_driver(struct pci_driver *drv)
 {
     return 0;
 }
 
+/**
+ * @brief 注销 PCI 驱动（未启用 PCI 时的退化桩）。
+ * @param[in] drv PCI 驱动结构体指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_unregister_driver(struct pci_driver *drv) {}
 
+/**
+ * @brief 查找设备配置空间中的能力偏移（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] cap 能力编号，未使用。
+ * @return 恒返回 0，表示未找到。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_find_capability(struct pci_dev *dev, int cap)
 {
     return 0;
 }
 
+/**
+ * @brief 沿能力链表查找下一个能力偏移（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] post 能力链表起始偏移，未使用。
+ * @param[in] cap 能力编号，未使用。
+ * @return 恒返回 0，表示未找到。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_find_next_capability(struct pci_dev *dev, uint8_t post, int cap)
 {
     return 0;
 }
 
+/**
+ * @brief 查找扩展配置空间能力偏移（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] cap 扩展能力编号，未使用。
+ * @return 恒返回 0，表示未找到。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_find_ext_capability(struct pci_dev *dev, int cap)
 {
     return 0;
 }
 
 /* Power management related routines */
+/**
+ * @brief 保存设备配置空间状态（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 0。
+ * @note 空桩，不做任何保存。属代码现状，本批仅登记不改。
+ */
 static inline int pci_save_state(struct pci_dev *dev)
 {
     return 0;
 }
 
+/**
+ * @brief 恢复设备配置空间状态（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_restore_state(struct pci_dev *dev) {}
 
+/**
+ * @brief 切换设备电源状态（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] state 目标电源状态，未使用。
+ * @return 恒返回 0，伪成功。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_set_power_state(struct pci_dev *dev, pci_power_t state)
 {
     return 0;
 }
 
+/**
+ * @brief 允许或禁止设备从 D3 唤醒（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] enable 是否使能，未使用。
+ * @return 恒返回 0。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_wake_from_d3(struct pci_dev *dev, bool enable)
 {
     return 0;
 }
 
+/**
+ * @brief 依据挂起消息选择设备目标电源状态（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] state 挂起消息，未使用。
+ * @return 恒返回 PCI_D0。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline pci_power_t pci_choose_state(struct pci_dev *dev, pm_message_t state)
 {
     return PCI_D0;
 }
 
+/**
+ * @brief 使能指定电源状态下的唤醒（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] state 目标电源状态，未使用。
+ * @param[in] enable 是否使能，未使用。
+ * @return 恒返回 0。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_enable_wake(struct pci_dev *dev, pci_power_t state, int enable)
 {
     return 0;
 }
 
+/**
+ * @brief 占用设备全部标准 BAR 资源区间（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] res_name 资源名称，未使用。
+ * @return 恒返回 -EIO。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_request_regions(struct pci_dev *dev, const char *res_name)
 {
     return -EIO;
 }
 
+/**
+ * @brief 释放设备全部标准 BAR 资源区间（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_release_regions(struct pci_dev *dev) {}
 
 #define pci_dma_burst_advice(pdev, strat, strategy_parameter)                                                                                        \
     do {                                                                                                                                             \
     } while (0)
 
+/**
+ * @brief 阻塞设备配置空间访问（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_block_cfg_access(struct pci_dev *dev) {}
 
+/**
+ * @brief 原子上下文中的配置访问阻塞尝试（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 0，伪成功。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_block_cfg_access_in_atomic(struct pci_dev *dev)
 {
     return 0;
 }
 
+/**
+ * @brief 解除设备配置空间访问阻塞（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_unblock_cfg_access(struct pci_dev *dev) {}
 
+/**
+ * @brief 遍历查找下一条 PCI 总线（未启用 PCI 时的退化桩）。
+ * @param[in] from 上次命中的总线指针，未使用。
+ * @return 恒返回 NULL。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline struct pci_bus *pci_find_next_bus(const struct pci_bus *from)
 {
     return NULL;
 }
 
+/**
+ * @brief 按总线与设备功能号精确查找设备（未启用 PCI 时的退化桩）。
+ * @param[in] bus 目标 PCI 总线，未使用。
+ * @param[in] devfn 设备功能号，未使用。
+ * @return 恒返回 NULL。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline struct pci_dev *pci_get_slot(struct pci_bus *bus, uint32_t devfn)
 {
     return NULL;
 }
 
+/**
+ * @brief 按总线与设备功能号查找设备（未启用 PCI 时的退化桩，假定域 0）。
+ * @param[in] bus PCI 总线号，未使用。
+ * @param[in] devfn 设备功能号，未使用。
+ * @return 恒返回 NULL。
+ * @note 空桩，与 CONFIG_PCI 分支下转接域查找的版本同名。属代码现状，本批仅登记不改。
+ */
 static inline struct pci_dev *pci_get_bus_and_slot(uint32_t bus, uint32_t devfn)
 {
     return NULL;
 }
 
+/**
+ * @brief 获取总线 PCI 域号（未启用 PCI 时的退化桩）。
+ * @param[in] bus PCI 总线指针，未使用。
+ * @return 恒返回 0。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_domain_nr(struct pci_bus *bus)
 {
     return 0;
 }
 
+/**
+ * @brief 增加设备引用计数（未启用 PCI 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 NULL，引用获取失败。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline struct pci_dev *pci_dev_get(struct pci_dev *dev)
 {
     return NULL;
 }
 
+/**
+ * @brief 分配新的 PCI 域号（未启用 PCI 时的退化桩）。
+ * @return 恒返回 -ENOSYS。
+ * @note 空桩，动态域分配不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_get_new_domain_nr(void)
 {
     return -ENOSYS;
@@ -1521,11 +2057,14 @@ static inline int pci_get_new_domain_nr(void)
 /* Include architecture-dependent settings and functions */
 #include <asm/pci.h>
 
-/* these helpers provide future and backwards compatibility
- * for accessing popular PCI BAR info */
+/* 访问常用PCI BAR信息的辅助宏 */
+/** @brief 获取PCI资源的起始地址 */
 #define pci_resource_start(dev, bar) ((dev)->resource[(bar)].start)
+/** @brief 获取PCI资源的结束地址 */
 #define pci_resource_end(dev, bar)   ((dev)->resource[(bar)].end)
+/** @brief 获取PCI资源的标志 */
 #define pci_resource_flags(dev, bar) ((dev)->resource[(bar)].flags)
+/** @brief 获取PCI资源的长度 */
 #define pci_resource_len(dev, bar)                                                                                                                   \
     ((pci_resource_start((dev), (bar)) == 0 && pci_resource_end((dev), (bar)) == pci_resource_start((dev), (bar)))                                   \
          ? 0                                                                                                                                         \
@@ -1537,11 +2076,19 @@ static inline int pci_get_new_domain_nr(void)
  * driver-specific data.  They are really just a wrapper around
  * the generic device structure functions of these calls.
  */
+/** @brief 获取PCI设备的驱动私有数据
+ *  @param pdev PCI设备指针
+ *  @return 私有数据指针
+ */
 static inline void *pci_get_drvdata(struct pci_dev *pdev)
 {
     return dev_get_drvdata(&pdev->dev);
 }
 
+/** @brief 设置PCI设备的驱动私有数据
+ *  @param pdev PCI设备指针
+ *  @param data 私有数据指针
+ */
 static inline void pci_set_drvdata(struct pci_dev *pdev, void *data)
 {
     dev_set_drvdata(&pdev->dev, data);
@@ -1549,6 +2096,10 @@ static inline void pci_set_drvdata(struct pci_dev *pdev, void *data)
 
 /* If you want to know what to call your pci_dev, ask this function.
  * Again, it's a wrapper around the generic device.
+ */
+/** @brief 获取PCI设备名称
+ *  @param pdev PCI设备指针
+ *  @return 设备名称字符串
  */
 static inline const char *pci_name(const struct pci_dev *pdev)
 {
@@ -1559,6 +2110,16 @@ static inline const char *pci_name(const struct pci_dev *pdev)
  * in sysfs and /proc
  */
 #ifndef HAVE_ARCH_PCI_RESOURCE_TO_USER
+/**
+ * @brief 将 PCI 设备的 BAR 资源区间以用户态可见形式导出（通用实现）。
+ * @param[in] dev PCI 设备指针，通用实现下未使用。
+ * @param[in] bar BAR 序号，通用实现下未使用。
+ * @param[in] rsrc 指向内核 resource 结构体的常量指针，提供 start 与 end 原始值。
+ * @param[out] start 输出参数，写入 rsrc 的 start 拷贝。
+ * @param[out] end 输出参数，写入 rsrc 的 end 拷贝。
+ * @note 若架构定义了 HAVE_ARCH_PCI_RESOURCE_TO_USER，本内联被架构自有实现替换；
+ *       此处仅做原样搬运，不做总线地址到 CPU 地址的换算。
+ */
 static inline void pci_resource_to_user(const struct pci_dev *dev, int bar, const struct resource *rsrc, resource_size_t *start, resource_size_t *end)
 {
     *start = rsrc->start;
@@ -1573,23 +2134,32 @@ static inline void pci_resource_to_user(const struct pci_dev *dev, int bar, cons
  *  fixup hooks to be called for particular buggy devices.
  */
 
+/**
+ * @brief PCI设备修复结构体
+ *
+ * 用于注册针对特定厂商/设备/类的修复钩子函数，
+ * 在设备探测的不同阶段被调用。
+ */
 struct pci_fixup {
-    uint16_t vendor;      /* You can use PCI_ANY_ID here of course */
-    uint16_t device;      /* You can use PCI_ANY_ID here of course */
-    uint32_t class;       /* You can use PCI_ANY_ID here too */
-    uint32_t class_shift; /* should be 0, 8, 16 */
-    void (*hook)(struct pci_dev *dev);
+    uint16_t vendor;                   /**<  厂商ID（可用PCI_ANY_ID） */
+    uint16_t device;                   /**<  设备ID（可用PCI_ANY_ID） */
+    uint32_t class;                    /**<  类代码（可用PCI_ANY_ID） */
+    uint32_t class_shift;              /**<  类代码移位数（应为0、8、16） */
+    void (*hook)(struct pci_dev *dev); /**<  修复钩子函数 */
 };
 
+/**
+ * @brief PCI修复阶段枚举
+ */
 enum pci_fixup_pass {
-    pci_fixup_early,        /* Before probing BARs */
-    pci_fixup_header,       /* After reading configuration header */
-    pci_fixup_final,        /* Final phase of device fixups */
-    pci_fixup_enable,       /* pci_enable_device() time */
-    pci_fixup_resume,       /* pci_device_resume() */
-    pci_fixup_suspend,      /* pci_device_suspend() */
-    pci_fixup_resume_early, /* pci_device_resume_early() */
-    pci_fixup_suspend_late, /* pci_device_suspend_late() */
+    pci_fixup_early,        /**<  在探测BAR之前 */
+    pci_fixup_header,       /**<  读取配置头部之后 */
+    pci_fixup_final,        /**<  设备修复的最后阶段 */
+    pci_fixup_enable,       /**<  pci_enable_device()时 */
+    pci_fixup_resume,       /**<  pci_device_resume()时 */
+    pci_fixup_suspend,      /**<  pci_device_suspend()时 */
+    pci_fixup_resume_early, /**<  pci_device_resume_early()时 */
+    pci_fixup_suspend_late, /**<  pci_device_suspend_late()时 */
 };
 
 /* Anonymous variables would be nice... */
@@ -1631,13 +2201,31 @@ void pci_fixup_device(enum pci_fixup_pass pass, struct pci_dev *dev);
 int  pci_dev_specific_acs_enabled(struct pci_dev *dev, uint16_t acs_flags);
 void pci_dev_specific_enable_acs(struct pci_dev *dev);
 #else
+/**
+ * @brief 在指定阶段对设备执行厂商 quirk 修复（无 quirk 支持时的退化桩）。
+ * @param[in] pass 修复阶段枚举值，未使用。
+ * @param[in] dev 目标 PCI 设备指针，未使用。
+ * @note 空函数体，不遍历任何 fixup 段。属代码现状，本批仅登记不改。
+ */
 static inline void pci_fixup_device(enum pci_fixup_pass pass, struct pci_dev *dev) {}
 
+/**
+ * @brief 查询设备通过厂商私有机制启用的 ACS 能力位（无 quirk 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @param[in] acs_flags 待查询的 ACS 能力位掩码，未使用。
+ * @return 恒返回 -ENODEV。
+ * @note 未启用 CONFIG_PCI_QUIRKS 时空桩，私有 ACS 查询不可用。属代码现状，本批仅登记不改。
+ */
 static inline int pci_dev_specific_acs_enabled(struct pci_dev *dev, uint16_t acs_flags)
 {
     return -ENODEV;
 }
 
+/**
+ * @brief 通过厂商私有机制开启设备的 ACS（无 quirk 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_dev_specific_enable_acs(struct pci_dev *dev) {}
 #endif
 
@@ -1648,29 +2236,42 @@ int                  pcim_iomap_regions(struct pci_dev *pdev, int mask, const ch
 int                  pcim_iomap_regions_request_all(struct pci_dev *pdev, int mask, const char *name);
 void                 pcim_iounmap_regions(struct pci_dev *pdev, int mask);
 
+/** @brief PCI PCI问题标志（外部） */
 extern int pci_pci_problems;
-#define PCIPCI_FAIL     1 /* No PCI PCI DMA */
-#define PCIPCI_TRITON   2
-#define PCIPCI_NATOMA   4
-#define PCIPCI_VIAETBF  8
-#define PCIPCI_VSFX     16
-#define PCIPCI_ALIMAGIK 32 /* Need low latency setting */
-#define PCIAGP_FAIL     64 /* No PCI to AGP DMA */
+#define PCIPCI_FAIL     1  /**<  不支持PCI到PCI的DMA */
+#define PCIPCI_TRITON   2  /**<  Triton芯片组问题 */
+#define PCIPCI_NATOMA   4  /**<  Natoma芯片组问题 */
+#define PCIPCI_VIAETBF  8  /**<  VIA ETBF问题 */
+#define PCIPCI_VSFX     16 /**<  VSFX问题 */
+#define PCIPCI_ALIMAGIK 32 /**<  ALI MAGIK需要低延迟设置 */
+#define PCIAGP_FAIL     64 /**<  不支持PCI到AGP的DMA */
 
+/** @brief PCI CardBus I/O空间大小 */
 extern uint64_t pci_cardbus_io_size;
+/** @brief PCI CardBus内存空间大小 */
 extern uint64_t pci_cardbus_mem_size;
+/** @brief 默认缓存行大小 */
 extern uint8_t  pci_dfl_cache_line_size;
+/** @brief 当前缓存行大小 */
 extern uint8_t  pci_cache_line_size;
 
+/** @brief 热插拔I/O空间大小 */
 extern uint64_t pci_hotplug_io_size;
+/** @brief 热插拔内存空间大小 */
 extern uint64_t pci_hotplug_mem_size;
 
-/* Architecture-specific versions may override these (weak) */
+/* 架构特定版本可覆盖这些（weak） */
+/** @brief 禁用PCI设备（架构相关） */
 void pcibios_disable_device(struct pci_dev *dev);
+/** @brief 设置PCI总线主控（架构相关） */
 void pcibios_set_master(struct pci_dev *dev);
+/** @brief 设置PCIe复位状态（架构相关） */
 int  pcibios_set_pcie_reset_state(struct pci_dev *dev, enum pcie_reset_state state);
+/** @brief 添加PCI设备（架构相关） */
 int  pcibios_add_device(struct pci_dev *dev);
+/** @brief 释放PCI设备（架构相关） */
 void pcibios_release_device(struct pci_dev *dev);
+/** @brief 标记ISA IRQ惩罚（架构相关） */
 void pcibios_penalize_isa_irq(int irq, int active);
 
 #ifdef CONFIG_HIBERNATE_CALLBACKS
@@ -1691,35 +2292,72 @@ int pci_ext_cfg_avail(void);
 void __iomem *pci_ioremap_bar(struct pci_dev *pdev, int bar);
 
 #ifdef CONFIG_PCI_IOV
-int  pci_enable_sriov(struct pci_dev *dev, int nr_virtfn);
+int  pci_enable_sriov(struct pci_dev *dev, int nr_virtual_func);
 void pci_disable_sriov(struct pci_dev *dev);
 int  pci_num_vf(struct pci_dev *dev);
 int  pci_vfs_assigned(struct pci_dev *dev);
 int  pci_sriov_set_totalvfs(struct pci_dev *dev, uint16_t numvfs);
 int  pci_sriov_get_totalvfs(struct pci_dev *dev);
 #else
-static inline int pci_enable_sriov(struct pci_dev *dev, int nr_virtfn)
+/**
+ * @brief 使能物理功能的 SR-IOV 能力并创建指定数量的虚拟功能（无 IOV 时的退化桩）。
+ * @param[in] dev PF 设备指针，未使用。
+ * @param[in] nr_virtual_func 期望创建的 VF 数量，未使用。
+ * @return 恒返回 -ENODEV。
+ * @note 未启用 CONFIG_PCI_IOV 时空桩，SR-IOV 使能总失败。属代码现状，本批仅登记不改。
+ */
+static inline int pci_enable_sriov(struct pci_dev *dev, int nr_virtual_func)
 {
     return -ENODEV;
 }
 
+/**
+ * @brief 关闭物理功能的 SR-IOV 并释放全部虚拟功能（无 IOV 时的退化桩）。
+ * @param[in] dev PF 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_disable_sriov(struct pci_dev *dev) {}
 
+/**
+ * @brief 查询设备当前已实例化的虚拟功能数量（无 IOV 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 0。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_num_vf(struct pci_dev *dev)
 {
     return 0;
 }
 
+/**
+ * @brief 判断设备的虚拟功能是否已被分配给外部虚拟机（无 IOV 时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @return 恒返回 0，表示无 VF 处于已分配状态。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_vfs_assigned(struct pci_dev *dev)
 {
     return 0;
 }
 
+/**
+ * @brief 设置物理功能可暴露的 VF 总数上限（无 IOV 时的退化桩）。
+ * @param[in] dev PF 设备指针，未使用。
+ * @param[in] numvfs 期望的 VF 总数，未使用。
+ * @return 恒返回 0，伪成功。
+ * @note 空桩，SR-IOV 配置写入被静默丢弃。属代码现状，本批仅登记不改。
+ */
 static inline int pci_sriov_set_totalvfs(struct pci_dev *dev, uint16_t numvfs)
 {
     return 0;
 }
 
+/**
+ * @brief 查询物理功能硬件允许的最大 VF 总数（无 IOV 时的退化桩）。
+ * @param[in] dev PF 设备指针，未使用。
+ * @return 恒返回 0。
+ * @note 空桩。属代码现状，本批仅登记不改。
+ */
 static inline int pci_sriov_get_totalvfs(struct pci_dev *dev)
 {
     return 0;
@@ -1732,15 +2370,10 @@ void pci_hp_remove_module_link(struct pci_slot *pci_slot);
 #endif
 
 /**
- * pci_pcie_cap - get the saved PCIe capability offset
- * @dev: PCI device
- *
- * PCIe capability offset is calculated at PCI device initialization
- * time and saved in the data structure. This function returns saved
- * PCIe capability offset. Using this instead of pci_find_capability()
- * reduces unnecessary search in the PCI configuration space. If you
- * need to calculate PCIe capability offset from raw device for some
- * reasons, please use pci_find_capability() instead.
+ * @brief 取回 PCI 设备初始化时缓存下来的 PCIe 能力偏移。
+ * @param[in] dev PCI 设备指针。
+ * @return 返回 dev 的 pcie_cap 字段；非零表示设备具备 PCIe 能力，零表示无 PCIe 能力。
+ * @note 相对 pci_find_capability 省去配置空间的能力链表遍历；若需从原始设备实时扫描，请改用后者。
  */
 static inline int pci_pcie_cap(struct pci_dev *dev)
 {
@@ -1748,10 +2381,9 @@ static inline int pci_pcie_cap(struct pci_dev *dev)
 }
 
 /**
- * pci_is_pcie - check if the PCI device is PCI Express capable
- * @dev: PCI device
- *
- * Returns: true if the PCI device is PCI Express capable, false otherwise.
+ * @brief 判断 PCI 设备是否为 PCI Express 兼容设备。
+ * @param[in] dev PCI 设备指针。
+ * @return 缓存的 PCIe 能力偏移 pci_pcie_cap(dev) 非零时返回真，否则返回假。
  */
 static inline bool pci_is_pcie(struct pci_dev *dev)
 {
@@ -1759,8 +2391,9 @@ static inline bool pci_is_pcie(struct pci_dev *dev)
 }
 
 /**
- * pcie_caps_reg - get the PCIe Capabilities Register
- * @dev: PCI device
+ * @brief 取回设备缓存的 PCIe 能力寄存器 16 位内容。
+ * @param[in] dev PCI 设备指针。
+ * @return 返回 pcie_flags_reg 字段，即设备初始化时读取到的 PCIe Capabilities Register 值。
  */
 static inline uint16_t pcie_caps_reg(const struct pci_dev *dev)
 {
@@ -1768,8 +2401,9 @@ static inline uint16_t pcie_caps_reg(const struct pci_dev *dev)
 }
 
 /**
- * pci_pcie_type - get the PCIe device/port type
- * @dev: PCI device
+ * @brief 取回 PCIe 设备或端口类型编码。
+ * @param[in] dev PCI 设备指针。
+ * @return 将 pcie_caps_reg(dev) 与 PCI_EXP_FLAGS_TYPE 掩码按位与后右移 4 位得到 4 位类型字段。
  */
 static inline int pci_pcie_type(const struct pci_dev *dev)
 {
@@ -1780,20 +2414,21 @@ void pci_request_acs(void);
 bool pci_acs_enabled(struct pci_dev *pdev, uint16_t acs_flags);
 bool pci_acs_path_enabled(struct pci_dev *start, struct pci_dev *end, uint16_t acs_flags);
 
-#define PCI_VPD_LRDT               0x80 /* Large Resource Data Type */
-#define PCI_VPD_LRDT_ID(x)         ((x) | PCI_VPD_LRDT)
+/* VPD（关键产品数据）宏定义 */
+#define PCI_VPD_LRDT               0x80                 /**<  大型资源数据类型 */
+#define PCI_VPD_LRDT_ID(x)         ((x) | PCI_VPD_LRDT) /**<  生成LRDT标签 */
 
-/* Large Resource Data Type Tag Item Names */
-#define PCI_VPD_LTIN_ID_STRING     0x02 /* Identifier String */
-#define PCI_VPD_LTIN_RO_DATA       0x10 /* Read-Only Data */
-#define PCI_VPD_LTIN_RW_DATA       0x11 /* Read-Write Data */
+/* 大型资源数据类型标签项名称 */
+#define PCI_VPD_LTIN_ID_STRING     0x02 /**<  标识字符串 */
+#define PCI_VPD_LTIN_RO_DATA       0x10 /**<  只读数据 */
+#define PCI_VPD_LTIN_RW_DATA       0x11 /**<  读写数据 */
 
 #define PCI_VPD_LRDT_ID_STRING     PCI_VPD_LRDT_ID(PCI_VPD_LTIN_ID_STRING)
 #define PCI_VPD_LRDT_RO_DATA       PCI_VPD_LRDT_ID(PCI_VPD_LTIN_RO_DATA)
 #define PCI_VPD_LRDT_RW_DATA       PCI_VPD_LRDT_ID(PCI_VPD_LTIN_RW_DATA)
 
-/* Small Resource Data Type Tag Item Names */
-#define PCI_VPD_STIN_END           0x78 /* End */
+/* 小型资源数据类型标签项名称 */
+#define PCI_VPD_STIN_END           0x78 /**<  结束标签 */
 
 #define PCI_VPD_SRDT_END           PCI_VPD_STIN_END
 
@@ -1811,10 +2446,10 @@ bool pci_acs_path_enabled(struct pci_dev *start, struct pci_dev *end, uint16_t a
 #define PCI_VPD_RO_KEYWORD_CHKSUM  "RV"
 
 /**
- * pci_vpd_lrdt_size - Extracts the Large Resource Data Type length
- * @lrdt: Pointer to the beginning of the Large Resource Data Type tag
- *
- * Returns the extracted Large Resource Data Type length.
+ * @brief 解析 VPD 大资源数据类型（LRDT）标签中携带的数据段长度。
+ * @param[in] lrdt 指向 LRDT 标签首字节的指针；标签字节 1 与字节 2 按小端组合成 16 位长度。
+ * @return 返回标签之后紧随的数据字节数。
+ * @note 首字节本身是 LRDT 标识，本函数只读取长度字节，不校验首字节。
  */
 static inline uint16_t pci_vpd_lrdt_size(const uint8_t *lrdt)
 {
@@ -1822,10 +2457,9 @@ static inline uint16_t pci_vpd_lrdt_size(const uint8_t *lrdt)
 }
 
 /**
- * pci_vpd_srdt_size - Extracts the Small Resource Data Type length
- * @lrdt: Pointer to the beginning of the Small Resource Data Type tag
- *
- * Returns the extracted Small Resource Data Type length.
+ * @brief 解析 VPD 小资源数据类型（SRDT）标签中携带的数据段长度。
+ * @param[in] srdt 指向 SRDT 标签首字节的指针；标签低 3 位即本条标签的数据字节数。
+ * @return 返回该 SRDT 标签对应的数据字节数（0 至 7）。
  */
 static inline uint8_t pci_vpd_srdt_size(const uint8_t *srdt)
 {
@@ -1833,10 +2467,9 @@ static inline uint8_t pci_vpd_srdt_size(const uint8_t *srdt)
 }
 
 /**
- * pci_vpd_info_field_size - Extracts the information field length
- * @lrdt: Pointer to the beginning of an information field header
- *
- * Returns the extracted information field length.
+ * @brief 解析 VPD 信息字段头部中携带的字段数据长度。
+ * @param[in] info_field 指向 3 字节信息字段头部起始位置的指针；长度写在偏移 2 处的字节。
+ * @return 返回该信息字段紧随其后的数据字节数。
  */
 static inline uint8_t pci_vpd_info_field_size(const uint8_t *info_field)
 {
@@ -1844,30 +2477,26 @@ static inline uint8_t pci_vpd_info_field_size(const uint8_t *info_field)
 }
 
 /**
- * pci_vpd_find_tag - Locates the Resource Data Type tag provided
- * @buf: Pointer to buffered vpd data
- * @off: The offset into the buffer at which to begin the search
- * @len: The length of the vpd buffer
- * @rdt: The Resource Data Type to search for
- *
- * Returns the index where the Resource Data Type was found or
- * -ENOENT otherwise.
+ * @brief 在 VPD 缓存中定位指定资源数据类型标签（原型声明）。
+ * @param[in] buf 指向 VPD 数据缓冲区的指针。
+ * @param[in] off 从缓冲区该偏移开始查找。
+ * @param[in] len 缓冲区有效长度。
+ * @param[in] rdt 目标资源数据类型标签值。
+ * @return 命中时返回标签所在索引，否则返回 -ENOENT。
  */
 int pci_vpd_find_tag(const uint8_t *buf, uint32_t off, uint32_t len, uint8_t rdt);
 
 /**
- * pci_vpd_find_info_keyword - Locates an information field keyword in the VPD
- * @buf: Pointer to buffered vpd data
- * @off: The offset into the buffer at which to begin the search
- * @len: The length of the buffer area, relative to off, in which to search
- * @kw: The keyword to search for
- *
- * Returns the index where the information field keyword was found or
- * -ENOENT otherwise.
+ * @brief 在 VPD 缓存中定位指定的信息字段关键字（原型声明）。
+ * @param[in] buf 指向 VPD 数据缓冲区的指针。
+ * @param[in] off 从缓冲区该偏移开始查找。
+ * @param[in] len 相对 off 起算的搜索范围长度。
+ * @param[in] kw 目标关键字字符串。
+ * @return 命中时返回关键字所在索引，否则返回 -ENOENT。
  */
 int pci_vpd_find_info_keyword(const uint8_t *buf, uint32_t off, uint32_t len, const char *kw);
 
-/* PCI <-> OF binding helpers */
+/* PCI与OF绑定的辅助函数 */
 #if 0 /* CONFIG_OF */
 struct device_node;
 void pci_set_of_node(struct pci_dev *dev);
@@ -1879,27 +2508,66 @@ void pci_release_bus_of_node(struct pci_bus *bus);
 struct device_node *pcibios_get_phb_of_node(struct pci_bus *bus);
 
 static inline struct device_node *
+/**
+ * @brief 取回 PCI 设备关联的设备树节点（OF 绑定启用分支）。
+ * @param[in] pdev PCI 设备指针。
+ * @return pdev 非空时返回 pdev 内部 dev 的 of_node，否则返回 NULL。
+ * @note 本实现位于「零恒假预处理分支」内，即便 CONFIG_OF 打开也不参与最终编译，仅保留作源码示意。
+ *       属代码现状，本批仅登记不改。
+ */
 pci_device_to_OF_node(const struct pci_dev *pdev)
 {
     return pdev ? pdev->dev.of_node : NULL;
 }
 
+/**
+ * @brief 取回 PCI 总线关联的设备树节点（OF 绑定启用分支）。
+ * @param[in] bus PCI 总线指针。
+ * @return bus 非空时返回 bus 内部 dev 的 of_node，否则返回 NULL。
+ * @note 同样位于「零恒假预处理分支」内，仅作源码示意。属代码现状，本批仅登记不改。
+ */
 static inline struct device_node *pci_bus_to_OF_node(struct pci_bus *bus)
 {
     return bus ? bus->dev.of_node : NULL;
 }
 
 #else /* CONFIG_OF */
+/**
+ * @brief 绑定 PCI 设备的设备树节点（无 OF 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_set_of_node(struct pci_dev *dev) {}
 
+/**
+ * @brief 释放 PCI 设备绑定的设备树节点（无 OF 支持时的退化桩）。
+ * @param[in] dev PCI 设备指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_release_of_node(struct pci_dev *dev) {}
 
+/**
+ * @brief 绑定 PCI 总线的设备树节点（无 OF 支持时的退化桩）。
+ * @param[in] bus PCI 总线指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_set_bus_of_node(struct pci_bus *bus) {}
 
+/**
+ * @brief 释放 PCI 总线绑定的设备树节点（无 OF 支持时的退化桩）。
+ * @param[in] bus PCI 总线指针，未使用。
+ * @note 空函数体。属代码现状，本批仅登记不改。
+ */
 static inline void pci_release_bus_of_node(struct pci_bus *bus) {}
 #endif /* CONFIG_OF */
 
 #ifdef CONFIG_EEH
+/**
+ * @brief 取回 PCI 设备关联的 EEH（增强的错误处理）设备对象。
+ * @param[in] pdev PCI 设备指针。
+ * @return 返回 pdev 内部 dev 的 archdata.edev 字段，未绑定时为 NULL。
+ * @note 纯内联访问器，不校验 pdev 是否为空；仅在启用 CONFIG_EEH 时参与编译。
+ */
 static inline struct eeh_dev *pci_dev_to_eeh_dev(struct pci_dev *pdev)
 {
     return pdev->dev.archdata.edev;
@@ -1909,18 +2577,23 @@ static inline struct eeh_dev *pci_dev_to_eeh_dev(struct pci_dev *pdev)
 int pci_for_each_dma_alias(struct pci_dev *pdev, int (*fn)(struct pci_dev *pdev, uint16_t alias, void *data), void *data);
 
 /* helper functions for operation of device flag */
+/** @brief 设置设备已分配标志 */
 static inline void pci_set_dev_assigned(struct pci_dev *pdev)
 {
     pdev->dev_flags |= PCI_DEVICE_FLAGS_ASSIGNED;
 }
 
+/** @brief 清除设备已分配标志 */
 static inline void pci_clear_dev_assigned(struct pci_dev *pdev)
 {
     pdev->dev_flags &= ~PCI_DEVICE_FLAGS_ASSIGNED;
 }
 
+/** @brief 检查设备是否已分配 */
 static inline bool pci_is_dev_assigned(struct pci_dev *pdev)
 {
     return (pdev->dev_flags & PCI_DEVICE_FLAGS_ASSIGNED) == PCI_DEVICE_FLAGS_ASSIGNED;
 }
+
+/** @} */
 #endif /* LINUX_PCI_H */

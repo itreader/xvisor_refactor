@@ -70,6 +70,14 @@ struct rpmsg_test_payload *r_payload;
 #define RPMSG_TEST_PAYLOAD_MAX_SIZE(rmax) (RPMSG_TEST_MAX_BUFF_SIZE(rmax) - RPMSG_TEST_HEADER_LEN)
 #define RPMSG_TEST_NUM_PAYLOADS(rmax)     (RPMSG_TEST_PAYLOAD_MAX_SIZE(rmax) / RPMSG_TEST_PAYLOAD_MIN_SIZE(min))
 
+/**
+ * @brief 获取当前系统时间的微秒级时间戳
+ *
+ * @details 调用 gettimeofday() 读取秒与微秒字段，合并为自 Unix 纪元起的微秒数，
+ *          用于测量测试轮次的耗时并换算带宽。
+ *
+ * @return 当前时间的微秒数
+ */
 uint64_t rpmsg_timestamp_usecs(void)
 {
     struct timeval  tv;
@@ -79,6 +87,17 @@ uint64_t rpmsg_timestamp_usecs(void)
     return (((uint64_t)tv.tv_sec) * ((uint64_t)1000000)) + ((uint64_t)tv.tv_usec);
 }
 
+/**
+ * @brief 在 rpmsg 字符设备上创建端点
+ *
+ * @details 通过 RPMSG_CREATE_EPT_IOCTL 控制命令把端点名称、源地址与目的地址
+ *          下发给内核 rpmsg 框架，由内核创建对应端点并生成 rpmsgN 设备。
+ *
+ * @param[in] rpfd rpmsg 控制设备（如 /dev/rpmsg_ctrl0）的文件描述符
+ * @param[in] eptinfo 端点描述信息（名称、源地址、目的地址）
+ *
+ * @return ioctl 的返回值，0 表示成功，非 0 表示失败
+ */
 int rpmsg_create_ept(int rpfd, struct rpmsg_endpoint_info *eptinfo)
 {
     int ret;
@@ -92,6 +111,19 @@ int rpmsg_create_ept(int rpfd, struct rpmsg_endpoint_info *eptinfo)
     return ret;
 }
 
+/**
+ * @brief 在 sysfs 中查找端点名对应的 rpmsg 字符设备名
+ *
+ * @details 依次读取 /sys/class/rpmsg/<rpmsg_char_name>/rpmsg<i>/name，
+ *          把读到的服务名与 ept_name 前缀比较，命中则把 "rpmsg<i>" 写入
+ *          ept_dev_name；扫描上限为 128 个端点。
+ *
+ * @param[in] rpmsg_char_name rpmsg 控制设备名（如 rpmsg_ctrl0）
+ * @param[in] ept_name 创建端点时使用的端点名
+ * @param[out] ept_dev_name 输出的字符设备名缓冲区（至少 16 字节）
+ *
+ * @return 成功返回 ept_dev_name，未找到时返回 NULL
+ */
 char *get_rpmsg_ept_dev_name(char *rpmsg_char_name, char *ept_name, char *ept_dev_name)
 {
     char  sys_rpmsg_ept_name_path[64];
@@ -128,6 +160,11 @@ char *get_rpmsg_ept_dev_name(char *rpmsg_char_name, char *ept_name, char *ept_de
     return NULL;
 }
 
+/**
+ * @brief 打印命令行用法与各选项说明
+ *
+ * @param[in] app 程序名，通常为 argv[0]
+ */
 void usage(const char *app)
 {
     printf("Usage: %s -d <rpmsg_device_path> [<options>]\n", app);
@@ -146,6 +183,22 @@ void usage(const char *app)
     printf("\t-u                             - Unidirectional transfer (Optional)\n");
 }
 
+/**
+ * @brief rpmsg 测试程序入口，演示端点创建与收发流程
+ *
+ * @details 流程为：解析命令行选项，打开 rpmsg 控制设备并创建端点，
+ *          通过 sysfs 查到 rpmsgN 设备后重新打开；服务端循环读取数据并回显，
+ *          客户端按轮次发送载荷、回收回显数据，可选校验数据完整性，
+ *          最后统计收发字节数与带宽。
+ *
+ * @param[in] argc 参数个数
+ * @param[in] argv 参数数组
+ *
+ * @return 0 表示正常结束，-1 表示设备打开、端点创建或内存分配失败
+ *
+ * @note 宏 RPMSG_TEST_NUM_PAYLOADS 使用了未定义的标识符 min 而非形参 rmax，
+ *       属代码现状，本批仅登记不改。
+ */
 int main(int argc, char *argv[])
 {
     int ret, i, j, tpos, rpos, tbytes, rbytes;

@@ -18,7 +18,7 @@
  *
  * @file mutex6.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief mutex6 test implementation
+ * @brief 互斥量递归锁计数测试（mutex6）
  *
  * This tests the lock count of a mutex. The mutex object should
  * count the number of times a thread has locked the mutex and
@@ -62,9 +62,18 @@ static vmm_thread_t *workers[NUM_THREADS];
 static DEFINE_MUTEX(mutex1);
 static volatile int shared_data;
 
+/**
+ * @brief mutex6 工作线程入口
+ *
+ * @details 无限循环：获取 mutex1 后把 shared_data 置 1，再释放 mutex1。由于主线程递归持有该锁，worker 必须等全部计数释放后才能进入。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return 不可达，线程在无限循环中运行
+ */
 static int mutex6_worker_thread_main(void *data)
 {
-    while (1) {
+    for (;;) {
         /* Acquire mutex */
         vmm_mutex_lock(&mutex1);
 
@@ -81,6 +90,15 @@ static int mutex6_worker_thread_main(void *data)
     return 0;
 }
 
+/**
+ * @brief 执行 mutex6 测试主体
+ *
+ * @details 主线程连续加锁 mutex1 共 TEST_LOCK_CNT 次，启动 worker 后确认 shared_data 保持为 0；随后解锁 TEST_LOCK_CNT-1 次，确认仍持有锁、worker 仍被阻塞；最后一次解锁后确认 shared_data 变为 1；再尝试额外解锁一次，要求返回所有权错误。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 所有检查项通过返回 VMM_OK；存在失败项返回 VMM_ERR_FAIL
+ */
 static int mutex6_do_test(vmm_char_device_t *cdev)
 {
     int i, rc, failures = 0;
@@ -203,6 +221,17 @@ static int mutex6_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 mutex6 测试
+ *
+ * @details 以当前优先级创建 1 个工作线程，执行测试后销毁。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 测试通过返回 VMM_OK；线程创建、绑定或测试失败时返回相应错误码
+ */
 static int mutex6_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int     i, ret = VMM_OK;
@@ -244,11 +273,23 @@ static struct white_box_test mutex6 = {
     .run  = mutex6_run,
 };
 
+/**
+ * @brief 注册 mutex6 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init mutex6_init(void)
 {
     return wboxtest_register("threads", &mutex6);
 }
 
+/**
+ * @brief 注销 mutex6 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit mutex6_exit(void)
 {
     wboxtest_unregister(&mutex6);

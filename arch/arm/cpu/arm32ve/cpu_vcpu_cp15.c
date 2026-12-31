@@ -34,6 +34,26 @@
 
 #include <arm_features.h>
 
+/**
+ * @brief 读取客户机 CP15 协处理器寄存器（Aarch32 MRC 指令）
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU
+ * @param regs 陷入时的架构寄存器集合（本函数未使用）
+ * @param opc1 MRC 指令编码中的 opc1 字段
+ * @param opc2 MRC 指令编码中的 opc2 字段
+ * @param CRn 主寄存器编号（c0 ~ c15）
+ * @param CRm 次寄存器编号（c0 ~ c15）
+ * @param data 输出参数，写入读到的寄存器值；进入函数时先清零
+ * @return 寄存器已建模并成功读取返回 TRUE，未实现或组合非法返回 FALSE
+ *
+ * @details 建模的寄存器组合：c1/opc2=1 的辅助控制寄存器 ACTLR（要求
+ *          ARM_FEATURE_AUXCR 特性，按 CPUID 返回固定值，支持多核处理的
+ *          核置 bit6）；c9/opc1=0 的 L1 缓存锁定寄存器（opc2=0 数据缓存、
+ *          opc2=1 指令缓存，取自私有上下文）；c9/opc1=1 的 L2 锁定/辅助
+ *          寄存器恒读 0（要求 CRm=0）；c15/opc1=0 的 PCR 电源控制寄存器
+ *          恒读 0（Cortex-A9/A7/A15）；c15/opc1=4 的 CBAR 按 CPUID 返回
+ *          固定外设基地址。其余组合打印无效提示后返回 FALSE。
+ */
 bool cpu_vcpu_cp15_read(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t opc1, uint32_t opc2, uint32_t CRn, uint32_t CRm, uint32_t *data)
 {
     struct arm_priv_cp15 *cp15 = &arm_private(vcpu)->cp15;
@@ -188,6 +208,26 @@ bad_reg:
     return FALSE;
 }
 
+/**
+ * @brief 写入客户机 CP15 协处理器寄存器（Aarch32 MCR 指令）
+ *
+ * @param vcpu 触发陷入的目标虚拟 CPU
+ * @param regs 陷入时的架构寄存器集合（本函数未使用）
+ * @param opc1 MCR 指令编码中的 opc1 字段
+ * @param opc2 MCR 指令编码中的 opc2 字段
+ * @param CRn 主寄存器编号（c0 ~ c15）
+ * @param CRm 次寄存器编号（c0 ~ c15）
+ * @param data 要写入寄存器的值，set/way 缓存操作时作为操作数
+ * @return 寄存器已建模并成功写入返回 TRUE，未实现或组合非法返回 FALSE
+ *
+ * @details 建模的寄存器组合：c1/opc2=1 的 ACTLR 接受写入但不生效；
+ *          c7/CRm=6 或 14（DCISW 按 HCR.SWIO 升级为 DCCISW）与 CRm=10
+ *          （DCCSW）在 opc2=2 时标记其它宿主 CPU 需要刷新数据缓存并将
+ *          MCR 指令直接转发到宿主硬件；c9/CRm=0 的 L1 缓存锁定寄存器
+ *          写入私有上下文，L2 锁定/辅助写入被忽略，TCM 区域寄存器未实现；
+ *          c9/CRm=12、13、14 的性能监控寄存器按 RAZ/WI 或位掩码方式模拟
+ *          （要求 ARM_FEATURE_V7 特性）；c15/opc1=0 的 PCR 忽略写入。
+ */
 bool cpu_vcpu_cp15_write(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t opc1, uint32_t opc2, uint32_t CRn, uint32_t CRm, uint32_t data)
 {
     struct arm_priv_cp15 *cp15 = &arm_private(vcpu)->cp15;
@@ -379,6 +419,8 @@ bool cpu_vcpu_cp15_write(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t opc1, uin
                             data &= (1 << 31);
                             cp15->c9_pminten &= ~data;
                             break;
+                        default:
+                            break;
                     }
 
                     break;
@@ -423,6 +465,14 @@ bad_reg:
     return FALSE;
 }
 
+/**
+ * @brief 保存指定虚拟 CPU 的 CP15 上下文
+ *
+ * @param vcpu 需要保存 CP15 上下文的目标虚拟 CPU
+ *
+ * @details 调用汇编例程 cpu_vcpu_cp15_regs_save()，将宿主硬件中该 VCPU
+ *          正在直接使用的 CP15 寄存器状态收拢到 VCPU 私有 cp15 上下文。
+ */
 void cpu_vcpu_cp15_save(vmm_vcpu_t *vcpu)
 {
     struct arm_priv_cp15 *cp15 = &arm_private(vcpu)->cp15;
@@ -430,6 +480,16 @@ void cpu_vcpu_cp15_save(vmm_vcpu_t *vcpu)
     cpu_vcpu_cp15_regs_save(cp15);
 }
 
+/**
+ * @brief 恢复指定虚拟 CPU 的 CP15 上下文
+ *
+ * @param vcpu 需要恢复 CP15 上下文的目标虚拟 CPU
+ *
+ * @details 先用私有上下文中的 MIDR、MPIDR 值写入虚拟处理器 ID 寄存器
+ *          VPIDR/VMPIDR，再调用 cpu_vcpu_cp15_regs_restore() 恢复其余
+ *          CP15 寄存器；最后若本宿主 CPU 在 dflush_needed 掩码中（set/way
+ *          缓存操作会标记其它 CPU），则刷新整个数据缓存并清除该标记位。
+ */
 void cpu_vcpu_cp15_restore(vmm_vcpu_t *vcpu)
 {
     struct arm_priv_cp15 *cp15 = &arm_private(vcpu)->cp15;
@@ -448,6 +508,19 @@ void cpu_vcpu_cp15_restore(vmm_vcpu_t *vcpu)
     }
 }
 
+/**
+ * @brief 转储指定虚拟 CPU 的 CP15 上下文
+ *
+ * @param cdev 用于输出内容的字符设备
+ * @param vcpu 需要转储 CP15 上下文的目标虚拟 CPU
+ *
+ * @details 按分组向 cdev 打印私有 cp15 上下文：标识寄存器（MIDR、MPIDR、
+ *          CTR、PFR/DFR/AFR/MMFR/ISAR、CLIDR 与 CCSIDR0~15）、控制寄存器
+ *          （SCTLR、CPACR、VBAR、FCSEIDR、CNTXIDR）、MMU 寄存器（TTBR0/1、
+ *          TTBCR、DACR、PRRR、NMRR）、异常状态寄存器（IFSR/DFSR/AIFSR/
+ *          ADFSR/IFAR/DFAR）、地址转换寄存器（PAR/PAR64）、缓存锁定寄存器、
+ *          性能监控寄存器以及 TLS 寄存器的当前值。
+ */
 void cpu_vcpu_cp15_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
 {
     uint32_t              i;
@@ -495,6 +568,21 @@ void cpu_vcpu_cp15_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
     vmm_cdev_printf(cdev, " %7s=0x%08x %7s=0x%08x %7s=0x%08x\n", "TPIDURW", cp15->c13_tls1, "TPIDURO", cp15->c13_tls2, "TPIDPRW", cp15->c13_tls3);
 }
 
+/**
+ * @brief 初始化指定虚拟 CPU 的 CP15 上下文
+ *
+ * @param vcpu 需要初始化 CP15 上下文的目标虚拟 CPU
+ * @param cpuid 客户机模拟的 ARM CPU 标识（ARM_CPUID_* 常量）
+ * @return 恒返回 VMM_OK，初始化不会失败
+ *
+ * @details 先清零私有 cp15 上下文并写入 TTBCR/TTBR/PMCR 等复位值，再按
+ *          cpuid 分支初始化 MIDR、MPIDR、SCTLR 与缓存配置等标识寄存器
+ *          （Cortex-A9 会伪装 PartNum/Revison 字段以兼容直接访问宿主
+ *          寄存器的客户机内核）；随后用宿主硬件的 PFR/DFR/MMFR/ISAR 覆盖
+ *          标识寄存器，使客户机看到与宿主一致的能力，并按 CLIDR 指示的
+ *          缓存层级逐级选择 CSSSEL 读取各层 CCSIDR；最后清除数据缓存
+ *          刷新需求掩码 dflush_needed。
+ */
 int cpu_vcpu_cp15_init(vmm_vcpu_t *vcpu, uint32_t cpuid)
 {
     uint32_t              i, cache_type, last_level;
@@ -673,6 +761,8 @@ int cpu_vcpu_cp15_init(vmm_vcpu_t *vcpu, uint32_t cpuid)
                 cp15->c0_ccsid[i << 1]       = 0;
                 cp15->c0_ccsid[(i << 1) | 1] = 0;
                 break;
+            default:
+                break;
         };
     }
 
@@ -682,6 +772,14 @@ int cpu_vcpu_cp15_init(vmm_vcpu_t *vcpu, uint32_t cpuid)
     return VMM_OK;
 }
 
+/**
+ * @brief 反初始化指定虚拟 CPU 的 CP15 上下文
+ *
+ * @param vcpu 需要反初始化 CP15 上下文的目标虚拟 CPU
+ * @return 恒返回 VMM_OK，反初始化不会失败
+ *
+ * @details 私有 cp15 上下文随 VCPU 私有区域统一释放，此处暂无额外工作。
+ */
 int cpu_vcpu_cp15_deinit(vmm_vcpu_t *vcpu)
 {
     /* For now nothing to do here. */

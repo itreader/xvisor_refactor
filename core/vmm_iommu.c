@@ -53,7 +53,7 @@
  */
 struct vmm_iommu_device {
     double_list_t list; /**< 链表 */
-    vmm_device_t *dev; /**< 设备 */
+    vmm_device_t *dev;  /**< 设备 */
 };
 
 /* =============== IOMMU Controller APIs =============== */
@@ -126,7 +126,7 @@ vmm_iommu_controller_t *vmm_iommu_controller_find(const char *name)
  * @brief IOMMU控制器遍历上下文结构，私有上下文
  */
 struct iommu_controller_iterate_priv {
-    void *data; /**< 数据 */
+    void *data;                                  /**< 数据 */
     int (*fn)(vmm_iommu_controller_t *, void *); /**< 函数指针 */
 };
 
@@ -148,7 +148,7 @@ static int iommu_controller_iterate(vmm_device_t *dev, void *data)
  * @brief 遍历所有已注册的IOMMU控制器
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_iommu_controller_iterate(vmm_iommu_controller_t *start, void *data, int (*fn)(vmm_iommu_controller_t *, void *))
@@ -157,7 +157,7 @@ int vmm_iommu_controller_iterate(vmm_iommu_controller_t *start, void *data, int 
     struct iommu_controller_iterate_priv p;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     p.data = data;
@@ -179,7 +179,7 @@ uint32_t vmm_iommu_controller_count(void)
  * @brief 遍历IOMMU控制器下的所有IOMMU组
  * @param ctrl 控制器结构体指针
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_iommu_controller_for_each_group(vmm_iommu_controller_t *ctrl, void *data, int (*fn)(vmm_iommu_group_t *, void *))
@@ -197,7 +197,7 @@ int vmm_iommu_controller_for_each_group(vmm_iommu_controller_t *ctrl, void *data
     {
         ret = fn(group, data);
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
     }
@@ -242,7 +242,7 @@ uint32_t vmm_iommu_controller_group_count(vmm_iommu_controller_t *ctrl)
  * @brief 遍历IOMMU控制器下的所有IOMMU域
  * @param ctrl 控制器结构体指针
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_iommu_controller_for_each_domain(vmm_iommu_controller_t *ctrl, void *data, int (*fn)(vmm_iommu_domain_t *, void *))
@@ -260,7 +260,7 @@ int vmm_iommu_controller_for_each_domain(vmm_iommu_controller_t *ctrl, void *dat
     {
         ret = fn(domain, data);
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
     }
@@ -357,7 +357,7 @@ vmm_iommu_group_t *vmm_iommu_group_get(vmm_device_t *dev)
 {
     vmm_iommu_group_t *group = dev->iommu_group;
 
-    if (group) {
+    if (group != NULL) {
         xref_get(&group->ref_count);
     }
 
@@ -378,7 +378,7 @@ static void __iommu_group_free(struct xref *ref)
 
     vmm_free(group->name);
 
-    if (group->iommu_data_release) {
+    if (group->iommu_data_release != NULL) {
         group->iommu_data_release(group->iommu_data);
     }
 
@@ -391,7 +391,7 @@ static void __iommu_group_free(struct xref *ref)
  */
 void vmm_iommu_group_free(vmm_iommu_group_t *group)
 {
-    if (group) {
+    if (group != NULL) {
         xref_put(&group->ref_count, __iommu_group_free);
     }
 }
@@ -399,6 +399,7 @@ void vmm_iommu_group_free(vmm_iommu_group_t *group)
 /**
  * @brief 获取IOMMU设备组的IOMMU私有数据
  * @param group 组结构体指针
+ * @return 返回该组的IOMMU私有数据指针，组为空时返回NULL
  */
 void *vmm_iommu_group_get_iommudata(vmm_iommu_group_t *group)
 {
@@ -409,7 +410,7 @@ void *vmm_iommu_group_get_iommudata(vmm_iommu_group_t *group)
  * @brief 设置IOMMU设备组的IOMMU私有数据
  * @param group 组结构体指针
  * @param iommu_data IOMMU私有数据指针
- * @param (*release 指针参数
+ * @param release 指针参数
  */
 void vmm_iommu_group_set_iommudata(vmm_iommu_group_t *group, void *iommu_data, void (*release)(void *iommu_data))
 {
@@ -432,7 +433,7 @@ int vmm_iommu_group_add_device(vmm_iommu_group_t *group, vmm_device_t *dev)
     struct vmm_iommu_device *device;
 
     if (!group || !dev) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&group->mutex);
@@ -471,9 +472,9 @@ int vmm_iommu_group_add_device(vmm_iommu_group_t *group, vmm_device_t *dev)
  */
 void vmm_iommu_group_remove_device(vmm_device_t *dev)
 {
-    vmm_iommu_group_t       *group = dev->iommu_group;
+    vmm_iommu_group_t       *group      = dev->iommu_group;
     struct vmm_iommu_device *tmp_device = NULL;
-    struct vmm_iommu_device *device = NULL;
+    struct vmm_iommu_device *device     = NULL;
 
     if (!group) {
         return;
@@ -509,7 +510,7 @@ void vmm_iommu_group_remove_device(vmm_device_t *dev)
  * @brief 遍历IOMMU组中的所有设备
  * @param group 组结构体指针
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_iommu_group_for_each_dev(vmm_iommu_group_t *group, void *data, int (*fn)(vmm_device_t *, void *))
@@ -518,7 +519,7 @@ int vmm_iommu_group_for_each_dev(vmm_iommu_group_t *group, void *data, int (*fn)
     int                      ret = 0;
 
     if (!group || !fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     vmm_mutex_lock(&group->mutex);
@@ -527,7 +528,7 @@ int vmm_iommu_group_for_each_dev(vmm_iommu_group_t *group, void *data, int (*fn)
     {
         ret = fn(device->dev, data);
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
     }
@@ -578,9 +579,10 @@ const char *vmm_iommu_group_name(vmm_iommu_group_t *group)
 }
 
 /**
- * @brief 获取IOMMU组所属的IOMMU控制器
- * @param group 组结构体指针
- * @return 目标对象指针，不存在返回NULL
+ * @brief 获取 IOMMU 组所属的 IOMMU 控制器
+ *
+ * @param group IOMMU 组
+ * @return 控制器指针，group 为 NULL 时返回 NULL
  */
 vmm_iommu_controller_t *vmm_iommu_group_controller(vmm_iommu_group_t *group)
 {
@@ -588,14 +590,18 @@ vmm_iommu_controller_t *vmm_iommu_group_controller(vmm_iommu_group_t *group)
 }
 
 /*
- * IOMMU groups are really the natrual working unit of the IOMMU, but
- * the IOMMU API works on domains and devices.  Bridge that gap by
- * iterating over the devices in a group.  Ideally we'd have a single
- * device which represents the requestor ID of the group, but we also
- * allow IOMMU drivers to create policy defined minimum sets, where
- * the physical hardware may be able to distiguish members, but we
- * wish to group them at a higher level (ex. untrusted multi-function
- * PCI devices).  Thus we attach each device.
+ * IOMMU 组是 IOMMU 的自然工作单元，而 IOMMU API 以域和设备为操作对象。
+ * 这里通过在组内遍历设备来衔接两者：理想情况下组内只有一个代表请求者 ID
+ * 的设备，但也允许 IOMMU 驱动创建策略定义的最小集合，此时硬件可以区分
+ * 组内成员，而我们希望在更高层次上把它们归为一组（例如不可信的多功能
+ * PCI 设备），因此逐个挂接组内设备。
+ */
+/**
+ * @brief 把设备挂接到 IOMMU 域的设备遍历回调
+ *
+ * @param dev 设备
+ * @param data IOMMU 域
+ * @return VMM_OK 表示成功，否则返回错误码
  */
 static int iommu_group_do_attach_device(vmm_device_t *dev, void *data)
 {
@@ -649,11 +655,12 @@ int vmm_iommu_group_attach_domain(vmm_iommu_group_t *group, vmm_iommu_domain_t *
     } else if (group->domain != NULL) {
         ret = VMM_ERR_EXIST;
         goto out_unlock;
+    } else {
     }
 
     ret = vmm_iommu_group_for_each_dev(group, domain, iommu_group_do_attach_device);
 
-    if (ret) {
+    if (ret != 0) {
         goto out_unlock;
     }
 
@@ -804,7 +811,7 @@ static void __iommu_domain_free(struct xref *ref)
  */
 void vmm_iommu_domain_free(vmm_iommu_domain_t *domain)
 {
-    if (domain) {
+    if (domain != NULL) {
         xref_put(&domain->ref_count, __iommu_domain_free);
     }
 }
@@ -915,14 +922,14 @@ int vmm_iommu_map(vmm_iommu_domain_t *domain, physical_addr_t iova, physical_add
 
     pr_debug("IOMMU: map iova 0x%" PRIPADDR " pa 0x%" PRIPADDR " size 0x%zx\n", iova, paddr, size);
 
-    while (size) {
+    while (size != 0U) {
         size_t pgsize = iommu_pgsize(domain, iova | paddr, size);
 
         pr_debug("IOMMU: mapping iova 0x%" PRIPADDR " pa 0x%" PRIPADDR " size 0x%zx\n", iova, paddr, pgsize);
 
         ret = domain->ops->map(domain, iova, paddr, pgsize, prot);
 
-        if (ret) {
+        if (ret != 0) {
             break;
         }
 
@@ -932,7 +939,7 @@ int vmm_iommu_map(vmm_iommu_domain_t *domain, physical_addr_t iova, physical_add
     }
 
     /* unroll mapping in case something went wrong */
-    if (ret) {
+    if (ret != 0) {
         vmm_iommu_unmap(domain, orig_iova, orig_size - size);
     }
 
@@ -1148,7 +1155,7 @@ static int iommu_bus_notifier(vmm_notifier_block_t *nb, uint64_t action, void *d
      * result in ADD/DEL notifiers to group->notifier
      */
     if (action == VMM_BUS_NOTIFY_ADD_DEVICE) {
-        if (ops->add_device) {
+        if (ops->add_device != NULL) {
             return ops->add_device(dev);
         }
     } else if (action == VMM_BUS_NOTIFY_DEL_DEVICE) {
@@ -1156,6 +1163,7 @@ static int iommu_bus_notifier(vmm_notifier_block_t *nb, uint64_t action, void *d
             ops->remove_device(dev);
             return 0;
         }
+    } else {
     }
 
     /*
@@ -1184,9 +1192,12 @@ static int iommu_bus_notifier(vmm_notifier_block_t *nb, uint64_t action, void *d
         case VMM_BUS_NOTIFY_UNBOUND_DRIVER:
             group_action = VMM_IOMMU_GROUP_NOTIFY_UNBOUND_DRIVER;
             break;
+
+        default:
+            break;
     }
 
-    if (group_action) {
+    if (group_action != 0U) {
         vmm_blocking_notifier_call(&group->notifier, group_action, dev);
     }
 
@@ -1295,7 +1306,7 @@ int __init vmm_iommu_init(void)
 
     ret = vmm_device_driver_register_class(&iommuctrl_class);
 
-    if (ret) {
+    if (ret != 0) {
         return ret;
     }
 
@@ -1304,7 +1315,7 @@ int __init vmm_iommu_init(void)
      */
     iommu_matches = vmm_device_tree_nidtable_create_matches("iommu");
 
-    if (iommu_matches) {
+    if (iommu_matches != NULL) {
         vmm_device_tree_iterate_matching(NULL, iommu_matches, iommu_nidtable_found, NULL);
     }
 

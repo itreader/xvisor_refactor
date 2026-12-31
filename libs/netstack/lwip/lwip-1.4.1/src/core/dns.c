@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file dns.c
+ * @brief DNS 解析器：把主机名解析为 IPv4 地址。
+ *
  * DNS - host name to IP address resolver.
  *
  */
@@ -227,8 +229,12 @@ static u8_t                   dns_payload_buffer[LWIP_MEM_ALIGN_BUFFER(DNS_MSG_S
 static u8_t                  *dns_payload;
 
 /**
- * Initialize the resolver: set up the UDP pcb and configure the default server
- * (DNS_SERVER_ADDRESS).
+ * @brief 初始化 DNS 解析器。
+ *
+ * @details 先对静态响应缓冲区 dns_payload_buffer 做地址对齐，取得默认 DNS
+ *          服务器地址；若 UDP 控制块尚未创建，则新建 pcb、绑定任意地址的 0
+ *          端口、注册 dns_recv 为接收回调，并把默认服务器写入索引 0。最后在
+ *          启用 DNS_LOCAL_HOSTLIST 时初始化本地主机名列表。
  */
 void dns_init()
 {
@@ -265,10 +271,13 @@ void dns_init()
 }
 
 /**
- * Initialize one of the DNS servers.
+ * @brief 设置一个 DNS 服务器地址。
  *
- * @param numdns the index of the DNS server to set must be < DNS_MAX_SERVERS
- * @param dnsserver IP address of the DNS server to set
+ * @details 仅当索引小于 DNS_MAX_SERVERS、DNS 客户端已初始化、传入地址非 NULL
+ *          且不是任意地址时才写入 dns_servers[numdns]；否则静默忽略。
+ *
+ * @param[in] numdns    服务器索引，必须小于 DNS_MAX_SERVERS
+ * @param[in] dnsserver 要设置的服务器 IP 地址
  */
 void dns_setserver(u8_t numdns, ip_addr_t *dnsserver)
 {
@@ -278,11 +287,11 @@ void dns_setserver(u8_t numdns, ip_addr_t *dnsserver)
 }
 
 /**
- * Obtain one of the currently configured DNS server.
+ * @brief 读取指定索引的 DNS 服务器地址。
  *
- * @param numdns the index of the DNS server
- * @return IP address of the indexed DNS server or "ip_addr_any" if the DNS
- *         server has not been configured.
+ * @param[in] numdns 服务器索引
+ *
+ * @return 该索引对应的服务器地址；索引越界或尚未配置时返回任意地址
  */
 ip_addr_t dns_getserver(u8_t numdns)
 {
@@ -294,8 +303,10 @@ ip_addr_t dns_getserver(u8_t numdns)
 }
 
 /**
- * The DNS resolver client timer - handle retries and timeouts and should
- * be called every DNS_TMR_INTERVAL milliseconds (every second by default).
+ * @brief DNS 客户端定时器，需每 DNS_TMR_INTERVAL 毫秒（默认 1 秒）调用一次。
+ *
+ * @details DNS 客户端已初始化时调用 dns_check_entries() 遍历所有表项，处理
+ *          重传、换服务器与缓存过期。
  */
 void dns_tmr(void)
 {
@@ -306,6 +317,15 @@ void dns_tmr(void)
 }
 
 #if DNS_LOCAL_HOSTLIST
+
+/**
+ * @brief 初始化本地主机名列表。
+ *
+ * @details 仅在 DNS_LOCAL_HOSTLIST_IS_DYNAMIC 且定义了
+ *          DNS_LOCAL_HOSTLIST_INIT 时有效：遍历编译期初始表，为每个条目从
+ *          MEMP_LOCALHOSTLIST 池分配空间，把名字（含结尾 0）紧跟在结构体之后
+ *          存放，再头插到 local_hostlist_dynamic 链表。
+ */
 static void dns_init_local()
 {
 #if DNS_LOCAL_HOSTLIST_IS_DYNAMIC && defined(DNS_LOCAL_HOSTLIST_INIT)
@@ -337,11 +357,15 @@ static void dns_init_local()
 }
 
 /**
- * Scans the local host-list for a hostname.
+ * @brief 在本地主机名列表中查找主机名。
  *
- * @param hostname Hostname to look for in the local host-list
- * @return The first IP address for the hostname in the local host-list or
- *         IPADDR_NONE if not found.
+ * @details 动态列表时遍历 local_hostlist_dynamic，静态列表时遍历
+ *          local_hostlist_static，用 strcmp() 比较名字。
+ *
+ * @param[in] hostname 要查找的主机名
+ *
+ * @return 找到时返回该主机的 IPv4 地址（u32_t 主机字节序）；未找到返回
+ *         IPADDR_NONE
  */
 static u32_t dns_lookup_local(const char *hostname)
 {
@@ -370,13 +394,16 @@ static u32_t dns_lookup_local(const char *hostname)
 }
 
 #if DNS_LOCAL_HOSTLIST_IS_DYNAMIC
-/** Remove all entries from the local host-list for a specific hostname
- * and/or IP addess
+/**
+ * @brief 从动态本地主机名列表中删除匹配的条目。
  *
- * @param hostname hostname for which entries shall be removed from the local
- *                 host-list
- * @param addr address for which entries shall be removed from the local host-list
- * @return the number of removed entries
+ * @details hostname 为 NULL 表示不按名字过滤，addr 为 NULL 表示不按地址过滤；
+ *          两者都给出时必须同时匹配。删除后释放条目并继续遍历，直到链表末尾。
+ *
+ * @param[in] hostname 要删除的主机名，NULL 表示匹配任意名字
+ * @param[in] addr     要删除的地址，NULL 表示匹配任意地址
+ *
+ * @return 实际删除的条目数量
  */
 int dns_local_removehost(const char *hostname, const ip_addr_t *addr)
 {
@@ -408,12 +435,15 @@ int dns_local_removehost(const char *hostname, const ip_addr_t *addr)
 }
 
 /**
- * Add a hostname/IP address pair to the local host-list.
- * Duplicates are not checked.
+ * @brief 向动态本地主机名列表添加一个“主机名-地址”映射。
  *
- * @param hostname hostname of the new entry
- * @param addr IP address of the new entry
- * @return ERR_OK if succeeded or ERR_MEM on memory error
+ * @details 从 MEMP_LOCALHOSTLIST 池分配条目，把名字（含结尾 0）紧跟在结构体
+ *          之后存放，复制地址后头插到链表。不检查重复项。
+ *
+ * @param[in] hostname 新条目的主机名
+ * @param[in] addr     新条目对应的 IP 地址
+ *
+ * @return 成功返回 ERR_OK；分配条目失败返回 ERR_MEM
  */
 err_t dns_local_addhost(const char *hostname, const ip_addr_t *addr)
 {
@@ -440,17 +470,16 @@ err_t dns_local_addhost(const char *hostname, const ip_addr_t *addr)
 #endif /* DNS_LOCAL_HOSTLIST */
 
 /**
- * Look up a hostname in the array of known hostnames.
+ * @brief 在已知主机名表（含本地列表与缓存）中查找主机名。
  *
- * @note This function only looks in the internal array of known
- * hostnames, it does not send out a query for the hostname if none
- * was found. The function dns_enqueue() can be used to send a query
- * for a hostname.
+ * @details 依次查询本地主机名列表、可选的 DNS_LOOKUP_LOCAL_EXTERN 外部钩子，
+ *          最后线性扫描 dns_table 中处于 DNS_STATE_DONE 且名字相同的表项。
+ *          本函数不会主动发出 DNS 查询。
  *
- * @param name the hostname to look up
- * @return the hostname's IP address, as u32_t (instead of ip_addr_t to
- *         better check for failure: != IPADDR_NONE) or IPADDR_NONE if the hostname
- *         was not found in the cached dns_table.
+ * @param[in] name 要查找的主机名
+ *
+ * @return 找到时返回 IPv4 地址（u32_t，主机字节序，便于与 IPADDR_NONE 比较）；
+ *         未找到返回 IPADDR_NONE
  */
 static u32_t dns_lookup(const char *name)
 {
@@ -488,14 +517,15 @@ static u32_t dns_lookup(const char *name)
 
 #if DNS_DOES_NAME_CHECK
 /**
- * Compare the "dotted" name "query" with the encoded name "response"
- * to make sure an answer from the DNS server matches the current dns_table
- * entry (otherwise, answers might arrive late for hostname not on the list
- * any more).
+ * @brief 比较点分格式的名字与 DNS 报文中编码后的名字是否一致。
  *
- * @param query hostname (not encoded) from the dns_table
- * @param response encoded hostname in the DNS response
- * @return 0: names equal; 1: names differ
+ * @details 逐段读取响应中的长度字节并逐字符比较；遇到压缩指针（高两位为
+ *          0xc0）即停止比较，视为匹配成功，从而避免跟随指针。
+ *
+ * @param[in] query    未编码的主机名（来自 dns_table）
+ * @param[in] response DNS 响应中的编码名字
+ *
+ * @return 名字相同返回 0，不同返回 1
  */
 static u8_t dns_compare_name(unsigned char *query, unsigned char *response)
 {
@@ -529,10 +559,14 @@ static u8_t dns_compare_name(unsigned char *query, unsigned char *response)
 #endif /* DNS_DOES_NAME_CHECK */
 
 /**
- * Walk through a compact encoded DNS name and return the end of the name.
+ * @brief 跳过一个编码的 DNS 名字，返回其后的位置。
  *
- * @param query encoded DNS name in the DNS server response
- * @return end of the name
+ * @details 逐个读取长度字节并跳过对应字符，遇到压缩指针（高两位为 0xc0）
+ *          时直接跳过该指针，直到遇到结尾的 0 字节。
+ *
+ * @param[in] query DNS 报文中编码名字的起始位置
+ *
+ * @return 指向名字结尾 0 字节之后的位置
  */
 static unsigned char *dns_parse_name(unsigned char *query)
 {
@@ -558,13 +592,18 @@ static unsigned char *dns_parse_name(unsigned char *query)
 }
 
 /**
- * Send a DNS query packet.
+ * @brief 构造并发送一个 DNS 查询报文。
  *
- * @param numdns index of the DNS server in the dns_servers table
- * @param name hostname to query
- * @param id index of the hostname in dns_table, used as transaction ID in the
- *        DNS query packet
- * @return ERR_OK if packet is sent; an err_t indicating the problem otherwise
+ * @details 按“首部 + 最长名字 + 查询尾部”分配 PBUF_RAM，填写事务 ID、RD 标志
+ *          与问题数 1；把点分主机名编码为长度前缀的标签序列，追加 QTYPE=A、
+ *          QCLASS=IN 的查询记录；随后把 pbuf 裁剪到实际长度，连接并发送到指定
+ *          服务器的 DNS_SERVER_PORT 端口，最后释放 pbuf。
+ *
+ * @param[in] numdns dns_servers 表中的服务器索引
+ * @param[in] name   要查询的主机名
+ * @param[in] id     dns_table 中的表项索引，用作查询报文的事务 ID
+ *
+ * @return 发送成功返回 ERR_OK；分配 pbuf 失败返回 ERR_MEM；其余为 UDP 发送错误
  */
 static err_t dns_send(u8_t numdns, const char *name, u8_t id)
 {
@@ -635,13 +674,19 @@ static err_t dns_send(u8_t numdns, const char *name, u8_t id)
 }
 
 /**
- * dns_check_entry() - see if pEntry has not yet been queried and, if so, sends out a query.
- * Check an entry in the dns_table:
- * - send out query for new entries
- * - retry old pending entries on timeout (also with different servers)
- * - remove completed entries from the table if their TTL has expired
+ * @brief 检查并推进一个 DNS 表项的状态机。
  *
- * @param i index of the dns_table entry to check
+ * @details 按状态处理：
+ *          - DNS_STATE_NEW：转为 ASKING，服务器索引与重试次数清零、定时器置 1，
+ *            立即发送查询；
+ *          - DNS_STATE_ASKING：递减定时器，到 0 时重试次数加 1；达到
+ *            DNS_MAX_RETRIES 时若有下一个已配置服务器则切换并重新计数，否则判定
+ *            超时，以 NULL 地址回调并释放表项；未超时则按重试次数设置退避时间并
+ *            重新发送；
+ *          - DNS_STATE_DONE：递减 TTL，减到 0 时释放表项；
+ *          - DNS_STATE_UNUSED：无需处理。
+ *
+ * @param[in] i 要检查的 dns_table 表项索引
  */
 static void dns_check_entry(u8_t i)
 {
@@ -733,7 +778,7 @@ static void dns_check_entry(u8_t i)
 }
 
 /**
- * Call dns_check_entry for each entry in dns_table - check all entries.
+ * @brief 遍历 dns_table，逐个调用 dns_check_entry() 推进状态机。
  */
 static void dns_check_entries(void)
 {
@@ -745,9 +790,26 @@ static void dns_check_entries(void)
 }
 
 /**
- * Receive input function for DNS response packets arriving for the dns UDP pcb.
+ * @brief DNS 响应报文的 UDP 接收回调。
  *
- * @params see udp.h
+ * @details 先检查报文总长是否超过 DNS_MSG_SIZE 或小于“首部+问题+答案”的最小
+ *          长度，不合格直接释放。合格时把整个报文复制到对齐的静态缓冲区，以
+ *          首部 ID 作为 dns_table 索引：仅处理处于 DNS_STATE_ASKING 的表项，
+ *          将其置为 DONE 并记录响应错误码。随后校验响应标志、错误码、问题数
+ *          为 1，并按配置比较问题中的名字。跳过问题部分后遍历答案记录：只接受
+ *          类型 A、类 IN、长度为 4 字节的答案，把 TTL 限制在 DNS_MAX_TTL 内、
+ *          复制 IP 地址并以成功回调通知；其他答案按其长度跳过。遍历完仍无有效
+ *          答案则以 NULL 地址回调并释放表项。所有路径最后都释放 pbuf。
+ *
+ * @param[in] arg  未使用
+ * @param[in] pcb  未使用
+ * @param[in] p    收到的 DNS 响应报文
+ * @param[in] addr 未使用
+ * @param[in] port 未使用
+ *
+ * @note 解析答案时直接按 ans.len 前移指针并复制定长结构，未校验偏移是否仍在
+ *       DNS_MSG_SIZE 的静态缓冲区内；收到畸形响应时可能越界读取缓冲区之后的
+ *       内存。属代码现状，本批仅登记不改。
  */
 static void dns_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *addr, u16_t port)
 {
@@ -880,12 +942,19 @@ memerr:
 }
 
 /**
- * Queues a new hostname to resolve and sends out a DNS query for that hostname
+ * @brief 把一个主机名排入解析队列并立即发出首次查询。
  *
- * @param name the hostname that is to be queried
- * @param found a callback founction to be called on success, failure or timeout
- * @param callback_arg argument to pass to the callback function
- * @return @return a err_t return code.
+ * @details 先查找空闲表项；若表已满，则挑选序号最旧且已完成（DNS_STATE_DONE）
+ *          的表项复用，仍找不到可用表项时返回 ERR_MEM。随后把表项置为
+ *          DNS_STATE_NEW，记录递增的序号、回调与参数，并把主机名按
+ *          DNS_MAX_NAME_LENGTH - 1 截断后复制进去；最后调用 dns_check_entry()
+ *          立即发送查询。
+ *
+ * @param[in] name         要解析的主机名
+ * @param[in] found        解析完成（成功、失败或超时）时调用的回调
+ * @param[in] callback_arg 传给回调的参数
+ *
+ * @return 入队成功返回 ERR_INPROGRESS；表满返回 ERR_MEM
  */
 static err_t dns_enqueue(const char *name, dns_found_callback found, void *callback_arg)
 {
@@ -947,23 +1016,21 @@ static err_t dns_enqueue(const char *name, dns_found_callback found, void *callb
 }
 
 /**
- * Resolve a hostname (string) into an IP address.
- * NON-BLOCKING callback version for use with raw API!!!
+ * @brief 把主机名解析为 IP 地址（非阻塞、回调式接口）。
  *
- * Returns immediately with one of err_t return codes:
- * - ERR_OK if hostname is a valid IP address string or the host
- *   name is already in the local names table.
- * - ERR_INPROGRESS enqueue a request to be sent to the DNS server
- *   for resolution if no errors are present.
- * - ERR_ARG: dns client not initialized or invalid hostname
+ * @details 先检查 DNS 客户端已初始化、参数有效且名字长度小于
+ *          DNS_MAX_NAME_LENGTH；启用环回接口时特殊处理 "localhost"。接着尝试
+ *          把输入当作点分十进制地址解析，失败则在本地列表与缓存中查找；命中
+ *          任意一种情况都直接写入 addr 并返回 ERR_OK。否则把查询入队并返回
+ *          ERR_INPROGRESS，结果稍后通过回调通知。
  *
- * @param hostname the hostname that is to be queried
- * @param addr pointer to a ip_addr_t where to store the address if it is already
- *             cached in the dns_table (only valid if ERR_OK is returned!)
- * @param found a callback function to be called on success, failure or timeout (only if
- *              ERR_INPROGRESS is returned!)
- * @param callback_arg argument to pass to the callback function
- * @return a err_t return code.
+ * @param[in]  hostname    要解析的主机名
+ * @param[out] addr        解析结果存放位置（仅在返回 ERR_OK 时有效）
+ * @param[in]  found       解析完成时调用的回调（返回 ERR_INPROGRESS 时有效）
+ * @param[in]  callback_arg 传给回调的参数
+ *
+ * @return 已解析（地址串或缓存命中）返回 ERR_OK；已入队等待返回
+ *         ERR_INPROGRESS；客户端未初始化或参数非法返回 ERR_ARG
  */
 err_t dns_gethostbyname(const char *hostname, ip_addr_t *addr, dns_found_callback found, void *callback_arg)
 {

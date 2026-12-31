@@ -18,7 +18,7 @@
  *
  * @file pci_emu_core.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
- * @brief source file for core PCI emulation.
+ * @brief PCI设备模拟核心实现源文件
  */
 
 #include <emu/pci/pci_emu_core.h>
@@ -45,13 +45,21 @@
 #define MODULE_INIT      pci_emulator_core_init
 #define MODULE_EXIT      pci_emulator_core_exit
 
+/** @brief PCI设备模拟全局控制器结构体 */
 struct pci_device_emulate_ctrl {
-    vmm_mutex_t   emu_lock;
-    double_list_t emu_list;
+    vmm_mutex_t   emu_lock; /**<  模拟器列表互斥锁 */
+    double_list_t emu_list; /**<  已注册模拟器链表 */
 };
 
+/** @brief PCI设备模拟全局控制器实例 */
 static struct pci_device_emulate_ctrl pci_emu_dectrl;
 
+/**
+ * @brief 根据总线ID查找PCI总线
+ * @param controller 主机控制器指针
+ * @param bus_id 要查找的总线编号
+ * @return 找到的PCI总线指针，未找到返回NULL
+ */
 struct pci_bus *pci_find_bus_by_id(struct pci_host_controller *controller, uint32_t bus_id)
 {
     struct pci_bus *bus = NULL;
@@ -72,6 +80,14 @@ struct pci_bus *pci_find_bus_by_id(struct pci_host_controller *controller, uint3
     return NULL;
 }
 
+/**
+ * @brief 根据总线和设备ID查找PCI设备
+ * @param controller 主机控制器指针
+ * @param bus_id 总线编号
+ * @param dev_id 设备ID
+ * @param pdev 输出参数，找到的设备指针
+ * @return VMM_OK 成功，VMM_ERR_NODEV 未找到
+ */
 int pci_emu_find_pci_device(struct pci_host_controller *controller, int bus_id, int dev_id, struct pci_device **pdev)
 {
     struct pci_bus    *bus = pci_find_bus_by_id(controller, bus_id);
@@ -98,6 +114,12 @@ int pci_emu_find_pci_device(struct pci_host_controller *controller, int bus_id, 
     return VMM_ERR_NODEV;
 }
 
+/**
+ * @brief 根据地址查找PCI设备
+ * @param controller 主机控制器指针
+ * @param addr PCI设备地址（包含总线号和设备功能号）
+ * @return 找到的PCI设备指针，未找到返回NULL
+ */
 struct pci_device *pci_emu_pci_dev_find_by_addr(struct pci_host_controller *controller, uint32_t addr)
 {
     uint8_t            bus_num = addr >> 16;
@@ -127,6 +149,11 @@ struct pci_device *pci_emu_pci_dev_find_by_addr(struct pci_host_controller *cont
     return pdev;
 }
 
+/**
+ * @brief 根据名称查找PCI设备模拟器
+ * @param name 模拟器名称
+ * @return 找到的模拟器指针，未找到返回NULL
+ */
 struct pci_dev_emulator *pci_emu_find_device(const char *name)
 {
     struct pci_dev_emulator *emu;
@@ -152,6 +179,13 @@ struct pci_dev_emulator *pci_emu_find_device(const char *name)
     return NULL;
 }
 
+/**
+ * @brief 将PCI设备挂载到指定总线
+ * @param controller 主机控制器指针
+ * @param dev PCI设备指针
+ * @param bus_id 总线编号
+ * @return VMM_OK 成功，VMM_ERR_NODEV 总线不存在
+ */
 static int pci_emu_attach_pci_device(struct pci_host_controller *controller, struct pci_device *dev, uint32_t bus_id)
 {
     struct pci_bus *bus = pci_find_bus_by_id(controller, bus_id);
@@ -169,6 +203,18 @@ static int pci_emu_attach_pci_device(struct pci_host_controller *controller, str
 }
 
 #if 0
+/**
+ * @brief          从 PCI 总线摘除指定设备（占位实现，尚未完成）
+ *
+ * @details        函数体仅返回 VMM_OK，未做任何摘除动作；
+ *                 当前位于 #if 0 中未参与编译。
+ *
+ * @param[in]      controller 主机控制器指针（当前实现未使用）
+ * @param[in]      dev        待摘除的 PCI 设备指针（当前实现未使用）
+ * @param[in]      bus_id     设备所在总线号（当前实现未使用）
+ *
+ * @return         恒为 VMM_OK
+ */
 static int pci_emu_detach_pci_device(struct pci_host_controller *controller,
                                      struct pci_device *dev, uint32_t bus_id)
 {
@@ -176,6 +222,11 @@ static int pci_emu_detach_pci_device(struct pci_host_controller *controller,
 }
 #endif
 
+/**
+ * @brief 注册PCI设备模拟器
+ * @param emu 设备模拟器指针
+ * @return VMM_OK 成功，VMM_ERR_FAIL 参数无效，VMM_ERR_INVALID 名称重复
+ */
 int pci_emu_register_device(struct pci_dev_emulator *emu)
 {
     struct pci_dev_emulator *e;
@@ -204,6 +255,11 @@ int pci_emu_register_device(struct pci_dev_emulator *emu)
     return VMM_OK;
 }
 
+/**
+ * @brief 注销PCI设备模拟器
+ * @param emu 设备模拟器指针
+ * @return VMM_OK 成功，VMM_ERR_FAIL 参数无效，VMM_ERR_NOTAVAIL 模拟器正在使用
+ */
 int pci_emu_unregister_device(struct pci_dev_emulator *emu)
 {
     struct pci_dev_emulator *e;
@@ -230,6 +286,15 @@ int pci_emu_unregister_device(struct pci_dev_emulator *emu)
     return VMM_OK;
 }
 
+/**
+ * @brief 注册单个PCI BAR到客户机地址空间
+ * @param guest 客户机指针
+ * @param name BAR区域名称
+ * @param class PCI类指针
+ * @param barnum BAR编号(0-5)
+ * @param bar_node BAR对应的设备树节点
+ * @return VMM_OK 成功，其他值表示失败
+ */
 static int pci_emu_register_bar(struct vmm_guest *guest, const char *name, struct pci_class *class, uint32_t barnum, vmm_device_tree_node_t *bar_node)
 {
     int             rc;
@@ -248,6 +313,13 @@ static int pci_emu_register_bar(struct vmm_guest *guest, const char *name, struc
     return VMM_OK;
 }
 
+/**
+ * @brief 枚举并注册PCI设备的所有BAR
+ * @param guest 客户机指针
+ * @param pdev PCI设备指针
+ * @param bus_node 设备树中总线节点
+ * @return VMM_OK 成功，其他值表示失败
+ */
 static int pci_emu_enumerate_bars(struct vmm_guest *guest, struct pci_device *pdev, vmm_device_tree_node_t *bus_node)
 {
     vmm_device_tree_node_t *bar_node = NULL, *bars = NULL;
@@ -295,6 +367,16 @@ done:
     return rc;
 }
 
+/**
+ * @brief 探测设备树中所有PCI设备并注册
+ * @param guest 客户机指针
+ * @param controller 主机控制器指针
+ * @param node 设备树中PCI节点
+ * @return VMM_OK 成功，其他值表示失败
+ *
+ * 遍历设备树中的PCI总线和设备节点，匹配已注册的模拟器，
+ * 创建PCI设备实例并挂载到对应的总线上。
+ */
 int pci_emu_probe_devices(struct vmm_guest *guest, struct pci_host_controller *controller, vmm_device_tree_node_t *node)
 {
     int                      rc, bcount;
@@ -421,11 +503,26 @@ int pci_emu_probe_devices(struct vmm_guest *guest, struct pci_host_controller *c
     return VMM_OK;
 }
 
+/**
+ * @brief 注册PCI主机控制器
+ * @param node 设备树节点
+ * @param guest 客户机指针
+ * @param controller 主机控制器指针
+ * @return VMM_OK 成功，其他值表示失败
+ *
+ * 通过调用pci_emu_probe_devices完成设备探测。
+ */
 int pci_emu_register_controller(vmm_device_tree_node_t *node, struct vmm_guest *guest, struct pci_host_controller *controller)
 {
     return pci_emu_probe_devices(guest, controller, node);
 }
 
+/**
+ * @brief 创建并挂载新的PCI总线
+ * @param controller 主机控制器指针
+ * @param bus_id 总线编号
+ * @return VMM_OK 成功，VMM_ERR_NOMEM 内存不足
+ */
 int pci_emu_attach_new_pci_bus(struct pci_host_controller *controller, uint32_t bus_id)
 {
     struct pci_bus *nbus = vmm_zalloc(sizeof(struct pci_bus));
@@ -447,6 +544,12 @@ int pci_emu_attach_new_pci_bus(struct pci_host_controller *controller, uint32_t 
     return VMM_ERR_NOMEM;
 }
 
+/**
+ * @brief 分离并删除PCI总线
+ * @param controller 主机控制器指针
+ * @param bus_id 总线编号
+ * @return VMM_OK 成功，VMM_ERR_FAIL 总线不存在
+ */
 int pci_emu_detach_pci_bus(struct pci_host_controller *controller, uint32_t bus_id)
 {
     struct pci_bus *bus;
@@ -469,6 +572,16 @@ int pci_emu_detach_pci_bus(struct pci_host_controller *controller, uint32_t bus_
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 写入PCI配置空间
+ * @param class PCI类指针
+ * @param reg_offs 寄存器偏移
+ * @param val 写入的值
+ * @return VMM_OK 成功，VMM_ERR_INVALID 不支持的寄存器
+ *
+ * 如果偏移超过头部范围且注册了自定义写入回调，则调用回调。
+ * 否则直接写入配置头部的对应字段。
+ */
 int pci_emu_config_space_write(struct pci_class *class, uint32_t reg_offs, uint32_t val)
 {
     int         retv = 0;
@@ -599,6 +712,8 @@ int pci_emu_config_space_write(struct pci_class *class, uint32_t reg_offs, uint3
         case PCI_CONFIG_MAX_LAT_OFFS:
             class->conf_header.max_lat = val;
             break;
+        default:
+            break;
     }
 
     vmm_spin_unlock_irq_restore(&class->lock, flags);
@@ -606,6 +721,16 @@ int pci_emu_config_space_write(struct pci_class *class, uint32_t reg_offs, uint3
     return VMM_OK;
 }
 
+/**
+ * @brief 读取PCI配置空间
+ * @param class PCI类指针
+ * @param reg_offs 寄存器偏移
+ * @param size 读取大小（字节）
+ * @return 读取的值，VMM_ERR_INVALID 表示不支持的寄存器
+ *
+ * 如果偏移超过头部范围且注册了自定义读取回调，则调用回调。
+ * 否则直接从配置头部内存拷贝对应字段。
+ */
 uint32_t pci_emu_config_space_read(struct pci_class *class, uint32_t reg_offs, uint32_t size)
 {
     uint32_t    ret = 0;
@@ -635,6 +760,12 @@ uint32_t pci_emu_config_space_read(struct pci_class *class, uint32_t reg_offs, u
     return ret;
 }
 
+/**
+ * @brief PCI设备模拟核心模块初始化
+ * @return VMM_OK 成功
+ *
+ * 初始化全局控制器互斥锁和模拟器链表。
+ */
 static int __init pci_emulator_core_init(void)
 {
     memset(&pci_emu_dectrl, 0, sizeof(pci_emu_dectrl));
@@ -645,6 +776,9 @@ static int __init pci_emulator_core_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief PCI设备模拟核心模块退出
+ */
 static void __exit pci_emulator_core_exit(void) {}
 
 VMM_DECLARE_MODULE(MODULE_DESC, MODULE_AUTHOR, MODULE_LICENSE, MODULE_IPRIORITY, MODULE_INIT, MODULE_EXIT);

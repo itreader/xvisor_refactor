@@ -1,3 +1,13 @@
+/**
+ * @file asm/io.h
+ * @brief 内核兼容层的 IO 访问与地址转换入口
+ *
+ * 把 Linux 的端口读写与 MMIO 访问宏统一映射到 Xvisor 宿主 IO 原语
+ * （`vmm_in*`/`vmm_out*`/`vmm_read*`/`vmm_write*`，一律按小端处理），
+ * 并在未启用通用 IO 时退回 `asm-generic/iomap.h`；`iounmap()` 是本头
+ * 唯一的内联函数，用于释放 `vmm_host_iomap()` 建立的映射。
+ */
+
 #ifndef _ASM_IO_H_
 #define _ASM_IO_H_
 
@@ -105,6 +115,14 @@
 #include <asm-generic/iomap.h>
 #endif /* !CONFIG_GENERIO_IO */
 
+/**
+ * @brief 释放此前由 ioremap 建立的宿主设备空间映射
+ *
+ * 直接把地址转成 `virtual_addr_t` 交给 `vmm_host_iounmap()`，
+ * 不做别名表查找，也不保证多次释放同一地址是安全的。
+ *
+ * @param[in] addr 待解映射的 IO 虚拟地址
+ */
 static inline void iounmap(void __iomem *addr)
 {
     vmm_host_iounmap((virtual_addr_t)addr);

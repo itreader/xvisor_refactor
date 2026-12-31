@@ -18,16 +18,22 @@
  *
  * @file arch_config.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief config file for specifying arch specific optional features
+ * @brief 用于声明体系结构相关可选特性的配置文件
  *
+ * @details 通用代码通过本文件中定义的 ARCH_HAS_xxx 宏判断当前体系结构
+ * 是否提供了某一类可选实现，从而决定是使用体系结构专用版本还是通用回退版本。
  */
 #ifndef _ARCH_CONFIG_H__
 #define _ARCH_CONFIG_H__
 
+/** @brief 当前体系结构可直接读写主机物理内存，无需临时映射窗口 */
 #define ARCH_HAS_MEMORY_READWRITE
+/** @brief 当前体系结构支持除法运算，可使用硬件除法指令 */
 #define ARCH_HAS_DIVISON_OPERATION
 
+/** @brief 当前体系结构未提供专用 memcpy 实现，使用通用版本 */
 #undef ARCH_HAS_MEMCPY
+/** @brief 当前体系结构未提供专用 memset 实现，使用通用版本 */
 #undef ARCH_HAS_MEMSET
 
 #endif /* _ARCH_CONFIG_H__ */

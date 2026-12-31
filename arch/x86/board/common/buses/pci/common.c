@@ -64,6 +64,20 @@ uint64_t                                pirq_table_addr;
 const struct pci_raw_ops *__read_mostly raw_pci_ops;
 const struct pci_raw_ops *__read_mostly raw_pci_ext_ops;
 
+/**
+ * @brief 读取 PCI 设备配置空间（通用入口）
+ *
+ * 域 0 且寄存器偏移小于 256 时使用传统配置访问操作（raw_pci_ops），
+ * 否则使用扩展配置访问操作（raw_pci_ext_ops）。
+ *
+ * @param domain PCI 域编号
+ * @param bus PCI 总线编号
+ * @param devfn 设备/功能号组合
+ * @param reg 配置空间寄存器偏移
+ * @param len 读取字节数（1/2/4）
+ * @param val 输出参数，存放读取到的配置值
+ * @return 成功返回底层访问操作的状态码（通常为 0），未注册相应操作时返回 -EINVAL
+ */
 int raw_pci_read(uint32_t domain, uint32_t bus, uint32_t devfn, int reg, int len, uint32_t *val)
 {
     if (domain == 0 && reg < 256 && raw_pci_ops) {
@@ -77,6 +91,20 @@ int raw_pci_read(uint32_t domain, uint32_t bus, uint32_t devfn, int reg, int len
     return -EINVAL;
 }
 
+/**
+ * @brief 写入 PCI 设备配置空间（通用入口）
+ *
+ * 域 0 且寄存器偏移小于 256 时使用传统配置访问操作（raw_pci_ops），
+ * 否则使用扩展配置访问操作（raw_pci_ext_ops）。
+ *
+ * @param domain PCI 域编号
+ * @param bus PCI 总线编号
+ * @param devfn 设备/功能号组合
+ * @param reg 配置空间寄存器偏移
+ * @param len 写入字节数（1/2/4）
+ * @param val 待写入的配置值
+ * @return 成功返回底层访问操作的状态码（通常为 0），未注册相应操作时返回 -EINVAL
+ */
 int raw_pci_write(uint32_t domain, uint32_t bus, uint32_t devfn, int reg, int len, uint32_t val)
 {
     if (domain == 0 && reg < 256 && raw_pci_ops) {
@@ -90,11 +118,35 @@ int raw_pci_write(uint32_t domain, uint32_t bus, uint32_t devfn, int reg, int le
     return -EINVAL;
 }
 
+/**
+ * @brief 根总线配置空间读回调（供 pci_root_ops 使用）
+ *
+ * 从总线对象取出域编号与总线编号后转发给 raw_pci_read。
+ *
+ * @param bus PCI 总线对象
+ * @param devfn 设备/功能号组合
+ * @param where 配置空间寄存器偏移
+ * @param size 读取字节数（1/2/4）
+ * @param value 输出参数，存放读取到的配置值
+ * @return 返回 raw_pci_read 的执行状态码，成功为 0，失败为负错误码
+ */
 static int pci_read(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t *value)
 {
     return raw_pci_read(pci_domain_nr(bus), bus->number, devfn, where, size, value);
 }
 
+/**
+ * @brief 根总线配置空间写回调（供 pci_root_ops 使用）
+ *
+ * 从总线对象取出域编号与总线编号后转发给 raw_pci_write。
+ *
+ * @param bus PCI 总线对象
+ * @param devfn 设备/功能号组合
+ * @param where 配置空间寄存器偏移
+ * @param size 写入字节数（1/2/4）
+ * @param value 待写入的配置值
+ * @return 返回 raw_pci_write 的执行状态码，成功为 0，失败为负错误码
+ */
 static int pci_write(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t value)
 {
     return raw_pci_write(pci_domain_nr(bus), bus->number, devfn, where, size, value);
@@ -111,6 +163,14 @@ struct pci_ops pci_root_ops = {
  */
 DEFINE_RAW_SPINLOCK(pci_config_lock);
 
+/**
+ * @brief DMI 匹配回调：标记本机可跳过 PCI IO 资源的 ISA 对齐
+ *
+ * 置位 PCI_CAN_SKIP_ISA_ALIGN 探测标志并打印检测结果。
+ *
+ * @param d 匹配到的 DMI 系统标识项
+ * @return 固定返回 0（表示继续遍历 DMI 表）
+ */
 static int __init can_skip_ioresource_align(const struct dmi_system_id *d)
 {
     pci_probe |= PCI_CAN_SKIP_ISA_ALIGN;
@@ -150,11 +210,27 @@ static const struct dmi_system_id can_skip_pciprobe_dmi_table[] __initconst = {
     {}
 };
 
+/**
+ * @brief 按 DMI 表判断本机能否跳过 PCI IO 资源的 ISA 对齐
+ *
+ * @details 遍历 can_skip_pciprobe_dmi_table（IBM System x3800/x3850/x3950 等），
+ *          命中时由回调置 PCI_CAN_SKIP_ISA_ALIGN 探测标志，后续资源分配不再
+ *          为满足 ISA 桥而额外对齐 IO 窗口。
+ */
 void __init dmi_check_skip_isa_align(void)
 {
     dmi_check_system(can_skip_pciprobe_dmi_table);
 }
 
+/**
+ * @brief 修正 PCI 设备的资源信息
+ *
+ * 若 BIOS 未分配 BAR（PCI_NOASSIGN_BARS），清零未分配的资源项，
+ * 避免内核后续在 pci_assign_unassigned_resources 中重复分配；
+ * 若设置了 PCI_NOASSIGN_ROMS，则清零无父资源且起始地址为 0 的 ROM 资源。
+ *
+ * @param dev 待修正资源的 PCI 设备
+ */
 static void pcibios_fixup_device_resources(struct pci_dev *dev)
 {
     struct resource *rom_r = &dev->resource[PCI_ROM_RESOURCE];
@@ -196,6 +272,14 @@ static void pcibios_fixup_device_resources(struct pci_dev *dev)
  *  are examined.
  */
 
+/**
+ * @brief 总线探测完成后的平台修正钩子
+ *
+ * 在每条 PCI 总线探测完成、其子总线被检查之前调用：
+ * 读取桥设备的总线号基址，并逐个修正总线上设备的资源信息。
+ *
+ * @param b 已完成探测的 PCI 总线
+ */
 void pcibios_fixup_bus(struct pci_bus *b)
 {
     struct pci_dev *dev;
@@ -204,6 +288,13 @@ void pcibios_fixup_bus(struct pci_bus *b)
     list_for_each_entry(dev, &b->devices, bus_list) pcibios_fixup_device_resources(dev);
 }
 
+/**
+ * @brief PCI 总线加入系统时的平台钩子
+ *
+ * 原 ACPI 总线路径注册调用（acpi_pci_add_bus）已被 #if 0 禁用，函数体为空。
+ *
+ * @param bus 新加入的 PCI 总线
+ */
 void pcibios_add_bus(struct pci_bus *bus)
 {
 #if 0
@@ -211,6 +302,13 @@ void pcibios_add_bus(struct pci_bus *bus)
 #endif
 }
 
+/**
+ * @brief PCI 总线从系统移除时的平台钩子
+ *
+ * 原 ACPI 总线路径注销调用（acpi_pci_remove_bus）已被 #if 0 禁用，函数体为空。
+ *
+ * @param bus 即将移除的 PCI 总线
+ */
 void pcibios_remove_bus(struct pci_bus *bus)
 {
 #if 0
@@ -223,6 +321,15 @@ void pcibios_remove_bus(struct pci_bus *bus)
  * on the kernel command line (which was parsed earlier).
  */
 
+/**
+ * @brief DMI 匹配回调：启用 PCI 设备广度优先排序（pci=bfsort）
+ *
+ * 仅当内核命令行未指定排序方式（pci_bf_sort 仍为默认值）时，
+ * 才根据 DMI 信息启用 bfsort。
+ *
+ * @param d 匹配到的 DMI 系统标识项
+ * @return 固定返回 0（表示继续遍历 DMI 表）
+ */
 static int __init set_bf_sort(const struct dmi_system_id *d)
 {
     if (pci_bf_sort == pci_bf_sort_default) {
@@ -233,6 +340,16 @@ static int __init set_bf_sort(const struct dmi_system_id *d)
     return 0;
 }
 
+/**
+ * @brief dmi_walk 回调：解析 DMI 0xB1 类型记录中的排序标志
+ *
+ * 仅处理类型为 0xB1 的记录：读取记录内偏移 4 处 32 位字的 bit[10:9]，
+ * 1 表示应设置 pci=bfsort，2 表示不应设置，分别记入全局标志
+ * smbios_type_b1_flag；其它取值不改变标志。
+ *
+ * @param dm 遍历到的 DMI 记录头
+ * @param private_data 回调私有数据（本函数未使用）
+ */
 static void __init read_dmi_type_b1(const struct dmi_header *dm, void *private_data)
 {
     uint8_t *d = (uint8_t *)dm + 4;
@@ -259,6 +376,14 @@ static void __init read_dmi_type_b1(const struct dmi_header *dm, void *private_d
     }
 }
 
+/**
+ * @brief DMI 匹配回调：通过 SMBIOS 0xB1 记录判断是否启用 bfsort
+ *
+ * 遍历全部 DMI 记录读取 0xB1 标志，若标志为 1 则调用 set_bf_sort。
+ *
+ * @param d 匹配到的 DMI 系统标识项
+ * @return 命中 0xB1 启用标志并处理后返回 0，否则返回 -1
+ */
 static int __init find_sort_method(const struct dmi_system_id *d)
 {
     dmi_walk(read_dmi_type_b1, NULL);
@@ -275,6 +400,17 @@ static int __init find_sort_method(const struct dmi_system_id *d)
  * Enable renumbering of PCI bus# ranges to reach all PCI busses (Cardbus)
  */
 #ifdef __i386__
+
+/**
+ * @brief DMI 回调：启用 PCI 总线号重排（仅 i386）
+ *
+ * @details 置位 PCI_ASSIGN_ALL_BUSSES 并打印命中机型。之后枚举时会对根总线
+ *          重新编号，使 BIOS 未正确分配编号的 Cardbus 后方总线也能被发现。
+ *
+ * @param[in] d 匹配到的 DMI 系统标识项，仅用于打印机型名
+ *
+ * @return 恒返回 0，表示继续遍历 DMI 表
+ */
 static int __init assign_all_busses(const struct dmi_system_id *d)
 {
     pci_probe |= PCI_ASSIGN_ALL_BUSSES;
@@ -286,6 +422,12 @@ static int __init assign_all_busses(const struct dmi_system_id *d)
 }
 #endif
 
+/**
+ * @brief DMI 匹配回调：启用 pci=pcie_scan_all（扫描全部 PCIe 设备）
+ *
+ * @param d 匹配到的 DMI 系统标识项
+ * @return 固定返回 0（表示继续遍历 DMI 表）
+ */
 static int __init set_scan_all(const struct dmi_system_id *d)
 {
     printk(KERN_INFO "PCI: %s detected, enabling pci=pcie_scan_all\n", d->ident);
@@ -495,15 +637,47 @@ static const struct dmi_system_id pciprobe_dmi_table[] __initconst = {
     {}
 };
 
+/**
+ * @brief 按 DMI 表修正特定机型的 PCI 探测方式
+ *
+ * @details 遍历 pciprobe_dmi_table：命中的机型可能启用总线号重排
+ *          （assign_all_busses）、强制广度优先排序（set_bf_sort）或扫描全部
+ *          PCIe 设备（set_scan_all），从而绕过有缺陷的 BIOS 行为。
+ */
 void __init dmi_check_pciprobe(void)
 {
     dmi_check_system(pciprobe_dmi_table);
 }
 
 /* FIXME: HIMANSHU: relocate this */
+
+/**
+ * @brief 查询 PCI 根总线所属的 NUMA 节点（定义于 bus_numa.c）
+ *
+ * @param bus PCI 根总线编号
+ * @return 返回该根总线对应的 NUMA 节点编号
+ */
 extern int  x86_pci_root_bus_node(int bus);
+
+/**
+ * @brief 收集 PCI 根总线的 IO/MMIO 资源（定义于 bus_numa.c）
+ *
+ * @param bus PCI 根总线编号
+ * @param resources 输出参数，存放分配给该根总线的资源链表
+ */
 extern void x86_pci_root_bus_resources(int bus, list_head_t *resources);
 
+/**
+ * @brief 探测并注册一个 PCI 根总线
+ *
+ * @details 为根总线分配 pci_sysdata，查询其所属 NUMA 节点并收集该根总线的
+ *          IO/MMIO 资源窗口，然后调用 pci_scan_root_bus() 枚举总线上的设备；
+ *          枚举失败时释放资源链表与 sysdata，返回 NULL。
+ *
+ * @param[in] busnum 根总线编号
+ *
+ * @return 成功返回新建的 pci_bus 指针，内存不足或枚举失败时返回 NULL
+ */
 struct pci_bus *pcibios_scan_root(int busnum)
 {
     struct pci_bus     *bus;
@@ -530,6 +704,12 @@ struct pci_bus *pcibios_scan_root(int busnum)
     return bus;
 }
 
+/**
+ * @brief 设置 PCI 设备使用的 cache line 大小
+ *
+ * @details 当前实现整体被 #if 0 屏蔽，函数体为空：原本应根据 CPU 的
+ *          x86_clflush_size 推导 pci_dfl_cache_line_size，现不做任何设置。
+ */
 void __init pcibios_set_cache_line_size(void)
 {
 #if 0
@@ -553,6 +733,15 @@ void __init pcibios_set_cache_line_size(void)
 #endif
 }
 
+/**
+ * @brief PCI 子系统初始化入口
+ *
+ * @details 若尚未安装 raw_pci_ops，说明平台不支持 PCI，打印告警后直接返回；
+ *          否则设置 cache line 大小、对根总线做资源调查（认领 BIOS 已分配的
+ *          IO/MMIO 窗口），并在 pci_bf_sort 达到强制级别时按广度优先重排设备。
+ *
+ * @return 恒返回 0
+ */
 int __init pcibios_init(void)
 {
     if (!raw_pci_ops) {
@@ -570,6 +759,15 @@ int __init pcibios_init(void)
     return 0;
 }
 
+/**
+ * @brief 解析 pci= 内核命令行参数
+ *
+ * 识别 off/bfsort/nobfsort 等选项并设置 pci_probe、pci_bf_sort 等全局状态，
+ * 部分分支受 CONFIG_PCI_BIOS/CONFIG_PCI_DIRECT/CONFIG_PCI_MMCONFIG 条件编译控制。
+ *
+ * @param str 待解析的参数字符串
+ * @return 参数被识别并处理时返回 NULL，未识别时返回原始字符串指针 str
+ */
 char *__init pcibios_setup(char *str)
 {
     if (!strcmp(str, "off")) {
@@ -683,11 +881,25 @@ char *__init pcibios_setup(char *str)
     return str;
 }
 
+/**
+ * @brief 查询是否需要对所有 PCI 总线重新编号
+ *
+ * @return 已设置 PCI_ASSIGN_ALL_BUSSES 探测标志时返回 1，否则返回 0
+ */
 uint32_t pcibios_assign_all_busses(void)
 {
     return (pci_probe & PCI_ASSIGN_ALL_BUSSES) ? 1 : 0;
 }
 
+/**
+ * @brief PCI 设备加入系统时的平台钩子
+ *
+ * 原从 setup_data 中匹配并记录设备 ROM 镜像位置的逻辑已被 #if 0 禁用，
+ * 当前实现直接返回成功。
+ *
+ * @param dev 新加入的 PCI 设备
+ * @return 固定返回 0（成功）
+ */
 int pcibios_add_device(struct pci_dev *dev)
 {
 #if 0
@@ -728,6 +940,15 @@ int pcibios_add_device(struct pci_dev *dev)
 #endif
 }
 
+/**
+ * @brief 使能 PCI 设备的资源与中断
+ *
+ * 先按掩码使能设备 BAR 资源；若设备未使用 MSI 中断，再使能传统 PCI 中断。
+ *
+ * @param dev 待使能的 PCI 设备
+ * @param mask 需要使能的 BAR 资源位掩码
+ * @return 成功返回 0，资源或中断使能失败返回负错误码
+ */
 int pcibios_enable_device(struct pci_dev *dev, int mask)
 {
     int err;
@@ -743,6 +964,13 @@ int pcibios_enable_device(struct pci_dev *dev, int mask)
     return 0;
 }
 
+/**
+ * @brief 关闭 PCI 设备时的平台钩子
+ *
+ * 设备未使用 MSI 且存在传统中断关闭回调时，释放其传统 PCI 中断。
+ *
+ * @param dev 即将关闭的 PCI 设备
+ */
 void pcibios_disable_device(struct pci_dev *dev)
 {
     if (!pci_dev_msi_enabled(dev) && pcibios_disable_irq) {
@@ -750,6 +978,11 @@ void pcibios_disable_device(struct pci_dev *dev)
     }
 }
 
+/**
+ * @brief 查询扩展配置空间（256 字节以上）是否可访问
+ *
+ * @return 已注册 raw_pci_ext_ops 时返回 1，否则返回 0
+ */
 int pci_ext_cfg_avail(void)
 {
     if (raw_pci_ext_ops) {

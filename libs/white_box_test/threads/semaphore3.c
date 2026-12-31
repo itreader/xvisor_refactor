@@ -18,7 +18,7 @@
  *
  * @file semaphore3.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief semaphore3 test implementation
+ * @brief 销毁持有者时自动唤醒信号量等待者测试（semaphore3）
  *
  * This test exercises automatic wakeup of threads sleeping on a
  * semaphore when any of the thread holding the semaphore is destroyed.
@@ -53,6 +53,15 @@ static vmm_thread_t *workers[NUM_THREADS];
 static DEFINE_SEMAPHORE(s1, 3, 3);
 static int shared_data[NUM_THREADS];
 
+/**
+ * @brief semaphore3 工作线程入口
+ *
+ * @details 对 s1 连续 down 三次后把 shared_data[thread_id] 置 1，并无限 msleep。由于 s1 总计数为 3，先启动的线程会占满计数，后启动的线程只能阻塞。
+ *
+ * @param[in] data 线程创建时传入的参数，此处解释为线程编号
+ *
+ * @return down 失败时返回错误码；成功后不返回
+ */
 static int semaphore3_worker_thread_main(void *data)
 {
     int rc;
@@ -68,13 +77,22 @@ static int semaphore3_worker_thread_main(void *data)
 
     shared_data[thread_id] = 1;
 
-    while (1) {
+    for (;;) {
         vmm_msleep(SLEEP_MSECS);
     }
 
     return 0;
 }
 
+/**
+ * @brief 执行 semaphore3 测试主体
+ *
+ * @details 清空共享标志并确认 s1 计数为 3；启动 worker0 占满全部计数并确认其置位；启动 worker1 后确认其因无计数而阻塞；销毁 worker0 使其计数自动归还并唤醒 worker1，确认 worker1 最终置位。
+ *
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ *
+ * @return 所有检查项通过返回 VMM_OK；存在失败项返回 VMM_ERR_FAIL
+ */
 static int semaphore3_do_test(vmm_char_device_t *cdev)
 {
     int i, failures = 0;
@@ -130,6 +148,17 @@ static int semaphore3_do_test(vmm_char_device_t *cdev)
     return (failures) ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 创建并运行 semaphore3 测试
+ *
+ * @details 以当前优先级创建 2 个工作线程并绑定到 test_hcpu，执行测试后销毁剩余线程。
+ *
+ * @param[in] test 当前白盒测试描述符，由框架传入（本测试未直接使用）
+ * @param[in] cdev 用于输出测试过程与错误信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号
+ *
+ * @return 测试通过返回 VMM_OK；线程创建、绑定或测试失败时返回相应错误码
+ */
 static int semaphore3_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int                  i, ret = VMM_OK;
@@ -174,11 +203,23 @@ static struct white_box_test semaphore3 = {
     .run  = semaphore3_run,
 };
 
+/**
+ * @brief 注册 semaphore3 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init semaphore3_init(void)
 {
     return wboxtest_register("threads", &semaphore3);
 }
 
+/**
+ * @brief 注销 semaphore3 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit semaphore3_exit(void)
 {
     wboxtest_unregister(&semaphore3);

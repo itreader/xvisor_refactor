@@ -25,6 +25,21 @@
  *     particular descriptor type.
  */
 
+/**
+ * @file ch9.h
+ * @brief USB 设备模型（USB 2.0 规范第 9 章）用到的常量与描述符结构
+ *
+ * 内容包括：
+ * - 控制请求的三个字段（方向 USB_DIR_x、类型 USB_TYPE_x、接收者 USB_RECIP_x）、
+ *   标准请求码 USB_REQ_x 与特性选择子；
+ * - 描述符类型码 USB_DT_x，以及每种标准描述符的紧凑（packed）结构定义与固定长度；
+ * - 一组读取端点描述符的内联助手，用于取端点号、传输类型、方向、最大包长等；
+ * - 设备速度、设备状态与 USB 3.x 链路低功耗状态等枚举。
+ *
+ * 描述符里的多字节字段在线上都是小端序，本头不做转换，由调用方自行转换；
+ * 唯一例外是经 usbfs 读出的设备描述符与配置描述符。
+ */
+
 #ifndef __USB_CH9_H_
 #define __USB_CH9_H_
 
@@ -155,21 +170,20 @@
 #define USB_DEVICE_STAT_LTM_ENABLED    4 /* Latency tolerance messages */
 
 /**
- * struct usb_ctrlrequest - SETUP data for a USB device control request
- * @bRequestType: matches the USB bmRequestType field
- * @bRequest: matches the USB bRequest field
- * @wValue: matches the USB wValue field (le16 byte order)
- * @wIndex: matches the USB wIndex field (le16 byte order)
- * @wLength: matches the USB wLength field (le16 byte order)
+ * @struct usb_ctrlrequest
+ * @brief 一次 USB 设备控制请求的 SETUP 数据
  *
- * This structure is used to send control requests to a USB device.  It matches
- * the different fields of the USB 2.0 Spec section 9.3, table 9-2.  See the
- * USB spec for a fuller description of the different fields, and what they are
- * used for.
+ * - bRequestType：对应 USB 规范的 bmRequestType 字段
+ * - bRequest：对应 USB 规范的 bRequest 字段
+ * - wValue：对应 USB 规范的 wValue 字段（小端字节序）
+ * - wIndex：对应 USB 规范的 wIndex 字段（小端字节序）
+ * - wLength：对应 USB 规范的 wLength 字段（小端字节序）
  *
- * Note that the driver for any interface can issue control requests.
- * For most devices, interfaces don't coordinate with each other, so
- * such requests may be made at any time.
+ * 本结构用于向 USB 设备发送控制请求，字段划分与 USB 2.0 规范第 9.3 节
+ * 表 9-2 一致，各字段的详细语义见 USB 规范。
+ *
+ * 注意：任意接口的驱动都可以发出控制请求。多数设备的接口之间并不互相协调，
+ * 因此这类请求可能在任意时刻被发出。
  */
 struct usb_ctrlrequest {
     uint8_t  bRequestType;
@@ -403,10 +417,13 @@ struct usb_endpoint_descriptor {
 /*-------------------------------------------------------------------------*/
 
 /**
- * usb_endpoint_num - get the endpoint's number
- * @epd: endpoint to be checked
+ * @brief 取端点描述符的端点号
  *
- * Returns @epd's number: 0 to 15.
+ * 对 bEndpointAddress 与 USB_ENDPOINT_NUMBER_MASK 做按位与，方向位被丢弃。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 端点号，取值 0 到 15
  */
 static inline int usb_endpoint_num(const struct usb_endpoint_descriptor *epd)
 {
@@ -414,11 +431,14 @@ static inline int usb_endpoint_num(const struct usb_endpoint_descriptor *epd)
 }
 
 /**
- * usb_endpoint_type - get the endpoint's transfer type
- * @epd: endpoint to be checked
+ * @brief 取端点描述符的传输类型
  *
- * Returns one of USB_ENDPOINT_XFER_{CONTROL, ISOC, BULK, INT} according
- * to @epd's transfer type.
+ * 对 bmAttributes 与 USB_ENDPOINT_XFERTYPE_MASK 做按位与，只保留最低两位。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 按端点传输类型返回 USB_ENDPOINT_XFER_CONTROL、USB_ENDPOINT_XFER_ISOC、
+ *         USB_ENDPOINT_XFER_BULK 或 USB_ENDPOINT_XFER_INT 之一
  */
 static inline int usb_endpoint_type(const struct usb_endpoint_descriptor *epd)
 {
@@ -426,10 +446,13 @@ static inline int usb_endpoint_type(const struct usb_endpoint_descriptor *epd)
 }
 
 /**
- * usb_endpoint_dir_in - check if the endpoint has IN direction
- * @epd: endpoint to be checked
+ * @brief 判断端点方向是否为 IN（设备到主机）
  *
- * Returns true if the endpoint is of type IN, otherwise it returns false.
+ * 取 bEndpointAddress 的 USB_ENDPOINT_DIR_MASK 位并与 USB_DIR_IN 比较。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 该端点为 IN 方向返回真，否则返回假
  */
 static inline int usb_endpoint_dir_in(const struct usb_endpoint_descriptor *epd)
 {
@@ -437,10 +460,14 @@ static inline int usb_endpoint_dir_in(const struct usb_endpoint_descriptor *epd)
 }
 
 /**
- * usb_endpoint_dir_out - check if the endpoint has OUT direction
- * @epd: endpoint to be checked
+ * @brief 判断端点方向是否为 OUT（主机到设备）
  *
- * Returns true if the endpoint is of type OUT, otherwise it returns false.
+ * 取 bEndpointAddress 的 USB_ENDPOINT_DIR_MASK 位并与 USB_DIR_OUT 比较。
+ * 由于 USB_DIR_OUT 为 0，方向位清零即判为 OUT，不再区分传输类型。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 该端点为 OUT 方向返回真，否则返回假
  */
 static inline int usb_endpoint_dir_out(const struct usb_endpoint_descriptor *epd)
 {
@@ -448,10 +475,13 @@ static inline int usb_endpoint_dir_out(const struct usb_endpoint_descriptor *epd
 }
 
 /**
- * usb_endpoint_xfer_bulk - check if the endpoint has bulk transfer type
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为块（bulk）传输类型
  *
- * Returns true if the endpoint is of type bulk, otherwise it returns false.
+ * bmAttributes 的传输类型位与 USB_ENDPOINT_XFER_BULK 相等即为块端点。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 是块传输端点返回真，否则返回假
  */
 static inline int usb_endpoint_xfer_bulk(const struct usb_endpoint_descriptor *epd)
 {
@@ -459,10 +489,13 @@ static inline int usb_endpoint_xfer_bulk(const struct usb_endpoint_descriptor *e
 }
 
 /**
- * usb_endpoint_xfer_control - check if the endpoint has control transfer type
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为控制（control）传输类型
  *
- * Returns true if the endpoint is of type control, otherwise it returns false.
+ * bmAttributes 的传输类型位与 USB_ENDPOINT_XFER_CONTROL 相等即为控制端点。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 是控制传输端点返回真，否则返回假
  */
 static inline int usb_endpoint_xfer_control(const struct usb_endpoint_descriptor *epd)
 {
@@ -470,11 +503,13 @@ static inline int usb_endpoint_xfer_control(const struct usb_endpoint_descriptor
 }
 
 /**
- * usb_endpoint_xfer_int - check if the endpoint has interrupt transfer type
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为中断（interrupt）传输类型
  *
- * Returns true if the endpoint is of type interrupt, otherwise it returns
- * false.
+ * bmAttributes 的传输类型位与 USB_ENDPOINT_XFER_INT 相等即为中断端点。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 是中断传输端点返回真，否则返回假
  */
 static inline int usb_endpoint_xfer_int(const struct usb_endpoint_descriptor *epd)
 {
@@ -482,11 +517,13 @@ static inline int usb_endpoint_xfer_int(const struct usb_endpoint_descriptor *ep
 }
 
 /**
- * usb_endpoint_xfer_isoc - check if the endpoint has isochronous transfer type
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为等时（isochronous）传输类型
  *
- * Returns true if the endpoint is of type isochronous, otherwise it returns
- * false.
+ * bmAttributes 的传输类型位与 USB_ENDPOINT_XFER_ISOC 相等即为等时端点。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 是等时传输端点返回真，否则返回假
  */
 static inline int usb_endpoint_xfer_isoc(const struct usb_endpoint_descriptor *epd)
 {
@@ -494,11 +531,13 @@ static inline int usb_endpoint_xfer_isoc(const struct usb_endpoint_descriptor *e
 }
 
 /**
- * usb_endpoint_is_bulk_in - check if the endpoint is bulk IN
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为块传输 IN 端点
  *
- * Returns true if the endpoint has bulk transfer type and IN direction,
- * otherwise it returns false.
+ * 依次调用块传输判定与 IN 方向判定，两者都为真才为真。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 传输类型为块且方向为 IN 返回真，否则返回假
  */
 static inline int usb_endpoint_is_bulk_in(const struct usb_endpoint_descriptor *epd)
 {
@@ -506,11 +545,13 @@ static inline int usb_endpoint_is_bulk_in(const struct usb_endpoint_descriptor *
 }
 
 /**
- * usb_endpoint_is_bulk_out - check if the endpoint is bulk OUT
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为块传输 OUT 端点
  *
- * Returns true if the endpoint has bulk transfer type and OUT direction,
- * otherwise it returns false.
+ * 依次调用块传输判定与 OUT 方向判定，两者都为真才为真。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 传输类型为块且方向为 OUT 返回真，否则返回假
  */
 static inline int usb_endpoint_is_bulk_out(const struct usb_endpoint_descriptor *epd)
 {
@@ -518,11 +559,13 @@ static inline int usb_endpoint_is_bulk_out(const struct usb_endpoint_descriptor 
 }
 
 /**
- * usb_endpoint_is_int_in - check if the endpoint is interrupt IN
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为中断传输 IN 端点
  *
- * Returns true if the endpoint has interrupt transfer type and IN direction,
- * otherwise it returns false.
+ * 依次调用中断传输判定与 IN 方向判定，两者都为真才为真。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 传输类型为中断且方向为 IN 返回真，否则返回假
  */
 static inline int usb_endpoint_is_int_in(const struct usb_endpoint_descriptor *epd)
 {
@@ -530,11 +573,13 @@ static inline int usb_endpoint_is_int_in(const struct usb_endpoint_descriptor *e
 }
 
 /**
- * usb_endpoint_is_int_out - check if the endpoint is interrupt OUT
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为中断传输 OUT 端点
  *
- * Returns true if the endpoint has interrupt transfer type and OUT direction,
- * otherwise it returns false.
+ * 依次调用中断传输判定与 OUT 方向判定，两者都为真才为真。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 传输类型为中断且方向为 OUT 返回真，否则返回假
  */
 static inline int usb_endpoint_is_int_out(const struct usb_endpoint_descriptor *epd)
 {
@@ -542,11 +587,13 @@ static inline int usb_endpoint_is_int_out(const struct usb_endpoint_descriptor *
 }
 
 /**
- * usb_endpoint_is_isoc_in - check if the endpoint is isochronous IN
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为等时传输 IN 端点
  *
- * Returns true if the endpoint has isochronous transfer type and IN direction,
- * otherwise it returns false.
+ * 依次调用等时传输判定与 IN 方向判定，两者都为真才为真。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 传输类型为等时且方向为 IN 返回真，否则返回假
  */
 static inline int usb_endpoint_is_isoc_in(const struct usb_endpoint_descriptor *epd)
 {
@@ -554,11 +601,13 @@ static inline int usb_endpoint_is_isoc_in(const struct usb_endpoint_descriptor *
 }
 
 /**
- * usb_endpoint_is_isoc_out - check if the endpoint is isochronous OUT
- * @epd: endpoint to be checked
+ * @brief 判断端点是否为等时传输 OUT 端点
  *
- * Returns true if the endpoint has isochronous transfer type and OUT direction,
- * otherwise it returns false.
+ * 依次调用等时传输判定与 OUT 方向判定，两者都为真才为真。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 传输类型为等时且方向为 OUT 返回真，否则返回假
  */
 static inline int usb_endpoint_is_isoc_out(const struct usb_endpoint_descriptor *epd)
 {
@@ -566,16 +615,32 @@ static inline int usb_endpoint_is_isoc_out(const struct usb_endpoint_descriptor 
 }
 
 /**
- * usb_endpoint_maxp - get endpoint's max packet size
- * @epd: endpoint to be checked
+ * @brief 取端点的最大包长字段
  *
- * Returns @epd's max packet
+ * 读出 wMaxPacketSize 并用 vmm_le16_to_cpu 从小端转成主机字节序后返回。
+ * 返回的是原始 16 位字段，未做任何掩码：块端点只看低 11 位，高速等时端点的
+ * 高两位还附带每微服务帧包数，需要调用方自行屏蔽。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return 转换为主机字节序的 wMaxPacketSize
  */
 static inline int usb_endpoint_maxp(const struct usb_endpoint_descriptor *epd)
 {
     return vmm_le16_to_cpu(epd->wMaxPacketSize);
 }
 
+/**
+ * @brief 取中断端点的子类型
+ *
+ * 按 USB 3.0 规范，bmAttributes 的第 5、4 位被重新定义为中断端点类型，
+ * 本函数用 USB_ENDPOINT_INTRTYPE 屏蔽出这两位并保持其原始位置。
+ *
+ * @param[in] epd 待检查的端点描述符
+ *
+ * @return USB_ENDPOINT_INTR_PERIODIC 或 USB_ENDPOINT_INTR_NOTIFICATION 之一，
+ *         非高速设备可能为 0
+ */
 static inline int usb_endpoint_interrupt_type(const struct usb_endpoint_descriptor *epd)
 {
     return epd->bmAttributes & USB_ENDPOINT_INTRTYPE;
@@ -596,6 +661,18 @@ struct usb_ss_ep_comp_descriptor {
 #define USB_DT_SS_EP_COMP_SIZE 6
 
 /* Bits 4:0 of bmAttributes if this is a bulk endpoint */
+/**
+ * @brief 由 SuperSpeed 端点伴随描述符解出最大流数量
+ *
+ * 取 `bmAttributes` 低 5 位作为指数，结果按 2 的幂展开；字段为 0 表示
+ * 该端点不支持流。
+ *
+ * @param[in] comp 端点伴随描述符，可为 NULL
+ * @return 最大流数量；`comp` 为空或字段为 0 时返回 0
+ *
+ * @note 字段取到 31 时 `1 << 31` 会溢出有符号 int，行为未定义。
+ *       属代码现状，本批仅登记不改。
+ */
 static inline int usb_ss_max_streams(const struct usb_ss_ep_comp_descriptor *comp)
 {
     int max_streams;

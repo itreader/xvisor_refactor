@@ -213,13 +213,13 @@ extern virtual_addr_t lapic_eoi_addr;
     } while (0)
 
 struct cpu_ioapic {
-    char                     name[APIC_NAME_LEN];
-    uint32_t                 id;
-    physical_addr_t          paddr;
-    virtual_addr_t           vaddr;
-    uint32_t                 version;
-    uint32_t                 pins;
-    uint32_t                 gsi_base;
+    char                name[APIC_NAME_LEN];
+    uint32_t            id;
+    physical_addr_t     paddr;
+    virtual_addr_t      vaddr;
+    uint32_t            version;
+    uint32_t            pins;
+    uint32_t            gsi_base;
     vmm_host_irq_chip_t irq_chip[CONFIG_HOST_IRQ_COUNT];
 };
 
@@ -272,14 +272,43 @@ struct ioapic_ext_irq_device {
     double_list_t head;
 };
 
+/**
+ * @brief 初始化本地 APIC 与 IO APIC（IOAPIC 部分仅应由 BSP 执行）
+ *
+ * @return 恒返回 VMM_OK（APIC 缺失或映射失败时由实现中的 BUG_ON 断言）
+ */
 int apic_init(void);
 
-/** Route an IOAPIC pin to specific IRQ vector */
+/**
+ * @brief 将一个 IOAPIC 引脚路由到指定的 IRQ
+ *
+ * @param pin   IOAPIC 引脚号（重定向表项索引）
+ * @param irqno 该引脚要绑定的 IRQ 号
+ *
+ * @return 成功返回 VMM_OK，路由失败返回错误码
+ *
+ * @note 该接口目前仅有声明，仓库内未见实现
+ */
 int ioapic_route_pin_to_irq(uint32_t pin, uint32_t irqno);
 
-/** Attach an extern device to given IRQ line. */
+/**
+ * @brief 将外部设备挂接到指定的 IRQ 线上
+ *
+ * @param irqno  目标 IRQ 号
+ * @param device 外部设备描述（如 HPET），提供中断使能/屏蔽/应答等回调
+ * @param data   透传给设备各回调的私有数据
+ *
+ * @return 成功返回 VMM_OK，失败返回错误码
+ *
+ * @note 该接口目前仅有声明，仓库内未见实现
+ */
 int ioapic_set_ext_irq_device(uint32_t irqno, struct ioapic_ext_irq_device *device, void *data);
 
+/**
+ * @brief 初始化 LAPIC 定时器：校准频率并注册 x86 系统定时器操作
+ *
+ * @return APIC 尚未完成初始化返回 VMM_ERR_FAIL，否则返回 VMM_OK
+ */
 int lapic_timer_init(void);
 
 #endif /* __CPU_APIC_H__ */

@@ -37,6 +37,20 @@
 extern int  usb_hub_init(void);
 extern void usb_hub_exit(void);
 
+/**
+ * @brief USB 核心框架的模块初始化入口
+ *
+ * @details 按固定顺序注册三层核心设施：先把 usb_bus_type 注册到 VMM 设备驱动
+ *      框架，再初始化主机控制器子系统 usb_hcd_init()，最后初始化 hub 子系统
+ *      usb_hub_init()。任一调用返回非零即立刻以该错误码返回，不再继续后续步骤。
+ *
+ * @return VMM_OK 表示三层设施全部初始化成功；否则返回首个失败步骤的错误码。
+ *
+ * @note 属代码现状，本批仅登记不改：usb_hcd_init() 或 usb_hub_init() 失败时
+ *      没有回滚已注册的 usb_bus_type（后者也没有回滚 usb_hcd_init()），模块
+ *      加载失败后总线仍会残留注册状态。
+ */
+
 static int __init usb_core_init(void)
 {
     int rc;
@@ -61,6 +75,14 @@ static int __init usb_core_init(void)
 
     return VMM_OK;
 }
+
+/**
+ * @brief USB 核心框架的模块卸载入口
+ *
+ * @details 按初始化顺序的逆序释放资源：先 usb_hub_exit() 退出 hub 子系统，
+ *      再 usb_hcd_exit() 退出主机控制器子系统，最后从 VMM 设备驱动框架注销
+ *      usb_bus_type。各步骤均为无返回值接口，失败无法感知。
+ */
 
 static void __exit usb_core_exit(void)
 {

@@ -87,6 +87,22 @@ static char *ins_err_str[] = {
     "Undefined error code",
     "Invalid operand to INVEPT/INVVPID"};
 
+/**
+ * @brief 处理实模式下客户机 EPT 违例（嵌套页故障）拦截
+ *
+ * @param context 触发 VMX 拦截的 vCPU 硬件上下文
+ * @return 建立 EPT 页表项成功返回 VMM_OK；陷入地址未映射到客户机区域、
+ *         可用映射长度不足一页或映射区域不属于 RAM/别名区域时返回
+ *         VMM_ERR_FAIL（或映射查询自身返回的错误码）
+ *
+ * @details 实模式无分页，直接以 VMCS 的 GUEST_LINEAR_ADDRESS 作为陷入
+ *          地址。若该地址等于复位向量 0xFFF0，按“段基址 × 16 + 偏移”
+ *          折算出有效地址 0xF0000，并在建图时仅保留其低 16 位作为页内
+ *          偏移。随后用 vmm_guest_physical_map() 在该 vCPU 所属客户机上
+ *          查找对应的宿主物理地址，只有命中 VMM_REGION_REAL 或
+ *          VMM_REGION_ALIAS 区域时，才调用 ept_create_pte_map() 建立
+ *          一页读、写、超级态可执行权限的 EPT 映射。
+ */
 static inline int vmx_handle_guest_realmode_page_fault(struct vcpu_hw_context *context)
 {
     int               rc;
@@ -152,6 +168,18 @@ guest_bad_fault:
     return rc;
 }
 
+/**
+ * @brief 处理保护模式下客户机 EPT 违例（嵌套页故障）拦截
+ *
+ * @param context 触发 VMX 拦截的 vCPU 硬件上下文
+ * @return 返回 ept_create_pte_map() 的建立结果；陷入地址未映射到客户机
+ *         区域或可用映射长度不足一页时返回 VMM_ERR_FAIL
+ *
+ * @details 取 VMCS 的 GUEST_LINEAR_ADDRESS 并按 PAGE_MASK 对齐后作为
+ *          客户机物理地址，用 vmm_guest_physical_map() 查出宿主物理
+ *          地址；将两者都对齐到页边界后，调用 ept_create_pte_map()
+ *          建立一页读、写、超级态可执行权限的 EPT 映射。
+ */
 static inline int vmx_handle_guest_protected_mode_page_fault(struct vcpu_hw_context *context)
 {
     physical_addr_t   fault_gphys, hphys_addr;
@@ -184,6 +212,17 @@ static inline int vmx_handle_guest_protected_mode_page_fault(struct vcpu_hw_cont
     return ept_create_pte_map(context, fault_gphys, hphys_addr, PAGE_SIZE, (EPT_PROT_READ | EPT_PROT_WRITE | EPT_PROT_EXEC_S));
 }
 
+/**
+ * @brief 判断客户机当前是否处于实模式
+ *
+ * @param context 触发 VMX 拦截的 vCPU 硬件上下文
+ * @return 判定为实模式返回 1（真），已具备保护模式或分页特征返回 0（假）
+ *
+ * @details 先检查影子保存的 Guest CR0：PE 位已置位说明客户机进入
+ *          保护模式；再检查 EPT 违例的退出限定符，当
+ *          is_guest_address_translated() 认为陷入地址已经过客户机分页
+ *          翻译时同样判定为非实模式。
+ */
 static inline int guest_in_real_mode(struct vcpu_hw_context *context)
 {
 
@@ -198,6 +237,20 @@ static inline int guest_in_real_mode(struct vcpu_hw_context *context)
     return 1;
 }
 
+/**
+ * @brief 处理客户机 CPUID 指令拦截
+ *
+ * @param context 触发 VMX 拦截的 vCPU 硬件上下文
+ *
+ * @details 以影子通用寄存器 RAX 中的功能号为索引，从 vCPU 私有数据缓存的
+ *          cpuid_response 表取出应答值并回填 RAX、RBX、RCX、RDX：基础
+ *          功能 0（最大功能号）与 1（特性）、扩展功能 0x80000000、品牌
+ *          字符串、二级缓存/TLB 及地址位宽条目读取缓存；特性标志、扩展
+ *          特性、电源管理以及 hypervisor 保留区间（0x40000000 到
+ *          0x4FFFFFFF）统一应答全 0。处理成功后把 VMCS 的 GUEST_RIP 前移
+ *          一条指令长度让客户机继续执行；遇到未知功能号时调用
+ *          vcpu_emergency_shutdown() 关闭该 vCPU。
+ */
 void vmx_handle_cpuid(struct vcpu_hw_context *context)
 {
     struct x86_vcpu_priv *private = x86_vcpu_private(context->assoc_vcpu);
@@ -277,6 +330,20 @@ _fail:
     }
 }
 
+/**
+ * @brief 处理客户机 IN/OUT 端口读写指令拦截
+ *
+ * @param context 触发 VMX 拦截的 vCPU 硬件上下文
+ * @return 模拟成功并前移 Guest RIP 后返回 VMM_OK；设备模拟读或写失败时
+ *         返回 VMM_ERR_FAIL
+ *
+ * @details 从影子保存的退出限定符解析出访问尺寸（io_size 为 0、1、其它
+ *          分别对应 1、2、4 字节）、端口号与方向：方向为 0（OUT）时，
+ *          端口 0x80 仅打印调试信息，其余端口取 RAX 低 32 位交给
+ *          vmm_device_emulate_emulate_iowrite() 模拟写；方向为 1（IN）时，
+ *          用 vmm_device_emulate_emulate_ioread() 模拟读并将结果写回
+ *          RAX。模拟成功后把 VMCS 的 GUEST_RIP 前移一条指令长度。
+ */
 static inline int vmx_handle_io_instruction_exit(struct vcpu_hw_context *context)
 {
     vmx_io_exit_qualification_t ioe;
@@ -322,6 +389,21 @@ guest_bad_fault:
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 处理客户机访问 CR0/CR3/CR4 控制寄存器的 MOV CR 指令拦截
+ *
+ * @param context 触发 VMX 拦截的 vCPU 硬件上下文
+ * @return 完成控制寄存器读写并前移 Guest RIP 后返回 VMM_OK；通用寄存器
+ *         编号非法、访问保留 CR 或遇到不支持的 LMSW 时返回 VMM_ERR_FAIL
+ *
+ * @details 从影子保存的退出限定符解析出目标通用寄存器编号、操作类型与
+ *          CR 编号。类型 0（MOV 到 CRx）：写 CR0 时先用 GUEST_CRx_FILTER
+ *          套用 VMX 固定位并强制 ET/CD/NW、清除 PG 位后写入 VMCS 的
+ *          GUEST_CR0，同时更新影子 g_cr0；写 CR3、CR4 时直接把寄存器值
+ *          写入对应 VMCS 字段。类型 1（MOV 从 CRx）：CR0 取影子 g_cr0，
+ *          CR3、CR4 用 vmr() 读回 VMCS。其余类型（LMSW）尚未支持。处理
+ *          成功后把 VMCS 的 GUEST_RIP 前移一条指令长度。
+ */
 static inline int vmx_handle_crx_exit(struct vcpu_hw_context *context)
 {
     vmx_crx_move_eq_t crx_eq;
@@ -401,6 +483,21 @@ guest_bad_fault:
 
 uint64_t ext_intrs = 0;
 
+/**
+ * @brief VMX VM-Exit 退出原因统一分发入口
+ *
+ * @param context 发生 VM-Exit 的 vCPU 硬件上下文
+ * @param exit_reason VMCS 退出原因字段中的原因编码（不含 VM-Entry 失败标志位）
+ * @return 处理成功返回 VMM_OK，具体子处理函数失败或原因未支持时返回
+ *         VMM_ERR_FAIL（EPT 违例分支透传子处理函数的错误码）
+ *
+ * @details EPT 违例按客户机模式分流：实模式下先校验退出限定符的线性
+ *          地址有效位，有效则走实模式缺页处理，否则直接失败；保护模式
+ *          走保护模式缺页处理。IO 指令与 CR 访问分别交给对应的指令
+ *          模拟函数。CPUID 交由 vmx_handle_cpuid() 应答后返回 VMM_OK。
+ *          INVD 只跳过指令。外部中断仅累加全局计数 ext_intrs 后返回。
+ *          其它退出原因打印日志后按处理失败返回。
+ */
 int vmx_handle_vmexit(struct vcpu_hw_context *context, uint32_t exit_reason)
 {
     switch (exit_reason) {
@@ -449,6 +546,22 @@ guest_bad_fault:
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief VMX vCPU 退出（VM-Entry 失败与 VM-Exit）统一处理入口
+ *
+ * @param context 由 vmlaunch/vmresume 返回的 vCPU 硬件上下文
+ *
+ * @details 先处理 VM-Entry 失败：instruction_error 非零时读取 VMCS 的
+ *          VM_INSTRUCTION_ERROR 并按 ins_err_str 表打印错误说明，其中
+ *          -1 表示需再读错误码、-2 表示没有活动的 VMCS，随后转入未处理
+ *          退出流程。接着读取 VM_EXIT_REASON 并拆分为 exit_reason_t：
+ *          读取失败时调用 vcpu_emergency_shutdown()；若 vm_entry_failure
+ *          标志置位，则针对无效 Guest 状态（33）、MSR 加载（34）、机器
+ *          检查（41）等原因打印日志；否则保存退出限定符、Guest CR0 与
+ *          RIP 后转交 vmx_handle_vmexit() 分发处理，处理成功即返回。
+ *          未处理的 VM-Exit 最终调用 vcpu_emergency_shutdown() 挂起
+ *          该 vCPU。
+ */
 void vmx_vcpu_exit(struct vcpu_hw_context *context)
 {
     exit_reason_t _exit_reason;

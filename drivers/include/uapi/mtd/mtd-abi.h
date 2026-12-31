@@ -17,6 +17,15 @@
  *
  */
 
+/**
+ * @file uapi/mtd/mtd-abi.h
+ * @brief MTD 子系统用户态 ABI（mem ioctl 与 OTP 模式）
+ *
+ * 定义 `mtd_info_user`、`erase_info_user`、`mem_user_regs`、OOB/ioctl 结构、
+ * `MEM*` ioctl 编号、OTP 读写模式与 ECC 步骤描述；
+ * `mtd_type_is_nand_user()` 用于区分 NAND 与 NOR 语义。
+ */
+
 #ifndef __MTD_ABI_H__
 #define __MTD_ABI_H__
 
@@ -48,10 +57,10 @@ struct mtd_oob_buf64 {
 /**
  * MTD operation modes
  *
- * @MTD_OPS_PLACE_OOB:  OOB data are placed at the given offset (default)
- * @MTD_OPS_AUTO_OOB:   OOB data are automatically placed at the free areas
+ * - MTD_OPS_PLACE_OOB：OOB data are placed at the given offset (default)
+ * - MTD_OPS_AUTO_OOB：OOB data are automatically placed at the free areas
  *          which are defined by the internal ecc_layout
- * @MTD_OPS_RAW:    data are transferred as-is, with no error correction;
+ * - MTD_OPS_RAW：data are transferred as-is, with no error correction;
  *          this mode implies %MTD_OPS_PLACE_OOB
  *
  * These modes can be passed to ioctl(MEMWRITE) and are also used internally.
@@ -67,18 +76,18 @@ enum {
 /**
  * struct mtd_write_req - data structure for requesting a write operation
  *
- * @start:  start address
- * @len:    length of data buffer
- * @oob_len:    length of OOB buffer
- * @usr_data:   user-provided data buffer
- * @usr_oob:    user-provided OOB buffer
- * @mode:   MTD mode (see "MTD operation modes")
- * @padding:    reserved, must be set to 0
+ * - start：start address
+ * - len：length of data buffer
+ * - oob_len：length of OOB buffer
+ * - usr_data：user-provided data buffer
+ * - usr_oob：user-provided OOB buffer
+ * - mode：MTD mode (see "MTD operation modes")
+ * - padding：reserved, must be set to 0
  *
  * This structure supports ioctl(MEMWRITE) operations, allowing data and/or OOB
- * writes in various modes. To write to OOB-only, set @usr_data == NULL, and to
- * write data-only, set @usr_oob == NULL. However, setting both @usr_data and
- * @usr_oob to NULL is not allowed.
+ * writes in various modes. To write to OOB-only, set usr_data == NULL, and to
+ * write data-only, set usr_oob == NULL. However, setting both usr_data and
+ * usr_oob to NULL is not allowed.
  */
 struct mtd_write_req {
     uint64_t start;
@@ -239,12 +248,12 @@ struct nand_ecc_layout_user {
 };
 
 /**
- * struct mtd_ecc_status - error correction stats
+ * @brief error correction stats
  *
- * @corrected:  number of corrected bits
- * @failed: number of uncorrectable errors
- * @badblocks:  number of bad blocks in this partition
- * @bbtblocks:  number of blocks reserved for bad block tables
+ * - corrected：number of corrected bits
+ * - failed：number of uncorrectable errors
+ * - badblocks：number of bad blocks in this partition
+ * - bbtblocks：number of blocks reserved for bad block tables
  */
 struct mtd_ecc_status {
     uint32_t corrected;
@@ -277,6 +286,14 @@ enum mtd_file_modes {
     MTD_FILE_MODE_RAW,
 };
 
+/**
+ * @brief 判断用户态 MTD 信息描述的是否为 NAND 器件
+ *
+ * 普通 NAND 与 MLC NAND 都算 NAND，供 ioctl 路径选择页/擦除块语义。
+ *
+ * @param[in] mtd 用户态可见的 MTD 信息
+ * @return 是 NAND 返回真，否则返回 0
+ */
 static inline int mtd_type_is_nand_user(const struct mtd_info_user *mtd)
 {
     return mtd->type == MTD_NANDFLASH || mtd->type == MTD_MLCNANDFLASH;

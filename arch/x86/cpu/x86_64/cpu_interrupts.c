@@ -54,10 +54,16 @@ extern struct tss64_desc      __xvisor_tss_64_desc;
 #define VIRT_TO_PHYS(ptr)                                                                                                                            \
     ({                                                                                                                                               \
         physical_addr_t pa = 0x0;                                                                                                                    \
-        vmm_host_virtualAddr_to_physicalAddr((virtual_addr_t)ptr, &pa);                                                                                                    \
+        vmm_host_virtualAddr_to_physicalAddr((virtual_addr_t)ptr, &pa);                                                                              \
         pa;                                                                                                                                          \
     })
 
+/**
+ * @brief 重新加载宿主 TSS 描述符
+ *
+ * @details 把全局 64 位 TSS 描述符的类型字段置为 available（可用的 64 位 TSS），
+ *          再以 VMM_TSS_SEG_SEL 执行 ltr 让 TR 指向该描述符。
+ */
 void reload_host_tss(void)
 {
     struct tss64_desc *tss_64_desc = &__xvisor_tss_64_desc;
@@ -67,6 +73,14 @@ void reload_host_tss(void)
     __asm__ volatile("ltr %w0\n\t" ::"q"(VMM_TSS_SEG_SEL));
 }
 
+/**
+ * @brief 安装中断描述符表（IDT）
+ *
+ * 清零 256 项中断描述符表，将 IDTR 基址设为其物理地址、
+ * 界限设为表长减一，并执行 lidt 加载。
+ *
+ * @return 始终返回 0
+ */
 static int install_idt(void)
 {
     memset(&int_desc_table, 0, sizeof(int_desc_table));
@@ -79,7 +93,18 @@ static int install_idt(void)
     return 0;
 }
 
-/* only trap and interrupt gates. No Task */
+/**
+ * @brief 设置指定编号的 IDT 中断描述符表项（仅陷阱门、中断门与调用门，无任务门）
+ *
+ * 按 flags 指定门类型填表：拆分 handler_base 物理地址写入表项的偏移字段，
+ * 段选择子固定为 VMM_CODE_SEG_SEL，特权级固定为 ring 0，最后置存在位。
+ *
+ * @param[in] gatenum      IDT 表项编号（须小于 NR_GATES）
+ * @param[in] handler_base 处理程序入口的物理基址
+ * @param[in] flags        门类型标志（IDT_GATE_TYPE_INTERRUPT/TRAP/CALL 之一）
+ * @param[in] ist          中断栈（IST）编号
+ * @return 成功返回 VMM_OK；表项编号越界或门类型非法返回 VMM_ERR_FAIL
+ */
 static int set_idt_gate_handler(uint32_t gatenum, physical_addr_t handler_base, uint32_t flags, uint8_t ist)
 {
     if (gatenum >= NR_GATES) {
@@ -119,16 +144,38 @@ static int set_idt_gate_handler(uint32_t gatenum, physical_addr_t handler_base, 
     return VMM_OK;
 }
 
+/**
+ * @brief 以中断门形式填充指定 IDT 表项
+ *
+ * @param[in] intrno 中断号（IDT 表项编号）
+ * @param[in] addr   处理程序入口的物理地址
+ * @param[in] ist    中断栈（IST）编号
+ */
 static inline void set_interrupt_gate(uint8_t intrno, physical_addr_t addr, uint8_t ist)
 {
     set_idt_gate_handler(intrno, addr, IDT_GATE_TYPE_INTERRUPT, ist);
 }
 
+/**
+ * @brief 以陷阱门形式填充指定 IDT 表项
+ *
+ * @param[in] trapno 陷阱（异常）号（IDT 表项编号）
+ * @param[in] addr   处理程序入口的物理地址
+ * @param[in] ist    中断栈（IST）编号
+ */
 static inline void set_trap_gate(uint8_t trapno, physical_addr_t addr, uint8_t ist)
 {
     set_idt_gate_handler(trapno, addr, IDT_GATE_TYPE_TRAP, ist);
 }
 
+/**
+ * @brief 填充 64 位任务状态段（TSS）的 IST 栈指针
+ *
+ * 从 _ist_stacks_start 起为每个 IST 栈分配一页（PAGE_SIZE），
+ * 依次将各栈顶地址按低 32 位、高 32 位写入 init_tss 的 ist 字段。
+ *
+ * @param[out] init_tss 待初始化 IST 栈指针的 64 位 TSS 结构
+ */
 static void setup_tss64(struct tss_64 *init_tss)
 {
     extern uint8_t _ist_stacks_start;
@@ -144,6 +191,14 @@ static void setup_tss64(struct tss_64 *init_tss)
     }
 }
 
+/**
+ * @brief 安装 64 位 TSS 描述符并加载任务状态段
+ *
+ * 将 init_tss 的物理基址与界限按 64 位 TSS 描述符格式填入
+ * __xvisor_tss_64_desc，随后执行 ltr 加载 TSS 选择子。
+ *
+ * @param[in] init_tss 已填好的 64 位 TSS 结构
+ */
 static void install_tss_64_descriptor(struct tss_64 *init_tss)
 {
     physical_addr_t    tss_base       = VIRT_TO_PHYS(init_tss);
@@ -167,6 +222,16 @@ static void install_tss_64_descriptor(struct tss_64 *init_tss)
     __asm__ volatile("ltr (%0)\n\t" ::"r"(&tss_seg_sel));
 }
 
+/**
+ * @brief 安装 IDT 的中断门与异常陷阱门
+ *
+ * @details 第一轮为全部向量安装默认门：大于等于 USER_DEFINED_IRQ_BASE 的向量
+ *          使用 __IRQ_32 桩并按 128 字节步进递增地址、使用普通中断栈；其余
+ *          向量使用 _generic_handler 和异常栈。第二轮为除法错误、调试、断点、
+ *          溢出、越界、非法指令、设备不可用、双重错误、无效 TSS、段不存在、
+ *          栈错误、GPF、x87/SIMD 错误等异常安装专用陷阱门（双重错误用独立栈），
+ *          并为 NMI 与缺页安装中断门（分别使用 NMI 栈与调试栈）。
+ */
 static void setup_gate_handlers(void)
 {
     uint32_t i;
@@ -204,6 +269,13 @@ static void setup_gate_handlers(void)
     set_interrupt_gate(14, VIRT_TO_PHYS(_exception_page_fault), DEBUG_STACK);   /* page fault */
 }
 
+/**
+ * @brief 初始化 CPU 中断/异常子系统
+ *
+ * 依次填充并安装 64 位 TSS，加载 IDT，再设置各门处理程序表项。
+ *
+ * @return 始终返回 0
+ */
 int __cpuinit arch_cpu_irq_setup(void)
 {
     setup_tss64(&vmm_tss);
@@ -214,7 +286,18 @@ int __cpuinit arch_cpu_irq_setup(void)
     return 0;
 }
 
+/**
+ * @brief 转储虚拟 CPU 现场寄存器组（实现在 cpu_vcpu_helper.c）
+ *
+ * @param[in] regs 待转储的寄存器组
+ */
 extern void dump_vcpu_regs(arch_regs_t *regs);
+
+/**
+ * @brief 打印栈回溯信息（实现在 libs/common/stack_trace.c）
+ *
+ * @param[in] trace 待打印的栈回溯结构
+ */
 extern void print_stack_trace(struct stack_trace *trace);
 
 #define do_panic_dump(regs, msg, args...)                                                                                                            \
@@ -236,6 +319,16 @@ extern void print_stack_trace(struct stack_trace *trace);
     } while (0);
 
 /* All Handlers */
+/**
+ * @brief 页错误异常（#PF，异常 14）处理程序
+ *
+ * 从 CR2 取出出错线性地址；若 fixup_exception() 无法修复该异常，
+ * 则转储寄存器与调用栈后陷入死循环。
+ *
+ * @param[in] error CPU 压栈的页错误错误码（当前实现未使用）
+ * @param[in] regs  异常现场的寄存器组
+ * @return 修复成功返回 VMM_OK；未修复时不返回（死循环）
+ */
 int do_page_fault(int error, arch_regs_t *regs)
 {
     uint64_t    bad_vaddr;
@@ -260,39 +353,78 @@ int do_page_fault(int error, arch_regs_t *regs)
     return VMM_OK;
 }
 
+/**
+ * @brief 断点异常（#BP，异常 3）处理程序
+ *
+ * 转储寄存器与调用栈后进入死循环。
+ *
+ * @param[in] intno 中断/异常号（当前实现未使用）
+ * @param[in] regs  异常现场的寄存器组
+ * @return 不返回（始终死循环）
+ */
 int do_breakpoint(int intno, arch_regs_t *regs)
 {
     do_panic_dump(regs, "Unhandled breakpoint in VMM code.\n");
 
-    while (1)
-        ;
+    for (;;) {
+    }
 }
 
+/**
+ * @brief 通用异常处理程序
+ *
+ * 尝试用 fixup_exception() 修复；无法修复时打印异常号并转储现场后死循环。
+ *
+ * @param[in] intno 异常号
+ * @param[in] regs  异常现场的寄存器组
+ * @return 修复成功返回 VMM_OK；未修复时不返回（死循环）
+ */
 int do_generic_exception_handler(int intno, arch_regs_t *regs)
 {
     if (!fixup_exception(regs)) {
         vmm_printf("Unhandled exception %d\n", intno);
         do_panic_dump(regs, "Unhandled exception in VMM code.\n");
 
-        while (1)
-            ;
+        for (;;) {
+        }
     }
 
     return VMM_OK;
 }
 
+/**
+ * @brief 一般保护性异常（#GP，异常 13）处理程序
+ *
+ * 无法用 fixup_exception() 修复时转储现场并死循环。
+ *
+ * @param[in] intno 异常号（当前实现未使用）
+ * @param[in] regs  异常现场的寄存器组
+ * @return 修复成功返回 VMM_OK；未修复时不返回（死循环）
+ */
 int do_gpf(int intno, arch_regs_t *regs)
 {
     if (!fixup_exception(regs)) {
         do_panic_dump(regs, "(General Proctection Fault)\n");
 
-        while (1)
-            ; /* Should never reach here. */
+        for (;;) {
+            /* Should never reach here. */
+        }
     }
 
     return VMM_OK;
 }
 
+/**
+ * @brief 通用中断处理程序（软件中断向量 0x80 与用户定义 IRQ 向量）
+ *
+ * 向量 0x80 按 rdi 区分：Guest 停机、vCPU 退出或孤儿 vCPU 抢占；
+ * 其余向量减去 USER_DEFINED_IRQ_BASE 换算为 IRQ 号，在调度器
+ * 中断进出保护下执行通用 IRQ。
+ *
+ * @param[in] intno 中断向量号
+ * @param[in] regs  中断现场的寄存器组
+ * @return 始终返回 0
+ */
 int do_generic_int_handler(int intno, arch_regs_t *regs)
 {
     struct vmm_guest       *guest;

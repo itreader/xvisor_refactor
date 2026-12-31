@@ -1,6 +1,6 @@
 /**
- * @file
- * ICMP - Internet Control Message Protocol
+ * @file icmp.c
+ * @brief ICMP 报文输入处理与差错报文（目的不可达、超时）发送。
  *
  */
 
@@ -65,13 +65,16 @@
 static void icmp_send_response(struct pbuf *p, u8_t type, u8_t code);
 
 /**
- * Processes ICMP input packets, called from ip_input().
+ * @brief 处理接收到的 ICMP 报文（由 ip_input() 调用）
  *
- * Currently only processes icmp echo requests and sends
- * out the echo response.
+ * @details 目前只对回显请求生成回显应答：先去掉 IP 首部并校验长度与校验和，
+ *          按配置拒绝发往组播/广播地址的 ping，必要时重新分配带链路头的 pbuf，
+ *          然后交换 IP 源/目的地址、把类型改为回显应答并修正 ICMP 与 IP 校验和，
+ *          最后经 ip_output_if() 发出。回显应答与其他类型分别被放行或计入协议错误。
+ *          所有返回路径都会释放 pbuf p。
  *
- * @param p the icmp echo request packet, p->payload pointing to the ip header
- * @param inp the netif on which this packet was received
+ * @param[in] p 收到的报文，进入时 payload 指向 IP 首部
+ * @param[in] inp 接收该报文的网络接口
  */
 void icmp_input(struct pbuf *p, struct netif *inp)
 {
@@ -272,13 +275,13 @@ memerr:
 }
 
 /**
- * Send an icmp 'destination unreachable' packet, called from ip_input() if
- * the transport layer protocol is unknown and from udp_input() if the local
- * port is not bound.
+ * @brief 发送 ICMP 目的不可达差错报文
  *
- * @param p the input packet for which the 'unreachable' should be sent,
- *          p->payload pointing to the IP header
- * @param t type of the 'unreachable' packet
+ * @details 由 ip_input()（未知上层协议）或 udp_input()（端口未绑定）调用，
+ *          以类型 ICMP_DUR 转交 icmp_send_response() 统一构造并发送。
+ *
+ * @param[in] p 触发差错的原始报文，payload 指向 IP 首部
+ * @param[in] t 目的不可达代码
  */
 void icmp_dest_unreach(struct pbuf *p, enum icmp_dur_type t)
 {
@@ -287,11 +290,14 @@ void icmp_dest_unreach(struct pbuf *p, enum icmp_dur_type t)
 
 #if IP_FORWARD || IP_REASSEMBLY
 /**
- * Send a 'time exceeded' packet, called from ip_forward() if TTL is 0.
+ * @brief 发送 ICMP 超时差错报文
  *
- * @param p the input packet for which the 'time exceeded' should be sent,
- *          p->payload pointing to the IP header
- * @param t type of the 'time exceeded' packet
+ * @details 由 ip_forward() 在 TTL 减为 0 时调用，以类型 ICMP_TE 转交
+ *          icmp_send_response() 统一构造并发送；仅在 IP_FORWARD 或
+ *          IP_REASSEMBLY 开启时编译。
+ *
+ * @param[in] p 触发超时的原始报文，payload 指向 IP 首部
+ * @param[in] t 超时类型代码
  */
 void icmp_time_exceeded(struct pbuf *p, enum icmp_te_type t)
 {
@@ -301,12 +307,17 @@ void icmp_time_exceeded(struct pbuf *p, enum icmp_te_type t)
 #endif /* IP_FORWARD || IP_REASSEMBLY */
 
 /**
- * Send an icmp packet in response to an incoming packet.
+ * @brief 构造并发送 ICMP 差错报文
  *
- * @param p the input packet for which the 'unreachable' should be sent,
- *          p->payload pointing to the IP header
- * @param type Type of the ICMP header
- * @param code Code of the ICMP header
+ * @details 分配容纳 ICMP 首部、原 IP 首部与 8 字节原始数据的 pbuf，填写类型、
+ *          代码并把标识与序号清零，复制原始报文开头 IP_HLEN+8 字节，
+ *          计算校验和后发往原始报文的源地址；分配失败时直接返回。
+ *
+ * @param[in] p 触发差错的原始报文，payload 指向 IP 首部
+ * @param[in] type ICMP 类型
+ * @param[in] code ICMP 代码
+ *
+ * @note 复制原始报文前未检查其实际长度是否达到 IP_HLEN+8 字节，短报文存在越界读取风险；且无论 type 为何都调用 snmp_inc_icmpouttimeexcds()，目的不可达报文会被错记为超时报文。属代码现状，本批仅登记不改。
  */
 static void icmp_send_response(struct pbuf *p, u8_t type, u8_t code)
 {

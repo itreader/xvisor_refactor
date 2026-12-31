@@ -93,6 +93,15 @@ struct aplic_priv {
 static uint32_t aplic_idc_parent_irq;
 static DEFINE_PER_CPU(struct aplic_idc, aplic_idcs);
 
+/**
+ * @brief 使能 APLIC 中断源
+ *
+ * @details 向 APLIC_SETIENUM 写入硬件中断号，硬件据此在使能位图中
+ *          置位对应中断。仅对直接模式（IDC）有效，MSI 模式不使用该
+ *          回调。
+ *
+ * @param[in] d 主机中断描述符
+ */
 static void aplic_irq_unmask(vmm_host_irq_t *d)
 {
     struct aplic_priv *private = vmm_host_irq_get_chip_data(d);
@@ -100,6 +109,13 @@ static void aplic_irq_unmask(vmm_host_irq_t *d)
     vmm_writel(d->hw_irq_num, private->regs + APLIC_SETIENUM);
 }
 
+/**
+ * @brief 屏蔽 APLIC 中断源
+ *
+ * @details 向 APLIC_CLRIENUM 写入硬件中断号以清除使能位。
+ *
+ * @param[in] d 主机中断描述符
+ */
 static void aplic_irq_mask(vmm_host_irq_t *d)
 {
     struct aplic_priv *private = vmm_host_irq_get_chip_data(d);
@@ -107,6 +123,19 @@ static void aplic_irq_mask(vmm_host_irq_t *d)
     vmm_writel(d->hw_irq_num, private->regs + APLIC_CLRIENUM);
 }
 
+/**
+ * @brief 设置 APLIC 中断源的触发方式
+ *
+ * @details 把通用触发类型翻译为 SOURCECFG 中的 SM 字段：NONE 对应
+ *          INACTIVE，支持电平低/高与下降沿/上升沿；其他类型返回
+ *          VMM_ERR_INVALID。1 号中断源对应 SOURCECFG_BASE 的第 0 项，
+ *          故按 hw_irq_num - 1 定位。
+ *
+ * @param[in] d 主机中断描述符
+ * @param[in] type 目标触发类型
+ *
+ * @return 0 表示成功，VMM_ERR_INVALID 表示类型不受支持
+ */
 static int aplic_set_type(vmm_host_irq_t *d, uint32_t type)
 {
     uint32_t val = 0;
@@ -146,6 +175,22 @@ static int aplic_set_type(vmm_host_irq_t *d, uint32_t type)
 }
 
 #ifdef CONFIG_SMP
+/**
+ * @brief 设置 APLIC 中断的目标 CPU
+ *
+ * @details 先求 private->lmask 与 mask_val 的交集；force 为真时取交集
+ *          中第一个 CPU，否则取其中任一在线 CPU，越界即失败。直接模式
+ *          下把该 CPU 的 hart_index 与默认优先级写入该中断的 TARGET
+ *          寄存器；MSI 模式下改为调整对应父 MSI 中断的亲和性。仅在
+ *          CONFIG_SMP 下编译。
+ *
+ * @param[in] d 主机中断描述符
+ * @param[in] mask_val 目标 CPU 位图
+ * @param[in] force 是否强制使用指定掩码中的第一个 CPU
+ *
+ * @return 0 表示成功，VMM_ERR_INVALID 表示没有可用 CPU，MSI 路径返回
+ *         父中断设置亲和性的结果
+ */
 static int aplic_set_affinity(vmm_host_irq_t *d, const vmm_cpumask_t *mask_val, bool force)
 {
     struct aplic_priv *private = vmm_host_irq_get_chip_data(d);
@@ -194,6 +239,19 @@ static vmm_host_irq_chip_t aplic_chip = {
 #endif
 };
 
+/**
+ * @brief APLIC 中断域映射回调
+ *
+ * @details 为新映射的主机中断绑定 aplic_chip、以 aplic_priv 作为
+ *          chip_data，并采用 simple 处理方式（中断确认由 APLIC 的
+ *          claim/complete 或 MSI 机制完成）。
+ *
+ * @param[in] dom IRQ 域，host_data 指向 aplic_priv
+ * @param[in] hirq 主机中断号
+ * @param[in] hw_irq_num 硬件中断号（未使用）
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int aplic_irq_domain_map(struct vmm_host_irq_domain *dom, uint32_t hirq, uint32_t hw_irq_num)
 {
     struct aplic_priv *private = dom->host_data;
@@ -210,6 +268,15 @@ static const struct vmm_host_irq_domain_ops aplic_irq_domain_ops = {
     .map   = aplic_irq_domain_map,
 };
 
+/**
+ * @brief 把 APLIC 中断源复位为默认状态
+ *
+ * @details 按 32 个一组向 APLIC_CLRIE_BASE 写全 1，关闭全部中断使能；
+ *          再对 1..nr_irqs 每个中断源写 SOURCECFG 为 0（非活动）与
+ *          TARGET 为默认优先级；最后清零 DOMAINCFG。
+ *
+ * @param[in] private APLIC 私有数据
+ */
 static void aplic_init_hw_irqs(struct aplic_priv *private)
 {
     int i;
@@ -229,6 +296,14 @@ static void aplic_init_hw_irqs(struct aplic_priv *private)
     vmm_writel(0, private->regs + APLIC_DOMAINCFG);
 }
 
+/**
+ * @brief 打开 APLIC 全局中断投递
+ *
+ * @details 读 DOMAINCFG 后置 IE 位；若无 IDC（即 MSI 模式）再置 DM 位
+ *          切到投递模式，写回后回读校验，若写入未生效则输出警告。
+ *
+ * @param[in] private APLIC 私有数据
+ */
 static void aplic_init_hw_global(struct aplic_priv *private)
 {
     uint32_t val;
@@ -248,10 +323,17 @@ static void aplic_init_hw_global(struct aplic_priv *private)
     }
 }
 
-/*
- * To handle an APLIC MSI interrupts, we just find logical IRQ mapped to
- * the corresponding HW IRQ line and let Linux IRQ subsystem handle the
- * logical IRQ.
+/**
+ * @brief APLIC MSI 模式的父中断处理函数
+ *
+ * @details 由 dev 取得对应的 aplic_msi，查出其硬件中断号映射的主机
+ *          中断号并分发执行；查不到有效映射时只打印警告。按 AIA 规范，
+ *          APLIC 在发出 MSI 后会自动清除挂起位，因此无需软件清除。
+ *
+ * @param[in] irq 父 MSI 中断号（被覆盖为查出的主机中断号）
+ * @param[in] dev 注册时传入的 aplic_msi 指针
+ *
+ * @return 恒为 VMM_IRQ_HANDLED
  */
 static vmm_irq_return_t aplic_msi_handle_irq(int irq, void *dev)
 {
@@ -276,6 +358,14 @@ static vmm_irq_return_t aplic_msi_handle_irq(int irq, void *dev)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief 释放平台 MSI 资源
+ *
+ * @details 作为 devm 动作回调，释放该设备在平台 MSI 域中分配的
+ *          全部中断。
+ *
+ * @param[in] data 设备指针
+ */
 static void aplic_msi_free(void *data)
 {
     vmm_device_t *dev = data;
@@ -283,6 +373,17 @@ static void aplic_msi_free(void *data)
     vmm_platform_msi_domain_free_irqs(dev);
 }
 
+/**
+ * @brief 把 MSI 消息写入 APLIC 的 TARGET 寄存器
+ *
+ * @details 保存消息地址与数据后，按 IMSIC 全局配置从消息地址中解析
+ *          目标 HART 的 PPN，验证其基址与配置一致，再拆分出 group、
+ *          hart、guest 索引；最后把这些索引与 EIID 组合写入该中断源
+ *          的 TARGET 寄存器。任何越界或不一致仅用 WARN_ON 提示。
+ *
+ * @param[in] desc MSI 描述符，msi_index 用于定位 aplic_msi
+ * @param[in] msg 待写入的 MSI 消息
+ */
 static void aplic_msi_write_msg(struct vmm_msi_descriptor *desc, struct vmm_msi_msg *msg)
 {
     uint32_t      group_index, hart_index, guest_index, val;
@@ -327,6 +428,20 @@ static void aplic_msi_write_msg(struct vmm_msi_descriptor *desc, struct vmm_msi_
     vmm_writel(val, target);
 }
 
+/**
+ * @brief 为 MSI 模式建立中断转发
+ *
+ * @details 从 IMSIC 全局配置推导 guest/hart/group 索引位宽与 group 位移
+ *          （需扣除 PPN 位移的两倍），并据此计算 PPN 基址；以全部可能
+ *          CPU 作为 lmask。随后为每个中断源分配 aplic_msi，向平台 MSI
+ *          域申请 nr_irqs 个中断并注册释放动作，再逐个取出描述符记录
+ *          父中断号、标记为 chained 并注册 MSI 处理函数。
+ *
+ * @param[in] private APLIC 私有数据
+ *
+ * @return VMM_OK 表示成功；缺少 IMSIC 配置、位宽/位移非法或 MSI 分配
+ *         失败时返回相应错误码
+ */
 static int aplic_setup_lmask_msis(struct aplic_priv *private)
 {
     int                               i, rc;
@@ -431,6 +546,18 @@ static int aplic_setup_lmask_msis(struct aplic_priv *private)
     return VMM_OK;
 }
 
+/**
+ * @brief APLIC 直接模式（IDC）中断处理函数
+ *
+ * @details 循环读取 APLIC_IDC_CLAIMI，非 0 时右移 TOPI 位移得到硬件
+ *          中断号，查出主机中断号并分发执行；直到读到 0 表示处理完。
+ *          APLIC 在 claim 时自动完成应答。
+ *
+ * @param[in] irq 父中断号（本实现未使用）
+ * @param[in] dev 注册时传入的 aplic_idc 指针
+ *
+ * @return 至少处理过一个中断返回 VMM_IRQ_HANDLED，否则 VMM_IRQ_NONE
+ */
 static vmm_irq_return_t aplic_idc_handle_irq(int irq, void *dev)
 {
     uint32_t          hw_irq, hirq;
@@ -447,6 +574,16 @@ static vmm_irq_return_t aplic_idc_handle_irq(int irq, void *dev)
     return (have_irq) ? VMM_IRQ_HANDLED : VMM_IRQ_NONE;
 }
 
+/**
+ * @brief 开关某个 IDC 的中断投递
+ *
+ * @details 关闭时把门限写 1、投递使能写 0；打开时门限写 0（优先级需
+ *          大于门限才能触发）、投递使能写 1。先写门限再写使能，避免
+ *          短暂误触发。
+ *
+ * @param[in] idc APLIC IDC 上下文
+ * @param[in] en true 表示打开投递
+ */
 static void aplic_idc_set_delivery(struct aplic_idc *idc, bool en)
 {
     uint32_t de = (en) ? APLIC_ENABLE_IDELIVERY : APLIC_DISABLE_IDELIVERY;
@@ -459,11 +596,32 @@ static void aplic_idc_set_delivery(struct aplic_idc *idc, bool en)
     vmm_writel(de, idc->regs + APLIC_IDC_IDELIVERY);
 }
 
+/**
+ * @brief CPU 下线时的 APLIC 处理
+ *
+ * @details 当前为空实现，未关闭该 CPU 的 IDC 投递也未注销中断。
+ *
+ * @param[in] cpu_hotplug 热插拔通知对象（未使用）
+ * @param[in] cpu 下线的 CPU 编号（未使用）
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int aplic_idc_dying_cpu(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     return VMM_OK;
 }
 
+/**
+ * @brief CPU 上线时注册本 CPU 的 IDC 中断处理
+ *
+ * @details 当存在 IDC 父中断时，以该 CPU 的 per-CPU aplic_idc 为私有
+ *          数据在父中断上注册 aplic_idc_handle_irq；否则什么也不做。
+ *
+ * @param[in] cpu_hotplug 热插拔通知对象（未使用）
+ * @param[in] cpu 上线的 CPU 编号
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int aplic_idc_starting_cpu(vmm_cpu_hotplug_notify_t *cpu_hotplug, uint32_t cpu)
 {
     struct aplic_idc *idc = &per_cpu(aplic_idcs, cpu);
@@ -482,6 +640,20 @@ static vmm_cpu_hotplug_notify_t aplic_cpu_hotplug = {
     .teardown = aplic_idc_dying_cpu,
 };
 
+/**
+ * @brief 为直接模式建立 per-CPU IDC
+ *
+ * @details 遍历设备的 nr_idcs 条中断描述，解析其父节点 HART id 并换算
+ *          为 CPU 号，设置 lmask 中对应位；把该 CPU 的 per-CPU idc 指向
+ *          本实例的 IDC 寄存器区并记录 hart_index，然后打开该 IDC 的
+ *          中断投递。首次遇到有效父中断域时解析父中断号并注册 CPU
+ *          热插拔通知。
+ *
+ * @param[in] private APLIC 私有数据
+ *
+ * @return 0 表示至少成功建立了一个 IDC；解析失败返回对应错误码，一个
+ *         都未建立时返回 VMM_ERR_NODEV
+ */
 static int aplic_setup_lmask_idcs(struct aplic_priv *private)
 {
     vmm_device_tree_node_t             *node = private->dev->of_node;
@@ -541,6 +713,19 @@ static int aplic_setup_lmask_idcs(struct aplic_priv *private)
     return (setup_count) ? 0 : VMM_ERR_NODEV;
 }
 
+/**
+ * @brief 探测并注册 RISC-V APLIC
+ *
+ * @details 分配私有数据，读取 "riscv,num-sources" 得到中断源数量并映射
+ *          寄存器；先把硬件中断源复位，再按设备树中断条数决定走 IDC
+ *          模式还是 MSI 模式建立 lmask 与转发路径。随后打开全局投递，
+ *          创建覆盖 nr_irqs+1 个中断号的域，并打印连接方式摘要。
+ *
+ * @param[in] dev 匹配 "riscv,aplic" 的设备
+ *
+ * @return VMM_OK 表示成功；分配、读取属性、映射、转发建立或域创建
+ *         失败时返回相应错误码
+ */
 static int aplic_probe(vmm_device_t *dev)
 {
     vmm_device_tree_node_t *node = dev->of_node;
@@ -562,14 +747,14 @@ static int aplic_probe(vmm_device_t *dev)
 
     if (rc) {
         vmm_lerror(dev->name, "failed to get number of interrupt sources\n");
-        goto free_private;
+        goto free_priv;
     }
 
     rc = vmm_device_tree_request_regmap(node, &base, 0, "RISC-V APLIC");
 
     if (rc) {
         vmm_lerror(dev->name, "failed map registers\n");
-        goto free_private;
+        goto free_priv;
     }
 
     private->regs = (void *)base;
@@ -619,6 +804,16 @@ free_priv:
     return rc;
 }
 
+/**
+ * @brief 卸载 RISC-V APLIC 实例
+ *
+ * @details 私有数据为空时返回 VMM_ERR_FAIL；否则移除 IRQ 域、释放
+ *          寄存器映射与私有数据，并清空 dev->private。
+ *
+ * @param[in] dev 已绑定的设备
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_FAIL 表示设备未初始化
+ */
 static int aplic_remove(vmm_device_t *dev)
 {
     struct aplic_priv *private = dev->private;
@@ -647,11 +842,23 @@ static vmm_driver_t aplic_driver = {
     .remove      = aplic_remove,
 };
 
+/**
+ * @brief 驱动模块初始化入口
+ *
+ * @details 向设备模型注册 aplic_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
 static int __init aplic_init(void)
 {
     return vmm_device_driver_register_driver(&aplic_driver);
 }
 
+/**
+ * @brief 驱动模块卸载入口
+ *
+ * @details 从设备模型注销 aplic_driver。
+ */
 static void __exit aplic_exit(void)
 {
     vmm_device_driver_unregister_driver(&aplic_driver);

@@ -33,7 +33,10 @@
  */
 struct screen_info screen_info;
 
-/* FIXME:
- * For now, no delay in accessing IO ports
+/**
+ * @brief 访问 I/O 端口后的延时桩
+ *
+ * @details 当前为空实现（源码标记 FIXME），不插入任何 I/O 延迟；依赖该延时的
+ *          旧式设备可能需要真实延时，届时需在此补充端口 0x80 写操作等实现。
  */
 void native_io_delay(void) {}

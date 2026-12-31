@@ -21,7 +21,7 @@
  * @brief  simple Framebuffer Driver
  *
  * This source is largely adapted from Linux sources:
- * <linux>/drivers/video/simple_fb.c
+ * drivers/video/simple_fb.c in the Linux kernel tree
  *
  * Copyright (C) 2010 Broadcom
  *
@@ -86,6 +86,21 @@ struct simple_fb {
 };
 
 #define to_simple(info) container_of(info, struct simple_fb, fb)
+
+/**
+ * @brief 依据每像素位数填写颜色位域
+ *
+ * @details 先清零透明色并清除三个颜色分量的 @c msb_right 标志，再按
+ *          @p var 的 @c bits_per_pixel 设置各分量长度：1/2/4/8bpp 三分量
+ *          长度都等于整像素位数；16bpp 时红蓝固定 5 位、绿保留 5 或 6 位
+ *          （否则取 6）；24bpp 三分量各 8 位；32bpp 另加 8 位透明。
+ *          最后按位宽推出各分量的偏移：24bpp 以上按红、绿、蓝、透明
+ *          从低位起排列，16bpp 则按蓝、绿、红、透明排列。
+ *
+ * @param[in,out] var 待填写的显示参数，其 @c bits_per_pixel 决定分支
+ *
+ * @return 0 表示成功，-EINVAL 表示不支持该像素位宽
+ */
 
 static int simple_fb_set_bitfields(struct frame_buffer_var_screeninfo *var)
 {
@@ -162,6 +177,22 @@ static int simple_fb_set_bitfields(struct frame_buffer_var_screeninfo *var)
     return ret;
 }
 
+/**
+ * @brief 校验并修正用户请求的显示参数
+ *
+ * @details 位宽为 0 时默认按 32bpp 处理，随后调用
+ *          @c simple_fb_set_bitfields 生成颜色位域，失败即返回 -EINVAL。
+ *          虚拟分辨率小于实际分辨率时抬高到实际值，@c yres_virtual 为
+ *          -1 时取 480 作为“最大虚拟分辨率”；负的偏移量归零，过大的
+ *          偏移量截断到虚拟分辨率减实际分辨率。最后按 @c vmode 折算
+ *          垂直总行数（双扫翻倍、隔行减半），超过 1200 行时报错拒绝。
+ *
+ * @param[in,out] var 用户请求的显示参数，函数会就地修正
+ * @param[in] info 当前帧缓冲信息（仅用于调试输出）
+ *
+ * @return 0 表示参数可接受，-EINVAL 表示位宽或垂直总行数不支持
+ */
+
 static int simple_fb_check_var(struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info)
 {
     /* info input, var output */
@@ -232,6 +263,20 @@ static int simple_fb_check_var(struct frame_buffer_var_screeninfo *var, struct f
     return 0;
 }
 
+/**
+ * @brief 应用新的显示参数到设备与帧缓冲固定参数
+ *
+ * @details 把 @p info 中当前的分辨率、虚拟分辨率、位宽、偏移保存到
+ *          驱动私有结构，并记录显存物理地址与设备树给出的行跨度；
+ *          同时更新 @c fix 中的 @c line_length、@c smem_start、@c smem_len、
+ *          @c screen_size 与 @c screen_base，并按位宽选择伪彩或真彩视觉
+ *          类型。@c screen_base 为空时直接触发 @c BUG。
+ *
+ * @param[in,out] info 帧缓冲信息，其 @c var 为输入、@c fix 被更新
+ *
+ * @return 恒为 0
+ */
+
 static int simple_fb_set_par(struct frame_buffer_info *info)
 {
     struct simple_fb                *fb     = to_simple(info);
@@ -278,11 +323,43 @@ static int simple_fb_set_par(struct frame_buffer_info *info)
     return 0;
 }
 
+/**
+ * @brief 把 16 位定点颜色分量压缩进目标位域
+ *
+ * @details 先按“右移 16-length 位再与 (1<<length)-1 相与”的方式把
+ *          @p val 的高位截取为 @p bf 描述的长度，然后左移到 @p bf 的
+ *          偏移处，得到可直接或入像素字的值。
+ *
+ * @param[in] val 16 位定点颜色分量
+ * @param[in] bf 目标颜色位域（长度与偏移）
+ *
+ * @return 已移位到目标位置的颜色值
+ */
+
 static inline uint32_t convert_bitfield(int val, struct frame_buffer_bitfield *bf)
 {
     uint32_t mask = (1 << bf->length) - 1;
     return (val >> (16 - bf->length) & mask) << bf->offset;
 }
+
+/**
+ * @brief 设置单个调色板表项
+ *
+ * @details 位宽不超过 8 时把颜色打包成 blue[0:4]、green[5:10]、
+ *          red[11:15] 的 16 位格式写入驱动的 @c cmap（索引需小于 256），
+ *          并在索引为 15 或 255 时调用 @c simple_fb_set_par 通知硬件
+ *          （避免为 256 个表项逐次调用带来的开销）。位宽更大时仅对
+ *          前 16 项按位域填充 @c pseudo_palette。
+ *
+ * @param[in] regno 颜色表索引
+ * @param[in] red 红色分量（16 位定点）
+ * @param[in] green 绿色分量（16 位定点）
+ * @param[in] blue 蓝色分量（16 位定点）
+ * @param[in] transp 透明度（16 位定点）
+ * @param[in,out] info 帧缓冲信息
+ *
+ * @return 0 表示成功，非 0 表示索引超出 255
+ */
 
 static int simple_fb_setcolreg(uint32_t regno, uint32_t red, uint32_t green, uint32_t blue, uint32_t transp, struct frame_buffer_info *info)
 {
@@ -312,6 +389,19 @@ static int simple_fb_setcolreg(uint32_t regno, uint32_t red, uint32_t green, uin
     return regno > 255;
 }
 
+/**
+ * @brief 消隐屏幕（清屏）
+ *
+ * @details 该驱动无法改变显示控制器状态，因此无论 @p blank_mode 为何值
+ *          都只是把可视区按字节清零：清零长度取 @c screen_size 与
+ *          “每像素字节数”的乘积，逐字节写 0。
+ *
+ * @param[in] blank_mode 消隐模式（本实现忽略）
+ * @param[in,out] info 帧缓冲信息，@c screen_base 为被清零的显存
+ *
+ * @return 恒为 @c VMM_OK
+ */
+
 static int simple_fb_blank(int blank_mode, struct frame_buffer_info *info)
 {
     uint32_t i, screen_size;
@@ -338,6 +428,20 @@ static struct fb_ops simple_fb_ops = {
     .frame_buffer_copyarea  = cframe_buffer_copyarea,
     .frame_buffer_imageblit = cframe_buffer_imageblit,
 };
+
+/**
+ * @brief 初始化并注册简单帧缓冲设备
+ *
+ * @details 绑定操作集、默认标志与伪调色板，填写固定参数（标识、类型、
+ *          平移/回绕步长、加速器）、可变参数（由设备树得到的宽高与
+ *          位宽、非隔行、立即生效）、显示器频率范围，并按位宽生成颜色
+ *          位域。随后分配 256 项调色板并调用 @c fb_set_var 应用初始
+ *          模式，最后调用 @c register_framebuffer 完成注册。
+ *
+ * @param[in,out] fb 驱动私有结构，其内嵌的 @c fb 会被初始化并注册
+ *
+ * @return 0 表示注册成功，负值为调色板分配或注册失败的错误码
+ */
 
 static int simple_fb_register(struct simple_fb *fb)
 {
@@ -396,6 +500,24 @@ static int simple_fb_register(struct simple_fb *fb)
 out:
     return ret;
 }
+
+/**
+ * @brief 探测并注册设备树描述的简单帧缓冲
+ *
+ * @details 分配并清零驱动私有结构后，从设备树依次取得显存地址
+ *          （regmap 第 0 项）、@c status（要求为 "okay"）、@c width、
+ *          @c height、@c stride 与 @c format；目前仅接受 "a8r8g8b8"
+ *          格式并据此设定位宽 32，其余格式报错退出。全部成功后调用
+ *          @c simple_fb_register，注册成功则把私有结构挂到设备上。
+ *          任一失败路径都会释放已分配的私有结构。
+ *
+ * @param[in] dev 匹配到的平台设备，其设备树节点提供上述属性
+ *
+ * @return 0 表示成功，负值为错误码（含 -ENOMEM 与设备树读取错误）
+ *
+ * @note 格式不受支持时的日志把 @c format 与 @c simple_name 的实参顺序
+ *       写反了（格式串为 "%s: [%s]"）。属代码现状，本批仅登记不改。
+ */
 
 static int simple_fb_probe(vmm_device_t *dev)
 {
@@ -490,6 +612,17 @@ out:
     return ret;
 }
 
+/**
+ * @brief 卸载简单帧缓冲设备
+ *
+ * @details 取出并清空设备私有数据，注销帧缓冲、释放调色板，最后释放
+ *          驱动私有结构。
+ *
+ * @param[in,out] dev 待移除的平台设备
+ *
+ * @return 恒为 0
+ */
+
 static int simple_fb_remove(vmm_device_t *dev)
 {
     struct simple_fb *fb = platform_get_drvdata(dev);
@@ -515,10 +648,28 @@ static vmm_driver_t simple_fb_driver = {
     .remove      = simple_fb_remove,
 };
 
+/**
+ * @brief 模块初始化入口
+ *
+ * @details 向设备驱动框架注册 @c simple_fb_driver，由框架按兼容字符串
+ *          "simple-framebuffer" 匹配设备后调用 probe。
+ *
+ * @return 驱动注册结果，0 表示成功
+ */
+
 static int __init simple_fb_init(void)
 {
     return vmm_device_driver_register_driver(&simple_fb_driver);
 }
+
+/**
+ * @brief 模块退出入口
+ *
+ * @details 从设备驱动框架注销 @c simple_fb_driver，已绑定设备会先触发
+ *          remove。
+ *
+ * @return 无
+ */
 
 static void __exit simple_fb_exit(void)
 {

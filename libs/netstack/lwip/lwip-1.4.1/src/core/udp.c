@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file udp.c
+ * @brief 用户数据报协议（UDP）模块实现。
+ *
  * User Datagram Protocol module
  *
  */
@@ -79,7 +81,12 @@ static u16_t udp_port    = UDP_LOCAL_PORT_RANGE_START;
 struct udp_pcb *udp_pcbs = NULL;
 
 /**
- * Initialize this module.
+ * @brief 初始化 UDP 模块。
+ *
+ * @details 仅在开启 LWIP_RANDOMIZE_INITIAL_LOCAL_PORTS 且提供 LWIP_RAND 时，
+ *          用随机数初始化本地端口分配游标 udp_port，并保证落在
+ *          UDP_LOCAL_PORT_RANGE_START..UDP_LOCAL_PORT_RANGE_END 范围内；否则
+ *          保持静态初值不变。
  */
 void udp_init(void)
 {
@@ -89,9 +96,12 @@ void udp_init(void)
 }
 
 /**
- * Allocate a new local UDP port.
+ * @brief 从本地端口范围中分配一个空闲的 UDP 端口。
  *
- * @return a new (free) local UDP port number
+ * @details 从 udp_port 游标处开始轮转扫描，跳过已被现有 pcb 占用的端口；扫描
+ *          次数超过端口范围大小即判定端口耗尽。
+ *
+ * @return 找到的空闲端口号；端口范围已全部被占用时返回 0
  */
 static u16_t udp_new_port(void)
 {
@@ -140,16 +150,20 @@ again:
 }
 
 /**
- * Process an incoming UDP datagram.
+ * @brief 处理收到的 UDP 报文。
  *
- * Given an incoming UDP datagram (as a chain of pbufs) this function
- * finds a corresponding UDP PCB and hands over the pbuf to the pcbs
- * recv function. If no pcb is found or the datagram is incorrect, the
- * pbuf is freed.
+ * @details 首先校验报文长度至少包含 IP 头与 UDP 头，并剥去 IP 头；随后在
+ *          udp_pcbs 链表中按本地地址/端口查找匹配的 pcb（优先完整匹配，其次
+ *          第一个未连接的同端口 pcb），完整匹配的 pcb 会被移到链表头部以加速
+ *          下次查找。开启 LWIP_DHCP 时，目的端口为 DHCP_CLIENT_PORT 且源端口
+ *          为 DHCP_SERVER_PORT 的报文只交给该 netif 上的 DHCP 模块。匹配报文
+ *          需通过 UDP 或 UDP-Lite 校验和检查；若首个匹配 pcb 设置了
+ *          SOF_REUSEADDR，广播/组播报文还会复制给所有同端口 pcb。最后回调
+ *          pcb->recv 上交数据，pcb 释放由回调负责；无人接收时回复 ICMP 端口
+ *          不可达。
  *
- * @param p pbuf to be demultiplexed to a UDP PCB.
- * @param inp network interface on which the datagram was received.
- *
+ * @param[in] p   收到的报文，payload 指向 IP 头
+ * @param[in] inp 接收该报文的网络接口
  */
 void udp_input(struct pbuf *p, struct netif *inp)
 {
@@ -445,22 +459,15 @@ end:
 }
 
 /**
- * Send data using UDP.
+ * @brief 向 pcb 中已连接的远端地址发送 UDP 数据。
  *
- * @param pcb UDP PCB used to send the data.
- * @param p chain of pbuf's to be sent.
+ * @details 直接以 pcb->remote_ip 与 pcb->remote_port 为目的地调用
+ *          udp_sendto()，因此要求 pcb 已通过 udp_connect() 连接。
  *
- * The datagram will be sent to the current remote_ip & remote_port
- * stored in pcb. If the pcb is not bound to a port, it will
- * automatically be bound to a random port.
+ * @param[in] pcb UDP 控制块
+ * @param[in] p   待发送的 pbuf 链
  *
- * @return lwIP error code.
- * - ERR_OK. Successful. No error occured.
- * - ERR_MEM. Out of memory.
- * - ERR_RTE. Could not find route to destination address.
- * - More errors could be returned by lower protocol layers.
- *
- * @see udp_disconnect() udp_sendto()
+ * @return lwIP 错误码，含义同 udp_sendto()
  */
 err_t udp_send(struct udp_pcb *pcb, struct pbuf *p)
 {
@@ -469,7 +476,19 @@ err_t udp_send(struct udp_pcb *pcb, struct pbuf *p)
 }
 
 #if LWIP_CHECKSUM_ON_COPY
-/** Same as udp_send() but with checksum
+/**
+ * @brief 带校验和的 udp_send() 版本。
+ *
+ * @details 仅在开启 LWIP_CHECKSUM_ON_COPY 时编译；把调用者的校验和信息连同
+ *          pcb 记录的远端地址一起转交 udp_sendto_chksum()，以便在拷贝数据时
+ *          顺带计算校验和。
+ *
+ * @param[in] pcb         UDP 控制块
+ * @param[in] p           待发送的 pbuf 链
+ * @param[in] have_chksum 非 0 表示调用者已提供部分校验和
+ * @param[in] chksum      调用者提供的部分校验和
+ *
+ * @return lwIP 错误码，含义同 udp_sendto()
  */
 err_t udp_send_chksum(struct udp_pcb *pcb, struct pbuf *p, u8_t have_chksum, u16_t chksum)
 {
@@ -479,21 +498,18 @@ err_t udp_send_chksum(struct udp_pcb *pcb, struct pbuf *p, u8_t have_chksum, u16
 #endif /* LWIP_CHECKSUM_ON_COPY */
 
 /**
- * Send data to a specified address using UDP.
+ * @brief 向指定地址和端口发送 UDP 数据。
  *
- * @param pcb UDP PCB used to send the data.
- * @param p chain of pbuf's to be sent.
- * @param dst_ip Destination IP address.
- * @param dst_port Destination UDP port.
+ * @details 通过 ip_route() 选择出口 netif（组播目的地址在开启 LWIP_IGMP 时
+ *          使用 pcb->multicast_ip 选路），找不到路由则返回 ERR_RTE，否则交给
+ *          udp_sendto_if() 完成实际发送。
  *
- * dst_ip & dst_port are expected to be in the same byte order as in the pcb.
+ * @param[in] pcb      UDP 控制块
+ * @param[in] p        待发送的 pbuf 链
+ * @param[in] dst_ip   目的 IP 地址，字节序与 pcb 中的地址一致
+ * @param[in] dst_port 目的 UDP 端口，字节序与 pcb 中的端口一致
  *
- * If the PCB already has a remote address association, it will
- * be restored after the data is sent.
- *
- * @return lwIP error code (@see udp_send for possible error codes)
- *
- * @see udp_disconnect() udp_send()
+ * @return ERR_OK 表示成功；无路由时返回 ERR_RTE；其余错误码见 udp_sendto_if()
  */
 err_t udp_sendto(struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *dst_ip, u16_t dst_port)
 {
@@ -501,7 +517,21 @@ err_t udp_sendto(struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *dst_ip, u16_t d
     return udp_sendto_chksum(pcb, p, dst_ip, dst_port, 0, 0);
 }
 
-/** Same as udp_sendto(), but with checksum */
+/**
+ * @brief 带校验和的 udp_sendto() 版本。
+ *
+ * @details 仅在开启 LWIP_CHECKSUM_ON_COPY 时编译；选路逻辑与 udp_sendto()
+ *          相同，最终调用 udp_sendto_if_chksum()。
+ *
+ * @param[in] pcb         UDP 控制块
+ * @param[in] p           待发送的 pbuf 链
+ * @param[in] dst_ip      目的 IP 地址
+ * @param[in] dst_port    目的 UDP 端口
+ * @param[in] have_chksum 非 0 表示调用者已提供部分校验和
+ * @param[in] chksum      调用者提供的部分校验和
+ *
+ * @return ERR_OK 表示成功；无路由时返回 ERR_RTE；其余错误码见 udp_sendto_if_chksum()
+ */
 err_t udp_sendto_chksum(struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *dst_ip, u16_t dst_port, u8_t have_chksum, u16_t chksum)
 {
 #endif /* LWIP_CHECKSUM_ON_COPY */
@@ -533,23 +563,19 @@ err_t udp_sendto_chksum(struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *dst_ip, 
 }
 
 /**
- * Send data to a specified address using UDP.
- * The netif used for sending can be specified.
+ * @brief 经指定网络接口发送 UDP 数据。
  *
- * This function exists mainly for DHCP, to be able to send UDP packets
- * on a netif that is still down.
+ * @details 主要供 DHCP 使用，使报文可以在尚未 up 的 netif 上发出。开启
+ *          LWIP_CHECKSUM_ON_COPY 时转调 udp_sendto_if_chksum()，否则执行实际
+ *          发送。
  *
- * @param pcb UDP PCB used to send the data.
- * @param p chain of pbuf's to be sent.
- * @param dst_ip Destination IP address.
- * @param dst_port Destination UDP port.
- * @param netif the netif used for sending.
+ * @param[in] pcb      UDP 控制块
+ * @param[in] p        待发送的 pbuf 链
+ * @param[in] dst_ip   目的 IP 地址
+ * @param[in] dst_port 目的 UDP 端口
+ * @param[in] netif    发送所用的网络接口
  *
- * dst_ip & dst_port are expected to be in the same byte order as in the pcb.
- *
- * @return lwIP error code (@see udp_send for possible error codes)
- *
- * @see udp_disconnect() udp_send()
+ * @return lwIP 错误码，含义见 udp_sendto_if_chksum()
  */
 err_t udp_sendto_if(struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *dst_ip, u16_t dst_port, struct netif *netif)
 {
@@ -557,7 +583,29 @@ err_t udp_sendto_if(struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *dst_ip, u16_
     return udp_sendto_if_chksum(pcb, p, dst_ip, dst_port, netif, 0, 0);
 }
 
-/** Same as udp_sendto_if(), but with checksum */
+/**
+ * @brief 经指定网络接口发送 UDP 数据，可附带调用者提供的校验和。
+ *
+ * @details 依次完成：广播目的地址的 SOF_BROADCAST 权限检查（不通过返回
+ *          ERR_VAL）；若 pcb 尚未绑定端口则先自动绑定；在 pbuf 头部腾出
+ *          UDP 头空间（空间不足时新分配一个 PBUF_RAM 头 pbuf 并挂到链首），
+ *          填写源/目的端口并先把校验和置 0；组播且允许环回时设置
+ *          PBUF_FLAG_MCASTLOOP；确定源地址（本地地址为 ANY 时取 netif 地址，
+ *          否则要求与 netif 当前地址一致，不一致返回 ERR_VAL）；最后按
+ *          UDP/UDP-Lite 计算校验和并调用 ip_output_if() 发出。
+ *
+ * @param[in] pcb         UDP 控制块
+ * @param[in] p           待发送的 pbuf 链
+ * @param[in] dst_ip      目的 IP 地址
+ * @param[in] dst_port    目的 UDP 端口
+ * @param[in] netif       发送所用的网络接口
+ * @param[in] have_chksum 非 0 表示调用者已提供部分校验和
+ * @param[in] chksum      调用者提供的部分校验和
+ *
+ * @return ERR_OK 表示成功；ERR_MEM 表示无法分配 UDP 头；ERR_VAL 表示广播
+ *         权限不足或本地地址与 netif 地址不符；ERR_USE 表示自动绑定端口失败；
+ *         其余为 ip_output_if() 返回的错误码
+ */
 err_t udp_sendto_if_chksum(
     struct udp_pcb *pcb, struct pbuf *p, ip_addr_t *dst_ip, u16_t dst_port, struct netif *netif, u8_t have_chksum, u16_t chksum)
 {
@@ -764,23 +812,20 @@ err_t udp_sendto_if_chksum(
 }
 
 /**
- * Bind an UDP PCB.
+ * @brief 把 UDP 控制块绑定到本地地址和端口。
  *
- * @param pcb UDP PCB to be bound with a local address ipaddr and port.
- * @param ipaddr local IP address to bind with. Use IP_ADDR_ANY to
- * bind to all local interfaces.
- * @param port local UDP port to bind with. Use 0 to automatically bind
- * to a random port between UDP_LOCAL_PORT_RANGE_START and
- * UDP_LOCAL_PORT_RANGE_END.
+ * @details 先检查是否重复绑定：同一 pcb 重复调用视为重新绑定；未开启
+ *          SO_REUSE 或双方都未设置 SOF_REUSEADDR 时，若已有 pcb 占用相同
+ *          本地地址（任一方为 ANY 也算冲突）和端口则返回 ERR_USE。端口为 0
+ *          时自动从本地端口范围分配，分配失败同样返回 ERR_USE。绑定成功后
+ *          更新 local_ip/local_port，并把 pcb 插入 udp_pcbs 链表（重新绑定时
+ *          不重复插入）。
  *
- * ipaddr & port are expected to be in the same byte order as in the pcb.
+ * @param[in,out] pcb    UDP 控制块
+ * @param[in]     ipaddr 本地 IP 地址，可为任意地址
+ * @param[in]     port   本地端口，0 表示自动分配
  *
- * @return lwIP error code.
- * - ERR_OK. Successful. No error occured.
- * - ERR_USE. The specified ipaddr and port are already bound to by
- * another UDP PCB.
- *
- * @see udp_disconnect()
+ * @return ERR_OK 表示成功；ERR_USE 表示端口已被占用或无可用端口
  */
 err_t udp_bind(struct udp_pcb *pcb, ip_addr_t *ipaddr, u16_t port)
 {
@@ -854,21 +899,17 @@ err_t udp_bind(struct udp_pcb *pcb, ip_addr_t *ipaddr, u16_t port)
 }
 
 /**
- * Connect an UDP PCB.
+ * @brief 把 UDP 控制块连接到远端地址和端口。
  *
- * This will associate the UDP PCB with the remote address.
+ * @details 若本地端口尚未绑定则先调用 udp_bind() 自动绑定；随后记录
+ *          remote_ip/remote_port、置位 UDP_FLAGS_CONNECTED，并把 pcb 插入
+ *          udp_pcbs 链表（若尚未在链表中），之后即可用 udp_send() 直接发送。
  *
- * @param pcb UDP PCB to be connected with remote address ipaddr and port.
- * @param ipaddr remote IP address to connect with.
- * @param port remote UDP port to connect with.
+ * @param[in,out] pcb    UDP 控制块
+ * @param[in]     ipaddr 远端 IP 地址
+ * @param[in]     port   远端 UDP 端口
  *
- * @return lwIP error code
- *
- * ipaddr & port are expected to be in the same byte order as in the pcb.
- *
- * The udp pcb is bound to a random local port if not already bound.
- *
- * @see udp_disconnect()
+ * @return ERR_OK 表示成功；自动绑定失败时返回 udp_bind() 的错误码
  */
 err_t udp_connect(struct udp_pcb *pcb, ip_addr_t *ipaddr, u16_t port)
 {
@@ -927,9 +968,12 @@ err_t udp_connect(struct udp_pcb *pcb, ip_addr_t *ipaddr, u16_t port)
 }
 
 /**
- * Disconnect a UDP PCB
+ * @brief 断开 UDP 控制块的远端连接。
  *
- * @param pcb the udp pcb to disconnect.
+ * @details 把 remote_ip 置为任意地址、remote_port 置 0，并清除
+ *          UDP_FLAGS_CONNECTED 标志；pcb 仍保留在 udp_pcbs 链表中。
+ *
+ * @param[in,out] pcb UDP 控制块
  */
 void udp_disconnect(struct udp_pcb *pcb)
 {
@@ -941,13 +985,14 @@ void udp_disconnect(struct udp_pcb *pcb)
 }
 
 /**
- * Set a receive callback for a UDP PCB
+ * @brief 为 UDP 控制块注册接收回调。
  *
- * This callback will be called when receiving a datagram for the pcb.
+ * @details 只保存回调函数指针与其用户参数，收到的数据报由 udp_input() 调用
+ *          该回调上交，回调负责释放传入的 pbuf。
  *
- * @param pcb the pcb for wich to set the recv callback
- * @param recv function pointer of the callback function
- * @param recv_arg additional argument to pass to the callback function
+ * @param[in,out] pcb      UDP 控制块
+ * @param[in]     recv     接收回调函数，可为 NULL 表示不接收
+ * @param[in]     recv_arg 传给回调的用户参数
  */
 void udp_recv(struct udp_pcb *pcb, udp_recv_fn recv, void *recv_arg)
 {
@@ -957,12 +1002,12 @@ void udp_recv(struct udp_pcb *pcb, udp_recv_fn recv, void *recv_arg)
 }
 
 /**
- * Remove an UDP PCB.
+ * @brief 移除并释放一个 UDP 控制块。
  *
- * @param pcb UDP PCB to be removed. The PCB is removed from the list of
- * UDP PCB's and the data structure is freed from memory.
+ * @details 先删除其 SNMP 索引，再从 udp_pcbs 链表中摘除（兼容位于表头和表
+ *          中间两种情况），最后把 pcb 归还到 MEMP_UDP_PCB 内存池。
  *
- * @see udp_new()
+ * @param[in] pcb 要移除的 UDP 控制块
  */
 void udp_remove(struct udp_pcb *pcb)
 {
@@ -989,12 +1034,13 @@ void udp_remove(struct udp_pcb *pcb)
 }
 
 /**
- * Create a UDP PCB.
+ * @brief 创建一个 UDP 控制块。
  *
- * @return The UDP PCB which was created. NULL if the PCB data structure
- * could not be allocated.
+ * @details 从 MEMP_UDP_PCB 池分配内存并清零；清零同时使 UDP-Lite 的
+ *          chksum_len 为 0，表示默认对整个数据报计算校验和（RFC 3828 推荐）。
+ *          最后把 TTL 初始化为 UDP_TTL。
  *
- * @see udp_remove()
+ * @return 新建的 UDP 控制块；内存池耗尽时返回 NULL
  */
 struct udp_pcb *udp_new(void)
 {
@@ -1016,9 +1062,12 @@ struct udp_pcb *udp_new(void)
 
 #if UDP_DEBUG
 /**
- * Print UDP header information for debug purposes.
+ * @brief 以调试格式打印 UDP 头各字段。
  *
- * @param udphdr pointer to the udp header in memory.
+ * @details 仅在 UDP_DEBUG 打开时编译，逐字段输出源端口、目的端口、长度和
+ *          校验和。
+ *
+ * @param[in] udphdr 指向内存中的 UDP 头
  */
 void udp_debug_print(struct udp_hdr *udphdr)
 {

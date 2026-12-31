@@ -18,7 +18,7 @@
  *
  * @file radix-tree.h
  * @author Pranavkumar Sawargaonkar (pranav.sawargaonkar@gmail.com)
- * @brief Interface for Radix Trees.
+ * @brief 基数树接口
  *
  * The header has been largely adapted from:
  * linux-xxx/include/linux/radix-tree.h
@@ -63,6 +63,16 @@
 #define RADIX_TREE_EXCEPTIONAL_ENTRY 2
 #define RADIX_TREE_EXCEPTIONAL_SHIFT 2
 
+/**
+ * @brief 判断指针是否为间接指针
+ *
+ * @param[in] ptr 待判断的指针
+ *
+ * @return 非 0 表示是间接指针（指向 radix_tree_node），0 表示是数据项
+ *
+ * @details 通过最低位标记判断；缩小结点时也用它标记结点的最后一个指针。
+ */
+
 static inline int radix_tree_is_indirect_ptr(void *ptr)
 {
     return (int)((uint64_t)ptr & RADIX_TREE_INDIRECT_PTR);
@@ -94,11 +104,14 @@ struct radix_tree_root {
     } while (0)
 
 /**
- * radix_tree_deref_retry   - check radix_tree_deref_slot
- * @arg:    pointer returned by radix_tree_deref_slot
- * Returns: 0 if retry is not required, otherwise retry is required
+ * @brief 判断解引用得到的槽位是否需要重试
  *
- * radix_tree_deref_retry must be used with radix_tree_deref_slot.
+ * @param[in] arg radix_tree_deref_slot 返回的指针
+ *
+ * @return 非 0 表示需要重试，0 表示可以直接使用
+ *
+ * @details 在 RCU 查找路径中，最低位被置位说明期间树结构发生了变化；
+ *          必须与 radix_tree_deref_slot 配合使用。
  */
 static inline int radix_tree_deref_retry(void *arg)
 {
@@ -106,9 +119,13 @@ static inline int radix_tree_deref_retry(void *arg)
 }
 
 /**
- * radix_tree_exceptional_entry - radix_tree_deref_slot gave exceptional entry?
- * @arg:    value returned by radix_tree_deref_slot
- * Returns: 0 if well-aligned pointer, non-0 if exceptional entry.
+ * @brief 判断槽位是否为异常项（exceptional entry）
+ *
+ * @param[in] arg radix_tree_deref_slot 返回的指针
+ *
+ * @return 非 0 表示是异常项，0 表示是正常对齐的指针
+ *
+ * @details 检查 bit1；异常项用于在同一棵树中存放 swap 项等非指针数据。
  */
 static inline int radix_tree_exceptional_entry(void *arg)
 {
@@ -117,9 +134,13 @@ static inline int radix_tree_exceptional_entry(void *arg)
 }
 
 /**
- * radix_tree_exception - radix_tree_deref_slot returned either exception?
- * @arg:    value returned by radix_tree_deref_slot
- * Returns: 0 if well-aligned pointer, non-0 if either kind of exception.
+ * @brief 判断槽位是否为任一类型的异常
+ *
+ * @param[in] arg radix_tree_deref_slot 返回的指针
+ *
+ * @return 非 0 表示是间接指针或异常项，0 表示是正常对齐的指针
+ *
+ * @details 同时检查 bit0 与 bit1。
  */
 static inline int radix_tree_exception(void *arg)
 {
@@ -137,18 +158,15 @@ uint64_t radix_tree_prev_hole(struct radix_tree_root *root, uint64_t index, uint
 void     radix_tree_init(void);
 
 /**
- * struct radix_tree_iter - radix tree iterator state
+ * @brief 基数树迭代器状态
  *
- * @index:  index of current slot
- * @next_index: next-to-last index for this chunk
- * @tags:   bit-mask for tag-iterating
+ * - index：当前槽位索引
+ * - next_index：当前块之后的下一个索引
+ * - tags：标签迭代时使用的位掩码
  *
- * This radix tree iterator works in terms of "chunks" of slots.  A chunk is a
- * subinterval of slots contained within one radix tree leaf node.  It is
- * described by a pointer to its first slot and a struct radix_tree_iter
- * which holds the chunk's position in the tree and its size.  For tagged
- * iteration radix_tree_iter also holds the slots' bit-mask for one chosen
- * radix tree tag.
+ * 迭代器以“块”为单位工作：一个块是某个叶子结点内一段连续的槽位，
+ * 由首槽位指针和本结构体（记录块在树中的位置与大小）共同描述；按标签
+ * 迭代时还额外保存所选标签的位掩码。
  */
 struct radix_tree_iter {
     uint64_t index;
@@ -161,11 +179,15 @@ struct radix_tree_iter {
 #define RADIX_TREE_ITER_CONTIG   0x0200 /* stop at first hole */
 
 /**
- * radix_tree_iter_init - initialize radix tree iterator
+ * @brief 初始化基数树迭代器
  *
- * @iter:   pointer to iterator state
- * @start:  iteration starting index
- * Returns: NULL
+ * @param[out] iter  迭代器状态
+ * @param[in]  start 迭代起始索引
+ *
+ * @return 恒为 NULL，用作遍历循环的初值
+ *
+ * @details index 置 0 以规避 next_index 回绕保护，next_index 置为 start；
+ *          tags 故意不初始化，由 radix_tree_next_chunk 在命中标签块时填写。
  */
 static inline void **radix_tree_iter_init(struct radix_tree_iter *iter, uint64_t start)
 {
@@ -183,25 +205,25 @@ static inline void **radix_tree_iter_init(struct radix_tree_iter *iter, uint64_t
 }
 
 /**
- * radix_tree_next_chunk - find next chunk of slots for iteration
+ * @brief 查找下一个可迭代的槽位块
  *
- * @root:   radix tree root
- * @iter:   iterator state
- * @flags:  RADIX_TREE_ITER_* flags and tag index
- * Returns: pointer to chunk first slot, or NULL if there no more left
+ * @param[in]     root  基数树根
+ * @param[in,out] iter  迭代器状态
+ * @param[in]     flags RADIX_TREE_ITER_* 标志与标签号
  *
- * This function looks up the next chunk in the radix tree starting from
- * @iter->next_index.  It returns a pointer to the chunk's first slot.
- * Also it fills @iter with data about chunk: position in the tree (index),
- * its end (next_index), and constructs a bit mask for tagged iterating (tags).
+ * @return 块首槽位指针；没有更多块时返回 NULL
+ *
+ * @details 从 iter->next_index 开始查找，并回填块的起始索引 index、结束
+ *          索引 next_index，以及按标签迭代所需的位掩码 tags。
  */
 void **radix_tree_next_chunk(struct radix_tree_root *root, struct radix_tree_iter *iter, unsigned flags);
 
 /**
- * radix_tree_chunk_size - get current chunk size
+ * @brief 取当前块的槽位数量
  *
- * @iter:   pointer to radix tree iterator
- * Returns: current chunk size
+ * @param[in] iter 迭代器状态
+ *
+ * @return next_index - index
  */
 static inline unsigned radix_tree_chunk_size(struct radix_tree_iter *iter)
 {
@@ -209,15 +231,17 @@ static inline unsigned radix_tree_chunk_size(struct radix_tree_iter *iter)
 }
 
 /**
- * radix_tree_next_slot - find next slot in chunk
+ * @brief 在当前块内查找下一个非空槽位
  *
- * @slot:   pointer to current slot
- * @iter:   pointer to interator state
- * @flags:  RADIX_TREE_ITER_*, should be constant
- * Returns: pointer to next slot, or NULL if there no more left
+ * @param[in]     slot  当前槽位指针
+ * @param[in,out] iter  迭代器状态，命中时更新 index
+ * @param[in]     flags RADIX_TREE_ITER_* 标志
  *
- * This function updates @iter->index in the case of a successful lookup.
- * For tagged lookup it also eats @iter->tags.
+ * @return 下一个非空槽位指针；块内没有更多槽位时返回 NULL
+ *
+ * @details 依次递增槽位并更新 index；若带有 RADIX_TREE_ITER_CONTIG 标志，
+ *          遇到空槽位即把 next_index 清 0，禁止跨块继续。当前实现只做
+ *          非标签查找。
  */
 static inline void **radix_tree_next_slot(void **slot, struct radix_tree_iter *iter, unsigned flags)
 {
@@ -242,68 +266,69 @@ static inline void **radix_tree_next_slot(void **slot, struct radix_tree_iter *i
 }
 
 /**
- * radix_tree_for_each_chunk - iterate over chunks
+ * @brief 按块遍历基数树
  *
- * @slot:   the void** variable for pointer to chunk first slot
- * @root:   the struct radix_tree_root pointer
- * @iter:   the struct radix_tree_iter pointer
- * @start:  iteration starting index
- * @flags:  RADIX_TREE_ITER_* and tag index
+ * @param slot  输出当前块首槽位指针的变量
+ * @param root  基数树根
+ * @param iter  迭代器状态
+ * @param start 迭代起始索引
+ * @param flags RADIX_TREE_ITER_* 标志与标签号
  *
- * Locks can be released and reacquired between iterations.
+ * @details 迭代之间可以释放并重新获取锁。
  */
 #define radix_tree_for_each_chunk(slot, root, iter, start, flags)                                                                                    \
     for (slot = radix_tree_iter_init(iter, start); (slot = radix_tree_next_chunk(root, iter, flags));)
 
 /**
- * radix_tree_for_each_chunk_slot - iterate over slots in one chunk
+ * @brief 遍历一个块内的各个槽位
  *
- * @slot:   the void** variable, at the beginning points to chunk first slot
- * @iter:   the struct radix_tree_iter pointer
- * @flags:  RADIX_TREE_ITER_*, should be constant
+ * @param slot  槽位指针变量，初值指向块首槽位
+ * @param iter  迭代器状态
+ * @param flags RADIX_TREE_ITER_* 标志，应为常量
  *
- * This macro is designed to be nested inside radix_tree_for_each_chunk().
- * @slot points to the radix tree slot, @iter->index contains its index.
+ * @details 设计为嵌套在 radix_tree_for_each_chunk 内使用；slot 指向基数树
+ *          槽位，iter->index 为其索引。
  */
 #define radix_tree_for_each_chunk_slot(slot, iter, flags) for (; slot; slot = radix_tree_next_slot(slot, iter, flags))
 
 /**
- * radix_tree_for_each_slot - iterate over non-empty slots
+ * @brief 遍历所有非空槽位
  *
- * @slot:   the void** variable for pointer to slot
- * @root:   the struct radix_tree_root pointer
- * @iter:   the struct radix_tree_iter pointer
- * @start:  iteration starting index
+ * @param slot  输出槽位指针的变量
+ * @param root  基数树根
+ * @param iter  迭代器状态
+ * @param start 迭代起始索引
  *
- * @slot points to radix tree slot, @iter->index contains its index.
+ * @details slot 指向基数树槽位，iter->index 为其索引。
  */
 #define radix_tree_for_each_slot(slot, root, iter, start)                                                                                            \
     for (slot = radix_tree_iter_init(iter, start); slot || (slot = radix_tree_next_chunk(root, iter, 0)); slot = radix_tree_next_slot(slot, iter, 0))
 
 /**
- * radix_tree_for_each_contig - iterate over contiguous slots
+ * @brief 遍历连续的非空槽位
  *
- * @slot:   the void** variable for pointer to slot
- * @root:   the struct radix_tree_root pointer
- * @iter:   the struct radix_tree_iter pointer
- * @start:  iteration starting index
+ * @param slot  输出槽位指针的变量
+ * @param root  基数树根
+ * @param iter  迭代器状态
+ * @param start 迭代起始索引
  *
- * @slot points to radix tree slot, @iter->index contains its index.
+ * @details 遇到第一个空槽位即停止，不会跨块继续；slot 指向基数树槽位，
+ *          iter->index 为其索引。
  */
 #define radix_tree_for_each_contig(slot, root, iter, start)                                                                                          \
     for (slot = radix_tree_iter_init(iter, start); slot || (slot = radix_tree_next_chunk(root, iter, RADIX_TREE_ITER_CONTIG));                       \
          slot = radix_tree_next_slot(slot, iter, RADIX_TREE_ITER_CONTIG))
 
 /**
- * radix_tree_for_each_tagged - iterate over tagged slots
+ * @brief 遍历带有指定标签的槽位
  *
- * @slot:   the void** variable for pointer to slot
- * @root:   the struct radix_tree_root pointer
- * @iter:   the struct radix_tree_iter pointer
- * @start:  iteration starting index
- * @tag:    tag index
+ * @param slot  输出槽位指针的变量
+ * @param root  基数树根
+ * @param iter  迭代器状态
+ * @param start 迭代起始索引
+ * @param tag   标签号
  *
- * @slot points to radix tree slot, @iter->index contains its index.
+ * @details slot 指向基数树槽位，iter->index 为其索引。
  */
 #define radix_tree_for_each_tagged(slot, root, iter, start, tag)                                                                                     \
     for (slot = radix_tree_iter_init(iter, start); slot || (slot = radix_tree_next_chunk(root, iter, RADIX_TREE_ITER_TAGGED | tag));                 \

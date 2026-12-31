@@ -1,7 +1,11 @@
-/*** WARNING - THIS CODE HAS NOT BEEN FINISHED! ***/
-/*** The original PPPD code is written in a way to require either the UNIX DES
-     encryption functions encrypt(3) and setkey(3) or the DES library libdes.
-     Since both is not included in lwIP, MSCHAP currently does not work! */
+/**
+ * @file chpms.c
+ * @brief MS-CHAP（Microsoft 挑战握手认证协议）响应计算实现。
+ *
+ * @warning THIS CODE HAS NOT BEEN FINISHED! 原 PPPD 代码要求使用 UNIX DES 的
+ *          encrypt(3)/setkey(3) 或 libdes 库，而 lwIP 未包含二者，因此
+ *          MSCHAP 当前无法工作。
+ */
 /*****************************************************************************
  * chpms.c - Network MicroSoft Challenge Handshake Authentication Protocol program file.
  *
@@ -127,6 +131,17 @@ static void ChallengeResponse(
 static void    ChapMS_NT(char *rchallenge, int rchallenge_len, char *secret, int secret_len, MS_ChapResponse *response);
 static uint8_t Get7Bits(uint8_t *input, int startBit);
 
+/**
+ * @brief 由 16 字节密码哈希计算 24 字节 MS-CHAP 响应。
+ *
+ * @details 将 16 字节 pwHash 放入 21 字节缓冲区（尾部补零），再拆成三个
+ *          7 字节 DES 密钥，分别对同一 8 字节 challenge 加密，拼接成
+ *          24 字节响应。
+ *
+ * @param[in]  challenge 8 字节挑战值。
+ * @param[in]  pwHash    16 字节密码哈希（NT 或 LANMan）。
+ * @param[out] response  24 字节响应缓冲区。
+ */
 static void ChallengeResponse(
     uint8_t *challenge, /* IN   8 octets */
     uint8_t *pwHash,    /* IN  16 octets */
@@ -151,6 +166,18 @@ static void ChallengeResponse(
 }
 
 #ifdef USE_CRYPT
+
+/**
+ * @brief 用 56 位 DES 密钥加密 8 字节明文。
+ *
+ * @details 先由 MakeKey() 把 7 字节密钥扩展为带奇偶校验位的 8 字节密钥；
+ *          本分支再经 Expand() 转为 64 字节位数组后调用 encrypt(3)，
+ *          最后用 Collapse() 还原为 8 字节密文。
+ *
+ * @param[in]  clear  8 字节明文。
+ * @param[in]  key    7 字节 DES 密钥（不含校验位）。
+ * @param[out] cipher 8 字节密文缓冲区。
+ */
 static void DesEncrypt(
     uint8_t *clear, /* IN  8 octets */
     uint8_t *key,   /* IN  7 octets */
@@ -182,6 +209,17 @@ static void DesEncrypt(
 
 #else /* USE_CRYPT */
 
+/**
+ * @brief 用 56 位 DES 密钥加密 8 字节明文。
+ *
+ * @details 先由 MakeKey() 把 7 字节密钥扩展为带奇偶校验位的 8 字节密钥；
+ *          本分支直接调用 libdes 的 des_set_key() 与 des_ecb_encrypt()
+ *          完成 ECB 加密。由于文件顶部定义了 USE_CRYPT，此分支当前不参与编译。
+ *
+ * @param[in]  clear  8 字节明文。
+ * @param[in]  key    7 字节 DES 密钥（不含校验位）。
+ * @param[out] cipher 8 字节密文缓冲区。
+ */
 static void DesEncrypt(
     uint8_t *clear, /* IN  8 octets */
     uint8_t *key,   /* IN  7 octets */
@@ -209,6 +247,17 @@ static void DesEncrypt(
 
 #endif /* USE_CRYPT */
 
+/**
+ * @brief 从位流中提取 7 位密钥片段。
+ *
+ * @details 从 input 的第 startBit 位开始取 7 位，结果放在返回值的高 7 位，
+ *          最低位清零，供 MakeKey() 组装带校验位的 DES 密钥。
+ *
+ * @param[in] input    密钥字节流。
+ * @param[in] startBit 起始位偏移。
+ *
+ * @return 高 7 位有效的密钥片段。
+ */
 static uint8_t Get7Bits(uint8_t *input, int startBit)
 {
     register uint32_t word;
@@ -223,9 +272,15 @@ static uint8_t Get7Bits(uint8_t *input, int startBit)
 
 #ifdef USE_CRYPT
 
-/* in == 8-byte string (expanded version of the 56-bit key)
- * out == 64-byte string where each byte is either 1 or 0
- * Note that the low-order "bit" is always ignored by by setkey()
+/**
+ * @brief 将 8 字节密钥展开为 64 个位字节。
+ *
+ * @details 每个输入字节按高位到低位拆成 8 个取值为 0/1 的字节，输出共
+ *          64 字节，以适配 encrypt(3)/setkey(3) 的位数组接口；每个字节的
+ *          最低位会被 setkey() 忽略。
+ *
+ * @param[in]  in  8 字节输入。
+ * @param[out] out 64 字节位数组。
  */
 static void Expand(uint8_t *in, uint8_t *out)
 {
@@ -243,7 +298,14 @@ static void Expand(uint8_t *in, uint8_t *out)
     }
 }
 
-/* The inverse of Expand
+/**
+ * @brief 将 64 个位字节压缩回 8 字节。
+ *
+ * @details 每 8 个 0/1 字节按高位到低位重新组合为一个字节，是 Expand()
+ *          的逆操作，用于把 encrypt(3) 的输出还原为密文。
+ *
+ * @param[in]  in  64 字节位数组。
+ * @param[out] out 8 字节输出。
  */
 static void Collapse(uint8_t *in, uint8_t *out)
 {
@@ -263,6 +325,16 @@ static void Collapse(uint8_t *in, uint8_t *out)
 }
 #endif
 
+/**
+ * @brief 将 56 位 DES 密钥扩展为 64 位带校验位的密钥。
+ *
+ * @details 按 0、7、14、…、49 的位偏移调用 Get7Bits() 取出 8 个 7 位片段，
+ *          组成 8 字节密钥；非 USE_CRYPT 分支还会调用 des_set_odd_parity()
+ *          设置奇校验位。
+ *
+ * @param[in]  key     7 字节、56 位密钥（缺少校验位）。
+ * @param[out] des_key 8 字节、64 位密钥（含校验位）。
+ */
 static void MakeKey(
     uint8_t *key, /* IN  56 bit DES key missing parity bits */
     uint8_t *des_key /* OUT 64 bit DES key with parity bits added */)
@@ -288,6 +360,19 @@ static void MakeKey(
 #endif
 }
 
+/**
+ * @brief 计算 MS-CHAP 的 NT 风格响应。
+ *
+ * @details 将 secret 逐字符扩展为 Unicode（低字节为原字符、高字节补零），
+ *          用 MD4 计算密码哈希，必要时按主机字节序调用 MDreverse() 调整
+ *          字节序，最后由 ChallengeResponse() 生成 24 字节 NTResp。
+ *
+ * @param[in]  rchallenge     8 字节挑战值。
+ * @param[in]  rchallenge_len 挑战值长度，本实现未使用。
+ * @param[in]  secret         明文密码。
+ * @param[in]  secret_len     密码字节数。
+ * @param[out] response       保存 NTResp 的响应结构。
+ */
 static void ChapMS_NT(char *rchallenge, int rchallenge_len, char *secret, int secret_len, MS_ChapResponse *response)
 {
     int        i;
@@ -325,6 +410,19 @@ static void ChapMS_NT(char *rchallenge, int rchallenge_len, char *secret, int se
 #ifdef MSLANMAN
 static uint8_t *StdText = (uint8_t *)"KGS!@#$%"; /* key from rasapi32.dll */
 
+/**
+ * @brief 计算 MS-CHAP 的 LANManager 风格响应。
+ *
+ * @details 将密码逐字符转为大写（LANMan 密码不区分大小写），以固定字符串
+ *          "KGS!@#$%" 为 DES 明文、密码前 14 字节为密钥计算 16 字节哈希，
+ *          再由 ChallengeResponse() 生成 24 字节 LANManResp。
+ *
+ * @param[in]  rchallenge     8 字节挑战值。
+ * @param[in]  rchallenge_len 挑战值长度，本实现未使用。
+ * @param[in]  secret         明文密码。
+ * @param[in]  secret_len     密码字节数。
+ * @param[out] response       保存 LANManResp 的响应结构。
+ */
 static void ChapMS_LANMan(char *rchallenge, int rchallenge_len, char *secret, int secret_len, MS_ChapResponse *response)
 {
     int     i;
@@ -344,6 +442,19 @@ static void ChapMS_LANMan(char *rchallenge, int rchallenge_len, char *secret, in
 }
 #endif
 
+/**
+ * @brief 生成 MS-CHAP 响应并写入 CHAP 状态。
+ *
+ * @details 清零响应结构后总是计算 NT 响应；启用 MSLANMAN 时同时计算
+ *          LANMan 响应，并根据全局 ms_lanman 选项设置 UseNT 标志。最终把
+ *          49 字节 MS_ChapResponse 复制到 cstate->response。
+ *
+ * @param[in,out] cstate         CHAP 状态，response/resp_length 被更新。
+ * @param[in]     rchallenge     8 字节挑战值。
+ * @param[in]     rchallenge_len 挑战值长度。
+ * @param[in]     secret         明文密码。
+ * @param[in]     secret_len     密码字节数。
+ */
 void ChapMS(chap_state *cstate, char *rchallenge, int rchallenge_len, char *secret, int secret_len)
 {
     MS_ChapResponse response;

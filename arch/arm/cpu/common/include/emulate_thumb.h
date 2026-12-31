@@ -25,7 +25,15 @@
 
 #include <vmm_types.h>
 
-/** Emulate Thumb instructions */
+/**
+ * @brief 模拟 Thumb 指令（尚未实现，直接挂起虚拟 CPU）
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param regs 虚拟 CPU 的寄存器上下文
+ * @param inst 待模拟的 Thumb 指令编码
+ * @return vcpu 为空或不是普通 VCPU 时返回 VMM_ERR_FAIL；
+ *         否则挂起该 VCPU 后返回 VMM_OK
+ */
 int emulate_thumb_inst(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t inst);
 
 #endif

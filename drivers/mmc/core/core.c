@@ -79,18 +79,16 @@ static LIST_HEAD(mmc_host_list);
 static uint32_t mmc_host_count;
 
 /**
- *  mmc_align_data_size - pads a transfer size to a more optimal value
- *  @card: the MMC card associated with the data transfer
- *  @size: original transfer size
+ * @brief 把传输长度按 4 字节向上对齐
  *
- *  Pads the original data size with a number of extra bytes in
- *  order to avoid controller bugs and/or performance hits
- *  (e.g. some controllers revert to PIO for certain sizes).
+ * @details 部分控制器在非 4 字节对齐的传输长度下会退化到 PIO 或触发
+ *          缺陷，因此统一把长度向上取整到 4 的倍数。当前实现不考虑
+ *          控制器差异，固定按 32 位对齐。
  *
- *  Returns the improved size, which might be unmodified.
+ * @param[in] card 参与传输的卡（本实现未使用）
+ * @param[in] size 原始传输字节数
  *
- *  Note that this function is only relevant when issuing a
- *  single scatter gather entry.
+ * @return 对齐后的字节数（可能大于原值）
  */
 uint32_t mmc_align_data_size(struct mmc_card *card, uint32_t size)
 {
@@ -104,6 +102,16 @@ uint32_t mmc_align_data_size(struct mmc_card *card, uint32_t size)
     return size;
 }
 
+/**
+ * @brief 把 host->ios 下发给主机控制器
+ *
+ * @details 若主机实现了 set_ios 回调则调用，否则返回不支持。内部函数，
+ *          供各 mmc_set_* 封装调用。
+ *
+ * @param[in] host MMC 主机控制器
+ *
+ * @return set_ios 的返回值；未实现回调时返回 VMM_ERR_NOTSUPP
+ */
 static int __mmc_set_ios(struct mmc_host *host)
 {
     if (host->ops.set_ios) {
@@ -113,6 +121,19 @@ static int __mmc_set_ios(struct mmc_host *host)
     return VMM_ERR_NOTSUPP;
 }
 
+/**
+ * @brief 设置总线时钟频率
+ *
+ * @details 非关闭状态下把目标频率夹在 [f_min, f_max] 区间内；随后把
+ *          频率与 disable 标志写入 ios 并下发。disable 为真时不夹取，
+ *          由控制器据此关闭时钟输出。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[in] clock 目标频率（Hz）
+ * @param[in] disable 是否关闭时钟
+ *
+ * @return set_ios 的结果，0 表示成功
+ */
 int mmc_set_clock(struct mmc_host *host, uint32_t clock, bool disable)
 {
     if (!disable) {
@@ -130,18 +151,47 @@ int mmc_set_clock(struct mmc_host *host, uint32_t clock, bool disable)
     return __mmc_set_ios(host);
 }
 
+/**
+ * @brief 设置总线位宽
+ *
+ * @details 更新 ios.bus_width 并下发；合法性由控制器检查。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[in] width 总线位宽（1/4/8）
+ *
+ * @return set_ios 的结果，0 表示成功
+ */
 int mmc_set_bus_width(struct mmc_host *host, uint32_t width)
 {
     host->ios.bus_width = width;
     return __mmc_set_ios(host);
 }
 
+/**
+ * @brief 设置信号电压
+ *
+ * @details 更新 ios.signal_voltage 并下发。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[in] voltage 目标信号电压
+ *
+ * @return set_ios 的结果，0 表示成功
+ */
 int mmc_set_signal_voltage(struct mmc_host *host, enum mmc_voltage voltage)
 {
     host->ios.signal_voltage = voltage;
     return __mmc_set_ios(host);
 }
 
+/**
+ * @brief 把信号电压枚举换算为毫伏
+ *
+ * @details 支持 0V、3.3V、1.8V、1.2V 四种取值，其余返回错误。
+ *
+ * @param[in] voltage 信号电压枚举
+ *
+ * @return 对应的毫伏数值；取值非法时返回 VMM_ERR_INVALID
+ */
 int mmc_signal_voltage_to_mv(enum mmc_voltage voltage)
 {
     switch (voltage) {
@@ -156,15 +206,23 @@ int mmc_signal_voltage_to_mv(enum mmc_voltage voltage)
 
         case MMC_SIGNAL_VOLTAGE_120:
             return 1200;
+        default:
+            break;
     }
 
     return VMM_ERR_INVALID;
 }
 
-/*
- * put the host in the initial state:
- * - turn on Vdd (card power supply)
- * - configure the bus width and clock to minimal values
+/**
+ * @brief 把主机置于初始化状态
+ *
+ * @details 先尝试 3.3V 信号电压，失败再退到 1.8V，两者都失败则返回
+ *          错误；随后把位宽设为 1 位、时钟设为最低（参数 1 会被夹到
+ *          f_min）。用于卡识别前的准备。
+ *
+ * @param[in] host MMC 主机控制器
+ *
+ * @return 0 表示成功，否则为电压设置或 set_ios 的错误码
  */
 int mmc_set_initial_state(struct mmc_host *host)
 {
@@ -187,6 +245,17 @@ int mmc_set_initial_state(struct mmc_host *host)
     return 0;
 }
 
+/**
+ * @brief 调用主机的卡初始化回调
+ *
+ * @details 主机实现 init_card 时调用之，否则视为成功（不要求所有主机
+ *          都提供该回调）。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[in] card 待初始化的卡
+ *
+ * @return 回调结果；未实现回调时返回 VMM_OK
+ */
 int mmc_init_card(struct mmc_host *host, struct mmc_card *card)
 {
     if (host->ops.init_card) {
@@ -196,6 +265,16 @@ int mmc_init_card(struct mmc_host *host, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 查询卡检测状态
+ *
+ * @details 主机实现 get_cd 时返回其检测结果；未实现时返回
+ *          VMM_ERR_NOTSUPP，调用方据此改用发送状态命令的方式判断。
+ *
+ * @param[in] host MMC 主机控制器
+ *
+ * @return 1 表示有卡、0 表示无卡；未实现时返回 VMM_ERR_NOTSUPP
+ */
 int mmc_getcd(struct mmc_host *host)
 {
     if (host->ops.get_cd) {
@@ -205,6 +284,16 @@ int mmc_getcd(struct mmc_host *host)
     return VMM_ERR_NOTSUPP;
 }
 
+/**
+ * @brief 执行主机调谐
+ *
+ * @details 主机实现 execute_tuning 时转调，否则返回不支持。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[in] opcode 调谐使用的命令码
+ *
+ * @return 调谐结果；未实现回调时返回 VMM_ERR_NOTSUPP
+ */
 int mmc_execute_tuning(struct mmc_host *host, uint32_t opcode)
 {
     if (host->ops.execute_tuning) {
@@ -214,6 +303,19 @@ int mmc_execute_tuning(struct mmc_host *host, uint32_t opcode)
     return VMM_ERR_NOTSUPP;
 }
 
+/**
+ * @brief 通过主机控制器发送命令
+ *
+ * @details 未实现 send_cmd 回调时直接返回失败。开启 CONFIG_MMC_TRACE
+ *          时会打印命令参数、响应内容（R2 还会按字节倒序转储）以及
+ *          返回值；否则仅转调 send_cmd。backup 变量在此分支中未被使用。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[in,out] cmd 命令与响应
+ * @param[in] data 数据传输描述，可为 NULL
+ *
+ * @return send_cmd 的返回值；无回调时返回 VMM_ERR_FAIL
+ */
 int mmc_send_cmd(struct mmc_host *host, struct mmc_cmd *cmd, struct mmc_data *data)
 {
     int             ret;
@@ -285,6 +387,25 @@ int mmc_send_cmd(struct mmc_host *host, struct mmc_cmd *cmd, struct mmc_data *da
     return ret;
 }
 
+/**
+ * @brief 轮询发送 SEND_STATUS 直到卡就绪
+ *
+ * @details 非 SPI 模式下以 card->rca << 16 作为参数。循环发送命令：
+ *          成功且响应显示可接收数据并不处于编程状态时break；响应中的
+ *          错误位被置位时立即返回失败；发送失败则重试，重试 5 次后
+ *          返回错误。每次间隔 1ms，最多循环 timeout 次。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[in] card 目标卡
+ * @param[in] timeout 最大轮询次数
+ *
+ * @return VMM_OK 表示就绪；状态错误或重试耗尽返回相应错误码，
+ *         轮询结束仍未就绪返回 VMM_ERR_TIMEDOUT
+ *
+ * @note 循环条件为 while (timeout--)，成功 break 时 timeout 可能正好为
+ *       0，此时会被后面的 timeout <= 0 误判为超时；属代码现状，本批
+ *       仅登记不改。
+ */
 int mmc_send_status(struct mmc_host *host, struct mmc_card *card, int timeout)
 {
     struct mmc_cmd cmd;
@@ -330,6 +451,16 @@ int mmc_send_status(struct mmc_host *host, struct mmc_card *card, int timeout)
     return VMM_OK;
 }
 
+/**
+ * @brief 发送 GO_IDLE_STATE 使卡进入空闲状态
+ *
+ * @details 先延时 1ms 等待电源稳定，发送无响应命令 CMD0（参数 0），
+ *          成功后再延时 2ms 让卡完成状态切换。
+ *
+ * @param[in] host MMC 主机控制器
+ *
+ * @return 0 表示成功，否则为命令发送错误码
+ */
 int mmc_go_idle(struct mmc_host *host)
 {
     int            err;
@@ -352,6 +483,17 @@ int mmc_go_idle(struct mmc_host *host)
     return VMM_OK;
 }
 
+/**
+ * @brief 处理卡拔出（或强制卸载）
+ *
+ * @details host 为空返回失败；无卡时视为成功。有卡时若已注册块设备
+ *          则先注销再释放，随后释放卡结构并清空 host->card。
+ *
+ * @param[in] host MMC 主机控制器
+ *
+ * @return VMM_OK 表示完成（含本来无卡的情形），VMM_ERR_FAIL 表示
+ *         host 为空
+ */
 static int __mmc_detect_card_removed(struct mmc_host *host)
 {
     int rc = VMM_OK;
@@ -381,6 +523,16 @@ unplug_done:
     return rc;
 }
 
+/**
+ * @brief 依次尝试按 SDIO、SD/MMC 顺序识别新插入的卡
+ *
+ * @details 先尝试 SDIO 功能初始化，成功即返回；否则尝试 SD/MMC 初始化，
+ *          成功返回；两者都失败返回 IO 错误。
+ *
+ * @param[in] host MMC 主机控制器
+ *
+ * @return 0 表示识别并挂接成功，VMM_ERR_IO 表示两种方式都失败
+ */
 static int __mmc_detect_card_inserted(struct mmc_host *host)
 {
     /* SDIO probe followed by SD and MMC probe */
@@ -395,6 +547,16 @@ static int __mmc_detect_card_inserted(struct mmc_host *host)
     return VMM_ERR_IO;
 }
 
+/**
+ * @brief 检查并处理卡的插拔变化
+ *
+ * @details 读取卡检测状态 rc。已有卡时：若主机不支持检测（NOTSUPP），
+ *          用 SEND_STATUS 探测，失败即认为卡已拔出；若检测为无卡则
+ *          直接卸载。无卡时：主机不支持检测或检测到有卡，则尝试挂接
+ *          新卡。调用者需持有 host->lock。
+ *
+ * @param[in] host MMC 主机控制器
+ */
 static void __mmc_detect_card_change(struct mmc_host *host)
 {
     int rc, timeout = 1000;
@@ -420,6 +582,16 @@ static void __mmc_detect_card_change(struct mmc_host *host)
     }
 }
 
+/**
+ * @brief 块层工作项：检测卡变化并按需重新排程
+ *
+ * @details 在 host->lock 保护下执行一次插拔检测；若主机声明
+ *          MMC_CAP_NEEDS_POLL，则重新启动 1 秒的轮询定时器，形成周期
+ *          检测。
+ *
+ * @param[in] brq 块请求队列（未使用）
+ * @param[in] private mmc_host 指针
+ */
 static void mmc_host_poll(vmm_block_request_queue_t *brq, void *private)
 {
     struct mmc_host *host = private;
@@ -434,6 +606,14 @@ static void mmc_host_poll(vmm_block_request_queue_t *brq, void *private)
     }
 }
 
+/**
+ * @brief 轮询定时器到期回调
+ *
+ * @details 由定时器事件反查 mmc_host，并把 mmc_host_poll 投递到块请求
+ *          队列的工作上下文执行，避免在定时器上下文里操作卡。
+ *
+ * @param[in] ev 到期的定时器事件
+ */
 static void mmc_host_poll_event_handler(vmm_timer_event_t *ev)
 {
     struct mmc_host *host = container_of(ev, struct mmc_host, poll_ev);
@@ -441,6 +621,18 @@ static void mmc_host_poll_event_handler(vmm_timer_event_t *ev)
     vmm_block_request_queue_queue_work(host->brq, mmc_host_poll, host);
 }
 
+/**
+ * @brief 块层读请求处理
+ *
+ * @details 在 host->lock 保护下调用 __mmc_sd_bread 读取请求的 LBA 与
+ *          块数；读出的块数与请求块数一致才算成功。
+ *
+ * @param[in] brq 块请求队列（未使用）
+ * @param[in] r 块请求
+ * @param[in] private mmc_host 指针
+ *
+ * @return VMM_OK 表示全部块读取成功，否则返回 VMM_ERR_IO
+ */
 static int mmc_block_request_queue_read(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     uint32_t         cnt;
@@ -461,6 +653,18 @@ static int mmc_block_request_queue_read(vmm_block_request_queue_t *brq, vmm_requ
     return rc;
 }
 
+/**
+ * @brief 块层写请求处理
+ *
+ * @details 在 host->lock 保护下调用 __mmc_sd_bwrite 写入请求的 LBA 与
+ *          块数；写出的块数与请求块数一致才算成功。
+ *
+ * @param[in] brq 块请求队列（未使用）
+ * @param[in] r 块请求
+ * @param[in] private mmc_host 指针
+ *
+ * @return VMM_OK 表示全部块写入成功，否则返回 VMM_ERR_IO
+ */
 static int mmc_block_request_queue_write(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     uint32_t         cnt;
@@ -481,17 +685,48 @@ static int mmc_block_request_queue_write(vmm_block_request_queue_t *brq, vmm_req
     return rc;
 }
 
+/**
+ * @brief 块层请求中止处理
+ *
+ * @details 当前实现为空操作，直接返回成功。
+ *
+ * @param[in] brq 块请求队列（未使用）
+ * @param[in] r 待中止请求（未使用）
+ * @param[in] private 私有数据（未使用）
+ *
+ * @return 恒返回 VMM_OK
+ */
 static int mmc_block_request_queue_abort(vmm_block_request_queue_t *brq, vmm_request_t *r, void *private)
 {
     /* Nothing to do here. */
     return VMM_OK;
 }
 
+/**
+ * @brief 块层缓存刷新处理
+ *
+ * @details 当前实现为空操作；MMC 写请求已在写路径中等待完成，无需额外
+ *          刷新。
+ *
+ * @param[in] brq 块请求队列（未使用）
+ * @param[in] private 私有数据（未使用）
+ */
 static void mmc_block_request_queue_flush(vmm_block_request_queue_t *brq, void *private)
 {
     /* Nothing to do here. */
 }
 
+/**
+ * @brief 安排一次延时卡检测
+ *
+ * @details 启动 host->poll_ev 定时器，在 msecs 毫秒后触发轮询工作项。
+ *          GPIO 卡检测中断即通过该接口做消抖后的检测。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[in] msecs 延时毫秒数
+ *
+ * @return 定时器启动结果，0 表示成功；host 为空时返回 VMM_ERR_FAIL
+ */
 int mmc_detect_card_change(struct mmc_host *host, uint64_t msecs)
 {
     if (!host) {
@@ -503,6 +738,18 @@ int mmc_detect_card_change(struct mmc_host *host, uint64_t msecs)
 
 VMM_ERR_XPORT_SYMBOL(mmc_detect_card_change);
 
+/**
+ * @brief 分配并初始化一个 MMC 主机控制器
+ *
+ * @details 一次性分配 mmc_host 与 extra 字节私有区并清零；初始化链表
+ *          节点、关联设备、槽位互斥与 CD 中断号（置为无效）、轮询定时
+ *          器事件（回调为 mmc_host_poll_event_handler）以及主机互斥锁。
+ *
+ * @param[in] extra 紧随 mmc_host 之后的私有数据字节数
+ * @param[in] dev 关联的设备
+ *
+ * @return 成功返回 host 指针；内存不足返回 NULL
+ */
 struct mmc_host *mmc_alloc_host(int extra, vmm_device_t *dev)
 {
     struct mmc_host *host;
@@ -535,6 +782,20 @@ static vmm_block_request_queue_ops_t mmc_rq_ops = {
     .abort = mmc_block_request_queue_abort,
     .flush = mmc_block_request_queue_flush};
 
+/**
+ * @brief 注册 MMC 主机到核心框架
+ *
+ * @details 校验 host 非空且未注册，补全默认最大块数与 LEGACY 能力，
+ *          并按 8 位蕴含 4/1 位、4 位蕴含 1 位的规则展开能力位；若连
+ *          1 位都不支持则失败。调用主机 init 回调后，在全局互斥保护下
+ *          以 "mmcN" 创建块请求队列并加入主机链表。随后立即尝试挂接
+ *          卡（失败视为无卡而忽略），必要时启动 1 秒轮询。
+ *
+ * @param[in] host MMC 主机控制器
+ *
+ * @return VMM_OK 表示成功；参数非法、能力不足、init 失败或队列创建
+ *         失败时返回相应错误码
+ */
 int mmc_add_host(struct mmc_host *host)
 {
     int  rc;
@@ -605,6 +866,15 @@ int mmc_add_host(struct mmc_host *host)
 
 VMM_ERR_XPORT_SYMBOL(mmc_add_host);
 
+/**
+ * @brief 从核心框架注销 MMC 主机
+ *
+ * @details host 为空或未注册时直接返回；否则停止轮询定时器，在
+ *          host->lock 下卸载当前卡，再在全局互斥保护下从链表移除、
+ *          计数减一并销毁块请求队列。
+ *
+ * @param[in] host MMC 主机控制器
+ */
 void mmc_remove_host(struct mmc_host *host)
 {
     if (!host || !host->brq) {
@@ -630,6 +900,14 @@ void mmc_remove_host(struct mmc_host *host)
 
 VMM_ERR_XPORT_SYMBOL(mmc_remove_host);
 
+/**
+ * @brief 释放 MMC 主机控制器内存
+ *
+ * @details host 为空时直接返回；否则调用 vmm_free 释放。调用前应先
+ *          通过 mmc_remove_host 完成注销。
+ *
+ * @param[in] host MMC 主机控制器
+ */
 void mmc_free_host(struct mmc_host *host)
 {
     if (!host) {
@@ -641,6 +919,13 @@ void mmc_free_host(struct mmc_host *host)
 
 VMM_ERR_XPORT_SYMBOL(mmc_free_host);
 
+/**
+ * @brief 核心模块初始化入口
+ *
+ * @details 向设备模型注册 sdio 总线；注册失败时打印错误并返回。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
 static int __init mmc_core_init(void)
 {
     int rc;
@@ -655,6 +940,11 @@ static int __init mmc_core_init(void)
     return VMM_OK;
 }
 
+/**
+ * @brief 核心模块卸载入口
+ *
+ * @details 注销 sdio 总线，失败时仅打印错误而不中断卸载流程。
+ */
 static void __exit mmc_core_exit(void)
 {
     int rc;

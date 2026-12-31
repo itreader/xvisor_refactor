@@ -18,14 +18,22 @@
  *
  * @file cpu_proc.S
  * @author Anup Patel (anup@brainfault.org)
- * @brief Low-level implementation of CPU specific quirky functions
+ * @brief CPU 相关的底层特殊函数
+ *
+ * @details 提供 SMP ID 的读取/设置，以及孤立的 VCPU 抢占处理入口。
+ *          SMP ID 保存在每 CPU 的 scratch 暂存区中。
  */
 
 #include <riscv_asm.h>
 
 #ifdef CONFIG_SMP
-	/* 
-	 * Retrive SMP ID of current processor
+	/**
+	 * @brief 获取当前处理器的 SMP ID
+	 *
+	 * @return a0 返回当前处理器的 SMP ID
+	 *
+	 * @details 通过 sscratch 取得 scratch 暂存区，再读取其中的
+	 *          SMP ID 字段；tp 寄存器会被临时保存和恢复。
 	 */
 	.globl arch_smp_id
 arch_smp_id:
@@ -37,8 +45,10 @@ arch_smp_id:
 	addi	sp, sp, __SIZEOF_POINTER__
 	ret
 
-	/*
-	 * Setup SMP ID of current processor
+	/**
+	 * @brief 设置当前处理器的 SMP ID
+	 *
+	 * @param a0 要写入的 SMP ID
 	 */
 	.globl proc_setup_smp_id
 proc_setup_smp_id:
@@ -47,6 +57,12 @@ proc_setup_smp_id:
 	ret
 #endif
 
+	/**
+	 * @brief 处理孤立的 VCPU 抢占
+	 *
+	 * @details 向地址 0 写入 0，故意触发异常，用于暴露
+	 *          非法或孤立的抢占路径。
+	 */
 	.globl arch_vcpu_preempt_orphan
 arch_vcpu_preempt_orphan:
 	REG_S	zero, (zero)

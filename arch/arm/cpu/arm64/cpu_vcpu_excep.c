@@ -35,6 +35,22 @@
 #include <emulate_arm.h>
 #include <emulate_thumb.h>
 
+/**
+ * @brief 为客户机故障 IPA 建立 Stage-2 按需映射
+ *
+ * @param vcpu 触发 Stage-2 转换故障的虚拟 CPU，用于取得其 Guest 与 Stage-2 页表
+ * @param regs 虚拟 CPU 的通用寄存器上下文（本函数未使用）
+ * @param fipa 由 HPFAR_EL2 与 FAR_EL2 组合得到的故障 IPA
+ *
+ * @details 先按 L3 块大小在 Guest 内存区域中查找 fipa 对应的宿主物理地址，
+ *          并要求可用长度不小于 L3 块大小；若命中区域为 RAM/ROM，则继续尝试
+ *          L2、L1 的更大块映射，以便用更少页表项覆盖更大区域。随后由区域
+ *          标志推导 Stage-2 页属性并调用 mmu_map_page() 建页。SMP 客户机中
+ *          多个 VCPU 可能同时映射同一区域导致建页失败，此时用 mmu_get_page()
+ *          复查该页，若已被映射则同样视为成功。
+ * @return 建页成功（或已被其它 VCPU 建好）返回 VMM_OK；区域查找失败返回底层
+ *         错误码，覆盖长度不足返回 VMM_ERR_FAIL，复查失败返回复查错误码
+ */
 static int cpu_vcpu_stage2_map(vmm_vcpu_t *vcpu, arch_regs_t *regs, physical_addr_t fipa)
 {
     int             rc, rc1;
@@ -115,6 +131,19 @@ static int cpu_vcpu_stage2_map(vmm_vcpu_t *vcpu, arch_regs_t *regs, physical_add
     return rc;
 }
 
+/**
+ * @brief 处理 Stage-2 指令中止异常
+ *
+ * @param vcpu 触发异常的虚拟 CPU
+ * @param regs 虚拟 CPU 的通用寄存器上下文
+ * @param il 触发异常的指令长度标志（本函数未使用）
+ * @param iss ESR_EL2 的 ISS 字段，取其 FSC 判断故障类型
+ * @param fipa 硬件捕获的故障 IPA
+ *
+ * @details ISS 的 FSC 为 Level1/2/3 转换故障时调用 cpu_vcpu_stage2_map()
+ *          为该 IPA 建立 Stage-2 映射，其余故障类型不做处理。
+ * @return 转换故障返回 Stage-2 建页结果；其它故障类型返回 VMM_ERR_FAIL
+ */
 int cpu_vcpu_inst_abort(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32_t iss, physical_addr_t fipa)
 {
     switch (iss & ISS_ABORT_FSC_MASK) {
@@ -130,6 +159,25 @@ int cpu_vcpu_inst_abort(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32
     return VMM_ERR_FAIL;
 }
 
+/**
+ * @brief 处理 Stage-2 数据中止异常
+ *
+ * @param vcpu 触发异常的虚拟 CPU
+ * @param regs 虚拟 CPU 的通用寄存器上下文，提供 pc 与 pstate 用于取指和判断指令集
+ * @param il 触发异常的指令长度标志，传递给 load/store 模拟例程
+ * @param iss ESR_EL2 的 ISS 字段，其 FSC 判断故障类型，ISV/WNR 判断访问方向
+ * @param fipa 硬件捕获的故障 IPA
+ *
+ * @details Level1/2/3 转换故障走 cpu_vcpu_stage2_map() 建页；Level1/2/3 访问
+ *          故障中若 ISV 为 0（硬件未给出有效指令信息），先用
+ *          virtualAddr_to_physicalAddr_at() 对 regs->pc 做 Stage1/2 翻译，
+ *          从 PAR_EL1 取回指令物理地址并读出该指令，按 pstate 的 Thumb 标志
+ *          交给 emulate_thumb_inst()/emulate_arm_inst() 模拟；ISV 有效时按
+ *          WNR 位分别转调 cpu_vcpu_emulate_store()/cpu_vcpu_emulate_load()。
+ *          其它故障类型打印未处理的 FSC 后返回失败。
+ * @return 处理成功返回被转调例程的结果（通常为 VMM_OK）；指令读取失败、
+ *         建页失败或故障类型未处理返回 VMM_ERR_FAIL 或底层错误码
+ */
 int cpu_vcpu_data_abort(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32_t iss, physical_addr_t fipa)
 {
     uint32_t        read_count, inst;

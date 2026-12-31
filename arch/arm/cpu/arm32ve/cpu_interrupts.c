@@ -18,7 +18,11 @@
  *
  * @file cpu_interrupts.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief source code for handling cpu interrupts
+ * @brief CPU 异常与中断处理实现
+ *
+ * @details 提供向量表（_start_vect）各级 C 处理入口：普通异常一律打印
+ *          HSR/HPFAR/HIFAR/HDFAR 与寄存器现场后停机；Hyp 陷阱按 HSR 的
+ *          EC 字段分派到具体指令模拟例程；IRQ/FIQ 转发给宿主中断框架。
  */
 
 #include <cpu_inline_asm.h>
@@ -31,6 +35,14 @@
 #include <vmm_smp.h>
 #include <vmm_stdio.h>
 
+/**
+ * @brief 未定义指令异常处理入口
+ *
+ * @param regs 异常时刻的 ARM 寄存器现场，用于打印用户态上下文
+ *
+ * @details 该异常不应发生于正常运行，故打印当前 vCPU 与 HSR、HPFAR、
+ *          HIFAR、HDFAR 等状态后调用 vmm_panic() 停机，不会返回。
+ */
 void do_undef_inst(arch_regs_t *regs)
 {
     vmm_vcpu_t *vcpu = vmm_scheduler_current_vcpu();
@@ -44,6 +56,15 @@ void do_undef_inst(arch_regs_t *regs)
     vmm_panic("%s: please reboot ...\n", __func__);
 }
 
+/**
+ * @brief 软件中断（SWI/SVC）异常处理入口
+ *
+ * @param regs 异常时刻的 ARM 寄存器现场，用于判断运行模式并在异常路径
+ *             下打印用户态上下文
+ *
+ * @details 处于 Hypervisor 模式时视为主动让出 CPU，交由调度器抢占孤儿
+ *          vCPU；否则属于非预期异常，打印状态后调用 vmm_panic() 停机。
+ */
 void do_soft_irq(arch_regs_t *regs)
 {
     vmm_vcpu_t *vcpu;
@@ -64,6 +85,15 @@ void do_soft_irq(arch_regs_t *regs)
     }
 }
 
+/**
+ * @brief 取指预取异常（Prefetch Abort）处理入口
+ *
+ * @param regs 异常时刻的 ARM 寄存器现场，用于打印用户态上下文
+ *
+ * @details Hypervisor 自身不应产生该异常，故打印当前 vCPU 与 HSR、HPFAR、
+ *          HIFAR、HDFAR 后调用 vmm_panic() 停机，不会返回。客户机引起的
+ *          Stage2 取指异常由 do_hyp_trap() 处理。
+ */
 void do_prefetch_abort(arch_regs_t *regs)
 {
     vmm_vcpu_t *vcpu = vmm_scheduler_current_vcpu();
@@ -77,6 +107,15 @@ void do_prefetch_abort(arch_regs_t *regs)
     vmm_panic("%s: please reboot ...\n", __func__);
 }
 
+/**
+ * @brief 数据访问异常（Data Abort）处理入口
+ *
+ * @param regs 异常时刻的 ARM 寄存器现场，用于打印用户态上下文
+ *
+ * @details Hypervisor 自身不应产生该异常，故打印当前 vCPU 与 HSR、HPFAR、
+ *          HIFAR、HDFAR 后调用 vmm_panic() 停机，不会返回。客户机引起的
+ *          Stage2 数据异常由 do_hyp_trap() 处理。
+ */
 void do_data_abort(arch_regs_t *regs)
 {
     vmm_vcpu_t *vcpu = vmm_scheduler_current_vcpu();
@@ -90,6 +129,19 @@ void do_data_abort(arch_regs_t *regs)
     vmm_panic("%s: please reboot ...\n", __func__);
 }
 
+/**
+ * @brief Hyp 陷阱（Hyp Trap）统一处理入口
+ *
+ * @param regs 陷入 Hyp 模式时的 ARM 寄存器现场，用于判断运行模式，并
+ *             传递给各指令模拟例程读写
+ *
+ * @details 读取 HSR 并拆分出 EC、IL、ISS 三个字段，按 EC 分派到对应的
+ *          客户机指令模拟或 Stage2 异常处理例程；客户机异常还会由 HPFAR
+ *          与 HIFAR/HDFAR 拼出引发异常的最终物理地址。进入分派前后分别
+ *          调用 vmm_scheduler_irq_enter() 与 vmm_scheduler_irq_exit()。
+ *          若模拟返回失败则打印异常信息并停止该 vCPU（已停止的除外）；
+ *          Hypervisor 自身模式下的陷阱视为致命错误直接停机。
+ */
 void do_hyp_trap(arch_regs_t *regs)
 {
     int             rc = VMM_OK;
@@ -238,6 +290,14 @@ void do_hyp_trap(arch_regs_t *regs)
     vmm_scheduler_irq_exit(regs);
 }
 
+/**
+ * @brief 外部中断请求（IRQ）处理入口
+ *
+ * @param regs 中断时刻的 ARM 寄存器现场，供调度器保存与恢复中断上下文
+ *
+ * @details 以非虚拟中断方式进入中断上下文，执行本 CPU 的宿主外部 IRQ
+ *          处理链，随后退出中断上下文。
+ */
 void do_irq(arch_regs_t *regs)
 {
     vmm_scheduler_irq_enter(regs, FALSE);
@@ -247,6 +307,14 @@ void do_irq(arch_regs_t *regs)
     vmm_scheduler_irq_exit(regs);
 }
 
+/**
+ * @brief 快速中断请求（FIQ）处理入口
+ *
+ * @param regs 中断时刻的 ARM 寄存器现场，供调度器保存与恢复中断上下文
+ *
+ * @details 以非虚拟中断方式进入中断上下文，执行本 CPU 的宿主外部 FIQ
+ *          处理链，随后退出中断上下文。
+ */
 void do_fiq(arch_regs_t *regs)
 {
     vmm_scheduler_irq_enter(regs, FALSE);
@@ -256,6 +324,14 @@ void do_fiq(arch_regs_t *regs)
     vmm_scheduler_irq_exit(regs);
 }
 
+/**
+ * @brief 初始化 Hyp 模式的异常向量表
+ *
+ * @return 恒返回 VMM_OK
+ *
+ * @details 将 HVBAR 指向 Hypervisor 自身的向量表 _start_vect，使后续
+ *          陷入 Hyp 模式的异常由本文件的处理入口接手。
+ */
 int __cpuinit arch_cpu_irq_setup(void)
 {
     extern uint32_t _start_vect[];

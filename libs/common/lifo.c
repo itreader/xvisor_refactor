@@ -18,13 +18,28 @@
  *
  * @file lifo.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief source file for generic last-in-first-out queue.
+ * @brief 通用后进先出 (LIFO) 队列实现
  */
 
 #include <libs/lifo.h>
 #include <libs/stringlib.h>
 #include <vmm_error.h>
 #include <vmm_heap.h>
+
+/**
+ * @brief 创建后进先出 (LIFO) 队列
+ *
+ * @details 分别分配队列描述符与元素存储区, 清零后初始化自旋锁,
+ *          把栈顶位置和已存元素个数置 0。
+ *
+ * @param[in] element_size 单个元素的字节数
+ * @param[in] element_count 队列可容纳的元素个数
+ *
+ * @return 成功时返回队列指针; 参数为 0 或内存不足时返回 NULL
+ *
+ * @note element_size * element_count 以 uint32_t 计算, 两个参数都很大时
+ *       会溢出, 导致分配到的空间小于实际需要。属代码现状，本批仅登记不改。
+ */
 
 struct lifo *lifo_alloc(uint32_t element_size, uint32_t element_count)
 {
@@ -57,6 +72,17 @@ struct lifo *lifo_alloc(uint32_t element_size, uint32_t element_count)
     return l;
 }
 
+/**
+ * @brief 销毁 LIFO 队列并释放其占用的内存
+ *
+ * @param[in] l 待销毁的队列
+ *
+ * @return 恒返回 VMM_OK
+ *
+ * @note 未检查 l 是否为 NULL, 传入 NULL 会解引用空指针。
+ *       属代码现状，本批仅登记不改。
+ */
+
 int lifo_free(struct lifo *l)
 {
     vmm_free(l->elements);
@@ -66,6 +92,14 @@ int lifo_free(struct lifo *l)
 }
 
 #define __lifo_isempty(l) (((l)->avail_count) ? FALSE : TRUE)
+
+/**
+ * @brief 判断 LIFO 队列是否为空
+ *
+ * @param[in] l 目标队列
+ *
+ * @return 队列为空或 l 为 NULL 时返回 TRUE, 否则返回 FALSE
+ */
 
 bool lifo_isempty(struct lifo *l)
 {
@@ -85,6 +119,14 @@ bool lifo_isempty(struct lifo *l)
 
 #define __lifo_isfull(l) (((l)->avail_count >= (l)->element_count) ? TRUE : FALSE)
 
+/**
+ * @brief 判断 LIFO 队列是否已满
+ *
+ * @param[in] l 目标队列
+ *
+ * @return 已存元素数达到容量时返回 TRUE; 未满或 l 为 NULL 时返回 FALSE
+ */
+
 bool lifo_isfull(struct lifo *l)
 {
     bool        ret;
@@ -100,6 +142,20 @@ bool lifo_isfull(struct lifo *l)
 
     return ret;
 }
+
+/**
+ * @brief 把元素压入 LIFO 栈顶
+ *
+ * @details 队列已满且 overwrite 为 true 时先丢弃最旧的元素 (栈底),
+ *          然后把 src 复制到栈顶槽位并前移栈顶位置 (到达容量后回绕);
+ *          元素大小为 1/2/4/8 字节时使用定长赋值, 其他大小走 memcpy。
+ *
+ * @param[in,out] l 目标队列
+ * @param[in] src 待入队的元素数据
+ * @param[in] overwrite 队列已满时是否覆盖最旧的元素
+ *
+ * @return 入队成功返回 TRUE; 队列已满且不允许覆盖、或参数为空时返回 FALSE
+ */
 
 bool lifo_enqueue(struct lifo *l, void *src, bool overwrite)
 {
@@ -154,6 +210,18 @@ bool lifo_enqueue(struct lifo *l, void *src, bool overwrite)
     return ret;
 }
 
+/**
+ * @brief 从 LIFO 栈顶弹出一个元素
+ *
+ * @details 先把栈顶位置回退一格 (为 0 时回绕到 element_count - 1),
+ *          再按元素大小把该槽位的内容复制到 dst。
+ *
+ * @param[in,out] l 目标队列
+ * @param[out] dst 接收元素数据的缓冲区
+ *
+ * @return 出队成功返回 TRUE; 队列为空或参数为空时返回 FALSE
+ */
+
 bool lifo_dequeue(struct lifo *l, void *dst)
 {
     bool        ret = FALSE;
@@ -203,6 +271,24 @@ bool lifo_dequeue(struct lifo *l, void *dst)
 
     return ret;
 }
+
+/**
+ * @brief 按逻辑索引读取 LIFO 中的元素
+ *
+ * @details 索引以最旧的元素为 0 起算: 先用栈顶位置与已存元素数算出
+ *          最旧元素的槽位, 再加上 index 得到目标槽位并尝试回绕一轮。
+ *
+ * @param[in] l 目标队列
+ * @param[in] index 逻辑索引, 0 表示最旧的元素
+ * @param[out] dst 接收元素数据的缓冲区
+ *
+ * @return 读取成功返回 TRUE; 参数为空或 index 不小于容量时返回 FALSE
+ *
+ * @note 回绕判断写成了 element_count <= first_pos, 而此时 first_pos 已
+ *       归一化, 条件恒不成立, 故 first_pos + index 越过容量时会越界读取;
+ *       另外未校验 index 小于 avail_count, 可能读到未使用的槽位。
+ *       属代码现状，本批仅登记不改。
+ */
 
 bool lifo_getelement(struct lifo *l, uint32_t index, void *dst)
 {
@@ -257,6 +343,14 @@ bool lifo_getelement(struct lifo *l, uint32_t index, void *dst)
 
     return TRUE;
 }
+
+/**
+ * @brief 获取 LIFO 队列中已存的元素个数
+ *
+ * @param[in] l 目标队列
+ *
+ * @return 已存元素个数; l 为 NULL 时返回 0
+ */
 
 uint32_t lifo_avail(struct lifo *l)
 {

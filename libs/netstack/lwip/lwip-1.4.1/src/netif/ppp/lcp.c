@@ -1,4 +1,7 @@
-/*****************************************************************************
+/**
+ * @file lcp.c
+ * @brief PPP 链路控制协议（LCP）实现：配置项协商、Echo 保活与链路终止。
+ *
  * lcp.c - Network Link Control Protocol program file.
  *
  * Copyright (c) 2003 by Marc Boucher, Services Informatiques (MBSI) inc.
@@ -239,8 +242,17 @@ char **argv;
 }
 #endif /* UNUSED */
 
-/*
- * lcp_init - Initialize LCP.
+/**
+ * @brief 初始化指定单元的 LCP 协议实例。
+ *
+ * @details 绑定单元号、协议号与回调表并调用 fsm_init() 复位状态机；
+ *          随后分别设置本端期望协商的选项（lcp_wantoptions）与允许
+ *          对端请求的选项（lcp_allowoptions），涉及 MRU、ACCM、
+ *          CHAP/PAP、魔术字、协议压缩与地址压缩等。最后按允许的
+ *          ACCM 构造发送转义表 xmit_accm（并额外置位 0x7D 与 0x7E
+ *          两个必须转义的字符），把链路相位置为 PHASE_INITIALIZE。
+ *
+ * @param[in] unit PPP 单元号，用于索引 lcp_fsm 等全局数组
  */
 void lcp_init(int unit)
 {
@@ -298,8 +310,14 @@ void lcp_init(int unit)
     lcp_phase[unit] = PHASE_INITIALIZE;
 }
 
-/*
- * lcp_open - LCP is allowed to come up.
+/**
+ * @brief 允许 LCP 进入开启流程。
+ *
+ * @details 清除 fsm 标志后，按 lcp_wantoptions 中的 passive/silent
+ *          设置 OPT_PASSIVE/OPT_SILENT，再调用 fsm_open() 启动链路
+ *          建立，并把链路相位切换为 PHASE_ESTABLISH。
+ *
+ * @param[in] unit PPP 单元号
  */
 void lcp_open(int unit)
 {
@@ -321,8 +339,17 @@ void lcp_open(int unit)
     lcp_phase[unit] = PHASE_ESTABLISH;
 }
 
-/*
- * lcp_close - Take LCP down.
+/**
+ * @brief 关闭 LCP 并触发链路终止。
+ *
+ * @details 若当前相位不是 PHASE_DEAD，则先置为 PHASE_TERMINATE。
+ *          当状态机处于 LS_STOPPED 且配置了 passive/silent 时，直接把
+ *          状态改为 LS_CLOSED 并调用 lcp_finished()，以保证被动/静默
+ *          模式下尚未建立连接时程序仍能退出；其余情况交给 fsm_close()
+ *          按 RFC 1661 发送 Terminate-Request。
+ *
+ * @param[in] unit   PPP 单元号
+ * @param[in] reason 关闭原因字符串，供日志与上层通知使用
  */
 void lcp_close(int unit, char *reason)
 {
@@ -346,8 +373,15 @@ void lcp_close(int unit, char *reason)
     }
 }
 
-/*
- * lcp_lowerup - The lower layer is up.
+/**
+ * @brief 通知 LCP 底层链路已就绪。
+ *
+ * @details 安装发送转义表 xmit_accm，随后把发送侧配置为转义全部控制字符
+ *          且不做地址/控制域与协议域压缩，接收侧按期望选项决定是否接受
+ *          压缩；再用 xmit_accm 前 4 字节重建允许的 asyncmap，最后调用
+ *          fsm_lowerup() 驱动状态机。
+ *
+ * @param[in] unit PPP 单元号
  */
 void lcp_lowerup(int unit)
 {
@@ -369,16 +403,26 @@ void lcp_lowerup(int unit)
     fsm_lowerup(&lcp_fsm[unit]);
 }
 
-/*
- * lcp_lowerdown - The lower layer is down.
+/**
+ * @brief 通知 LCP 底层链路已断开。
+ *
+ * @details 将 lowerdown 事件转交 fsm_lowerdown() 处理。
+ *
+ * @param[in] unit PPP 单元号
  */
 void lcp_lowerdown(int unit)
 {
     fsm_lowerdown(&lcp_fsm[unit]);
 }
 
-/*
- * lcp_input - Input LCP packet.
+/**
+ * @brief 处理收到的 LCP 报文。
+ *
+ * @details 直接把报文交给 LCP 状态机 fsm_input() 解析和处理。
+ *
+ * @param[in] unit PPP 单元号
+ * @param[in] p    报文缓冲区（含 LCP 头）
+ * @param[in] len  报文长度
  */
 static void lcp_input(int unit, uint8_t *p, int len)
 {
@@ -387,8 +431,23 @@ static void lcp_input(int unit, uint8_t *p, int len)
     fsm_input(f, p, len);
 }
 
-/*
- * lcp_extcode - Handle a LCP-specific code.
+/**
+ * @brief 处理 LCP 专属码字（配置协商之外的报文）。
+ *
+ * @details 支持四类码字：
+ *          - PROTREJ：转 lcp_rprotrej() 定位被拒绝的协议并通知其所有者；
+ *          - ECHOREQ：仅在 LS_OPENED 状态下，用本端魔术字覆盖请求中的
+ *            魔术字字段并回复 Echo-Reply；
+ *          - ECHOREP：交给 lcp_received_echo_reply() 复位待应答计数；
+ *          - DISCREQ：直接忽略。
+ *
+ * @param[in] f    LCP 状态机
+ * @param[in] code 报文码字
+ * @param[in] id   报文标识
+ * @param[in] inp  数据区指针（Echo-Request 会被原地改写）
+ * @param[in] len  数据区长度
+ *
+ * @return 1 表示已处理；0 表示码字未知、未处理
  */
 static int lcp_extcode(fsm *f, int code, uint8_t id, uint8_t *inp, int len)
 {
@@ -424,10 +483,17 @@ static int lcp_extcode(fsm *f, int code, uint8_t id, uint8_t *inp, int len)
     return 1;
 }
 
-/*
- * lcp_rprotrej - Receive an Protocol-Reject.
+/**
+ * @brief 处理收到的 Protocol-Reject 报文。
  *
- * Figure out which protocol is rejected and inform it.
+ * @details 从数据区首部读取 2 字节协议号；报文过短或 LCP 不处于
+ *          LS_OPENED 状态时按 RFC 1661 静默丢弃。否则遍历
+ *          ppp_protocols 表，找到协议号匹配且已启用的协议项并调用其
+ *          protrej 回调；找不到则仅记录日志。
+ *
+ * @param[in] f   LCP 状态机
+ * @param[in] inp 数据区指针，前 2 字节为被拒绝的协议号
+ * @param[in] len 数据区长度
  */
 static void lcp_rprotrej(fsm *f, uint8_t *inp, int len)
 {
@@ -466,8 +532,13 @@ static void lcp_rprotrej(fsm *f, uint8_t *inp, int len)
     LCPDEBUG(LOG_WARNING, ("Protocol-Reject for unsupported protocol 0x%x\n", prot));
 }
 
-/*
- * lcp_protrej - A Protocol-Reject was received.
+/**
+ * @brief 收到针对 LCP 自身的 Protocol-Reject 时的回调。
+ *
+ * @details LCP 不能被拒绝，记录告警后交由 fsm_protreject() 按状态机
+ *          规则处理（通常导致链路关闭）。
+ *
+ * @param[in] unit PPP 单元号
  */
 static void lcp_protrej(int unit)
 {
@@ -479,8 +550,15 @@ static void lcp_protrej(int unit)
     fsm_protreject(&lcp_fsm[unit]);
 }
 
-/*
- * lcp_sprotrej - Send a Protocol-Reject for some protocol.
+/**
+ * @brief 为某个协议发送 Protocol-Reject 报文。
+ *
+ * @details 回送被拒绝报文的协议号与信息字段，报文 ID 取自 LCP 状态机
+ *          的自增计数器。仅在 LCP 处于 LS_OPENED 时才会走到这里。
+ *
+ * @param[in] unit PPP 单元号
+ * @param[in] p    被拒绝报文的协议号及信息字段
+ * @param[in] len  上述数据长度
  */
 void lcp_sprotrej(int unit, uint8_t *p, int len)
 {
@@ -492,8 +570,13 @@ void lcp_sprotrej(int unit, uint8_t *p, int len)
     fsm_sdata(&lcp_fsm[unit], PROTREJ, ++lcp_fsm[unit].id, p, len);
 }
 
-/*
- * lcp_resetci - Reset our CI.
+/**
+ * @brief 复位本端待协商的配置信息（CI）。
+ *
+ * @details 生成新的魔术字并清零回环计数，用 lcp_wantoptions 覆盖
+ *          lcp_gotoptions，把对端 MRU 复位为 PPP_MRU，并复位认证模块。
+ *
+ * @param[in] f LCP 状态机
  */
 static void lcp_resetci(fsm *f)
 {
@@ -504,8 +587,16 @@ static void lcp_resetci(fsm *f)
     auth_reset(f->unit);
 }
 
-/*
- * lcp_cilen - Return length of our CI.
+/**
+ * @brief 计算本端 Configure-Request 中配置项的总长度。
+ *
+ * @details 仅当选项被协商且取值非默认（MRU 不等于 PPP_DEFMRU、ACCM
+ *          不等于 0xFFFFFFFF）时才计入；CHAP 与 PAP 只选其一（优先
+ *          CHAP），与 lcp_addci() 的填充顺序保持一致。
+ *
+ * @param[in] f LCP 状态机
+ *
+ * @return 配置项总字节数
  */
 static int lcp_cilen(fsm *f)
 {
@@ -527,8 +618,17 @@ static int lcp_cilen(fsm *f)
         LENCIVOID(go->neg_pcompression) + LENCIVOID(go->neg_accompression));
 }
 
-/*
- * lcp_addci - Add our desired CIs to a packet.
+/**
+ * @brief 把本端配置项按协商顺序写入报文缓冲区。
+ *
+ * @details 依次写入 MRU、ACCM、认证类型（CHAP 优先，其次 PAP）、链路
+ *          质量报告、回调、魔术字、协议压缩与地址压缩，每一步通过
+ *          ADDC* 宏按需写入并推进 ucp。写完后用实际写入长度与 *lenp
+ *          比对，不一致时仅打印调试信息，不修改 *lenp。
+ *
+ * @param[in]  f    LCP 状态机
+ * @param[out] ucp  输出缓冲区，用于写入配置项
+ * @param[in]  lenp 预期配置项长度，仅用于一致性检查
  */
 static void lcp_addci(fsm *f, uint8_t *ucp, int *lenp)
 {
@@ -595,13 +695,18 @@ static void lcp_addci(fsm *f, uint8_t *ucp, int *lenp)
     }
 }
 
-/*
- * lcp_ackci - Ack our CIs.
- * This should not modify any state if the Ack is bad.
+/**
+ * @brief 校验对端 Configure-Ack 是否与本端发出的配置项一致。
  *
- * Returns:
- *  0 - Ack was bad.
- *  1 - Ack was good.
+ * @details 按发送顺序逐项比对类型、长度与取值；任何偏差、长度不足或
+ *          报文末尾残留多余配置项都判为非法。校验失败时不修改任何
+ *          全局选项状态。
+ *
+ * @param[in] f   LCP 状态机
+ * @param[in] p   Configure-Ack 数据区
+ * @param[in] len 数据区长度
+ *
+ * @return 1 表示 Ack 合法；0 表示 Ack 非法
  */
 static int lcp_ackci(fsm *f, uint8_t *p, int len)
 {
@@ -715,14 +820,22 @@ bad:
     return (0);
 }
 
-/*
- * lcp_nakci - Peer has sent a NAK for some of our CIs.
- * This should not modify any state if the Nak is bad
- * or if LCP is in the LS_OPENED state.
+/**
+ * @brief 处理对端 Configure-Nak，并调整下一次要请求的配置。
  *
- * Returns:
- *  0 - Nak was bad.
- *  1 - Nak was good.
+ * @details 先把当前 gotoptions 复制到临时变量 try，再按发送顺序解析被
+ *          Nak 的配置项：MRU 采纳对端更小的建议值；ACCM 与对端建议值
+ *          取并集；认证类型或 CHAP 摘要算法不可接受时放弃对应选项；
+ *          LQR 周期采纳对端值；魔术字被 Nak 视为线路回环，重新生成
+ *          魔术字并累加回环次数，次数达到 lcp_loopbackfail 时关闭链路。
+ *          解析中任何格式异常都判为非法报文且不修改状态；仅当 LCP 未
+ *          处于 LS_OPENED 时才把 try 写回 gotoptions。
+ *
+ * @param[in] f   LCP 状态机
+ * @param[in] p   Configure-Nak 数据区
+ * @param[in] len 数据区长度
+ *
+ * @return 1 表示 Nak 合法；0 表示 Nak 非法
  */
 static int lcp_nakci(fsm *f, uint8_t *p, int len)
 {
@@ -982,6 +1095,8 @@ static int lcp_nakci(fsm *f, uint8_t *p, int len)
                 }
 
                 break;
+            default:
+                break;
         }
 
         p = next;
@@ -1015,14 +1130,19 @@ bad:
     return 0;
 }
 
-/*
- * lcp_rejci - Peer has Rejected some of our CIs.
- * This should not modify any state if the Reject is bad
- * or if LCP is in the LS_OPENED state.
+/**
+ * @brief 处理对端 Configure-Reject，关闭被拒绝的配置项。
  *
- * Returns:
- *  0 - Reject was bad.
- *  1 - Reject was good.
+ * @details 按发送顺序匹配被拒绝的配置项，校验类型、长度与取值是否与
+ *          本端发出的一致，一致则把 try 中对应选项的协商标志清零
+ *          （CHAP 被拒绝时同时清掉 PAP）。格式异常或报文末尾残留配置项
+ *          判为非法。仅当 LCP 未处于 LS_OPENED 时才写回 gotoptions。
+ *
+ * @param[in] f   LCP 状态机
+ * @param[in] p   Configure-Reject 数据区
+ * @param[in] len 数据区长度
+ *
+ * @return 1 表示 Reject 合法；0 表示 Reject 非法
  */
 static int lcp_rejci(fsm *f, uint8_t *p, int len)
 {
@@ -1147,12 +1267,33 @@ bad:
     return 0;
 }
 
-/*
- * lcp_reqci - Check the peer's requested CIs and send appropriate response.
+/**
+ * @brief 逐项检查对端 Configure-Request 并生成应答码。
  *
- * Returns: CONFACK, CONFNAK or CONFREJ and input packet modified
- * appropriately.  If reject_if_disagree is non-zero, doesn't return
- * CONFNAK; returns CONFREJ if it can't return CONFACK.
+ * @details 先清空 lcp_hisoptions，再遍历报文中的每个配置项，按
+ *          lcp_allowoptions 判断是否允许及长度是否合法：
+ *          - MRU 小于 PPP_MINMRU 时回 Nak 并建议 PPP_MINMRU；
+ *          - ACCM 缺少本端要求必须转义的位时回 Nak 并给出并集；
+ *          - 认证类型只接受 PAP/CHAP 之一，摘要算法不可接受时回 Nak
+ *            建议本端支持的算法，其他协议回 Nak 建议可用协议；
+ *          - 魔术字与本端相同视为回环，回 Nak 一个新魔术字；
+ *          - 其余不支持的配置项一律 Reject。
+ *          应答时把被 Nak 的配置项写入全局 nak_buffer，把被 Reject 的
+ *          配置项就地前移压缩到 inp 首部，最后按 rc 回填 *lenp；
+ *          reject_if_disagree 非 0 时不再回 Nak 而是直接 Reject（魔术字
+ *          除外），用于对端反复纠错时尽快收敛。
+ *
+ * @param[in]     f                  LCP 状态机
+ * @param[in,out] inp                对端配置项缓冲区；返回时按 rc 改写为
+ *                                   被 Reject 的配置项或被 Nak 的建议项
+ * @param[in,out] lenp               输入为配置项总长度，输出为应答数据长度
+ * @param[in]     reject_if_disagree 非 0 表示对不一致项直接 Reject
+ *
+ * @return CONFACK、CONFNAK 或 CONFREJ
+ *
+ * @note CI_QUALITY 分支在检查 cilen 之前就读取了 short+long 共 6 字节，
+ *       若对端把该配置项声明为 2~5 字节，会越界读取报文之外的内存；
+ *       属代码现状，本批仅登记不改。
  */
 static int lcp_reqci(
     fsm *f, uint8_t *inp, /* Requested CIs */
@@ -1581,6 +1722,8 @@ static int lcp_reqci(
         case CONFREJ:
             *lenp = (int)(rejp - inp);
             break;
+        default:
+            break;
     }
 
 #if TRACELCP > 0
@@ -1594,8 +1737,17 @@ static int lcp_reqci(
     return (rc); /* Return final code */
 }
 
-/*
- * lcp_up - LCP has come UP.
+/**
+ * @brief LCP 状态机进入 LS_OPENED 时的回调。
+ *
+ * @details 未协商魔术字时把两侧魔术字清零；随后按协商结果设置发送配置
+ *          （MTU 取允许 MRU 与对端 MRU 的较小值，ACCM 取对端值或全 1，
+ *          压缩标志取对端协商结果）与接收配置（MRU 取本端期望值与
+ *          协商值的较大者，ACCM 与压缩标志取本端 gotoptions）。若对端
+ *          协商了 MRU 则更新 peer_mru，之后启动 echo 定时器并调用
+ *          link_established() 进入认证阶段。
+ *
+ * @param[in] f LCP 状态机
  */
 static void lcp_up(fsm *f)
 {
@@ -1639,10 +1791,14 @@ static void lcp_up(fsm *f)
     link_established(f->unit); /* The link is up; authenticate now */
 }
 
-/*
- * lcp_down - LCP has gone DOWN.
+/**
+ * @brief LCP 状态机离开 LS_OPENED 时的回调。
  *
- * Alert other protocols.
+ * @details 停止 echo 定时器，调用 link_down() 通知上层链路断开，把收发
+ *          配置恢复到默认值（MRU=PPP_MRU、发送不压缩、接收沿用本端协商
+ *          结果），并把 peer_mru 复位。
+ *
+ * @param[in] f LCP 状态机
  */
 static void lcp_down(fsm *f)
 {
@@ -1657,16 +1813,24 @@ static void lcp_down(fsm *f)
     peer_mru[f->unit] = PPP_MRU;
 }
 
-/*
- * lcp_starting - LCP needs the lower layer up.
+/**
+ * @brief LCP 需要底层链路开启时的回调。
+ *
+ * @details 调用 link_required() 通知上层（lwIP 移植层当前为空实现）。
+ *
+ * @param[in] f LCP 状态机
  */
 static void lcp_starting(fsm *f)
 {
     link_required(f->unit); /* lwip: currently does nothing */
 }
 
-/*
- * lcp_finished - LCP has finished with the lower layer.
+/**
+ * @brief LCP 结束使用底层链路时的回调。
+ *
+ * @details 调用 link_terminated() 通知上层链路已终止。
+ *
+ * @param[in] f LCP 状态机
  */
 static void lcp_finished(fsm *f)
 {
@@ -1674,9 +1838,17 @@ static void lcp_finished(fsm *f)
 }
 
 #if PPP_ADDITIONAL_CALLBACKS
-/*
- * print_string - print a readable representation of a string using
- * printer.
+/**
+ * @brief 以可读形式打印一段字节串。
+ *
+ * @details 用双引号包裹输出；可打印字符原样输出（反斜杠与双引号前补转义
+ *          符），换行/回车/制表符输出为 \\n、\\r、\\t，其余字节输出为三位
+ *          八进制转义。
+ *
+ * @param[in] p       待打印数据
+ * @param[in] len     数据长度
+ * @param[in] printer 输出函数指针
+ * @param[in] arg     传给 printer 的上下文参数
  */
 static void print_string(char *p, int len, void (*printer)(void *, char *, ...), void *arg)
 {
@@ -1722,6 +1894,20 @@ static void print_string(char *p, int len, void (*printer)(void *, char *, ...),
 static char *lcp_codenames[] = {"ConfReq", "ConfAck", "ConfNak", "ConfRej", "TermReq", "TermAck",
                                 "CodeRej", "ProtRej", "EchoReq", "EchoRep", "DiscReq"};
 
+/**
+ * @brief 把 LCP 报文格式化为可读文本。
+ *
+ * @details 解析报文头（码字、ID、长度），校验长度合法后输出码字名，再按
+ *          码字类型输出内容：配置类报文逐项打印配置项；Terminate 类打印
+ *          原因字符串；Echo/Discard 类打印魔术字；剩余字节以十六进制输出。
+ *
+ * @param[in] p       报文起始地址
+ * @param[in] plen    报文可用长度
+ * @param[in] printer 输出函数指针
+ * @param[in] arg     传给 printer 的上下文参数
+ *
+ * @return 已解析的字节数；报文头非法时返回 0
+ */
 static int lcp_printpkt(uint8_t *p, int plen, void (*printer)(void *, char *, ...), void *arg)
 {
     int      code, id, len, olen;
@@ -1872,6 +2058,8 @@ static int lcp_printpkt(uint8_t *p, int plen, void (*printer)(void *, char *, ..
                         }
 
                         break;
+                    default:
+                        break;
                 }
 
                 while (p < optend) {
@@ -1906,6 +2094,8 @@ static int lcp_printpkt(uint8_t *p, int plen, void (*printer)(void *, char *, ..
             }
 
             break;
+        default:
+            break;
     }
 
     /* print the rest of the bytes in the packet */
@@ -1918,8 +2108,13 @@ static int lcp_printpkt(uint8_t *p, int plen, void (*printer)(void *, char *, ..
 }
 #endif /* PPP_ADDITIONAL_CALLBACKS */
 
-/*
- * Time to shut down the link because there is nothing out there.
+/**
+ * @brief 判定对端无响应并关闭链路。
+ *
+ * @details 仅当状态机处于 LS_OPENED 时记录日志，并以
+ *          "Peer not responding" 为原因调用 lcp_close()。
+ *
+ * @param[in] f LCP 状态机
  */
 static void LcpLinkFailure(fsm *f)
 {
@@ -1930,8 +2125,14 @@ static void LcpLinkFailure(fsm *f)
     }
 }
 
-/*
- * Timer expired for the LCP echo requests from this process.
+/**
+ * @brief echo 定时器到时处理：发送一次 Echo-Request 并重启定时器。
+ *
+ * @details 先调用 LcpSendEchoRequest() 发送请求，再断言当前没有正在运行
+ *          的定时器，随后以 lcp_echo_interval 为周期重新注册
+ *          LcpEchoTimeout 并置位运行标志。
+ *
+ * @param[in] f LCP 状态机
  */
 static void LcpEchoCheck(fsm *f)
 {
@@ -1946,8 +2147,13 @@ static void LcpEchoCheck(fsm *f)
     lcp_echo_timer_running = 1;
 }
 
-/*
- * LcpEchoTimeout - Timer expired on the LCP echo
+/**
+ * @brief echo 定时器超时回调。
+ *
+ * @details 若定时器运行标志仍为真，则清除标志并调用 LcpEchoCheck()
+ *          继续下一轮发送。
+ *
+ * @param[in] arg LCP 状态机指针（注册定时器时传入）
  */
 static void LcpEchoTimeout(void *arg)
 {
@@ -1957,8 +2163,17 @@ static void LcpEchoTimeout(void *arg)
     }
 }
 
-/*
- * LcpEchoReply - LCP has received a reply to the echo
+/**
+ * @brief 处理收到的 Echo-Reply。
+ *
+ * @details 数据区不足 4 字节，或其中的魔术字等于本端魔术字时，视为自身
+ *          回环或非法报文直接丢弃；否则清零待应答的 echo 计数。
+ *          报文 ID 未参与匹配。
+ *
+ * @param[in] f   LCP 状态机
+ * @param[in] id  Echo-Reply 的报文标识（当前实现未使用）
+ * @param[in] inp 数据区指针，首 4 字节为魔术字
+ * @param[in] len 数据区长度
  */
 static void lcp_received_echo_reply(fsm *f, int id, uint8_t *inp, int len)
 {
@@ -1983,8 +2198,15 @@ static void lcp_received_echo_reply(fsm *f, int id, uint8_t *inp, int len)
     lcp_echos_pending = 0;
 }
 
-/*
- * LcpSendEchoRequest - Send an echo request frame to the peer
+/**
+ * @brief 向对端发送一个 Echo-Request。
+ *
+ * @details 若配置了最大失败次数且待应答计数已达到该值，则判定链路故障
+ *          （LcpLinkFailure）并清零计数。仅在 LS_OPENED 状态下构造含
+ *          本端魔术字的 4 字节载荷发送，ID 取自增计数器的低 8 位，并
+ *          累加待应答计数。
+ *
+ * @param[in] f LCP 状态机
  */
 static void LcpSendEchoRequest(fsm *f)
 {
@@ -2013,10 +2235,18 @@ static void LcpSendEchoRequest(fsm *f)
     }
 }
 
-/*
- * lcp_echo_lowerup - Start the timer for the LCP frame
+/**
+ * @brief 启动 LCP echo 保活检测。
+ *
+ * @details 清零待应答计数、报文序号与定时器运行标志；若
+ *          lcp_echo_interval 非 0，则立即进入 LcpEchoCheck() 开始周期发送。
+ *
+ * @param[in] unit PPP 单元号
+ *
+ * @note lcp_echos_pending、lcp_echo_number 与 lcp_echo_timer_running 均为
+ *       文件级静态变量而非按 unit 的数组，多单元并发时会相互覆盖计数与
+ *       定时器状态；属代码现状，本批仅登记不改。
  */
-
 static void lcp_echo_lowerup(int unit)
 {
     fsm *f                 = &lcp_fsm[unit];
@@ -2032,10 +2262,13 @@ static void lcp_echo_lowerup(int unit)
     }
 }
 
-/*
- * lcp_echo_lowerdown - Stop the timer for the LCP frame
+/**
+ * @brief 停止 LCP echo 保活检测。
+ *
+ * @details 若定时器正在运行，则注销 LcpEchoTimeout 并清除运行标志。
+ *
+ * @param[in] unit PPP 单元号
  */
-
 static void lcp_echo_lowerdown(int unit)
 {
     fsm *f = &lcp_fsm[unit];

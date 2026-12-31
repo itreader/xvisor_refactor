@@ -31,6 +31,16 @@
 #include <vmm_error.h>
 #include <vmm_stdio.h>
 
+/**
+ * @brief 保存虚拟 CPU 的 VFP/ASIMD 寄存器
+ *
+ * @param vcpu 目标虚拟 CPU
+ *
+ * @details 虚拟 CPU 不具备 VFPv3 特性时直接返回；若当前 HCPTR 中 CP10/CP11
+ *          陷阱位均未置位（即 VFP/ASIMD 未被陷入），则把 VFP/ASIMD 寄存器
+ *          保存到虚拟 CPU 私有区；最后清除 FPEXC.EN 强制关闭 FPU（
+ *          管理程序自身不使用 VFP）。
+ */
 void cpu_vcpu_vfp_save(vmm_vcpu_t *vcpu)
 {
     struct arm_private  *p   = arm_private(vcpu);
@@ -58,6 +68,15 @@ void cpu_vcpu_vfp_save(vmm_vcpu_t *vcpu)
     write_fpexc(read_fpexc() & ~FPEXC_EN_MASK);
 }
 
+/**
+ * @brief 恢复对虚拟 CPU 的 VFP/ASIMD 陷阱拦截
+ *
+ * @param vcpu 目标虚拟 CPU
+ *
+ * @details 在私有区 HCPTR 中置位 TASE 与 CP10/CP11，确保后续 VFP/ASIMD
+ *          访问被陷入；并置位 FPEXC.EN 强制使能 FPU——若不使能 FPU 则
+ *          不会产生 VFP 陷入，无法通过 HCPTR 完成拦截。
+ */
 void cpu_vcpu_vfp_restore(vmm_vcpu_t *vcpu)
 {
     struct arm_private *p = arm_private(vcpu);
@@ -74,6 +93,21 @@ void cpu_vcpu_vfp_restore(vmm_vcpu_t *vcpu)
     write_fpexc(read_fpexc() | FPEXC_EN_MASK);
 }
 
+/**
+ * @brief 处理虚拟 CPU 的 VFP/ASIMD 陷入
+ *
+ * @param vcpu 目标虚拟 CPU
+ * @param regs 虚拟 CPU 的架构寄存器
+ * @param il 陷入指令长度（当前实现未使用）
+ * @param iss 陷入综合状态字（当前实现未使用）
+ * @param is_asimd 是否为 ASIMD 陷入（当前实现未使用）
+ *
+ * @details 虚拟 CPU 不具备 VFPv3 特性时注入未定义指令异常代替模拟；
+ *          否则清除私有区 HCPTR 的 TASE 与 CP10/CP11 陷阱位并写回 HCPTR
+ *          寄存器以关闭 VFP/ASIMD 陷入，再把保存的 VFP/ASIMD 寄存器
+ *          恢复到硬件。
+ * @return 固定返回 VMM_OK
+ */
 int cpu_vcpu_vfp_trap(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32_t iss, bool is_asimd)
 {
     struct arm_private  *p   = arm_private(vcpu);
@@ -100,6 +134,17 @@ int cpu_vcpu_vfp_trap(vmm_vcpu_t *vcpu, arch_regs_t *regs, uint32_t il, uint32_t
     return VMM_OK;
 }
 
+/**
+ * @brief 打印虚拟 CPU 保存的 VFP 上下文
+ *
+ * @param cdev 输出使用的字符设备
+ * @param vcpu 目标虚拟 CPU
+ *
+ * @details 虚拟 CPU 不具备 VFPv3 特性时直接返回；否则依次输出 VFP 标识
+ *          寄存器（FPSID/MVFR0/MVFR1）、系统寄存器（FPEXC/FPSCR/FPINST/
+ *          FPINST2）以及 32 个 64 位数据寄存器（D0-D31，低 16 个来自
+ *          fpregs1、高 16 个来自 fpregs2）。
+ */
 void cpu_vcpu_vfp_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
 {
     uint32_t             i;
@@ -134,6 +179,18 @@ void cpu_vcpu_vfp_dump(vmm_char_device_t *cdev, vmm_vcpu_t *vcpu)
     vmm_cdev_printf(cdev, "\n");
 }
 
+/**
+ * @brief 初始化虚拟 CPU 的 VFP 上下文
+ *
+ * @param vcpu 目标虚拟 CPU
+ *
+ * @details 先清零 VFP 私有上下文；若宿主机不支持 FPU，或宿主机 VFP 架构
+ *          版本（FPSID.ARCH）不高于 1、或虚拟 CPU 无 VFPv3 特性，则清除
+ *          MVFR/VFP/VFP3/VFP4 特性标志，使虚拟 CPU 访问 VFP 寄存器时
+ *          始终收到未定义指令异常；否则按宿主机硬件填充 FPSID、MVFR0、
+ *          MVFR1，让客户看到与宿主机一致的 VFP 能力。
+ * @return 固定返回 VMM_OK
+ */
 int cpu_vcpu_vfp_init(vmm_vcpu_t *vcpu)
 {
     uint32_t             fpu;
@@ -178,6 +235,14 @@ no_vfp_for_vcpu:
     return VMM_OK;
 }
 
+/**
+ * @brief 反初始化虚拟 CPU 的 VFP 上下文
+ *
+ * @param vcpu 目标虚拟 CPU（当前实现未使用）
+ *
+ * @details 当前实现为空操作，直接返回成功。
+ * @return 固定返回 VMM_OK
+ */
 int cpu_vcpu_vfp_deinit(vmm_vcpu_t *vcpu)
 {
     /* For now nothing to do here. */

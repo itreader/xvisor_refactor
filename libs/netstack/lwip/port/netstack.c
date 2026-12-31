@@ -89,12 +89,26 @@ struct lwip_netstack {
 
 static struct lwip_netstack lns;
 
+/**
+ * @brief 获取网络协议栈的名称
+ *
+ * @return 静态字符串 "lwIP"
+ */
+
 char *netstack_get_name(void)
 {
     return "lwIP";
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_get_name);
+
+/**
+ * @brief 在默认网络接口上启动 DHCP 客户端以自动获取地址
+ *
+ * @return VMM_OK 表示 DHCP 已启动，VMM_ERR_FAIL 表示启动失败
+ *
+ * @note 重复调用会重新发起 DHCP 流程并覆盖已有地址；属代码现状，本批仅登记不改。
+ */
 
 int netstack_dhcp_request(void)
 {
@@ -107,6 +121,14 @@ int netstack_dhcp_request(void)
 
 VMM_ERR_XPORT_SYMBOL(netstack_dhcp_request);
 
+/**
+ * @brief 设置网络接口的 IPv4 地址
+ *
+ * @param[in] addr 4 字节的 IP 地址（网络序字节数组）
+ *
+ * @return 恒返回 VMM_OK
+ */
+
 int netstack_set_ipaddr(uint8_t *addr)
 {
     ip_addr_t ipaddr;
@@ -116,6 +138,14 @@ int netstack_set_ipaddr(uint8_t *addr)
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_set_ipaddr);
+
+/**
+ * @brief 读取网络接口当前的 IPv4 地址
+ *
+ * @param[out] addr 用于返回 4 字节 IP 地址的缓冲区
+ *
+ * @return 恒返回 VMM_OK
+ */
 
 int netstack_get_ipaddr(uint8_t *addr)
 {
@@ -128,6 +158,14 @@ int netstack_get_ipaddr(uint8_t *addr)
 
 VMM_ERR_XPORT_SYMBOL(netstack_get_ipaddr);
 
+/**
+ * @brief 设置网络接口的子网掩码
+ *
+ * @param[in] addr 4 字节的子网掩码（网络序字节数组）
+ *
+ * @return 恒返回 VMM_OK
+ */
+
 int netstack_set_ipmask(uint8_t *addr)
 {
     ip_addr_t netmask;
@@ -137,6 +175,14 @@ int netstack_set_ipmask(uint8_t *addr)
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_set_ipmask);
+
+/**
+ * @brief 读取网络接口当前的子网掩码
+ *
+ * @param[out] addr 用于返回 4 字节子网掩码的缓冲区
+ *
+ * @return 恒返回 VMM_OK
+ */
 
 int netstack_get_ipmask(uint8_t *addr)
 {
@@ -149,6 +195,14 @@ int netstack_get_ipmask(uint8_t *addr)
 
 VMM_ERR_XPORT_SYMBOL(netstack_get_ipmask);
 
+/**
+ * @brief 设置网络接口的默认网关地址
+ *
+ * @param[in] addr 4 字节的网关 IP 地址（网络序字节数组）
+ *
+ * @return 恒返回 VMM_OK
+ */
+
 int netstack_set_gatewayip(uint8_t *addr)
 {
     ip_addr_t gw;
@@ -158,6 +212,14 @@ int netstack_set_gatewayip(uint8_t *addr)
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_set_gatewayip);
+
+/**
+ * @brief 读取网络接口当前的默认网关地址
+ *
+ * @param[out] addr 用于返回 4 字节网关地址的缓冲区
+ *
+ * @return 恒返回 VMM_OK
+ */
 
 int netstack_get_gatewayip(uint8_t *addr)
 {
@@ -170,6 +232,14 @@ int netstack_get_gatewayip(uint8_t *addr)
 
 VMM_ERR_XPORT_SYMBOL(netstack_get_gatewayip);
 
+/**
+ * @brief 读取网络接口的 MAC 地址
+ *
+ * @param[out] addr 用于返回 6 字节 MAC 地址的缓冲区
+ *
+ * @return 恒返回 VMM_OK
+ */
+
 int netstack_get_hwaddr(uint8_t *addr)
 {
     memcpy(addr, &lns.port->macaddr, 6);
@@ -179,6 +249,23 @@ int netstack_get_hwaddr(uint8_t *addr)
 VMM_ERR_XPORT_SYMBOL(netstack_get_hwaddr);
 
 #if defined(PING_USE_SOCKETS)
+
+/**
+ * @brief 发送 ICMP ECHO 请求并等待响应（基于 socket 的实现）
+ *
+ * @details 打开 RAW ICMP 套接字、构造带填充数据的 ECHO 请求后发送，然后等待
+ *          与本次请求 ID/序号匹配的应答，成功时填充 reply 并计算 RTT。
+ *
+ * @param[in] ripaddr 目标 IPv4 地址（4 字节数组）
+ * @param[in] size ECHO 请求的负载长度（字节）
+ * @param[in] seqno ECHO 请求的序号
+ * @param[out] reply 用于返回应答信息的结构体
+ *
+ * @return VMM_OK 表示收到匹配应答，VMM_ERR_NOMEM 表示内存不足，
+ *         VMM_ERR_FAIL 表示套接字、发送或应答校验失败
+ *
+ * @note fromlen 未初始化即传给 recvfrom，且 reply 未做非空检查；属代码现状，本批仅登记不改。
+ */
 
 int netstack_send_echo(uint8_t *ripaddr, uint16_t size, uint16_t seqno, struct netstack_echo_reply *reply)
 {
@@ -277,6 +364,20 @@ VMM_ERR_XPORT_SYMBOL(netstack_send_echo);
 
 #else
 
+/**
+ * @brief RAW ICMP 接收回调，匹配已发出的 ECHO 请求
+ *
+ * @details 校验报文长度、请求 ID 与序号，命中时记录接收时间戳、填充回复信息、
+ *          完成 ping_done 完成量并释放 pbuf。
+ *
+ * @param[in] arg 未使用的回调上下文
+ * @param[in] pcb 接收报文的 RAW PCB
+ * @param[in] p 收到的 pbuf
+ * @param[in] addr 报文源地址（未使用）
+ *
+ * @return 1 表示报文已被消费，0 表示交给 lwIP 继续处理
+ */
+
 static u8_t ping_recv(void *arg, struct raw_pcb *pcb, struct pbuf *p, ip_addr_t *addr)
 {
     struct ip_hdr        *iphdr;
@@ -316,6 +417,13 @@ static u8_t ping_recv(void *arg, struct raw_pcb *pcb, struct pbuf *p, ip_addr_t 
     return 0;
 }
 
+/**
+ * @brief 初始化 ICMP ping 使用的 RAW PCB 与同步对象
+ *
+ * @details 初始化 ping 互斥锁、序号与时间戳，创建并绑定 ICMP RAW PCB，
+ *          同时复位回复指针和完成量。
+ */
+
 static void ping_raw_init(void)
 {
     INIT_MUTEX(&lns.ping_lock);
@@ -333,6 +441,22 @@ static void ping_raw_init(void)
 
     INIT_COMPLETION(&lns.ping_done);
 }
+
+/**
+ * @brief 发送 ICMP ECHO 请求并等待响应（基于 RAW PCB 的实现）
+ *
+ * @details 在 ping 互斥锁保护下构造 ECHO 请求并通过 RAW PCB 发出，随后在
+ *          ping_done 完成量上等待应答，最后根据时间戳差值填充 RTT。
+ *
+ * @param[in] ripaddr 目标 IPv4 地址（4 字节数组）
+ * @param[in] size ECHO 请求的负载长度（字节）
+ * @param[in] seqno ECHO 请求的序号
+ * @param[out] reply 用于返回应答信息的结构体，调用期间必须保持有效
+ *
+ * @return 完成量等待结果，0 表示收到应答，非 0 表示超时或错误
+ *
+ * @note 超时未转换为 VMM_ERR_* 错误码，且 reply 为 NULL 时会解引用空指针；属代码现状，本批仅登记不改。
+ */
 
 int netstack_send_echo(uint8_t *ripaddr, uint16_t size, uint16_t seqno, struct netstack_echo_reply *reply)
 {
@@ -410,6 +534,14 @@ VMM_ERR_XPORT_SYMBOL(netstack_send_echo);
 
 #endif
 
+/**
+ * @brief 预取指定 IP 的 ARP 映射（空实现）
+ *
+ * @details lwIP 会在发送时自动完成 ARP 解析，因此该接口无需额外动作。
+ *
+ * @param[in] ipaddr 待预取的 IPv4 地址（未使用）
+ */
+
 void netstack_prefetch_arp_mapping(uint8_t *ipaddr)
 {
     /* Nothing to do here. */
@@ -417,6 +549,16 @@ void netstack_prefetch_arp_mapping(uint8_t *ipaddr)
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_prefetch_arp_mapping);
+
+/**
+ * @brief 分配一个网络套接字对象
+ *
+ * @details 分配 netstack_socket 包装结构，并按类型创建对应的 lwIP netconn。
+ *
+ * @param[in] type 套接字类型（TCP 或 UDP）
+ *
+ * @return 成功返回套接字对象，类型非法或内存不足时返回 NULL
+ */
 
 struct netstack_socket *netstack_socket_alloc(enum netstack_socket_type type)
 {
@@ -455,6 +597,19 @@ struct netstack_socket *netstack_socket_alloc(enum netstack_socket_type type)
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_alloc);
 
+/**
+ * @brief 将套接字连接到远端地址与端口
+ *
+ * @details 调用 netconn_connect() 建立连接，成功后缓存远端地址与端口。
+ *
+ * @param[in] sk 套接字对象
+ * @param[in] ipaddr 远端 IPv4 地址（4 字节数组）
+ * @param[in] port 远端端口
+ *
+ * @return VMM_OK 表示连接成功，VMM_ERR_INVALID 表示参数非法，
+ *         VMM_ERR_FAIL 表示连接失败
+ */
+
 int netstack_socket_connect(struct netstack_socket *sk, uint8_t *ipaddr, uint16_t port)
 {
     err_t     err;
@@ -482,6 +637,17 @@ int netstack_socket_connect(struct netstack_socket *sk, uint8_t *ipaddr, uint16_
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_connect);
 
+/**
+ * @brief 断开套接字的连接
+ *
+ * @details 调用 netconn_disconnect() 并清空缓存的远端地址与端口。
+ *
+ * @param[in] sk 套接字对象
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_INVALID 表示参数非法，
+ *         VMM_ERR_FAIL 表示断开失败
+ */
+
 int netstack_socket_disconnect(struct netstack_socket *sk)
 {
     err_t err;
@@ -506,6 +672,20 @@ int netstack_socket_disconnect(struct netstack_socket *sk)
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_disconnect);
+
+/**
+ * @brief 将套接字绑定到本地地址与端口
+ *
+ * @details ipaddr 为 NULL 时绑定到任意地址（INADDR_ANY），否则绑定到指定
+ *          地址；成功后缓存本地地址与端口。
+ *
+ * @param[in] sk 套接字对象
+ * @param[in] ipaddr 本地 IPv4 地址（4 字节数组），NULL 表示任意地址
+ * @param[in] port 本地端口
+ *
+ * @return VMM_OK 表示绑定成功，VMM_ERR_INVALID 表示参数非法，
+ *         VMM_ERR_FAIL 表示绑定失败
+ */
 
 int netstack_socket_bind(struct netstack_socket *sk, uint8_t *ipaddr, uint16_t port)
 {
@@ -546,6 +726,15 @@ int netstack_socket_bind(struct netstack_socket *sk, uint8_t *ipaddr, uint16_t p
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_bind);
 
+/**
+ * @brief 将套接字置为监听状态
+ *
+ * @param[in] sk 套接字对象
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_INVALID 表示参数非法，
+ *         VMM_ERR_FAIL 表示监听失败
+ */
+
 int netstack_socket_listen(struct netstack_socket *sk)
 {
     err_t err;
@@ -564,6 +753,19 @@ int netstack_socket_listen(struct netstack_socket *sk)
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_listen);
+
+/**
+ * @brief 接受一个来自监听套接字的新连接
+ *
+ * @details 复制监听套接字的属性生成新对象，再调用 netconn_accept() 获取已建立
+ *          的 netconn 并挂到新对象上。
+ *
+ * @param[in] sk 处于监听状态的套接字对象
+ * @param[out] new_sk 用于返回新建连接套接字对象的指针
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_INVALID 表示参数非法，
+ *         VMM_ERR_NOMEM 表示内存不足，VMM_ERR_FAIL 表示接受连接失败
+ */
 
 int netstack_socket_accept(struct netstack_socket *sk, struct netstack_socket **new_sk)
 {
@@ -601,6 +803,15 @@ int netstack_socket_accept(struct netstack_socket *sk, struct netstack_socket **
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_accept);
 
+/**
+ * @brief 关闭套接字的连接
+ *
+ * @param[in] sk 套接字对象
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_INVALID 表示参数非法，
+ *         VMM_ERR_FAIL 表示关闭失败
+ */
+
 int netstack_socket_close(struct netstack_socket *sk)
 {
     err_t err;
@@ -620,6 +831,12 @@ int netstack_socket_close(struct netstack_socket *sk)
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_close);
 
+/**
+ * @brief 删除底层 netconn 并释放套接字对象
+ *
+ * @param[in] sk 套接字对象，为 NULL 或未持有 netconn 时直接返回
+ */
+
 void netstack_socket_free(struct netstack_socket *sk)
 {
     if (!sk || !sk->private) {
@@ -631,6 +848,20 @@ void netstack_socket_free(struct netstack_socket *sk)
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_free);
+
+/**
+ * @brief 从套接字接收一个 netbuf 数据块
+ *
+ * @details 先按 timeout 设置 netconn 的接收超时，再调用 netconn_recv() 取回
+ *          数据块，并把数据指针、长度及底层 netbuf 记录到 buf 中。
+ *
+ * @param[in] sk 套接字对象
+ * @param[out] buf 用于返回接收数据描述的结构体
+ * @param[in] timeout 接收超时（毫秒），小于等于 0 表示不设超时
+ *
+ * @return VMM_OK 表示收到数据，VMM_ERR_TIMEDOUT 表示超时，
+ *         VMM_ERR_INVALID/VMM_ERR_FAIL 表示参数非法或接收失败
+ */
 
 int netstack_socket_recv(struct netstack_socket *sk, struct netstack_socket_buf *buf, int timeout)
 {
@@ -669,6 +900,17 @@ int netstack_socket_recv(struct netstack_socket *sk, struct netstack_socket_buf 
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_recv);
 
+/**
+ * @brief 取出当前 netbuf 数据链中的下一段数据
+ *
+ * @details 调用 netbuf_next() 前移分段指针，并把新分段的数据指针与长度写回 buf。
+ *
+ * @param[in,out] buf 已保存 netbuf 的缓冲区描述结构体
+ *
+ * @return VMM_OK 表示成功，VMM_ERR_INVALID 表示参数非法，
+ *         VMM_ERR_NOENT 表示已无更多分段
+ */
+
 int netstack_socket_nextbuf(struct netstack_socket_buf *buf)
 {
     s8_t           err;
@@ -694,6 +936,12 @@ int netstack_socket_nextbuf(struct netstack_socket_buf *buf)
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_nextbuf);
 
+/**
+ * @brief 释放接收缓冲区并清空其数据描述
+ *
+ * @param[in,out] buf 待释放的缓冲区描述结构体，为 NULL 或无底层 netbuf 时直接返回
+ */
+
 void netstack_socket_freebuf(struct netstack_socket_buf *buf)
 {
     if (!buf || !buf->private) {
@@ -706,6 +954,19 @@ void netstack_socket_freebuf(struct netstack_socket_buf *buf)
 }
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_freebuf);
+
+/**
+ * @brief 通过套接字发送数据
+ *
+ * @details 以 NETCONN_COPY 方式调用 netconn_write()，由 lwIP 复制待发送数据。
+ *
+ * @param[in] sk 套接字对象
+ * @param[in] data 待发送数据的起始地址
+ * @param[in] len 待发送字节数
+ *
+ * @return VMM_OK 表示发送成功，VMM_ERR_INVALID 表示参数非法，
+ *         VMM_ERR_FAIL 表示发送失败
+ */
 
 int netstack_socket_write(struct netstack_socket *sk, void *data, uint16_t len)
 {
@@ -726,6 +987,15 @@ int netstack_socket_write(struct netstack_socket *sk, void *data, uint16_t len)
 
 VMM_ERR_XPORT_SYMBOL(netstack_socket_write);
 
+/**
+ * @brief 网络端口链路状态变化回调
+ *
+ * @details 根据 VMM_NETPORT_LINK_UP 标志调用 netif_set_up() 或 netif_set_down()
+ *          更新 lwIP 网络接口状态。
+ *
+ * @param[in] port 发生链路变化的网络端口，其 private 指向 lwip_netstack
+ */
+
 static void lwip_set_link(struct vmm_netport *port)
 {
     struct lwip_netstack *lns = port->private;
@@ -737,6 +1007,14 @@ static void lwip_set_link(struct vmm_netport *port)
     }
 }
 
+/**
+ * @brief 查询网络端口当前是否可以接收报文
+ *
+ * @param[in] port 待查询的网络端口
+ *
+ * @return 链路已 UP 时返回 TRUE，否则返回 FALSE
+ */
+
 static int lwip_can_receive(struct vmm_netport *port)
 {
     if (port->flags & VMM_NETPORT_LINK_UP) {
@@ -745,6 +1023,19 @@ static int lwip_can_receive(struct vmm_netport *port)
 
     return FALSE;
 }
+
+/**
+ * @brief 从网络交换机向 lwIP 递送收到的报文
+ *
+ * @details 按最大帧长限制分配 pbuf 链并拷贝 mbuf 数据，仅把以太网类型为 IP
+ *          或 ARP 的报文交给 netif 输入函数，最后释放 mbuf。
+ *
+ * @param[in] port 接收报文的网络端口
+ * @param[in] mbuf 承载接收报文的 mbuf 链
+ *
+ * @return VMM_OK 表示已处理（非法类型的帧被丢弃），
+ *         VMM_ERR_NOMEM 表示 pbuf 分配失败
+ */
 
 static int lwip_switch2port_xfer(struct vmm_netport *port, struct vmm_mbuf *mbuf)
 {
@@ -794,11 +1085,37 @@ static int lwip_switch2port_xfer(struct vmm_netport *port, struct vmm_mbuf *mbuf
     return VMM_OK;
 }
 
+/**
+ * @brief mbuf 外部缓冲区释放回调
+ *
+ * @details 释放与该 mbuf 关联的 pbuf 引用。
+ *
+ * @param[in] m 待释放的 mbuf（未使用）
+ * @param[in] p 外部缓冲区地址（未使用）
+ * @param[in] len 外部缓冲区长度（未使用）
+ * @param[in] arg 关联的 pbuf
+ */
+
 void lwip_netstack_mbuf_free(struct vmm_mbuf *m, void *p, uint32_t len, void *arg)
 {
     struct pbuf *pb = (struct pbuf *)arg;
     pbuf_free(pb);
 }
+
+/**
+ * @brief 由 lwIP 网络接口发送一个 pbuf
+ *
+ * @details 增加 pbuf 引用后把 pbuf 链转换为 mbuf 链（首段负责释放 pbuf），
+ *          再通过 netport 递交给网络交换机发送。
+ *
+ * @param[in] netif 发起发送的 lwIP 网络接口
+ * @param[in] p 待发送的 pbuf 链
+ *
+ * @return ERR_OK 表示已提交发送，ERR_MEM 表示帧长超过上限
+ *
+ * @note 未检查 MGETHDR/MGET 的返回值，且首段 mbuf 的 m_len 被设为整帧长度；
+ *       属代码现状，本批仅登记不改。
+ */
 
 static err_t lwip_netstack_output(struct netif *netif, struct pbuf *p)
 {
@@ -844,6 +1161,17 @@ static err_t lwip_netstack_output(struct netif *netif, struct pbuf *p)
     return ERR_OK;
 }
 
+/**
+ * @brief 初始化 lwIP 网络接口
+ *
+ * @details 设置接口名、输出函数、MTU、标志位与 MAC 地址；ARP 输出直接使用
+ *          etharp_output()。
+ *
+ * @param[in,out] netif 待初始化的网络接口，其 state 指向 lwip_netstack
+ *
+ * @return 恒返回 0
+ */
+
 static err_t lwip_netstack_netif_init(struct netif *netif)
 {
     struct lwip_netstack *lns = netif->state;
@@ -864,6 +1192,19 @@ static err_t lwip_netstack_netif_init(struct netif *netif)
 
     return 0;
 }
+
+/**
+ * @brief 初始化 lwIP 网络协议栈模块
+ *
+ * @details 从设备树读取首选 IP/掩码/netswitch 配置，分配并注册 netport，
+ *          启动 tcpip 线程、添加默认 netif，最后把端口挂接到网络交换机并
+ *          初始化 ping 使用的 RAW PCB。
+ *
+ * @return VMM_OK 表示初始化成功，VMM_ERR_NOMEM 表示 netport 分配失败，
+ *         其他错误码来自 netport 注册或端口挂接
+ *
+ * @note netif_add() 的返回值未被检查；属代码现状，本批仅登记不改。
+ */
 
 static int __init lwip_netstack_init(void)
 {
@@ -968,6 +1309,14 @@ fail1:
 fail:
     return rc;
 }
+
+/**
+ * @brief 卸载 lwIP 网络协议栈模块
+ *
+ * @details 注销并释放 lwIP 使用的 netport。
+ *
+ * @note 未停止 tcpip 线程，也未删除 netif 与 ping RAW PCB；属代码现状，本批仅登记不改。
+ */
 
 static void __exit lwip_netstack_exit(void)
 {

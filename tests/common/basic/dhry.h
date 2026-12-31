@@ -326,6 +326,31 @@
  ***************************************************************************
  */
 
+/**
+ * @file dhry.h
+ * @author Reinhold P. Weicker (original) / Anup Patel (portability fixes)
+ * @brief Dhrystone 2.1 基准测试的类型定义、编译开关与全局符号声明。
+ *
+ * @details 本文件是官方三段源码（`dhry.h`、`dhry_1.c`、`dhry_2.c`）中的第 1 段，
+ * 只负责约定数据布局和可编译选项，不含任何基准逻辑：
+ *  - 语句复制宏 `structassign()`，默认展开为 C 结构赋值，定义 `NOSTRUCTASSIGN`
+ *    时退化为 `memcpy()`，为不支持结构赋值的旧编译器保留；
+ *  - 枚举 `Enumeration` 与常量 `Ident_1`~`Ident_5`，定义 `NOENUM` 时改用
+ *    `int` 加宏，同样是为无枚举类型的编译器保留；
+ *  - 布尔、字符、字符串与数组别名（`Boolean`、`Str_30`、`Arr_1_Dim`、`Arr_2_Dim`）；
+ *  - 基准的核心记录 `Rec_Type`，其字段顺序决定了被测代码里的指针追逐与
+ *    联合成员访问模式；
+ *  - 入口 `dhry_main()` 的原型，由测试固件调用。
+ *
+ * 官方文件头保留了完整的历史说明与语句分布统计：基准按 103 条动态执行语句
+ * 组织，语句类型、操作数类型与操作数局部性三者大致均衡，因此修改本文件的类型
+ * 或字段顺序都会破坏与其他机器的可比性。
+ *
+ * @note 本文件不定义 `REG`；`REG` 由 `dhry_port.h` 统一展开为 `register`，
+ *    因此 `dhry_1.c` 中 `#ifdef NOSTRUCTASSIGN`、`#ifdef NOENUM` 这两条兼容分支
+ *    在当前构建配置下都不会被选中。属代码现状，本批仅登记不改。
+ */
+
 #ifndef __DHRY_H_
 #define __DHRY_H_
 
@@ -333,6 +358,16 @@
 
 /* Berkeley UNIX C returns process times in seconds/HZ */
 
+/**
+ * @brief 结构整体复制宏：把 `s` 的内容复制到 `d`。
+ *
+ * @details 默认走 C 语言的结构赋值；仅当编译时定义 `NOSTRUCTASSIGN`
+ * （表示编译器不支持结构赋值）才改用 `memcpy()`，此时以 `&(d)`、`&(s)` 取址
+ * 并按 `sizeof(d)` 复制。`dhry_1.c` 的 `Proc_1()` 用它完成记录之间的整体拷贝。
+ *
+ * @note `NOSTRUCTASSIGN` 分支展开后依赖 `memcpy()`，但本文件并未包含相应头文件，
+ *    该分支在当前工程里不会被编译。属代码现状，本批仅登记不改。
+ */
 #ifdef NOSTRUCTASSIGN
 #define structassign(d, s) memcpy(&(d), &(s), sizeof(d))
 #else
@@ -340,19 +375,33 @@
 #endif
 
 #ifdef NOENUM
-#define Ident_1 0
-#define Ident_2 1
-#define Ident_3 2
-#define Ident_4 3
-#define Ident_5 4
-typedef int Enumeration;
+/**
+ * @name 枚举标识常量（无 `enum` 支持时的退化形式）
+ *
+ * 编译时定义 `NOENUM` 即用整型加宏常量代替 `Enumeration`，取值顺序与
+ * `enum` 分支完全一致，保证 `Proc_6()` 等过程的 `switch` 分支语义不变。
+ *  @{
+ */
+#define Ident_1 0                                  /**< 标识 1，记录判别式的默认值 */
+#define Ident_2 1                                  /**< 标识 2，`Proc_6()` 主路径的输出值 */
+#define Ident_3 2                                  /**< 标识 3，`Func_3()` 判定目标、`Ptr_Glob` 的 `Enum_Comp` 初值 */
+#define Ident_4 3                                  /**< 标识 4，`Proc_6()` 的非执行分支写入值 */
+#define Ident_5 4                                  /**< 标识 5，`Proc_6()` 的最后一个 `switch` 分支 */
+/**@}*/
+typedef int Enumeration;                           /**< 枚举标识类型（整型退化形式） */
 #else
+/**
+ * @brief 枚举标识类型，取值 `Ident_1`~`Ident_5`。
+ *
+ * @details 基准用它充当判别式（`Rec_Type` 的 `Discr`）、联合成员选择以及
+ * 各过程的枚举参数；`Func_1()` 也借用它作为“谓词”返回值。
+ */
 typedef enum {
-    Ident_1,
-    Ident_2,
-    Ident_3,
-    Ident_4,
-    Ident_5
+    Ident_1,                                       /**< 标识 1，记录判别式的默认值 */
+    Ident_2,                                       /**< 标识 2，`Proc_6()` 主路径的输出值 */
+    Ident_3,                                       /**< 标识 3，`Func_3()` 判定目标、`Ptr_Glob` 的 `Enum_Comp` 初值 */
+    Ident_4,                                       /**< 标识 4，`Proc_6()` 的非执行分支写入值 */
+    Ident_5                                        /**< 标识 5，`Proc_6()` 的最后一个 `switch` 分支 */
 } Enumeration;
 #endif
 /* for boolean and enumeration types in Ada, Pascal */
@@ -361,42 +410,64 @@ typedef enum {
 
 /* for strcpy, strcmp */
 
-#define Null  0
+/**
+ * @name 空指针与布尔常量
+ *  @{
+ */
+#define Null  0                                    /**< 空指针/空值，供 `Proc_3()` 判空 */
 /* Value of a Null pointer */
-#define true  1
-#define false 0
+#define true  1                                    /**< 布尔真，等价于 `Boolean` 取 1 */
+#define false 0                                    /**< 布尔假，等价于 `Boolean` 取 0 */
+/**@}*/
 
-typedef int  One_Thirty;
-typedef int  One_Fifty;
-typedef char Capital_Letter;
-typedef int  Boolean;
-typedef char Str_30[31];
-typedef int  Arr_1_Dim[50];
-typedef int  Arr_2_Dim[50][50];
+/**
+ * @name 基准数据类型别名
+ *
+ * 这些别名直接决定操作数类型分布，其中 `Str_30` 为 31 字节以容纳结束符，
+ * 两个数组维度对应官方统计里的数组访问比例。
+ *  @{
+ */
+typedef int  One_Thirty;                           /**< 0~30 范围的整数类型（官方保留，基准中未使用） */
+typedef int  One_Fifty;                            /**< 0~150 范围的整数类型，用于循环计数与算术变量 */
+typedef char Capital_Letter;                       /**< 大写字母字符类型，用于字符串与 `Func_1()` 实参 */
+typedef int  Boolean;                              /**< 布尔类型，用 `true`/`false` 赋值 */
+typedef char Str_30[31];                           /**< 30 字符加结束符的字符串缓冲区 */
+typedef int  Arr_1_Dim[50];                        /**< 50 项一维整数数组类型 */
+typedef int  Arr_2_Dim[50][50];                    /**< 50x50 二维整数数组类型 */
+/**@}*/
 
+/**
+ * @brief 基准的核心记录类型（变体记录），由判别式 `Discr` 选择 `variant` 中的分支。
+ *
+ * @details `Proc_1()` 通过 `Ptr_Comp` 做指针追逐、通过 `variant.var_1` 读写整型与
+ * 字符串字段，因而本结构的字段顺序与大小直接影响被测代码的访存模式。
+ * 官方版本把 `var_1`/`var_2`/`var_3` 三个分支都保留在联合里，但基准只实际使用
+ * `var_1`，其余两个分支用于覆盖不同宽度操作数的类型分布。
+ */
 typedef struct record {
-    struct record *Ptr_Comp;
-    Enumeration    Discr;
+    struct record *Ptr_Comp;                       /**< 指向同类记录的链接指针，构成基准的循环指针链 */
+    Enumeration    Discr;                          /**< 判别式，决定 `variant` 中哪个分支有效 */
 
-    union {
+    union {                                        /**< 变体部分，按 `Discr` 解释为三种不同布局 */
         struct {
-            Enumeration Enum_Comp;
-            int         Int_Comp;
-            char        Str_Comp[31];
+            Enumeration Enum_Comp;                 /**< 分支 1 的枚举字段 */
+            int         Int_Comp;                  /**< 分支 1 的整型字段，算术改写的主要目标 */
+            char        Str_Comp[31];              /**< 分支 1 的字符串字段，供 `dhry_strcpy()` 写入 */
         } var_1;
 
         struct {
-            Enumeration E_Comp_2;
-            char        Str_2_Comp[31];
+            Enumeration E_Comp_2;                  /**< 分支 2 的枚举字段 */
+            char        Str_2_Comp[31];            /**< 分支 2 的字符串字段 */
         } var_2;
 
         struct {
-            char Ch_1_Comp;
-            char Ch_2_Comp;
+            char Ch_1_Comp;                        /**< 分支 3 的第一个字符字段 */
+            char Ch_2_Comp;                        /**< 分支 3 的第二个字符字段 */
         } var_3;
     } variant;
-} Rec_Type, *Rec_Pointer;
+} Rec_Type, *Rec_Pointer;                          /**< 记录本体与其指针别名，全局数据集即由此声明 */
 
+/** @brief 运行 Dhrystone 基准主循环并打印期望值对照与吞吐量结果（实现见 `dhry_1.c`）。 */
 void dhry_main(int iterations);
 
 #endif /* __DHRY_H_ */

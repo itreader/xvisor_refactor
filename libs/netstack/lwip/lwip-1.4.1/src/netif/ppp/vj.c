@@ -1,4 +1,7 @@
-/*
+/**
+ * @file vj.c
+ * @brief Van Jacobson TCP/IP 头压缩与解压缩实现（用于低速串行链路）。
+ *
  * Routines to compress and uncompess tcp packets (for transmission
  * over low speed serial lines.
  *
@@ -47,6 +50,16 @@
 #define INCR(counter)
 #endif
 
+/**
+ * @brief 初始化 VJ 压缩上下文。
+ *
+ * @details 当 MAX_SLOTS 为 0 时整体清零；随后设置 maxSlotIndex 为
+ *          MAX_SLOTS-1，默认关闭 slot ID 压缩（compressSlot = 0），把
+ *          tstate 组织成环形链表，令 last_cs 指向 slot 0，并把
+ *          last_recv/last_xmit 置为 255、flags 置为 VJF_TOSS。
+ *
+ * @param[out] comp 待初始化的压缩上下文。
+ */
 void vj_compress_init(struct vjcompress *comp)
 {
     register uint8_t        i;
@@ -132,12 +145,20 @@ void vj_compress_init(struct vjcompress *comp)
         }                                                                                                                                            \
     }
 
-/*
- * vj_compress_tcp - Attempt to do Van Jacobson header compression on a
- * packet.  This assumes that nb and comp are not null and that the first
- * buffer of the chain contains a valid IP header.
- * Return the VJ type code indicating whether or not the packet was
- * compressed.
+/**
+ * @brief 尝试对 TCP 报文做 Van Jacobson 头压缩。
+ *
+ * @details 先校验报文为未分片的纯 ACK TCP 段且首缓冲区包含完整头部；
+ *          然后在环形连接状态数组中查找匹配的 cstate，找不到时复用最旧的
+ *          状态并发送未压缩包通告会话号。找到后比较新旧头部，编码 urgent、
+ *          window、ack、seq、IP ID 的变化（必要时使用 SPECIAL_I/SPECIAL_D
+ *          特殊编码），更新连接状态，最后就地缩短 pbuf 并写入压缩头。
+ *
+ * @param[in,out] comp 压缩上下文。
+ * @param[in,out] pb   待压缩的 pbuf，首缓冲区需含完整 IP/TCP 头。
+ *
+ * @return TYPE_IP（不可压缩）、TYPE_UNCOMPRESSED_TCP（未压缩但携带会话号）
+ *         或 TYPE_COMPRESSED_TCP（压缩成功）。
  */
 u_int vj_compress_tcp(struct vjcompress *comp, struct pbuf *pb)
 {
@@ -359,6 +380,8 @@ u_int vj_compress_tcp(struct vjcompress *comp, struct pbuf *pb)
             }
 
             break;
+        default:
+            break;
     }
 
     deltaS = (u_short)(ntohs(IPH_ID(ip)) - ntohs(IPH_ID(&cs->cs_ip)));
@@ -432,8 +455,13 @@ uncompressed:
     return (TYPE_UNCOMPRESSED_TCP);
 }
 
-/*
- * Called when we may have missed a packet.
+/**
+ * @brief 记录解压错误并丢弃后续隐式状态包。
+ *
+ * @details 置位 VJF_TOSS 标志，使之后不带显式会话号的压缩包被丢弃，
+ *          同时递增 vjs_errorin 统计计数。
+ *
+ * @param[in,out] comp 解压上下文。
  */
 void vj_uncompress_err(struct vjcompress *comp)
 {
@@ -441,9 +469,17 @@ void vj_uncompress_err(struct vjcompress *comp)
     INCR(vjs_errorin);
 }
 
-/*
- * "Uncompress" a packet of type TYPE_UNCOMPRESSED_TCP.
- * Return 0 on success, -1 on failure.
+/**
+ * @brief 处理 TYPE_UNCOMPRESSED_TCP 包并建立接收状态。
+ *
+ * @details 校验 IP 协议字段中的会话号小于 MAX_SLOTS、IP 头加 TCP 头不
+ *          超过首缓冲区长度且总头长不超过 MAX_HDR；通过后清除 VJF_TOSS，
+ *          把协议字段恢复为 TCP，并将头部存入 rstate[cid]，记录 cs_hlen。
+ *
+ * @param[in]     nb   收到的未压缩包，首缓冲区含完整 IP/TCP 头。
+ * @param[in,out] comp 解压上下文。
+ *
+ * @return 0 表示成功，-1 表示头部非法或长度越界。
  */
 int vj_uncompress_uncomp(struct pbuf *nb, struct vjcompress *comp)
 {
@@ -471,13 +507,18 @@ int vj_uncompress_uncomp(struct pbuf *nb, struct vjcompress *comp)
     return 0;
 }
 
-/*
- * Uncompress a packet of type TYPE_COMPRESSED_TCP.
- * The packet is composed of a buffer chain and the first buffer
- * must contain an accurate chain length.
- * The first buffer must include the entire compressed TCP/IP header.
- * This procedure replaces the compressed header with the uncompressed
- * header and returns the length of the VJ header.
+/**
+ * @brief 解压 TYPE_COMPRESSED_TCP 包。
+ *
+ * @details 读取变更掩码及可选会话号，从 rstate 取出连接状态，恢复校验和、
+ *          URG/PSH 标志以及 window、ack、seq、IP ID 的增量，重新计算 IP
+ *          总长度与头部校验和；随后移除压缩头，必要时重新分配并对齐 pbuf，
+ *          最后把保存的 IP/TCP 头写回数据之前。
+ *
+ * @param[in,out] nb   指向压缩包的 pbuf 指针，成功时替换为解压后的链。
+ * @param[in,out] comp 解压上下文。
+ *
+ * @return 压缩头长度 vjlen；失败返回 -1。
  */
 int vj_uncompress_tcp(struct pbuf **nb, struct vjcompress *comp)
 {

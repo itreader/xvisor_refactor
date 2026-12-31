@@ -55,6 +55,20 @@
 #define DPRINTF(msg...)
 #endif
 
+/**
+ * @brief 解析 MANFID 元组（厂商与设备号）
+ *
+ * @details 从元组数据中取小端 16 位厂商号与设备号；若解析的是某个功能
+ *          的 CIS 则写入 func，否则写入卡的公共 CIS 字段。size 未校验，
+ *          由 cis_tpl_parse 保证至少 4 字节。
+ *
+ * @param[in,out] card MMC 卡
+ * @param[in,out] func SDIO 功能，NULL 表示公共 CIS
+ * @param[in] buf 元组数据
+ * @param[in] size 元组长度（未使用）
+ *
+ * @return 恒返回 0
+ */
 static int cistpl_manfid(struct mmc_card *card, struct sdio_func *func, const unsigned char *buf, unsigned size)
 {
     uint32_t vendor, device;
@@ -87,6 +101,27 @@ struct cis_tpl {
     tpl_parse_t  *parse;
 };
 
+/**
+ * @brief 在元组解析表中查找并解析一个 CIS 元组
+ *
+ * @details 线性查找 code 对应的表项：找不到时返回 VMM_ERR_NOENT；找到
+ *          后校验长度不小于 min_size，否则返回 VMM_ERR_INVALID；表项有
+ *          解析函数则调用之，没有则返回 VMM_ERR_ILSEQ 表示“已知但不
+ *          解析”。除 ILSEQ 与 NOENT 外的错误会打印带元组名、编码与长度
+ *          的错误日志。
+ *
+ * @param[in,out] card MMC 卡
+ * @param[in,out] func SDIO 功能，可为 NULL
+ * @param[in] tpl_descr 元组描述名，用于日志
+ * @param[in] tpl 解析表
+ * @param[in] tpl_count 解析表项数
+ * @param[in] code 元组编码
+ * @param[in] buf 元组数据
+ * @param[in] size 元组数据长度
+ *
+ * @return 0 表示解析成功；否则为 NOENT、ILSEQ、INVALID 或解析函数
+ *         返回的错误码
+ */
 static int cis_tpl_parse(
     struct mmc_card *card, struct sdio_func *func, const char *tpl_descr, const struct cis_tpl *tpl, int tpl_count, unsigned char code,
     const unsigned char *buf, unsigned size)
@@ -123,6 +158,20 @@ static int cis_tpl_parse(
     return ret;
 }
 
+/**
+ * @brief 解析公共 CIS 中的 FUNCE 元组（0 型）
+ *
+ * @details 该类型只对功能 0（公共 CIS）有效，传入 func 非空即报错。
+ *          读取 FN0 的块大小，并用最高传输速率字节拆成“数值索引”与
+ *          “单位索引”查表相乘得到 max_dtr。
+ *
+ * @param[in,out] card MMC 卡，写入 cis.blksize 与 cis.max_dtr
+ * @param[in] func SDIO 功能，必须为 NULL
+ * @param[in] buf 元组数据
+ * @param[in] size 元组长度（未使用）
+ *
+ * @return 0 表示成功，VMM_ERR_INVALID 表示被错误地用于功能 CIS
+ */
 static int cistpl_funce_common(struct mmc_card *card, struct sdio_func *func, const unsigned char *buf, unsigned size)
 {
     /* Only valid for the common CIS (function 0) */
@@ -141,6 +190,20 @@ static int cistpl_funce_common(struct mmc_card *card, struct sdio_func *func, co
     return 0;
 }
 
+/**
+ * @brief 解析功能 CIS 中的 FUNCE 元组（1 型）
+ *
+ * @details 只对功能 1..7 有效。最小长度随 SDIO 规范版本不同（1.00 为
+ *          28 字节，其余为 42 字节）。读取最大块大小；1.1 及以上版本
+ *          还读取使能超时（单位 10ms），1.00 版本退化为 1 秒。
+ *
+ * @param[in] card MMC 卡（未使用）
+ * @param[in,out] func SDIO 功能，写入 max_blocksize 与 enable_timeout
+ * @param[in] buf 元组数据
+ * @param[in] size 元组长度
+ *
+ * @return 0 表示成功，VMM_ERR_INVALID 表示 func 为空或长度不足
+ */
 static int cistpl_funce_func(struct mmc_card *card, struct sdio_func *func, const unsigned char *buf, unsigned size)
 {
     unsigned vsn;
@@ -185,11 +248,23 @@ static int cistpl_funce_func(struct mmc_card *card, struct sdio_func *func, cons
 static const struct cis_tpl cis_tpl_funce_list[] = {
     {0x00, 4, cistpl_funce_common},
     {0x01, 0, cistpl_funce_func},
-    {0x04,
-     1 + 1 + 6,
+    {0x04, 1 + 1 + 6,
      /* CISTPL_FUNCE_LAN_NODE_ID */},
 };
 
+/**
+ * @brief 解析 FUNCE 元组的外层入口
+ *
+ * @details 长度不足 1 字节直接失败；否则以首字节作为 TPLFE_TYPE 在
+ *          cis_tpl_funce_list 中查找具体解析函数。
+ *
+ * @param[in,out] card MMC 卡
+ * @param[in,out] func SDIO 功能，可为 NULL
+ * @param[in] buf 元组数据
+ * @param[in] size 元组长度
+ *
+ * @return 0 表示成功，否则为长度或子解析函数的错误码
+ */
 static int cistpl_funce(struct mmc_card *card, struct sdio_func *func, const unsigned char *buf, unsigned size)
 {
     if (size < 1) {
@@ -201,14 +276,26 @@ static int cistpl_funce(struct mmc_card *card, struct sdio_func *func, const uns
 
 /* Known TPL_CODEs table for CIS tuples */
 static const struct cis_tpl cis_tpl_list[] = {
-    {0x15,
-     3, /* cistpl_vers_1 */},
+    {0x15, 3, /* cistpl_vers_1 */},
     {0x20, 4, cistpl_manfid},
-    {0x21,
-     2, /* cistpl_funcid */},
+    {0x21, 2, /* cistpl_funcid */},
     {0x22, 0, cistpl_funce},
 };
 
+/**
+ * @brief 读取并解析一段 CIS 链
+ *
+ * @details 先从 FBR 的 CIS 指针（3 个字节，小端拼成地址）得到起始偏移；
+ *          然后逐个读取元组编码与长度：0xff 表示结束，0x00 为空项直接
+ *          跳过，长度 0xff 也表示结束。对每个元组分配临时缓冲读入数据并
+ *          调用 cis_tpl_parse，未知或未解析的元组会被丢弃并继续；其他
+ *          结果（成功或真正的错误）都会结束循环。
+ *
+ * @param[in,out] card MMC 卡
+ * @param[in] func SDIO 功能，NULL 表示公共 CIS
+ *
+ * @return 0 表示读取到结束标记；否则返回 IO、内存或解析错误码
+ */
 static int sdio_read_cis(struct mmc_card *card, struct sdio_func *func)
 {
     int ret;
@@ -313,11 +400,30 @@ static int sdio_read_cis(struct mmc_card *card, struct sdio_func *func)
     return ret;
 }
 
+/**
+ * @brief 读取卡的公共 CIS
+ *
+ * @details 以 func 为 NULL 调用 sdio_read_cis。
+ *
+ * @param[in,out] card MMC 卡
+ *
+ * @return 0 表示成功，否则为读取或解析错误码
+ */
 int sdio_read_common_cis(struct mmc_card *card)
 {
     return sdio_read_cis(card, NULL);
 }
 
+/**
+ * @brief 读取某个功能的 CIS
+ *
+ * @details 读取成功后，若该功能未在 CIS 中给出厂商/设备号，则从卡的
+ *          公共 CIS 复制一份，因为功能级 ID 是可选的。
+ *
+ * @param[in,out] func SDIO 功能
+ *
+ * @return 0 表示成功，否则为读取或解析错误码
+ */
 int sdio_read_func_cis(struct sdio_func *func)
 {
     int ret;
@@ -340,6 +446,24 @@ int sdio_read_func_cis(struct sdio_func *func)
     return 0;
 }
 
+/**
+ * @brief 发送 IO_SEND_OP_COND 并解析卡能力
+ *
+ * @details 先发 CMD0 让卡进入空闲，再发 SD_IO_SEND_OP_COND（R4 响应）。
+ *          随后的循环本意是反复协商工作电压直到响应置位 busy 位，但当前
+ *          实现只要一次发送成功就无条件 break，因此实际只协商一次。
+ *          SPI 模式下再读一次 OCR。最后由响应填写卡的版本、OCR、高容量
+ *          标志与 RCA。
+ *
+ * @param[in] host MMC 主机控制器
+ * @param[out] card MMC 卡，写入 ocr、high_capacity、rca 等字段
+ *
+ * @return VMM_OK 表示成功；命令失败返回其错误码，轮询超时返回
+ *         VMM_ERR_TIMEDOUT
+ *
+ * @note 循环体中的 else 分支总是 break，使 OCR_BUSY 轮询与超时判断
+ *       失效；属代码现状，本批仅登记不改。
+ */
 static int sdio_send_io_op_cond(struct mmc_host *host, struct mmc_card *card)
 {
     int            err;
@@ -409,6 +533,16 @@ static int sdio_send_io_op_cond(struct mmc_host *host, struct mmc_card *card)
     return VMM_OK;
 }
 
+/**
+ * @brief 读取功能的基本信息寄存器（FBR）
+ *
+ * @details 读 STD_IF 的低 4 位作为功能类别；若为 0x0f 表示需要扩展
+ *          编码，再读 STD_IF_EXT 覆盖。结果写入 func->class。
+ *
+ * @param[out] func SDIO 功能
+ *
+ * @return 0 表示成功，否则为 IO 读写错误码
+ */
 static int sdio_read_fbr(struct sdio_func *func)
 {
     int           ret;
@@ -437,6 +571,21 @@ out:
     return ret;
 }
 
+/**
+ * @brief 读取并解析卡的 CCCR 能力寄存器
+ *
+ * @details 先清零 cccr 结构，读 CCCR 版本号：结构版本高于 3.00 视为
+ *          无法识别。随后按版本逐级读取能力：基本能力给出多块、低速、
+ *          宽总线标志；1.10 及以上读取电源控制中的 SMPC；1.20 及以上
+ *          读取速度寄存器，在 3.00 且 OCR 表明支持 1.8V 时进入 UHS 分支
+ *          读取 UHS 与驱动强度并记录 sd3_drv_type；不支持 UHS 时按 SHS
+ *          位判断是否高速（对应 50MHz 或 25MHz）。
+ *
+ * @param[out] card MMC 卡，写入 cccr、sda_spec3、sw_caps 等
+ * @param[in] ocr 卡的 OCR 值，用于判断 1.8V 支持
+ *
+ * @return 0 表示成功，否则为版本非法或 IO 读写错误码
+ */
 static int sdio_read_cccr(struct mmc_card *card, uint32_t ocr)
 {
     int           ret;
@@ -546,6 +695,17 @@ out:
     return ret;
 }
 
+/**
+ * @brief 尝试把卡切换到 4 位总线
+ *
+ * @details 主机不支持高速模式时不处理；卡为低速且不支持宽总线时也
+ *          不处理。否则读 IF 寄存器，若宽度字段为保留值则告警，然后
+ *          写入 4 位配置。
+ *
+ * @param[in] card MMC 卡
+ *
+ * @return 1 表示已成功切换，0 表示无需切换，负值为 IO 错误码
+ */
 static int sdio_enable_wide(struct mmc_card *card)
 {
     int     ret;
@@ -582,11 +742,15 @@ static int sdio_enable_wide(struct mmc_card *card)
     return 1;
 }
 
-/*
- * If desired, disconnect the pull-up resistor on CD/DAT[3] (pin 1)
- * of the card. This may be required on certain setups of boards,
- * controllers and embedded sdio device which do not need the card's
- * pull-up. As a result, card detection is disabled and power is saved.
+/**
+ * @brief 按需断开卡检测上拉电阻
+ *
+ * @details 仅当卡带有 MMC_QUIRK_DISABLE_CD 时，置位 IF 寄存器的
+ *          CD_DISABLE 位，从而关闭卡检测并省电。
+ *
+ * @param[in] card MMC 卡
+ *
+ * @return 0 表示成功或无需处理，否则为 IO 读写错误码
  */
 static int sdio_disable_cd(struct mmc_card *card)
 {
@@ -608,6 +772,17 @@ static int sdio_disable_cd(struct mmc_card *card)
     return mmc_io_rw_direct(card, 1, 0, SDIO_CCCR_IF, ctrl, NULL);
 }
 
+/**
+ * @brief 对纯 SDIO 卡启用 4 位总线
+ *
+ * @details 非 MMC_TYPE_SDIO 的卡直接返回 0。sdio_enable_wide 返回正值
+ *          表示切换成功，此时调用 mmc_set_bus_width 把主机也切到 4 位，
+ *          并把结果归一化为 0。
+ *
+ * @param[in] card MMC 卡
+ *
+ * @return 0 表示成功，否则为 sdio_enable_wide 的错误码
+ */
 static int sdio_enable_4bit_bus(struct mmc_card *card)
 {
     int err;
@@ -626,8 +801,16 @@ static int sdio_enable_4bit_bus(struct mmc_card *card)
     return err;
 }
 
-/*
- * Test if the card supports high-speed mode and, if so, switch to it.
+/**
+ * @brief 打开或关闭卡的高速模式
+ *
+ * @details 主机或卡不支持高速时返回 0。否则读速度寄存器，按 enable
+ *          置位或清除 EHS 位后写回。
+ *
+ * @param[in] card MMC 卡
+ * @param[in] enable 非 0 表示启用高速
+ *
+ * @return 1 表示已修改，0 表示不支持，负值为 IO 错误码
  */
 static int sdio_switch_hs(struct mmc_card *card, int enable)
 {
@@ -663,8 +846,15 @@ static int sdio_switch_hs(struct mmc_card *card, int enable)
     return 1;
 }
 
-/*
- * Enable SDIO/combo card's high-speed mode. Return 0/1 if [not]supported.
+/**
+ * @brief 启用 SDIO/复合卡的高速模式
+ *
+ * @details 调用 sdio_switch_hs 打开高速；纯 SDIO 卡直接返回其结果，
+ *          复合卡同样返回该结果（当前实现两条分支行为一致）。
+ *
+ * @param[in] card MMC 卡
+ *
+ * @return 1 表示已启用高速，0 表示不支持，负值为错误码
  */
 static int sdio_enable_hs(struct mmc_card *card)
 {
@@ -679,13 +869,27 @@ static int sdio_enable_hs(struct mmc_card *card)
     return ret;
 }
 
+/**
+ * @brief 取得卡支持的最大传输时钟
+ *
+ * @details 返回公共 CIS 中解析出的 max_dtr。
+ *
+ * @param[in] card MMC 卡
+ *
+ * @return 最大传输速率（Hz）
+ */
 static unsigned sdio_get_max_clock(struct mmc_card *card)
 {
     return card->cis.max_dtr;
 }
 
-/*
- * Host is being removed. Free up the current card.
+/**
+ * @brief 卸载主机上的 SDIO 卡及其全部功能
+ *
+ * @details host 或其 card 为空属于编程错误，直接 BUG。随后遍历已初始
+ *          化的功能，逐个从设备模型注销并清空槽位，最后清空 host->card。
+ *
+ * @param[in] host MMC 主机控制器
  */
 static void sdio_remove(struct mmc_host *host)
 {
@@ -704,6 +908,19 @@ static void sdio_remove(struct mmc_host *host)
     host->card = NULL;
 }
 
+/**
+ * @brief 初始化（但不注册）一个 SDIO 功能
+ *
+ * @details 功能号超过 SDIO_MAX_FUNCS 属于编程错误。分配功能结构后设置
+ *          功能号：非标准 SDIO 卡直接从卡 CIS 复制厂商、设备号与块大小；
+ *          标准卡则读取 FBR 与功能 CIS。成功后挂到 card->sdio_func[fn-1]，
+ *          失败则释放功能结构。
+ *
+ * @param[in,out] card MMC 卡
+ * @param[in] fn 功能号（1 起）
+ *
+ * @return 0 表示成功，否则为分配、读取或解析错误码
+ */
 static int sdio_init_func(struct mmc_card *card, uint32_t fn)
 {
     int               ret;
@@ -750,6 +967,23 @@ fail:
     return ret;
 }
 
+/**
+ * @brief 按 SDIO 协议完成一次卡识别与功能注册
+ *
+ * @details 若主机已有卡则直接成功返回。否则先复位控制器并发送 CMD0，
+ *          分配卡结构后执行 IO_SEND_OP_COND 协商电压；确认卡在位并设置
+ *          最小位宽/时钟；要求 OCR 不包含 MEMORY_PRESENT（否则不是纯
+ *          SDIO 卡）；调用主机 init_card；非 SPI 模式下发送 CMD3 取得
+ *          RCA；随后读取 CCCR、公共 CIS、按需关闭卡检测、启用高速与
+ *          4 位总线，并按 OCR 中的功能数量逐个初始化与注册功能。
+ *
+ * @param[in] host MMC 主机控制器
+ *
+ * @return VMM_OK 表示成功；失败时释放卡结构并返回相应错误码
+ *
+ * @note sdio_enable_hs 成功时返回 1，而此处把非 0 一律当作错误，
+ *       会使支持高速的 SDIO 卡识别失败；属代码现状，本批仅登记不改。
+ */
 int __sdio_attach(struct mmc_host *host)
 {
     int              rc = VMM_OK;

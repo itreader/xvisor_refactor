@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2001-2004 Swedish Institute of Computer Science.
  * All rights reserved.
  *
@@ -28,6 +28,8 @@
  *
  * Author: Adam Dunkels <adam@sics.se>
  *
+ * @file icmp6.c
+ * @brief ICMPv6 报文输入处理与差错报文（目的不可达、超时）发送。
  */
 
 /* Some ICMP messages should be passed to the transport protocols. This
@@ -42,6 +44,19 @@
 #include "lwip/inet.h"
 #include "lwip/ip.h"
 #include "lwip/stats.h"
+
+/**
+ * @brief 处理接收到的 ICMPv6 报文
+ *
+ * @details 仅实现回显请求：检查最小长度后交换 IP 首部中的源/目的地址，
+ *          将类型改为回显应答并修正校验和，再经 ip_output_if() 回送；
+ *          其他类型计入协议错误并丢弃。所有路径最终都会释放 pbuf p。
+ *
+ * @param[in] p 收到的报文 pbuf，payload 指向 ICMPv6 首部
+ * @param[in] inp 接收该报文的网络接口
+ *
+ * @note 校验和错误仅计数而不丢弃（return 语句被注释），且通过 payload 前移 IP_HLEN 定位 IP 首部，未验证缓冲区边界。属代码现状，本批仅登记不改。
+ */
 
 void icmp_input(struct pbuf *p, struct netif *inp)
 {
@@ -110,6 +125,19 @@ void icmp_input(struct pbuf *p, struct netif *inp)
     pbuf_free(p);
 }
 
+/**
+ * @brief 构造并发送 ICMPv6 目的不可达差错报文
+ *
+ * @details 分配容纳 ICMPv6 首部、原 IP 首部及 8 字节数据的 pbuf，
+ *          填写类型与代码，复制原始报文开头的 IP_HLEN+8 字节，
+ *          计算校验和后通过 ip_output() 发回源地址；分配失败时释放 p 并返回。
+ *
+ * @param[in] p 触发差错的原始报文
+ * @param[in] t 目的不可达代码
+ *
+ * @note 复制原始报文前未检查其长度是否达到 IP_HLEN+8 字节，短报文存在越界读取风险。属代码现状，本批仅登记不改。
+ */
+
 void icmp_dest_unreach(struct pbuf *p, enum icmp_dur_type t)
 {
     struct pbuf         *q;
@@ -144,6 +172,19 @@ void icmp_dest_unreach(struct pbuf *p, enum icmp_dur_type t)
     ip_output(q, NULL, (struct ip_addr *)&(iphdr->src), ICMP_TTL, IP_PROTO_ICMP);
     pbuf_free(q);
 }
+
+/**
+ * @brief 构造并发送 ICMPv6 超时差错报文
+ *
+ * @details 分配容纳 ICMPv6 首部、原 IP 首部及 8 字节数据的 pbuf，
+ *          填写类型与代码，复制原始报文开头的 IP_HLEN+8 字节，
+ *          计算校验和后通过 ip_output() 发回源地址；分配失败时释放 p 并返回。
+ *
+ * @param[in] p 触发超时的原始报文
+ * @param[in] t 超时类型代码
+ *
+ * @note 复制原始报文前未检查其长度是否达到 IP_HLEN+8 字节，短报文存在越界读取风险。属代码现状，本批仅登记不改。
+ */
 
 void icmp_time_exceeded(struct pbuf *p, enum icmp_te_type t)
 {

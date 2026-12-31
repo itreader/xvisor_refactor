@@ -19,7 +19,7 @@
  * @file generic-cache_color.c
  * @author Paolo Modica <p.modica90@gmail.com>
  * @author Anup Patel (anup@brainfault.org)
- * @brief Generic cache color driver.
+ * @brief 通用缓存着色（cache color）驱动。
  */
 
 #include <libs/bitops.h>
@@ -35,6 +35,16 @@ struct generic_cache_color {
     uint32_t color_order;
 };
 
+/**
+ * @brief 返回系统支持的缓存颜色数量
+ *
+ * @details 颜色数为 2 的颜色位数次幂。
+ *
+ * @param[in] private generic_cache_color 配置
+ *
+ * @return 缓存颜色数量
+ */
+
 static uint32_t generic_num_colors(void *private)
 {
     struct generic_cache_color *cc = private;
@@ -42,12 +52,36 @@ static uint32_t generic_num_colors(void *private)
     return 1 << cc->num_color_bits;
 }
 
+/**
+ * @brief 返回缓存颜色对应的尺寸阶数
+ *
+ * @details 每种颜色的覆盖尺寸为 2 的 @c color_order 次幂字节。
+ *
+ * @param[in] private generic_cache_color 配置
+ *
+ * @return 颜色尺寸阶数
+ */
+
 static uint32_t generic_color_order(void *private)
 {
     struct generic_cache_color *cc = private;
 
     return cc->color_order;
 }
+
+/**
+ * @brief 判断物理区间是否匹配指定缓存颜色
+ *
+ * @details 从物理地址中按颜色起始位与颜色位宽提取颜色号，要求区间
+ *          长度恰为一种颜色的尺寸且颜色号与请求一致。
+ *
+ * @param[in] pa 物理地址
+ * @param[in] size 区间大小
+ * @param[in] color 期望的颜色号
+ * @param[in] private generic_cache_color 配置
+ *
+ * @return 匹配返回 @c TRUE，否则返回 @c FALSE
+ */
 
 static bool generic_color_match(physical_addr_t pa, physical_size_t size, uint32_t color, void *private)
 {
@@ -73,6 +107,19 @@ static struct vmm_host_ram_color_ops generic_cache_color_ops = {
     .color_order = generic_color_order,
     .color_match = generic_color_match,
 };
+
+/**
+ * @brief 从设备树读取参数并注册通用缓存着色操作
+ *
+ * @details 读取颜色起始位、颜色位宽与颜色尺寸阶数，并校验三者均落在
+ *          机器字长范围内，最后把操作集注册到主机 RAM 着色框架。
+ *
+ * @param[in] node 设备树节点
+ *
+ * @return 成功返回 @c VMM_OK，内存不足返回 @c VMM_ERR_NOMEM，缺少或
+ *         非法属性返回 @c VMM_ERR_INVALID，参数超出字长返回
+ *         @c VMM_ERR_NODEV
+ */
 
 static int __init generic_cache_color_init(vmm_device_tree_node_t *node)
 {

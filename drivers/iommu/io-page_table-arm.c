@@ -186,7 +186,19 @@ static bool selftest_running = FALSE;
 #define ARM_LPAE_MAIR_ATTR_IDX_CACHE 1
 #define ARM_LPAE_MAIR_ATTR_IDX_DEV   2
 
-/* IOPTE accessors */
+/**
+ * @brief 把表项中的输出地址转换为可访问的虚拟地址
+ *
+ * @details 取表项低 48 位并按页粒度向下对齐得到物理地址，再通过宿主地址空间
+ *          换算成虚拟地址。
+ *
+ * @param[in] pte 表项（表描述符或块/页描述符）
+ * @param[in] d 页表私有结构，提供页粒度
+ *
+ * @return 对应的虚拟地址指针
+ *
+ * @note 物理地址换算失败时直接 BUG_ON，调用者无法得到错误返回。
+ */
 static arm_lpae_iopte_t *iopte_deref(arm_lpae_iopte_t pte, struct arm_lpae_io_page_table *d)
 {
     int             rc;
@@ -210,6 +222,21 @@ static arm_lpae_iopte_t *iopte_deref(arm_lpae_iopte_t pte, struct arm_lpae_io_pa
 
 #define pfn_to_iopte(pfn, d) (((pfn) << (d)->pg_shift) & ((1ULL << ARM_LPAE_MAX_ADDR_BITS) - 1))
 
+/**
+ * @brief 分配并清零一页或多页页表内存
+ *
+ * @details 按 size 换算页数调用 vmm_host_alloc_pages 分配不可缓存的普通内存，
+ *          再以 8 字节为单位把整块内存清零。
+ *
+ * @param[in] size 需要的字节数，按页向上取整
+ * @param[in] cfg 页表配置，未使用
+ *
+ * @return 成功返回内存虚拟地址；分配失败返回 NULL
+ *
+ * @note 属代码现状，本批仅登记不改：清零循环在检查分配结果之前执行，
+ *       分配失败时会写地址 0 起始的区域。
+ */
+
 static void *__arm_lpae_alloc_pages(size_t size, struct io_page_table_cfg *cfg)
 {
     size_t p;
@@ -223,10 +250,26 @@ static void *__arm_lpae_alloc_pages(size_t size, struct io_page_table_cfg *cfg)
     return (!pages) ? NULL : (void *)pages;
 }
 
+/**
+ * @brief 释放页表占用的宿主页
+ *
+ * @param[in] pages 页表虚拟地址
+ * @param[in] size 字节数，按页向上取整后释放
+ * @param[in] cfg 页表配置，未使用
+ */
+
 static void __arm_lpae_free_pages(void *pages, size_t size, struct io_page_table_cfg *cfg)
 {
     vmm_host_free_pages((virtual_addr_t)pages, VMM_SIZE_TO_PAGE(size));
 }
+
+/**
+ * @brief 写入一个页表项并执行内存屏障
+ *
+ * @param[in] ptep 目标表项指针
+ * @param[in] pte 要写入的表项值
+ * @param[in] cfg 页表配置，未使用
+ */
 
 static void __arm_lpae_set_pte(arm_lpae_iopte_t *ptep, arm_lpae_iopte_t pte, struct io_page_table_cfg *cfg)
 {
@@ -235,6 +278,25 @@ static void __arm_lpae_set_pte(arm_lpae_iopte_t *ptep, arm_lpae_iopte_t pte, str
 }
 
 static int __arm_lpae_unmap(struct arm_lpae_io_page_table *data, physical_addr_t iova, size_t size, int lvl, arm_lpae_iopte_t *ptep);
+
+/**
+ * @brief 在指定层级安装一个叶表项
+ *
+ * @details 若目标位置已是叶表项，说明重复映射，返回 VMM_ERR_EXIST；若是表描述符，
+ *          先以该块起始地址递归 unmap 并释放旧表，以便改写为块表项。随后按
+ *          quirk 置 NS 位，末级装页描述符、其余级装块描述符，统一加 AF 与
+ *          内部共享属性，最后填入输出地址并写入。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 映射起始 IOVA
+ * @param[in] paddr 映射起始物理地址
+ * @param[in] prot 由 arm_lpae_prot_to_pte 生成的属性位
+ * @param[in] lvl 安装表项的层级
+ * @param[in] ptep 目标表项位置
+ *
+ * @return 0 表示成功；VMM_ERR_EXIST 表示已被映射；VMM_ERR_INVALID 表示旧表
+ *         释放失败
+ */
 
 static int arm_lpae_init_pte(
     struct arm_lpae_io_page_table *data, physical_addr_t iova, physical_addr_t paddr, arm_lpae_iopte_t prot, int lvl, arm_lpae_iopte_t *ptep)
@@ -277,6 +339,26 @@ static int arm_lpae_init_pte(
     __arm_lpae_set_pte(ptep, pte, cfg);
     return 0;
 }
+
+/**
+ * @brief 递归建立 LPAE 页表映射
+ *
+ * @details 先定位本层表项：若本次长度正好等于本层块大小且该大小被支持，就直接
+ *          安装叶表项；否则在末级报错，否则取下一级表——表项为空时分配新表并把
+ *          其物理地址连同表描述符类型（以及可选的 NSTABLE 位）写入父表项，已有
+ *          表项时解析出子表指针，然后递归到下一层。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 映射起始 IOVA
+ * @param[in] paddr 映射起始物理地址
+ * @param[in] size 映射长度
+ * @param[in] prot 属性位
+ * @param[in] lvl 当前层级
+ * @param[in] ptep 当前层表项基址
+ *
+ * @return 0 表示成功；VMM_ERR_NOMEM 表示分配子表失败；VMM_ERR_INVALID 表示
+ *         层级越界或叶表项初始化失败；其余为地址换算错误码
+ */
 
 static int __arm_lpae_map(
     struct arm_lpae_io_page_table *data, physical_addr_t iova, physical_addr_t paddr, size_t size, arm_lpae_iopte_t prot, int lvl,
@@ -332,6 +414,20 @@ static int __arm_lpae_map(
     return __arm_lpae_map(data, iova, paddr, size, prot, lvl + 1, cptep);
 }
 
+/**
+ * @brief 把通用 IOMMU 保护标志转换为 LPAE 表项属性
+ *
+ * @details 一级转换（S1）：以非特权访问加 nG 为基值，只读映射加 AP_RDONLY，
+ *          MMIO 与可缓存分别选择 MAIR 中的 Device、Cache 索引。二级转换（S2）：
+ *          由 HAP 位表示读写权限，并用 MEMATTR 位选择 Device/OIWB/NC 内存属性。
+ *          两种格式都按需追加 XN 位。
+ *
+ * @param[in] data 页表私有结构，其 iop.fmt 决定使用一级还是二级格式
+ * @param[in] prot VMM_IOMMU_* 保护标志
+ *
+ * @return 不含输出地址的表项属性位
+ */
+
 static arm_lpae_iopte_t arm_lpae_prot_to_pte(struct arm_lpae_io_page_table *data, int prot)
 {
     arm_lpae_iopte_t pte;
@@ -375,6 +471,21 @@ static arm_lpae_iopte_t arm_lpae_prot_to_pte(struct arm_lpae_io_page_table *data
     return pte;
 }
 
+/**
+ * @brief 页表操作集的 map 回调
+ *
+ * @details 无读写权限时直接返回 0；否则把保护标志转成表项属性，从起始层级
+ *          递归建立映射，最后执行 SMP 写屏障保证表项对遍历器可见。
+ *
+ * @param[in] ops 页表操作集
+ * @param[in] iova 映射起始 IOVA
+ * @param[in] paddr 映射起始物理地址
+ * @param[in] size 映射长度，需按页对齐
+ * @param[in] iommu_prot VMM_IOMMU_* 保护标志
+ *
+ * @return 0 表示成功或无需映射；否则为建表过程的错误码
+ */
+
 static int arm_lpae_map(struct io_page_table_ops *ops, physical_addr_t iova, physical_addr_t paddr, size_t size, int iommu_prot)
 {
     struct arm_lpae_io_page_table *data = io_page_table_ops_to_data(ops);
@@ -397,6 +508,18 @@ static int arm_lpae_map(struct io_page_table_ops *ops, physical_addr_t iova, phy
 
     return ret;
 }
+
+/**
+ * @brief 递归释放一棵页表子树
+ *
+ * @details 起始层使用 pgd_size（可能由多个页拼接），其余层使用一个页粒度作为
+ *          表大小；末级没有子表，只处理表项本身。随后遍历表项，对表描述符解析
+ *          出子表并递归释放，最后释放本层占用的页。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] lvl 当前层级
+ * @param[in] ptep 当前页表起始地址
+ */
 
 static void __arm_lpae_free_page_table(struct arm_lpae_io_page_table *data, int lvl, arm_lpae_iopte_t *ptep)
 {
@@ -431,6 +554,14 @@ static void __arm_lpae_free_page_table(struct arm_lpae_io_page_table *data, int 
     __arm_lpae_free_pages(start, table_size, &data->iop.cfg);
 }
 
+/**
+ * @brief 释放整套 LPAE 页表
+ *
+ * @details 从起始层级递归释放整棵页表树，然后释放页表私有结构。
+ *
+ * @param[in] iop 由某个 arm_*_lpae_alloc_page_table_* 返回的页表实例
+ */
+
 static void arm_lpae_free_page_table(struct io_page_table *iop)
 {
     struct arm_lpae_io_page_table *data = io_page_table_to_data(iop);
@@ -438,6 +569,25 @@ static void arm_lpae_free_page_table(struct io_page_table *iop)
     __arm_lpae_free_page_table(data, ARM_LPAE_START_LVL(data), data->pgd);
     vmm_free(data);
 }
+
+/**
+ * @brief 拆分块表项并只解除其中一段的映射
+ *
+ * @details 以块大小对齐出块范围，用 iopte_to_pfn 取得块起始物理地址，按 size
+ *          逐段遍历：跳过要解除的段，其余段借助栈上临时表项构造表项指针，递归
+ *          调用 __arm_lpae_map 重新映射为更小粒度的表项。全部成功后把临时表项
+ *          写回父表项，并对整个块登记 TLB 失效。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 要解除映射的 IOVA
+ * @param[in] size 要解除映射的长度
+ * @param[in] prot 原块表项的属性位
+ * @param[in] lvl 块表项所在层级
+ * @param[in] ptep 块表项位置
+ * @param[in] block_size 该层块大小
+ *
+ * @return 成功返回已解除的字节数 size；重新映射失败返回 0 表示未解除
+ */
 
 static int arm_lpae_split_block_unmap(
     struct arm_lpae_io_page_table *data, physical_addr_t iova, size_t size, arm_lpae_iopte_t prot, int lvl, arm_lpae_iopte_t *ptep, size_t block_size)
@@ -477,6 +627,23 @@ static int arm_lpae_split_block_unmap(
     io_page_table_tlb_add_flush(&data->iop, iova, block_size, block_size, true);
     return size;
 }
+
+/**
+ * @brief 递归解除 LPAE 映射
+ *
+ * @details 层级越界或表项为空时告警并返回 0。若本次长度恰好等于本层块大小，
+ *          清零该表项：非叶表项还要登记部分表遍历失效、同步并递归释放下级表，
+ *          叶表项则登记整块 TLB 失效，最终返回 size。若本层是叶表项但长度更小，
+ *          调用 arm_lpae_split_block_unmap 拆分后部分解除；否则继续向下一层递归。
+ *
+ * @param[in] data 页表私有结构
+ * @param[in] iova 起始 IOVA
+ * @param[in] size 解除长度
+ * @param[in] lvl 当前层级
+ * @param[in] ptep 当前层表项基址
+ *
+ * @return 已解除的字节数；异常情况返回 0
+ */
 
 static int __arm_lpae_unmap(struct arm_lpae_io_page_table *data, physical_addr_t iova, size_t size, int lvl, arm_lpae_iopte_t *ptep)
 {
@@ -524,6 +691,18 @@ static int __arm_lpae_unmap(struct arm_lpae_io_page_table *data, physical_addr_t
     return __arm_lpae_unmap(data, iova, size, lvl + 1, ptep);
 }
 
+/**
+ * @brief 页表操作集的 unmap 回调
+ *
+ * @details 从起始层级递归解除映射，只要有实际解除的表项就提交一次 TLB 同步。
+ *
+ * @param[in] ops 页表操作集
+ * @param[in] iova 起始 IOVA
+ * @param[in] size 解除长度
+ *
+ * @return 实际解除的字节数，0 表示没有解除任何映射
+ */
+
 static int arm_lpae_unmap(struct io_page_table_ops *ops, physical_addr_t iova, size_t size)
 {
     size_t                         unmapped;
@@ -539,6 +718,18 @@ static int arm_lpae_unmap(struct io_page_table_ops *ops, physical_addr_t iova, s
 
     return unmapped;
 }
+
+/**
+ * @brief 页表操作集的 IOVA 到物理地址转换回调
+ *
+ * @details 从起始层级逐级查表：指针或表项为空即失败，遇到叶表项则用该层块大小
+ *          取 IOVA 低位、用 iopte_to_pfn 取输出页帧，拼成物理地址返回。
+ *
+ * @param[in] ops 页表操作集
+ * @param[in] iova 待转换的 IOVA
+ *
+ * @return 对应的物理地址；未建立映射时返回 0
+ */
 
 static physical_addr_t arm_lpae_iova_to_phys(struct io_page_table_ops *ops, physical_addr_t iova)
 {
@@ -576,6 +767,17 @@ found_translation:
     iova &= (ARM_LPAE_BLOCK_SIZE(lvl, data) - 1);
     return ((physical_addr_t)iopte_to_pfn(pte, data) << data->pg_shift) | iova;
 }
+
+/**
+ * @brief 依据配置的页大小位图收敛出唯一的粒度与配套块大小
+ *
+ * @details 优先选择宿主页大小；否则取位图中大于宿主页大小的最高位，若没有则取
+ *          小于宿主页大小的最低位。据此把 pgsize_bitmap 限制为该粒度对应的
+ *          粒度加块大小组合：4KiB 配 2MiB/1GiB、16KiB 配 32MiB、64KiB 配
+ *          512MiB；无法确定粒度时清空位图。
+ *
+ * @param[in,out] cfg 页表配置，pgsize_bitmap 被就地收敛
+ */
 
 static void arm_lpae_restrict_pgsizes(struct io_page_table_cfg *cfg)
 {
@@ -615,6 +817,19 @@ static void arm_lpae_restrict_pgsizes(struct io_page_table_cfg *cfg)
             cfg->pgsize_bitmap = 0;
     }
 }
+
+/**
+ * @brief 分配 LPAE 页表私有结构并计算表结构参数
+ *
+ * @details 先收敛页大小位图，要求至少支持 4KiB/16KiB/64KiB 之一且输入、输出
+ *          地址位宽都不超过 48 位；随后按位图中最低位确定页粒度 pg_shift，用表项
+ *          大小推出每层位数 bits_per_level，再根据 ias 计算遍历层数与首层
+ *          （pgd）大小，并安装 map/unmap/iova_to_phys 回调。此时尚未分配页表内存。
+ *
+ * @param[in,out] cfg 页表配置，pgsize_bitmap 会被收敛
+ *
+ * @return 成功返回私有结构；页大小或地址位宽不受支持、内存不足时返回 NULL
+ */
 
 static struct arm_lpae_io_page_table *arm_lpae_alloc_page_table(struct io_page_table_cfg *cfg)
 {
@@ -660,6 +875,22 @@ static struct arm_lpae_io_page_table *arm_lpae_alloc_page_table(struct io_page_t
     return data;
 }
 
+/**
+ * @brief 分配 64 位一级转换（S1）LPAE 页表
+ *
+ * @details 仅允许 ARM_NS 与 NO_DMA 两种 quirk。调用 arm_lpae_alloc_page_table
+ *          得到表结构参数后，按粒度设置 TCR 的 TG0、按 oas 设置 IPS、用 ias
+ *          计算 T0SZ，并置 EPD1 关闭 TTBR1 的推测性遍历；同时配置 MAIR0 中
+ *          NC、WB-RWA、Device 三个属性索引。最后分配并清零 pgd，把其物理地址
+ *          写入 TTBR0，TTBR1 置 0。
+ *
+ * @param[in,out] cfg 页表配置，返回时 arm_lpae_s1_cfg 被填充
+ * @param[in] cookie IOMMU 驱动私有数据，未使用
+ *
+ * @return 成功返回页表实例；quirk、页大小或 oas 非法、内存或地址换算失败时
+ *         返回 NULL
+ */
+
 static struct io_page_table *arm_64_lpae_alloc_page_table_s1(struct io_page_table_cfg *cfg, void *cookie)
 {
     int                            rc;
@@ -692,6 +923,8 @@ static struct io_page_table *arm_64_lpae_alloc_page_table_s1(struct io_page_tabl
 
         case SZ_64K:
             reg |= ARM_LPAE_TCR_TG0_64K;
+            break;
+        default:
             break;
     }
 
@@ -766,6 +999,23 @@ out_free_data:
     return NULL;
 }
 
+/**
+ * @brief 分配 64 位二级转换（S2）LPAE 页表
+ *
+ * @details 仅允许 NO_DMA quirk（NS 位在 S2 无意义）。若遍历层数为 4 且首层
+ *          页数不超过 ARM_LPAE_S2_MAX_CONCAT_PAGES，则把首层多页拼接为一张
+ *          更大的表并减少一层，以缩短遍历深度。随后构造 VTCR：置 RES1、内部
+ *          共享、各级 cache 属性 NC、按粒度设置 TG0（4KiB 时 SL0 编码需加一）、
+ *          按 oas 设置 PS、由 ias 计算 T0SZ、填入 SL0。最后分配 pgd 并把物理
+ *          地址写入 VTTBR。
+ *
+ * @param[in,out] cfg 页表配置，返回时 arm_lpae_s2_cfg 被填充
+ * @param[in] cookie IOMMU 驱动私有数据，未使用
+ *
+ * @return 成功返回页表实例；quirk、页大小或 oas 非法、内存或地址换算失败时
+ *         返回 NULL
+ */
+
 static struct io_page_table *arm_64_lpae_alloc_page_table_s2(struct io_page_table_cfg *cfg, void *cookie)
 {
     int                            rc;
@@ -817,6 +1067,8 @@ static struct io_page_table *arm_64_lpae_alloc_page_table_s2(struct io_page_tabl
 
         case SZ_64K:
             reg |= ARM_LPAE_TCR_TG0_64K;
+            break;
+        default:
             break;
     }
 
@@ -880,6 +1132,19 @@ out_free_data:
     return NULL;
 }
 
+/**
+ * @brief 分配 32 位一级转换（S1）LPAE 页表
+ *
+ * @details 要求输入地址不超过 32 位、输出地址不超过 40 位，把页大小限制为
+ *          4KiB/2MiB/1GiB 后复用 64 位 S1 的分配流程；成功后把 TCR 的 EAE 位置位
+ *          并截断为 32 位，得到 32 位格式的 TCR 值。
+ *
+ * @param[in,out] cfg 页表配置
+ * @param[in] cookie IOMMU 驱动私有数据，未使用
+ *
+ * @return 成功返回页表实例；地址位宽非法或底层分配失败时返回 NULL
+ */
+
 static struct io_page_table *arm_32_lpae_alloc_page_table_s1(struct io_page_table_cfg *cfg, void *cookie)
 {
     struct io_page_table *iop;
@@ -898,6 +1163,18 @@ static struct io_page_table *arm_32_lpae_alloc_page_table_s1(struct io_page_tabl
 
     return iop;
 }
+
+/**
+ * @brief 分配 32 位二级转换（S2）LPAE 页表
+ *
+ * @details 要求输入与输出地址都不超过 40 位，把页大小限制为 4KiB/2MiB/1GiB
+ *          后复用 64 位 S2 的分配流程；成功后把 VTCR 截断为 32 位。
+ *
+ * @param[in,out] cfg 页表配置
+ * @param[in] cookie IOMMU 驱动私有数据，未使用
+ *
+ * @return 成功返回页表实例；地址位宽非法或底层分配失败时返回 NULL
+ */
 
 static struct io_page_table *arm_32_lpae_alloc_page_table_s2(struct io_page_table_cfg *cfg, void *cookie)
 {
@@ -951,16 +1228,40 @@ struct io_page_table_init_fns io_page_table_arm_32_lpae_s2_init_fns = {
 
 static struct io_page_table_cfg *cfg_cookie;
 
+/**
+ * @brief 自检用的 TLB 全刷回调，仅校验 cookie
+ *
+ * @param[in] cookie 自检配置指针，必须等于 cfg_cookie
+ */
+
 static void dummy_tlb_flush_all(void *cookie)
 {
     WARN_ON(cookie != cfg_cookie);
 }
+
+/**
+ * @brief 自检用的 TLB 范围失效回调，校验 cookie 与长度合法性
+ *
+ * @details 断言 cookie 与自检配置一致，并断言失效长度与支持的页大小位图有交集。
+ *
+ * @param[in] iova 失效起始地址，未使用
+ * @param[in] size 失效长度
+ * @param[in] granule 失效粒度，未使用
+ * @param[in] leaf 是否仅末级表项，未使用
+ * @param[in] cookie 自检配置指针
+ */
 
 static void dummy_tlb_add_flush(physical_addr_t iova, size_t size, size_t granule, bool leaf, void *cookie)
 {
     WARN_ON(cookie != cfg_cookie);
     WARN_ON(!(size & cfg_cookie->pgsize_bitmap));
 }
+
+/**
+ * @brief 自检用的 TLB 同步回调，仅校验 cookie
+ *
+ * @param[in] cookie 自检配置指针，必须等于 cfg_cookie
+ */
 
 static void dummy_tlb_sync(void *cookie)
 {
@@ -972,6 +1273,15 @@ static struct iommu_gather_ops dummy_tlb_ops __initdata = {
     .tlb_add_flush = dummy_tlb_add_flush,
     .tlb_sync      = dummy_tlb_sync,
 };
+
+/**
+ * @brief 打印页表配置与结构参数，供自检失败时定位问题
+ *
+ * @details 以错误级别输出 cfg 的页大小位图与 ias，以及遍历层数、pgd 大小、
+ *          页粒度位移、每层位数和 pgd 地址。
+ *
+ * @param[in] ops 页表操作集
+ */
 
 static void __init arm_lpae_dump_ops(struct io_page_table_ops *ops)
 {
@@ -991,8 +1301,23 @@ static void __init arm_lpae_dump_ops(struct io_page_table_ops *ops)
         vmm_lwarning("selftest", "test failed for fmt idx %d\n", (i));                                                                               \
         arm_lpae_dump_ops(ops);                                                                                                                      \
         selftest_running = FALSE;                                                                                                                    \
-        VMM_ERR_FAIL;                                                                                                                                   \
+        VMM_ERR_FAIL;                                                                                                                                \
     })
+
+/**
+ * @brief 针对 64 位 S1/S2 两种格式执行一轮页表自检
+ *
+ * @details 对每种格式分配页表后依次验证：空表的地址转换必须返回 0；对位图中
+ *          每种页大小建立映射、验证重复映射被拒绝且转换结果正确；解除一个最小
+ *          页后重新映射并验证；最后整块解除并重新映射验证。每轮结束释放页表。
+ *
+ * @param[in,out] cfg 自检使用的配置，pgsize_bitmap 会被分配器就地收敛
+ *
+ * @return 0 表示全部通过；VMM_ERR_NOMEM 表示分配页表失败；VMM_ERR_FAIL 表示
+ *         某项检查未通过
+ *
+ * @note 仅在 CONFIG_IOMMU_IO_PGTABLE_LPAE_SELFTEST 打开时编译。
+ */
 
 static int __init arm_lpae_run_tests(struct io_page_table_cfg *cfg)
 {
@@ -1112,6 +1437,15 @@ static int __init arm_lpae_run_tests(struct io_page_table_cfg *cfg)
     return 0;
 }
 
+/**
+ * @brief LPAE 页表的完整自检：遍历页大小组合与输入地址宽度组合
+ *
+ * @details 以 3 种页大小位图组合与 6 种 ias（32/36/40/42/44/48）两两组合，
+ *          每种组合调用 arm_lpae_run_tests，并统计通过与失败次数；最后打印汇总。
+ *
+ * @return 0 表示全部组合通过；VMM_ERR_FAIL 表示至少有一组失败
+ */
+
 static int __init arm_lpae_do_selftests(void)
 {
     static const uint64_t pgsize[] = {
@@ -1149,11 +1483,23 @@ static int __init arm_lpae_do_selftests(void)
     return fail ? VMM_ERR_FAIL : 0;
 }
 
+/**
+ * @brief 自检模块初始化入口
+ *
+ * @details 调用 arm_lpae_do_selftests 执行全部检查，并忽略其返回值。
+ *
+ * @return 恒为 VMM_OK
+ */
+
 static int __init lpae_selftest_init(void)
 {
     arm_lpae_do_selftests();
     return VMM_OK;
 }
+
+/**
+ * @brief 自检模块退出入口，无任何清理动作
+ */
 
 static void __exit lpae_selftest_exit(void)
 {

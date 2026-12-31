@@ -9,7 +9,14 @@
 #error "This tests needs TCP- and MEMP-statistics enabled"
 #endif
 
-/** Remove all pcbs on the given list. */
+/**
+ * @brief 释放给定链表上的全部 TCP PCB
+ *
+ * @details 沿 pcb->next 遍历链表，对每个 PCB 调用 tcp_abort()，由协议栈
+ *          负责把它从所在链表摘除并释放相关资源。
+ *
+ * @param[in] pcb_list 待释放的 PCB 链表首指针
+ */
 static void tcp_remove(struct tcp_pcb *pcb_list)
 {
     struct tcp_pcb *pcb = pcb_list;
@@ -22,7 +29,14 @@ static void tcp_remove(struct tcp_pcb *pcb_list)
     }
 }
 
-/** Remove all pcbs on listen-, active- and time-wait-list (bound- isn't exported). */
+/**
+ * @brief 清空监听、活动与 Time-Wait 三条全局 PCB 链表
+ *
+ * @details 分别处理 tcp_listen_pcbs、tcp_active_pcbs 与 tcp_tw_pcbs
+ *          （bound 链表未导出，无法直接访问）；随后断言
+ *          MEMP_TCP_PCB、MEMP_TCP_PCB_LISTEN、MEMP_TCP_SEG 与
+ *          MEMP_PBUF_POOL 的使用计数均已归零，保证用例之间不残留状态。
+ */
 void tcp_remove_all(void)
 {
     tcp_remove(tcp_listen_pcbs.pcbs);
@@ -34,7 +48,29 @@ void tcp_remove_all(void)
     fail_unless(lwip_stats.memp[MEMP_PBUF_POOL].used == 0);
 }
 
-/** Create a TCP segment usable for passing to tcp_input */
+/**
+ * @brief 构造一个可直接交给 tcp_input() 的 IP+TCP 报文
+ *
+ * @details 以 PBUF_POOL 分配 sizeof(struct ip_hdr) + sizeof(struct tcp_hdr) +
+ *          data_len 大小的 pbuf，先填充 IPv4 首部（版本、首部长度、TOS、
+ *          总长度与首部校验和），再把 payload 指针前移到 TCP 首部并填充
+ *          端口、seqno/ackno、首部长度、标志与窗口；data_len 非 0 时继续
+ *          前移拷贝数据，最后用 inet_chksum_pseudo() 计算 TCP 校验和并把
+ *          payload 指针移回 IP 首部。
+ *
+ * @param[in] src_ip 源 IP 地址
+ * @param[in] dst_ip 目的 IP 地址
+ * @param[in] src_port 源端口（主机序，内部转为网络序）
+ * @param[in] dst_port 目的端口（主机序，内部转为网络序）
+ * @param[in] data TCP 数据区，data_len 为 0 时可为 NULL
+ * @param[in] data_len 数据长度
+ * @param[in] seqno TCP 序列号（主机序）
+ * @param[in] ackno TCP 确认号（主机序）
+ * @param[in] headerflags TCP 首部标志位（如 TCP_ACK、TCP_FIN）
+ * @param[in] wnd 通告窗口大小（主机序）
+ *
+ * @return 构造好的报文；分配失败或首部放不下时返回 NULL
+ */
 static struct pbuf *tcp_create_segment_wnd(
     ip_addr_t *src_ip, ip_addr_t *dst_ip, u16_t src_port, u16_t dst_port, void *data, size_t data_len, u32_t seqno, u32_t ackno, u8_t headerflags,
     u16_t wnd)
@@ -97,16 +133,45 @@ static struct pbuf *tcp_create_segment_wnd(
     return p;
 }
 
-/** Create a TCP segment usable for passing to tcp_input */
+/**
+ * @brief 构造一个窗口为 TCP_WND 的 IP+TCP 报文
+ *
+ * @details 直接转调 tcp_create_segment_wnd()，窗口字段固定使用默认的
+ *          接收窗口 TCP_WND。
+ *
+ * @param[in] src_ip 源 IP 地址
+ * @param[in] dst_ip 目的 IP 地址
+ * @param[in] src_port 源端口（主机序）
+ * @param[in] dst_port 目的端口（主机序）
+ * @param[in] data TCP 数据区，data_len 为 0 时可为 NULL
+ * @param[in] data_len 数据长度
+ * @param[in] seqno TCP 序列号（主机序）
+ * @param[in] ackno TCP 确认号（主机序）
+ * @param[in] headerflags TCP 首部标志位
+ *
+ * @return 构造好的报文；失败时返回 NULL
+ */
 struct pbuf *tcp_create_segment(
     ip_addr_t *src_ip, ip_addr_t *dst_ip, u16_t src_port, u16_t dst_port, void *data, size_t data_len, u32_t seqno, u32_t ackno, u8_t headerflags)
 {
     return tcp_create_segment_wnd(src_ip, dst_ip, src_port, dst_port, data, data_len, seqno, ackno, headerflags, TCP_WND);
 }
 
-/** Create a TCP segment usable for passing to tcp_input
- * - IP-addresses, ports, seqno and ackno are taken from pcb
- * - seqno and ackno can be altered with an offset
+/**
+ * @brief 以 pcb 为参照构造一个「收到」方向的 TCP 报文
+ *
+ * @details 取 pcb 的本地/远端地址与端口作为报文的源与目的（即反方向），
+ *          序列号取 pcb->rcv_nxt + seqno_offset，确认号取
+ *          pcb->lastack + ackno_offset，从而可以构造乱序、重传等场景。
+ *
+ * @param[in] pcb 作为参照的 TCP 控制块
+ * @param[in] data TCP 数据区，data_len 为 0 时可为 NULL
+ * @param[in] data_len 数据长度
+ * @param[in] seqno_offset 相对 pcb->rcv_nxt 的序列号偏移
+ * @param[in] ackno_offset 相对 pcb->lastack 的确认号偏移
+ * @param[in] headerflags TCP 首部标志位
+ *
+ * @return 构造好的报文；失败时返回 NULL
  */
 struct pbuf *tcp_create_rx_segment(struct tcp_pcb *pcb, void *data, size_t data_len, u32_t seqno_offset, u32_t ackno_offset, u8_t headerflags)
 {
@@ -115,10 +180,22 @@ struct pbuf *tcp_create_rx_segment(struct tcp_pcb *pcb, void *data, size_t data_
         headerflags);
 }
 
-/** Create a TCP segment usable for passing to tcp_input
- * - IP-addresses, ports, seqno and ackno are taken from pcb
- * - seqno and ackno can be altered with an offset
- * - TCP window can be adjusted
+/**
+ * @brief 以 pcb 为参照构造 TCP 报文并指定通告窗口
+ *
+ * @details 与 tcp_create_rx_segment() 相同（地址、端口取自 pcb，序列号与
+ *          确认号分别相对 rcv_nxt、lastack 偏移），额外允许指定窗口字段，
+ *          用于零窗口探测等场景。
+ *
+ * @param[in] pcb 作为参照的 TCP 控制块
+ * @param[in] data TCP 数据区，data_len 为 0 时可为 NULL
+ * @param[in] data_len 数据长度
+ * @param[in] seqno_offset 相对 pcb->rcv_nxt 的序列号偏移
+ * @param[in] ackno_offset 相对 pcb->lastack 的确认号偏移
+ * @param[in] headerflags TCP 首部标志位
+ * @param[in] wnd 通告窗口大小（主机序）
+ *
+ * @return 构造好的报文；失败时返回 NULL
  */
 struct pbuf *tcp_create_rx_segment_wnd(
     struct tcp_pcb *pcb, void *data, size_t data_len, u32_t seqno_offset, u32_t ackno_offset, u8_t headerflags, u16_t wnd)
@@ -128,7 +205,25 @@ struct pbuf *tcp_create_rx_segment_wnd(
         headerflags, wnd);
 }
 
-/** Safely bring a tcp_pcb into the requested state */
+/**
+ * @brief 把 PCB 强制置入指定状态并登记到对应的全局链表
+ *
+ * @details 直接改写 pcb->state，然后按状态挂链：ESTABLISHED 挂
+ *          tcp_active_pcbs，LISTEN 挂 tcp_listen_pcbs.pcbs，TIME_WAIT 挂
+ *          tcp_tw_pcbs，并填写本地（及远端）地址与端口；其他状态直接
+ *          fail() 断言失败。
+ *
+ * @param[in,out] pcb 待设置的 TCP 控制块
+ * @param[in] state 目标状态
+ * @param[in] local_ip 本地 IP 地址
+ * @param[in] remote_ip 远端 IP 地址（LISTEN 状态不使用）
+ * @param[in] local_port 本地端口
+ * @param[in] remote_port 远端端口（LISTEN 状态不使用）
+ *
+ * @note 本函数只做正向注册，不会先把 pcb 从原链表摘除，对已挂链的 PCB
+ *       重复调用会造成重复挂链（源码中的 @todo 亦指出这一点）。
+ *       属代码现状，本批仅登记不改。
+ */
 void tcp_set_state(struct tcp_pcb *pcb, enum tcp_state state, ip_addr_t *local_ip, ip_addr_t *remote_ip, u16_t local_port, u16_t remote_port)
 {
     /* @todo: are these all states? */
@@ -156,6 +251,15 @@ void tcp_set_state(struct tcp_pcb *pcb, enum tcp_state state, ip_addr_t *local_i
     }
 }
 
+/**
+ * @brief tcp_err 回调：记录连接出错次数与最后一次错误码
+ *
+ * @details 把 last_err 更新为 err 并递增 err_calls，用例据此判断协议栈
+ *          是否在预期时机上报了错误。
+ *
+ * @param[in,out] arg 指向 struct test_tcp_counters 的计数上下文
+ * @param[in] err 协议栈上报的错误码
+ */
 void test_tcp_counters_err(void *arg, err_t err)
 {
     struct test_tcp_counters *counters = arg;
@@ -164,6 +268,16 @@ void test_tcp_counters_err(void *arg, err_t err)
     counters->last_err = err;
 }
 
+/**
+ * @brief 逐字节比对收到的报文内容与期望数据
+ *
+ * @details 未设置 expected_data 时直接返回；否则先把报文总长与剩余期望
+ *          长度比较，再沿 pbuf 链按顺序逐字节比对，确保数据未乱序、
+ *          未重复。
+ *
+ * @param[in,out] counters 计数上下文，包含期望数据与已接收字节数
+ * @param[in] p 刚收到的报文链
+ */
 static void test_tcp_counters_check_rxdata(struct test_tcp_counters *counters, struct pbuf *p)
 {
     struct pbuf *q;
@@ -189,6 +303,21 @@ static void test_tcp_counters_check_rxdata(struct test_tcp_counters *counters, s
     EXPECT(received == counters->recved_bytes + p->tot_len);
 }
 
+/**
+ * @brief tcp_recv 回调：累计接收统计并校验数据顺序
+ *
+ * @details 报文非空时，若尚未收到过 FIN 则递增 recv_calls、比对数据并累加
+ *          recved_bytes，否则记入 recv_calls_after_close / recved_bytes_after_close
+ *          （属于异常路径），最后释放报文；报文为空表示对端关闭，递增
+ *          close_calls。函数末尾断言关闭之后不应再收到任何数据。
+ *
+ * @param[in,out] arg 指向 struct test_tcp_counters 的计数上下文
+ * @param[in] pcb 收到数据的 TCP 控制块
+ * @param[in] p 收到的报文，NULL 表示对端已关闭连接
+ * @param[in] err 随报文一起上报的错误码
+ *
+ * @return 恒为 ERR_OK
+ */
 err_t test_tcp_counters_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 {
     struct test_tcp_counters *counters = arg;
@@ -215,7 +344,17 @@ err_t test_tcp_counters_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
     return ERR_OK;
 }
 
-/** Allocate a pcb and set up the test_tcp_counters_* callbacks */
+/**
+ * @brief 申请一个 PCB 并挂上测试用的回调与发送窗口
+ *
+ * @details tcp_new() 成功后把 counters 设为 tcp_arg，注册
+ *          test_tcp_counters_recv() 与 test_tcp_counters_err() 作为
+ *          recv/err 回调，并把 snd_wnd、snd_wnd_max 初始化为 TCP_WND。
+ *
+ * @param[in,out] counters 由回调累计收发统计的上下文
+ *
+ * @return 新建的 PCB；tcp_new() 失败时返回 NULL
+ */
 struct tcp_pcb *test_tcp_new_counters_pcb(struct test_tcp_counters *counters)
 {
     struct tcp_pcb *pcb = tcp_new();
@@ -232,7 +371,16 @@ struct tcp_pcb *test_tcp_new_counters_pcb(struct test_tcp_counters *counters)
     return pcb;
 }
 
-/** Calls tcp_input() after adjusting current_iphdr_dest */
+/**
+ * @brief 在补齐全局输入上下文后调用 tcp_input()
+ *
+ * @details tcp_input() 依赖 current_iphdr_dest/current_iphdr_src、
+ *          current_netif 与 current_header 这几个全局量，这里先用报文
+ *          IP 首部中的地址填充它们，调用后统一清空，避免污染后续用例。
+ *
+ * @param[in] p 待送入协议栈的报文（payload 指向 IP 首部）
+ * @param[in] inp 收到该报文的网络接口
+ */
 void test_tcp_input(struct pbuf *p, struct netif *inp)
 {
     struct ip_hdr *iphdr = (struct ip_hdr *)p->payload;
@@ -249,6 +397,19 @@ void test_tcp_input(struct pbuf *p, struct netif *inp)
     current_header          = NULL;
 }
 
+/**
+ * @brief 测试网卡的 IP 层发送回调
+ *
+ * @details 递增 num_tx_calls 并累加 num_tx_bytes 统计发送次数与字节数；
+ *          当 txcounters->copy_tx_packets 为真时，额外把报文拷贝到
+ *          PBUF_RAM 并追加到 tx_packets 链，供用例检查实际发出的内容。
+ *
+ * @param[in] netif 发送报文的网络接口（其 state 即 txcounters）
+ * @param[in] p 待发送的报文
+ * @param[in] ipaddr 下一跳地址，本测试未使用
+ *
+ * @return 恒为 ERR_OK
+ */
 static err_t test_tcp_netif_output(struct netif *netif, struct pbuf *p, ip_addr_t *ipaddr)
 {
     struct test_tcp_txcounters *txcounters = (struct test_tcp_txcounters *)netif->state;
@@ -273,6 +434,21 @@ static err_t test_tcp_netif_output(struct netif *netif, struct pbuf *p, ip_addr_
     return ERR_OK;
 }
 
+/**
+ * @brief 初始化一个仅用于测试的网络接口
+ *
+ * @details 清零 netif 与 txcounters，设置 output 回调与 state、置
+ *          NETIF_FLAG_UP 标志、填写 IP 地址与掩码；若该 netif 尚未在
+ *          netif_list 中，则把它作为链表头挂入。
+ *
+ * @param[in,out] netif 待初始化的网络接口（由调用者提供存储）
+ * @param[out] txcounters 发送统计上下文
+ * @param[in] ip_addr 该接口的 IP 地址
+ * @param[in] netmask 该接口的子网掩码
+ *
+ * @note 挂链时直接赋值 netif_list 头指针而非追加到链表尾部，若环境中已
+ *       存在其它 netif，原有链表会被覆盖。属代码现状，本批仅登记不改。
+ */
 void test_tcp_init_netif(struct netif *netif, struct test_tcp_txcounters *txcounters, ip_addr_t *ip_addr, ip_addr_t *netmask)
 {
     struct netif *n;

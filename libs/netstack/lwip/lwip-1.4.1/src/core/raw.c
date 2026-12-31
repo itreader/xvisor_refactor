@@ -1,8 +1,6 @@
 /**
- * @file
- * Implementation of raw protocol PCBs for low-level handling of
- * different types of protocols besides (or overriding) those
- * already available in lwIP.
+ * @file raw.c
+ * @brief RAW 协议控制块（PCB）的创建、绑定、收发与销毁。
  *
  */
 
@@ -56,21 +54,16 @@
 static struct raw_pcb *raw_pcbs;
 
 /**
- * Determine if in incoming IP packet is covered by a RAW PCB
- * and if so, pass it to a user-provided receive callback function.
+ * @brief 将收到的 IP 报文分发给匹配的 RAW PCB
  *
- * Given an incoming IP datagram (as a chain of pbufs) this function
- * finds a corresponding RAW PCB and calls the corresponding receive
- * callback function.
+ * @details 遍历 RAW PCB 链表，按协议号以及本地地址（通配或等于报文目的地址）
+ *          进行匹配；启用 SOF_BROADCAST 接收过滤时，未置位该选项的 PCB
+ *          不接收广播报文。若回调消费了报文，则把该 PCB 移到链表头以便下次快速命中。
  *
- * @param p pbuf to be demultiplexed to a RAW PCB.
- * @param inp network interface on which the datagram was received.
- * @return - 1 if the packet has been eaten by a RAW PCB receive
- *           callback function. The caller MAY NOT not reference the
- *           packet any longer, and MAY NOT call pbuf_free().
- * @return - 0 if packet is not eaten (pbuf is still referenced by the
- *           caller).
+ * @param[in] p 收到的报文，payload 指向 IP 首部
+ * @param[in] inp 接收该报文的网络接口（本函数未使用）
  *
+ * @return 报文被某个 PCB 的回调消费返回 1，否则返回 0
  */
 u8_t raw_input(struct pbuf *p, struct netif *inp)
 {
@@ -129,18 +122,14 @@ u8_t raw_input(struct pbuf *p, struct netif *inp)
 }
 
 /**
- * Bind a RAW PCB.
+ * @brief 绑定 RAW PCB 的本地地址
  *
- * @param pcb RAW PCB to be bound with a local address ipaddr.
- * @param ipaddr local IP address to bind with. Use IP_ADDR_ANY to
- * bind to all local interfaces.
+ * @param[in,out] pcb 待绑定的 RAW PCB
+ * @param[in] ipaddr 本地 IP 地址；NULL 等价于 IP_ADDR_ANY，匹配所有本地地址
  *
- * @return lwIP error code.
- * - ERR_OK. Successful. No error occured.
- * - ERR_USE. The specified IP address is already bound to by
- * another RAW PCB.
+ * @return 始终返回 ERR_OK
  *
- * @see raw_disconnect()
+ * @note 实现不检查该地址是否已被其他 RAW PCB 占用，重复绑定不会被拒绝。属代码现状，本批仅登记不改。
  */
 err_t raw_bind(struct raw_pcb *pcb, ip_addr_t *ipaddr)
 {
@@ -149,17 +138,14 @@ err_t raw_bind(struct raw_pcb *pcb, ip_addr_t *ipaddr)
 }
 
 /**
- * Connect an RAW PCB. This function is required by upper layers
- * of lwip. Using the raw api you could use raw_sendto() instead
+ * @brief 为 RAW PCB 设置远端地址
  *
- * This will associate the RAW PCB with the remote address.
+ * @details 连接后可直接调用 raw_send() 发送；若使用 raw_sendto() 则无需预先连接。
  *
- * @param pcb RAW PCB to be connected with remote address ipaddr and port.
- * @param ipaddr remote IP address to connect with.
+ * @param[in,out] pcb RAW PCB
+ * @param[in] ipaddr 远端 IP 地址；NULL 时远端地址被清零
  *
- * @return lwIP error code
- *
- * @see raw_disconnect() and raw_sendto()
+ * @return 始终返回 ERR_OK
  */
 err_t raw_connect(struct raw_pcb *pcb, ip_addr_t *ipaddr)
 {
@@ -168,17 +154,13 @@ err_t raw_connect(struct raw_pcb *pcb, ip_addr_t *ipaddr)
 }
 
 /**
- * Set the callback function for received packets that match the
- * raw PCB's protocol and binding.
+ * @brief 注册 RAW PCB 的接收回调
  *
- * The callback function MUST either
- * - eat the packet by calling pbuf_free() and returning non-zero. The
- *   packet will not be passed to other raw PCBs or other protocol layers.
- * - not free the packet, and return zero. The packet will be matched
- *   against further PCBs and/or forwarded to another protocol layers.
+ * @param[in,out] pcb RAW PCB
+ * @param[in] recv 接收回调函数，NULL 表示取消回调
+ * @param[in] recv_arg 传给回调的用户数据
  *
- * @return non-zero if the packet was free()d, zero if the packet remains
- * available for others.
+ * @note 回调返回非 0 时必须已释放报文，该报文不再交给其他 PCB 或协议层；返回 0 则报文继续参与后续匹配。
  */
 void raw_recv(struct raw_pcb *pcb, raw_recv_fn recv, void *recv_arg)
 {
@@ -188,16 +170,19 @@ void raw_recv(struct raw_pcb *pcb, raw_recv_fn recv, void *recv_arg)
 }
 
 /**
- * Send the raw IP packet to the given address. Note that actually you cannot
- * modify the IP headers (this is inconsistent with the receive callback where
- * you actually get the IP headers), you can only specify the IP payload here.
- * It requires some more changes in lwIP. (there will be a raw_send() function
- * then.)
+ * @brief 向指定目的地址发送 RAW IP 报文
  *
- * @param pcb the raw pcb which to send
- * @param p the IP payload to send
- * @param ipaddr the destination address of the IP packet
+ * @details 若首个 pbuf 的头部空间不足以容纳 IP 首部，则分配临时首部 pbuf 并通过
+ *          pbuf_chain() 挂到 p 之前；随后查路由、检查广播选项、选择源地址
+ *          （PCB 本地地址或出口接口地址），调用 ip_output_if() 发送，
+ *          最后释放临时首部 pbuf。
  *
+ * @param[in] pcb RAW PCB
+ * @param[in] p 待发送的 IP 负载
+ * @param[in] ipaddr 目的 IP 地址
+ *
+ * @return ERR_OK 成功；ERR_MEM 首部分配失败；ERR_RTE 无路由；
+ *         ERR_VAL 目的为广播但未开启 SOF_BROADCAST；其他为下层返回的错误码
  */
 err_t raw_sendto(struct raw_pcb *pcb, struct pbuf *p, ip_addr_t *ipaddr)
 {
@@ -287,11 +272,12 @@ err_t raw_sendto(struct raw_pcb *pcb, struct pbuf *p, ip_addr_t *ipaddr)
 }
 
 /**
- * Send the raw IP packet to the address given by raw_connect()
+ * @brief 向 raw_connect() 设置的远端地址发送 RAW IP 报文
  *
- * @param pcb the raw pcb which to send
- * @param p the IP payload to send
+ * @param[in] pcb RAW PCB
+ * @param[in] p 待发送的 IP 负载
  *
+ * @return raw_sendto() 的返回值
  */
 err_t raw_send(struct raw_pcb *pcb, struct pbuf *p)
 {
@@ -299,12 +285,12 @@ err_t raw_send(struct raw_pcb *pcb, struct pbuf *p)
 }
 
 /**
- * Remove an RAW PCB.
+ * @brief 从链表移除并释放一个 RAW PCB
  *
- * @param pcb RAW PCB to be removed. The PCB is removed from the list of
- * RAW PCB's and the data structure is freed from memory.
+ * @details 若 PCB 位于链表头部则直接摘下，否则遍历链表找到其前驱后摘除，
+ *          最后把 PCB 归还内存池。
  *
- * @see raw_new()
+ * @param[in] pcb 待移除的 RAW PCB
  */
 void raw_remove(struct raw_pcb *pcb)
 {
@@ -329,14 +315,13 @@ void raw_remove(struct raw_pcb *pcb)
 }
 
 /**
- * Create a RAW PCB.
+ * @brief 创建一个 RAW PCB
  *
- * @return The RAW PCB which was created. NULL if the PCB data structure
- * could not be allocated.
+ * @details 从内存池分配并清零，设置协议号与默认 TTL，然后插入 PCB 链表头部。
  *
- * @param proto the protocol number of the IPs payload (e.g. IP_PROTO_ICMP)
+ * @param[in] proto IP 负载的协议号（如 IP_PROTO_ICMP）
  *
- * @see raw_remove()
+ * @return 新建的 PCB，内存池耗尽时返回 NULL
  */
 struct raw_pcb *raw_new(u8_t proto)
 {

@@ -18,7 +18,7 @@
  *
  * @file kern2.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief kern2 test implementation
+ * @brief 内核线程上下文切换测试（kern2）
  *
  * This is a basic test of the thread context-switch functionality. It
  * creates fourty local variables and schedules the thread out for one
@@ -63,6 +63,17 @@ enum kern2_delay_type {
     KERN2_SSLEEP = 7,
 };
 
+/**
+ * @brief 校验线程切换后 40 个局部变量是否保持原值
+ *
+ * @details 先初始化 8/16/32/64 位共 40 个局部变量，再按 dtype 选择调度方式：yield 循环让出 darg 次，或调用 udelay/mdelay/sdelay/usleep/msleep/ssleep 延时。恢复运行后逐个比较变量与初值，不一致时打印变量序号并累加 failures，用于发现上下文保存/恢复缺陷。
+ *
+ * @param[in] cdev 用于输出被破坏变量序号的字符设备
+ * @param[in] darg 让出次数或延时值，单位由 dtype 决定
+ * @param[in] dtype 调度/延时方式枚举
+ *
+ * @return 40 个变量全部保持原值返回 VMM_OK；否则返回 VMM_ERR_FAIL
+ */
 static int kern2_do_test(vmm_char_device_t *cdev, uint64_t darg, enum kern2_delay_type dtype)
 {
     int      failures;
@@ -142,6 +153,8 @@ static int kern2_do_test(vmm_char_device_t *cdev, uint64_t darg, enum kern2_dela
 
         case KERN2_SSLEEP:
             vmm_ssleep(darg);
+            break;
+        default:
             break;
     };
 
@@ -349,6 +362,17 @@ static int kern2_do_test(vmm_char_device_t *cdev, uint64_t darg, enum kern2_dela
     return (failures) ? VMM_ERR_FAIL : VMM_OK;
 }
 
+/**
+ * @brief 依次用七种调度/延时方式执行上下文切换测试
+ *
+ * @details 按 yield、udelay、mdelay、sdelay、usleep、msleep、ssleep 的顺序调用 kern2_do_test()，任一方式失败时打印对应 API 名称并立即返回该错误码。
+ *
+ * @param[in] test 当前白盒测试描述符（未直接使用）
+ * @param[in] cdev 用于输出失败信息的字符设备
+ * @param[in] test_hcpu 测试绑定的宿主 CPU 编号（未直接使用）
+ *
+ * @return 全部方式通过返回 0；否则返回首个失败方式的错误码
+ */
 static int kern2_run(struct white_box_test *test, vmm_char_device_t *cdev, uint32_t test_hcpu)
 {
     int rc;
@@ -410,11 +434,23 @@ static struct white_box_test kern2 = {
     .run  = kern2_run,
 };
 
+/**
+ * @brief 注册 kern2 测试
+ *
+ * @details 模块初始化时把测试描述符加入 "threads" 测试组，供 wboxtest 框架按组、按名或全部执行。
+ *
+ * @return wboxtest_register() 的返回值，VMM_OK 表示注册成功
+ */
 static int __init kern2_init(void)
 {
     return wboxtest_register("threads", &kern2);
 }
 
+/**
+ * @brief 注销 kern2 测试
+ *
+ * @details 模块退出时从 "threads" 测试组移除测试描述符，并释放已空的测试组。
+ */
 static void __exit kern2_exit(void)
 {
     wboxtest_unregister(&kern2);

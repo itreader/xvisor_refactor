@@ -13,6 +13,15 @@
  * GNU General Public License for more details.
  */
 
+/**
+ * @file clk-rk3399.c
+ * @brief Rockchip RK3399 时钟控制器（CRU 与 PMU CRU）的时钟表与初始化。
+ *
+ * 包含大小核两套 CPU 频率表、PLL 速率表、主 CRU 与 PMU CRU 的分支时钟
+ * 描述符，并在 rk3399_clock_init 与 rk3399_pmu_clock_init 中分别注册两套
+ * 时钟；另有默认关闭的寄存器转储与 panic 通知代码。
+ */
+
 #include <dt-bindings/clock/rk3399-cru.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
@@ -28,6 +37,18 @@
 #define RK3399_VOP_FRAC_MAX_PRATE   600000000
 #define RK3399_WIFI_FRAC_MAX_PRATE  600000000
 
+/**
+ * @enum rk3399_plls
+ * @brief RK3399 主 CRU 各路 PLL 在 rk3399_pll_clocks 数组中的下标。
+ *
+ * - lpll：小核簇 PLL，供 armclkl 使用。
+ * - bpll：大核簇 PLL，供 armclkb 使用。
+ * - dpll：DDR PLL，速率表为空。
+ * - cpll：通用 PLL，是否带速率同步标志取决于编译配置。
+ * - gpll：通用 PLL，外设主源。
+ * - npll：NPU 与显示相关 PLL，带速率同步标志。
+ * - vpll：视频 PLL，使用独立的 vpll 速率表。
+ */
 enum rk3399_plls {
     lpll,
     bpll,
@@ -38,10 +59,21 @@ enum rk3399_plls {
     vpll,
 };
 
+/**
+ * @enum rk3399_pmu_plls
+ * @brief PMU CRU 内 PLL 的数组下标。
+ *
+ * - ppll：PMU 域 PLL，寄存器位于 PMU CRU 窗口，带速率同步标志。
+ */
 enum rk3399_pmu_plls {
     ppll,
 };
 
+/*
+ * RK3399 主 PLL 速率表，频率从高到低排列，末项 rate 为 0 作哨兵。每项由
+ * RK3036_PLL_RATE 展开为 rate、refdiv、fbdiv、postdiv1、postdiv2、dsmpd 与
+ * frac：输出频率等于 24MHz 乘 fbdiv 再除以 refdiv 与两级后分频之积。
+ */
 static struct rockchip_pll_rate_table rk3399_pll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(2208000000, 1, 92, 1, 1, 1, 0),   RK3036_PLL_RATE(2184000000, 1, 91, 1, 1, 1, 0), RK3036_PLL_RATE(2160000000, 1, 90, 1, 1, 1, 0),
@@ -72,6 +104,10 @@ static struct rockchip_pll_rate_table rk3399_pll_rates[] = {
     RK3036_PLL_RATE(54000000, 1, 54, 6, 4, 1, 0),     RK3036_PLL_RATE(27000000, 1, 27, 6, 4, 1, 0),   {/* sentinel */},
 };
 
+/*
+ * RK3399 VPLL 专用速率表，字段布局与主 PLL 表相同，只列出视频时钟需要的
+ * 频点，最后同样以 rate 为 0 的条目收尾。
+ */
 static struct rockchip_pll_rate_table rk3399_vpll_rates[] = {
     /* _mhz, _refdiv, _fbdiv, _postdiv1, _postdiv2, _dsmpd, _frac */
     RK3036_PLL_RATE(594000000, 1, 123, 5, 1, 0, 12582912), /* vco = 2970000000 */
@@ -206,6 +242,12 @@ PNAME(mux_wifi_pmu_p)                                           = {"clock_wifi_d
 PNAME(mux_uart4_pmu_p)                                          = {"clock_uart4_div", "clock_uart4_frac", "xin24m"};
 PNAME(mux_clock_testout2_2io_p)                                 = {"clock_testout2", "clock_32k_suspend_pmu"};
 
+/*
+ * 主 CRU 的七路 PLL 描述符，下标与 enum rk3399_plls 一致。类型为
+ * pll_rk3399，PLL_CON 偏移按 0x20 递增，模式寄存器取对应 PLL_CON 加 3 的
+ * 寄存器、模式位为第 8 位，锁定状态取第 31 位；CPLL 的速率同步标志由
+ * RK3399_TWO_PLL_FOR_VOP 编译开关决定。
+ */
 static struct rockchip_pll_clock rk3399_pll_clocks[] __initdata = {
     [lpll] = PLL(pll_rk3399, PLL_APLLL, "lpll", mux_pll_p, 0, RK3399_PLL_CON(0), RK3399_PLL_CON(3), 8, 31, 0, rk3399_pll_rates),
     [bpll] = PLL(pll_rk3399, PLL_APLLB, "bpll", mux_pll_p, 0, RK3399_PLL_CON(8), RK3399_PLL_CON(11), 8, 31, 0, rk3399_pll_rates),
@@ -220,16 +262,31 @@ static struct rockchip_pll_clock rk3399_pll_clocks[] __initdata = {
     [vpll] = PLL(pll_rk3399, PLL_VPLL, "vpll", mux_pll_p, 0, RK3399_PLL_CON(48), RK3399_PLL_CON(51), 8, 31, 0, rk3399_vpll_rates),
 };
 
+/*
+ * PMU CRU 的 PPLL 描述符，寄存器位于 PMU 窗口，其余字段与主 CRU 的 PLL
+ * 描述一致，并带速率同步标志。
+ */
 static struct rockchip_pll_clock rk3399_pmu_pll_clocks[] __initdata = {
     [ppll] = PLL(
         pll_rk3399, PLL_PPLL, "ppll", mux_pll_p, 0, RK3399_PMU_PLL_CON(0), RK3399_PMU_PLL_CON(3), 8, 31, ROCKCHIP_PLL_SYNC_RATE, rk3399_pll_rates),
 };
 
+/*
+ * 分支时钟通用标志：
+ * - MFLAGS 为复用器高位掩码写。
+ * - DFLAGS 为分频器高位掩码写。
+ * - GFLAGS 为门控高位掩码写加“写 1 关闭门控”极性。
+ * - IFLAGS 为反相器高位掩码写，供需要反相输出的时钟使用。
+ */
 #define MFLAGS CLK_MUX_HIWORD_MASK
 #define DFLAGS CLK_DIVIDER_HIWORD_MASK
 #define GFLAGS (CLK_GATE_HIWORD_MASK | CLK_GATE_SET_TO_DISABLE)
 #define IFLAGS ROCKCHIP_INVERTER_HIWORD_MASK
 
+/*
+ * 小数分频器的后级复用器描述符：在对应 CLKSEL_CON 第 8 位起取 2 位，在源
+ * 时钟、小数分频输出与晶振之间选择，带 CLK_SET_RATE_PARENT 允许改频传播。
+ */
 static struct rockchip_clock_branch rk3399_spdif_fracmux __initdata =
     MUX(0, "clock_spdif_mux", mux_spdif_p, CLK_SET_RATE_PARENT, RK3399_CLKSEL_CON(32), 13, 2, MFLAGS);
 
@@ -266,6 +323,11 @@ static struct rockchip_clock_branch rk3399_dclock_vop1_fracmux __initdata =
 static struct rockchip_clock_branch rk3399_pmuclock_wifi_fracmux __initdata =
     MUX(SCLK_WIFI_PMU, "clock_wifi_pmu", mux_wifi_pmu_p, CLK_SET_RATE_PARENT, RK3399_PMU_CLKSEL_CON(1), 14, 1, MFLAGS);
 
+/*
+ * 小核簇 ARMCLKL 的寄存器布局：core_reg 指向 CLKSEL_CON(0)，核心分频在
+ * 第 0 位起、掩码 0x1f；复用器在第 6 位起取 2 位，0 选择主时钟
+ * aplll_core，3 选择备用路径。
+ */
 static const struct rockchip_cpuclock_reg_data rk3399_cpuclkl_data = {
     .core_reg       = RK3399_CLKSEL_CON(0),
     .div_core_shift = 0,
@@ -276,6 +338,11 @@ static const struct rockchip_cpuclock_reg_data rk3399_cpuclkl_data = {
     .mux_core_mask  = 0x3,
 };
 
+/*
+ * 大核簇 ARMCLKB 的寄存器布局：core_reg 指向 CLKSEL_CON(2)，核心分频在
+ * 第 0 位起、掩码 0x1f；复用器在第 6 位起取 2 位，1 选择主时钟
+ * apllb_core，3 选择备用路径。
+ */
 static const struct rockchip_cpuclock_reg_data rk3399_cpuclkb_data = {
     .core_reg       = RK3399_CLKSEL_CON(2),
     .div_core_shift = 0,
@@ -286,6 +353,11 @@ static const struct rockchip_cpuclock_reg_data rk3399_cpuclkb_data = {
     .mux_core_mask  = 0x3,
 };
 
+/*
+ * CPU 频率相关分频位段：ACLKM 位于 CLKSEL 寄存器第 8 位起的 5 位，ATCLK
+ * 位于第 0 位起的 5 位，PCLK_DBG 位于第 8 位起的 5 位。常量只描述位段，
+ * 写入时需配合高 16 位写使能掩码。
+ */
 #define RK3399_DIV_ACLKM_MASK     0x1f
 #define RK3399_DIV_ACLKM_SHIFT    8
 #define RK3399_DIV_ATCLK_MASK     0x1f
@@ -293,10 +365,20 @@ static const struct rockchip_cpuclock_reg_data rk3399_cpuclkb_data = {
 #define RK3399_DIV_PCLK_DBG_MASK  0x1f
 #define RK3399_DIV_PCLK_DBG_SHIFT 8
 
+/*
+ * 构造 ACLKM 分频设置：reg 为 CLKSEL_CON(0 加 offs)，val 用 HIWORD_UPDATE
+ * 生成，只修改第 12 到 8 位的 ACLKM 位段。offs 为 0 表示小核簇，为 2 表示
+ * 大核簇。
+ */
 #define RK3399_CLKSEL0(_offs, _aclkm)                                                                                                                \
     {                                                                                                                                                \
         .reg = RK3399_CLKSEL_CON(0 + _offs), .val = HIWORD_UPDATE(_aclkm, RK3399_DIV_ACLKM_MASK, RK3399_DIV_ACLKM_SHIFT),                            \
     }
+
+/*
+ * 构造 ATCLK 与 PCLK_DBG 分频设置：reg 为 CLKSEL_CON(1 加 offs)，两个
+ * HIWORD_UPDATE 相或，分别覆盖第 4 到 0 位与第 12 到 8 位。
+ */
 #define RK3399_CLKSEL1(_offs, _atclk, _pdbg)                                                                                                         \
     {                                                                                                                                                \
         .reg = RK3399_CLKSEL_CON(1 + _offs),                                                                                                         \
@@ -304,7 +386,10 @@ static const struct rockchip_cpuclock_reg_data rk3399_cpuclkb_data = {
                HIWORD_UPDATE(_pdbg, RK3399_DIV_PCLK_DBG_MASK, RK3399_DIV_PCLK_DBG_SHIFT),                                                            \
     }
 
-/* cluster_l: aclkm in clksel0, rest in clksel1 */
+/*
+ * 构造小核簇频率表条目：prate 为目标主频，divs 前一项写 CLKSEL_CON(0) 的
+ * ACLKM 分频，后一项写 CLKSEL_CON(1) 的 ATCLK 与 PCLK_DBG 分频。
+ */
 #define RK3399_CPUCLKL_RATE(_prate, _aclkm, _atclk, _pdbg)                                                                                           \
     {                                                                                                                                                \
         .prate = _prate##U,                                                                                                                          \
@@ -314,7 +399,10 @@ static const struct rockchip_cpuclock_reg_data rk3399_cpuclkb_data = {
         },                                                                                                                                          \
     }
 
-/* cluster_b: aclkm in clksel2, rest in clksel3 */
+/*
+ * 构造大核簇频率表条目：prate 为目标主频，divs 前一项写 CLKSEL_CON(2) 的
+ * ACLKM 分频，后一项写 CLKSEL_CON(3) 的 ATCLK 与 PCLK_DBG 分频。
+ */
 #define RK3399_CPUCLKB_RATE(_prate, _aclkm, _atclk, _pdbg)                                                                                           \
     {                                                                                                                                                \
         .prate = _prate##U,                                                                                                                          \
@@ -324,6 +412,10 @@ static const struct rockchip_cpuclock_reg_data rk3399_cpuclkb_data = {
         },                                                                                                                                          \
     }
 
+/*
+ * 小核簇 CPU 频率与配套分频表，按频率降序排列；切换主频时按 prate 查表，
+ * 同时更新 ACLKM、ATCLK 与 PCLK_DBG 三处分频。
+ */
 static struct rockchip_cpuclock_rate_table rk3399_cpuclkl_rates[] __initdata = {
     RK3399_CPUCLKL_RATE(1800000000, 1, 8, 8), RK3399_CPUCLKL_RATE(1704000000, 1, 8, 8), RK3399_CPUCLKL_RATE(1608000000, 1, 7, 7),
     RK3399_CPUCLKL_RATE(1512000000, 1, 7, 7), RK3399_CPUCLKL_RATE(1488000000, 1, 6, 6), RK3399_CPUCLKL_RATE(1416000000, 1, 6, 6),
@@ -332,6 +424,10 @@ static struct rockchip_cpuclock_rate_table rk3399_cpuclkl_rates[] __initdata = {
     RK3399_CPUCLKL_RATE(312000000, 1, 1, 1),  RK3399_CPUCLKL_RATE(216000000, 1, 1, 1),  RK3399_CPUCLKL_RATE(96000000, 1, 1, 1),
 };
 
+/*
+ * 大核簇 CPU 频率与配套分频表，按频率降序排列，最高 2.208GHz；切换主频时
+ * 按 prate 查表并同步更新三处分频。
+ */
 static struct rockchip_cpuclock_rate_table rk3399_cpuclkb_rates[] __initdata = {
     RK3399_CPUCLKB_RATE(2208000000, 1, 11, 11), RK3399_CPUCLKB_RATE(2184000000, 1, 11, 11), RK3399_CPUCLKB_RATE(2088000000, 1, 10, 10),
     RK3399_CPUCLKB_RATE(2040000000, 1, 10, 10), RK3399_CPUCLKB_RATE(2016000000, 1, 9, 9),   RK3399_CPUCLKB_RATE(1992000000, 1, 9, 9),
@@ -343,6 +439,15 @@ static struct rockchip_cpuclock_rate_table rk3399_cpuclkb_rates[] __initdata = {
     RK3399_CPUCLKB_RATE(96000000, 1, 1, 1),
 };
 
+/*
+ * 主 CRU 的分支时钟表，按芯片时钟架构图分组：
+ * - GATE 在 CLKGATE_CON 的指定偏移与位号建门控。
+ * - COMPOSITE 在同一 CLKSEL_CON 内组合复用器、分频器与门控。
+ * - COMPOSITE_NOMUX 与 COMPOSITE_NODIV 省略复用器或分频器。
+ * - COMPOSITE_FRACMUX 为小数分频器加输出复用器，末尾给出父时钟最大频率。
+ * - DIV、FACTOR、FACTOR_GATE、MMC 与 INVERTER 分别对应纯分频、固定比例、
+ *   带门控比例、MMC 相位与反相时钟。
+ */
 static struct rockchip_clock_branch rk3399_clock_branches[] __initdata = {
     /*
      * CRU Clock-Architecture
@@ -1102,6 +1207,10 @@ static struct rockchip_clock_branch rk3399_clock_branches[] __initdata = {
 
 };
 
+/*
+ * PMU CRU 的分支时钟表：包含 PMU 域的固定比例时钟、小数分频器与门控，
+ * 寄存器偏移使用 PMU 窗口的 CLKSEL_CON 与 CLKGATE_CON 宏换算。
+ */
 static struct rockchip_clock_branch rk3399_clock_pmu_branches[] __initdata = {
     /*
      * PMU CRU Clock-Architecture
@@ -1174,6 +1283,10 @@ static struct rockchip_clock_branch rk3399_clock_pmu_branches[] __initdata = {
     GATE(HCLK_NOC_PMU, "hclock_noc_pmu", "fclock_cm0s_src_pmu", CLK_IGNORE_UNUSED, RK3399_PMU_CLKGATE_CON(2), 5, GFLAGS),
 };
 
+/*
+ * 主 CRU 的关键时钟名单：覆盖 CPU 总线、外设、显示与 DDR 时钟。注册后统一
+ * 提升引用计数并禁止关闭，避免时钟框架晚期初始化时误关。
+ */
 static const char *const rk3399_cru_critical_clocks[] __initconst = {
     /*
      * We need to declare that we enable all NOCs which are critical clocks
@@ -1245,6 +1358,10 @@ static const char *const rk3399_cru_critical_clocks[] __initconst = {
     "pclock_perihp_grf",
 };
 
+/*
+ * PMU CRU 的关键时钟名单：包含 PMU 总线、定时器与 PWM 等休眠期间仍需运行
+ * 的时钟，注册后同样禁止关闭。
+ */
 static const char *const rk3399_pmucru_critical_clocks[] __initconst = {
     /*
      * We need to declare that we enable all NOCs which are critical clocks
@@ -1266,6 +1383,17 @@ static void __iomem *rk3399_cru_base;
 static void __iomem *rk3399_pmucru_base;
 
 #if 0
+
+/**
+ * @brief 打印 RK3399 主 CRU 与 PMU CRU 的寄存器快照。
+ *
+ * 主 CRU 基址非空时以 32 字节每行、4 字节分组转储起始 0x594 字节；PMU CRU
+ * 基址非空时按同样格式转储起始 0x134 字节。任一基址为空则跳过对应区域。
+ *
+ * @note 该函数及其导出语句当前位于零恒假预处理分支内，不参与编译；下面的
+ *       panic 回调同样被关闭，因此运行时不会注册转储通知。属代码现状，本批
+ *       仅登记不改。
+ */
 void rk3399_dump_cru(void)
 {
     if (rk3399_cru_base) {
@@ -1286,6 +1414,18 @@ EXPORT_SYMBOL_GPL(rk3399_dump_cru);
 #endif
 
 #if 0
+
+/**
+ * @brief panic 通知回调，触发 CRU 寄存器转储。
+ *
+ * 忽略全部入参，只调用转储函数后返回 NOTIFY_DONE。
+ *
+ * @param[in] this 通知块自身，未使用。
+ * @param[in] ev 事件编号，未使用。
+ * @param[in] ptr 事件附加数据，未使用。
+ *
+ * @return 固定返回 NOTIFY_DONE。
+ */
 static int rk3399_clock_panic(struct notifier_block *this,
                               uint64_t ev, void *ptr)
 {
@@ -1298,6 +1438,25 @@ static struct notifier_block rk3399_clock_panic_block = {
 };
 #endif
 
+/**
+ * @brief 初始化 RK3399 主 CRU 并注册全部时钟。
+ *
+ * 步骤与失败路径：
+ * - 映射 CRU 寄存器区；失败时打印错误后返回。
+ * - 保存基址并调用 rockchip_clock_init 建立提供者上下文；失败时打印错误后
+ *   直接返回。
+ * - 注册 pclock_wdt 固定比例时钟（取自 pclock_alive，比例 1 比 1），成功后
+ *   按 PCLK_WDT 建立查找项，失败只告警。
+ * - 依次注册 PLL 表、分支时钟表与主 CRU 关键时钟；再分别用大小核的父时钟
+ *   表与频率表注册 armclkl 与 armclkb。
+ * - 注册 21 组软复位（基址偏移 0x400）、0x500 的重启通知，最后登记时钟
+ *   提供者。
+ *
+ * @note 上下文初始化失败时未解除已映射的 CRU 区域，且全局基址仍指向该映射。
+ *       属代码现状，本批仅登记不改。
+ *
+ * @param[in] np 设备树中 CRU 控制器节点。
+ */
 static void __init rk3399_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;
@@ -1352,6 +1511,18 @@ static void __init rk3399_clock_init(struct device_node *np)
 
 CLK_OF_DECLARE(rk3399_cru, "rockchip,rk3399-cru", rk3399_clock_init);
 
+/**
+ * @brief 初始化 RK3399 PMU CRU 并注册 PMU 域时钟。
+ *
+ * 映射 PMU CRU 寄存器区，失败时打印错误返回；随后建立提供者上下文并注册
+ * PPLL、PMU 分支时钟表与 PMU 关键时钟，再注册 2 组软复位（基址偏移 0x110）
+ * 并登记时钟提供者。panic 通知注册语句位于零恒假预处理分支内，不会执行。
+ *
+ * @note 上下文初始化失败时直接返回，未解除已映射的 PMU CRU 区域。属代码
+ *       现状，本批仅登记不改。
+ *
+ * @param[in] np 设备树中 PMU CRU 控制器节点。
+ */
 static void __init rk3399_pmu_clock_init(struct device_node *np)
 {
     struct rockchip_clock_provider *ctx;

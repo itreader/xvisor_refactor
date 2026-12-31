@@ -177,110 +177,367 @@ enum ipu_dmfc_type {
     DMFC_HIGH_RESOLUTION_ONLY_DP,
 };
 
+/**
+ * @brief 读取 控制模块（CM） 寄存器
+ *
+ * @details 以 ipu->ipu->cm_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_cm_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->cm_reg + offset);
 }
+
+/**
+ * @brief 写入 控制模块（CM） 寄存器
+ *
+ * @details 以 ipu->ipu->cm_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_cm_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {
     writel(value, ipu->cm_reg + offset);
 }
 
+/**
+ * @brief 读取 IDMAC 寄存器
+ *
+ * @details 以 ipu->ipu->idmac_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_idmac_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->idmac_reg + offset);
 }
+
+/**
+ * @brief 写入 IDMAC 寄存器
+ *
+ * @details 以 ipu->ipu->idmac_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_idmac_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {
     writel(value, ipu->idmac_reg + offset);
 }
 
+/**
+ * @brief 读取 显示控制器（DC） 寄存器
+ *
+ * @details 以 ipu->ipu->dc_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_dc_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->dc_reg + offset);
 }
+
+/**
+ * @brief 写入 显示控制器（DC） 寄存器
+ *
+ * @details 以 ipu->ipu->dc_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_dc_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {
     writel(value, ipu->dc_reg + offset);
 }
 
+/**
+ * @brief 读取 DC 模板（DC template） 寄存器
+ *
+ * @details 以 ipu->ipu->dc_tmpl_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_dc_tmpl_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->dc_tmpl_reg + offset);
 }
+
+/**
+ * @brief 写入 DC 模板（DC template） 寄存器
+ *
+ * @details 以 ipu->ipu->dc_tmpl_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_dc_tmpl_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {
     writel(value, ipu->dc_tmpl_reg + offset);
 }
 
+/**
+ * @brief 读取 DMFC 寄存器
+ *
+ * @details 以 ipu->ipu->dmfc_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_dmfc_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->dmfc_reg + offset);
 }
+
+/**
+ * @brief 写入 DMFC 寄存器
+ *
+ * @details 以 ipu->ipu->dmfc_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_dmfc_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {
     writel(value, ipu->dmfc_reg + offset);
 }
 
+/**
+ * @brief 读取 显示处理（DP） 寄存器
+ *
+ * @details 以 ipu->ipu->dp_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_dp_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->dp_reg + offset);
 }
+
+/**
+ * @brief 写入 显示处理（DP） 寄存器
+ *
+ * @details 以 ipu->ipu->dp_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_dp_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {
     writel(value, ipu->dp_reg + offset);
 }
 
+/**
+ * @brief 读取 显示接口（DI） 寄存器
+ *
+ * @details 以 ipu->ipu->di_reg[di] 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] di 显示接口实例索引，仅 0 与 1 合法
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_di_read(struct ipu_soc *ipu, int di, unsigned offset)
 {
     return readl(ipu->di_reg[di] + offset);
 }
+
+/**
+ * @brief 写入 显示接口（DI） 寄存器
+ *
+ * @details 以 ipu->ipu->di_reg[di] 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] di 显示接口实例索引，仅 0 与 1 合法
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_di_write(struct ipu_soc *ipu, int di, uint32_t value, unsigned offset)
 {
     writel(value, ipu->di_reg[di] + offset);
 }
 
+/**
+ * @brief 读取 摄像头传感器接口（CSI） 寄存器
+ *
+ * @details 以 ipu->ipu->csi_reg[csi] 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] csi 摄像头接口实例索引，仅 0 与 1 合法
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_csi_read(struct ipu_soc *ipu, int csi, unsigned offset)
 {
     return readl(ipu->csi_reg[csi] + offset);
 }
+
+/**
+ * @brief 写入 摄像头传感器接口（CSI） 寄存器
+ *
+ * @details 以 ipu->ipu->csi_reg[csi] 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] csi 摄像头接口实例索引，仅 0 与 1 合法
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_csi_write(struct ipu_soc *ipu, int csi, uint32_t value, unsigned offset)
 {
     writel(value, ipu->csi_reg[csi] + offset);
 }
 
+/**
+ * @brief 读取 SMFC 寄存器
+ *
+ * @details 以 ipu->ipu->smfc_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_smfc_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->smfc_reg + offset);
 }
+
+/**
+ * @brief 写入 SMFC 寄存器
+ *
+ * @details 以 ipu->ipu->smfc_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_smfc_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {
     writel(value, ipu->smfc_reg + offset);
 }
 
+/**
+ * @brief 读取 VDI 寄存器
+ *
+ * @details 以 ipu->ipu->vdi_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_vdi_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->vdi_reg + offset);
 }
+
+/**
+ * @brief 写入 VDI 寄存器
+ *
+ * @details 以 ipu->ipu->vdi_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_vdi_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {
     writel(value, ipu->vdi_reg + offset);
 }
 
+/**
+ * @brief 读取 图像转换（IC） 寄存器
+ *
+ * @details 以 ipu->ipu->ic_reg 为基址，加上字节偏移后通过 vmm_readl 完成一次 32 位读访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ *
+ * @return 读到的 32 位寄存器值
+ */
+
 static inline uint32_t ipu_ic_read(struct ipu_soc *ipu, unsigned offset)
 {
     return readl(ipu->ic_reg + offset);
 }
+
+/**
+ * @brief 写入 图像转换（IC） 寄存器
+ *
+ * @details 以 ipu->ipu->ic_reg 为基址，加上字节偏移后通过 vmm_writel 完成一次 32 位写访问；
+ *          不做偏移范围校验，调用者须保证 offset 落在该寄存器块内。
+ *
+ * @param[in] ipu IPU 控制器上下文
+ * @param[in] value 待写入的 32 位值
+ * @param[in] offset 相对寄存器块基址的字节偏移
+ */
 
 static inline void ipu_ic_write(struct ipu_soc *ipu, uint32_t value, unsigned offset)
 {

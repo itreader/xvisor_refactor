@@ -1,4 +1,7 @@
-/*****************************************************************************
+/**
+ * @file ppp.c
+ * @brief PPP 主实现：控制块管理、PPPoS/PPPoE 收发路径与接口配置回调。
+ *
  * ppp.c - Network Point to Point Protocol program file.
  *
  * Copyright (c) 2003 by Marc Boucher, Services Informatiques (MBSI) inc.
@@ -309,7 +312,15 @@ static const u_short fcstab[256] = {
 static uint8_t pppACCMMask[] = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80};
 
 #if PPP_INPROC_OWNTHREAD
-/** Wake up the task blocked in reading from serial line (if any) */
+/**
+ * @brief 唤醒阻塞在串口读取上的 PPP 接收线程。
+ *
+ * @details 仅当该单元已打开（openFlag 非 0）时调用 sio_read_abort()，
+ *          使 pppInputThread 中的 sio_read() 提前返回，从而让线程能够
+ *          观察到相位变化并退出。
+ *
+ * @param[in] pd PPP 单元号
+ */
 static void pppRecvWakeup(int pd)
 {
     PPPDEBUG(LOG_DEBUG, ("pppRecvWakeup: unit %d\n", pd));
@@ -321,6 +332,15 @@ static void pppRecvWakeup(int pd)
 #endif /* PPP_INPROC_OWNTHREAD */
 #endif /* PPPOS_SUPPORT */
 
+/**
+ * @brief LCP 链路终止时的通知入口。
+ *
+ * @details PPPoE 模式下直接调用 pppoe_disconnect() 结束会话；PPPoS 模式下
+ *          先唤醒接收线程，再以 pc->errCode（为 0 时改用 PPPERR_PROTOCOL）
+ *          回调上层 linkStatusCB，最后清除 openFlag 释放该会话槽位。
+ *
+ * @param[in] pd PPP 单元号
+ */
 void pppLinkTerminated(int pd)
 {
     PPPDEBUG(LOG_DEBUG, ("pppLinkTerminated: unit %d\n", pd));
@@ -352,6 +372,14 @@ void pppLinkTerminated(int pd)
     PPPDEBUG(LOG_DEBUG, ("pppLinkTerminated: finished.\n"));
 }
 
+/**
+ * @brief 底层链路断开时的通知入口。
+ *
+ * @details PPPoE 模式下调用 pppoe_disconnect() 结束会话；PPPoS 模式下仅
+ *          唤醒阻塞的接收线程，不回调上层。
+ *
+ * @param[in] pd PPP 单元号
+ */
 void pppLinkDown(int pd)
 {
     PPPDEBUG(LOG_DEBUG, ("pppLinkDown: unit %d\n", pd));
@@ -369,7 +397,14 @@ void pppLinkDown(int pd)
     }
 }
 
-/** Initiate LCP open request */
+/**
+ * @brief 启动 LCP：先通知底层就绪，再发起链路建立。
+ *
+ * @details 依次调用 lcp_lowerup() 与 lcp_open()，由 LCP 状态机开始
+ *          Configure-Request 协商。
+ *
+ * @param[in] pd PPP 单元号
+ */
 static void pppStart(int pd)
 {
     PPPDEBUG(LOG_DEBUG, ("pppStart: unit %d\n", pd));
@@ -378,14 +413,28 @@ static void pppStart(int pd)
     PPPDEBUG(LOG_DEBUG, ("pppStart: finished\n"));
 }
 
-/** LCP close request */
+/**
+ * @brief 请求关闭 LCP。
+ *
+ * @details 以 "User request" 为原因调用 lcp_close()，由状态机发送
+ *          Terminate-Request 完成链路拆除。
+ *
+ * @param[in] pd PPP 单元号
+ */
 static void pppStop(int pd)
 {
     PPPDEBUG(LOG_DEBUG, ("pppStop: unit %d\n", pd));
     lcp_close(pd, "User request");
 }
 
-/** Called when carrier/link is lost */
+/**
+ * @brief 载波/链路丢失时的处理。
+ *
+ * @details 先调用 lcp_lowerdown() 通知底层断开，再调用 link_terminated()
+ *          终止链路并清理上层状态。
+ *
+ * @param[in] pd PPP 单元号
+ */
 static void pppHup(int pd)
 {
     PPPDEBUG(LOG_DEBUG, ("pppHupCB: unit %d\n", pd));
@@ -400,6 +449,14 @@ static void pppHup(int pd)
 
 struct ppp_settings ppp_settings;
 
+/**
+ * @brief 初始化 PPP 子系统。
+ *
+ * @details 清零 ppp_settings、默认启用 usepeerdns、把认证方式置为
+ *          PPPAUTHTYPE_NONE、初始化魔术字生成器，并把 subnetMask 置为
+ *          255.255.255.0；最后对每个 PPP 单元依次调用 ppp_protocols 中
+ *          所有协议的 init 回调完成协议级初始化。
+ */
 void pppInit(void)
 {
     struct protent *protp;
@@ -421,6 +478,21 @@ void pppInit(void)
     }
 }
 
+/**
+ * @brief 设置 PPP 认证方式与用户名/口令。
+ *
+ * @details 按 authType 设置 refuse_pap/refuse_chap：
+ *          - NONE：拒绝 CHAP；是否拒绝 PAP 取决于
+ *            LWIP_PPP_STRICT_PAP_REJECT（未定义时允许 PAP 空账号）；
+ *          - ANY：PAP 与 CHAP 都接受（存在被降级到弱认证的安全风险）；
+ *          - PAP/CHAP：只接受对应方式。
+ *          用户名与口令按缓冲区长度截断拷贝并保证以 '\0' 结尾，传入
+ *          NULL 则清空。
+ *
+ * @param[in] authType 认证类型
+ * @param[in] user     用户名，可为 NULL
+ * @param[in] passwd   口令，可为 NULL
+ */
 void pppSetAuth(enum pppAuthType authType, const char *user, const char *passwd)
 {
     switch (authType) {
@@ -486,15 +558,21 @@ void pppSetAuth(enum pppAuthType authType, const char *user, const char *passwd)
 }
 
 #if PPPOS_SUPPORT
-/** Open a new PPP connection using the given I/O device.
- * This initializes the PPP control block but does not
- * attempt to negotiate the LCP session.  If this port
- * connects to a modem, the modem connection must be
- * established before calling this.
- * Return a new PPP connection descriptor on success or
- * an error code (negative) on failure.
+/**
+ * @brief 在给定串口设备上打开一个 PPP 会话。
  *
- * pppOpen() is directly defined to this function.
+ * @details 回调为空时直接返回 PPPERR_PARAM（单线程模型下无法得知链路何时
+ *          就绪）。否则寻找空闲会话槽，释放上一会话遗留的输入 pbuf，清零
+ *          整个控制块并记录设备与回调；随后初始化 VJ 压缩、把收/发 ACCM
+ *          第 15 字节置 0x60（始终转义 0x7D/0x7E）、调用 pppStart() 发起
+ *          LCP 协商，并在需要独立接收线程时创建 pppInputThread。本函数只
+ *          建立控制块，不等待 LCP 协商完成。
+ *
+ * @param[in] fd            已打开的串口设备
+ * @param[in] linkStatusCB  链路状态回调，不可为 NULL
+ * @param[in] linkStatusCtx 回调上下文
+ *
+ * @return 成功返回 PPP 单元号；无空闲槽返回 PPPERR_OPEN；参数错误返回 PPPERR_PARAM
  */
 int pppOverSerialOpen(sio_fd_t fd, pppLinkStatusCB_fn linkStatusCB, void *linkStatusCtx)
 {
@@ -508,8 +586,8 @@ int pppOverSerialOpen(sio_fd_t fd, pppLinkStatusCB_fn linkStatusCB, void *linkSt
     }
 
     /* Find a free PPP session descriptor. */
-    for (pd = 0; pd < NUM_PPP && pppControl[pd].openFlag != 0; pd++)
-        ;
+    for (pd = 0; pd < NUM_PPP && pppControl[pd].openFlag != 0; pd++) {
+    }
 
     if (pd >= NUM_PPP) {
         pd = PPPERR_OPEN;
@@ -556,6 +634,18 @@ int pppOverSerialOpen(sio_fd_t fd, pppLinkStatusCB_fn linkStatusCB, void *linkSt
 #if PPPOE_SUPPORT
 static void pppOverEthernetLinkStatusCB(int pd, int up);
 
+/**
+ * @brief 关闭 PPPoE 会话并释放 softc。
+ *
+ * @details 先调用 lcp_close()（无 lcp_deinit，故原因为 NULL）终止 LCP，
+ *          再调用 pppoe_destroy() 释放对应的 PPPoE softc。
+ *
+ * @param[in] pd PPP 单元号
+ *
+ * @note pppoe_destroy() 以创建时记录的以太网接口 sc_ethif 作为匹配键，
+ *       这里传入的却是内嵌的 PPP 接口 &pc->netif，二者不同，查找必然失败
+ *       并返回 ERR_IF，softc 不会被摘链或释放；属代码现状，本批仅登记不改。
+ */
 void pppOverEthernetClose(int pd)
 {
     PPPControl *pc = &pppControl[pd];
@@ -566,6 +656,23 @@ void pppOverEthernetClose(int pd)
     pppoe_destroy(&pc->netif);
 }
 
+/**
+ * @brief 在以太网接口上打开一个 PPPoE 会话。
+ *
+ * @details 回调为空时返回 PPPERR_PARAM；否则寻找空闲槽并清零控制块，记录
+ *          以太网接口与回调，把 LCP 期望/允许选项调整为 PPPoE 场景
+ *          （MRU=PPPOE_MAXMTU，关闭 ACCM 与收发压缩），再创建 softc 并发起
+ *          PADI 发现。创建失败时归还槽位并返回 PPPERR_OPEN。
+ *          service_name 与 concentrator_name 当前未被使用。
+ *
+ * @param[in] ethif             承载 PPPoE 的以太网接口
+ * @param[in] service_name      服务名（当前未使用）
+ * @param[in] concentrator_name 接入集中器名（当前未使用）
+ * @param[in] linkStatusCB      链路状态回调，不可为 NULL
+ * @param[in] linkStatusCtx     回调上下文
+ *
+ * @return 成功返回 PPP 单元号；无空闲槽或创建失败返回 PPPERR_OPEN；参数错误返回 PPPERR_PARAM
+ */
 int pppOverEthernetOpen(
     struct netif *ethif, const char *service_name, const char *concentrator_name, pppLinkStatusCB_fn linkStatusCB, void *linkStatusCtx)
 {
@@ -582,8 +689,8 @@ int pppOverEthernetOpen(
     }
 
     /* Find a free PPP session descriptor. Critical region? */
-    for (pd = 0; pd < NUM_PPP && pppControl[pd].openFlag != 0; pd++)
-        ;
+    for (pd = 0; pd < NUM_PPP && pppControl[pd].openFlag != 0; pd++) {
+    }
 
     if (pd >= NUM_PPP) {
         pd = PPPERR_OPEN;
@@ -618,9 +725,17 @@ int pppOverEthernetOpen(
 }
 #endif /* PPPOE_SUPPORT */
 
-/* Close a PPP connection and release the descriptor.
- * Any outstanding packets in the queues are dropped.
- * Return 0 on success, an error code on failure. */
+/**
+ * @brief 关闭 PPP 连接并释放会话。
+ *
+ * @details 把 errCode 置为 PPPERR_USER 后调用 pppStop() 关闭 LCP（PPPoS
+ *          模式下另需唤醒接收线程），使链路回到 PHASE_DEAD。队列中的未发
+ *          报文由协议栈负责丢弃。
+ *
+ * @param[in] pd PPP 单元号
+ *
+ * @return 当前实现恒返回 0
+ */
 int pppClose(int pd)
 {
     PPPControl *pc = &pppControl[pd];
@@ -653,7 +768,13 @@ int pppClose(int pd)
     return st;
 }
 
-/* This function is called when carrier is lost on the PPP channel. */
+/**
+ * @brief 处理 SIGHUP 语义的挂断事件。
+ *
+ * @details 转调 pppHup() 完成 lowerdown 与 link_terminated。
+ *
+ * @param[in] pd PPP 单元号
+ */
 void pppSigHUP(int pd)
 {
     PPPDEBUG(LOG_DEBUG, ("pppSigHUP: unit %d sig_hup -> pppHupCB\n", pd));
@@ -661,6 +782,18 @@ void pppSigHUP(int pd)
 }
 
 #if PPPOS_SUPPORT
+
+/**
+ * @brief 把已编码的 pbuf 链写入串口设备。
+ *
+ * @details 逐段调用 sio_write()；任一段写入不完整即判定失败：累计
+ *          link.err、把 lastXMit 清零（下次发送前会补发 PPP_FLAG）、统计
+ *          丢弃并释放整条 pbuf 链。全部写成功后更新出向字节数与单播计数，
+ *          释放 pbuf 链并累加 link.xmit。
+ *
+ * @param[in] pc PPP 控制块
+ * @param[in] nb 待发送的 pbuf 链，函数内负责释放
+ */
 static void nPut(PPPControl *pc, struct pbuf *nb)
 {
     struct pbuf *b;
@@ -683,11 +816,19 @@ static void nPut(PPPControl *pc, struct pbuf *nb)
     LINK_STATS_INC(link.xmit);
 }
 
-/*
- * pppAppend - append given character to end of given pbuf.  If outACCM
- * is not NULL and the character needs to be escaped, do so.
- * If pbuf is full, append another.
- * Return the current pbuf.
+/**
+ * @brief 向 pbuf 链尾部追加一个字符，必要时进行转义。
+ *
+ * @details 若当前尾块剩余空间不足 2 字节（容纳转义序列的最坏情况），则新
+ *          申请一个 PBUF_POOL 并挂到 nb->next；申请失败时累计 link.memerr
+ *          并返回 NULL。随后若 outACCM 非空且该字符需要转义，则写入
+ *          PPP_ESCAPE 与 c^PPP_TRANS，否则原样写入。
+ *
+ * @param[in] c       待追加字符
+ * @param[in] nb      当前 pbuf 尾块，可为 NULL
+ * @param[in] outACCM 发送侧 ACCM，NULL 表示不转义
+ *
+ * @return 新的 pbuf 尾块；申请失败返回 NULL
  */
 static struct pbuf *pppAppend(uint8_t c, struct pbuf *nb, ext_accm *outACCM)
 {
@@ -723,6 +864,21 @@ static struct pbuf *pppAppend(uint8_t c, struct pbuf *nb, ext_accm *outACCM)
 #endif /* PPPOS_SUPPORT */
 
 #if PPPOE_SUPPORT
+
+/**
+ * @brief 通过 PPPoE 发送一个 IP 报文。
+ *
+ * @details 申请带 PPPOE_HDRLEN 预留空间的 pbuf，并前移 payload 预留出
+ *          PPPoE 头位置；协议号在协议压缩生效且值不超过 0xFF 时只写 1
+ *          字节，否则写 2 字节；随后把用户 pbuf 链挂到其后交给
+ *          pppoe_xmit() 发送。失败时累计统计并返回错误码（pbuf 已由
+ *          pppoe_xmit/pppoe_output 释放）。
+ *
+ * @param[in] pd PPP 单元号
+ * @param[in] p  待发送的 IP 报文
+ *
+ * @return ERR_OK 成功；ERR_MEM 申请失败；PPPERR_DEVICE 发送失败
+ */
 static err_t pppifOutputOverEthernet(int pd, struct pbuf *p)
 {
     PPPControl  *pc = &pppControl[pd];
@@ -767,7 +923,23 @@ static err_t pppifOutputOverEthernet(int pd, struct pbuf *p)
 }
 #endif /* PPPOE_SUPPORT */
 
-/* Send a packet on the given connection. */
+/**
+ * @brief PPP 网络接口的 output 回调，发送一个报文。
+ *
+ * @details 先校验单元号、openFlag 与 pbuf，并确认 LCP 未处于 PHASE_DEAD；
+ *          PPPoE 会话转 pppifOutputOverEthernet()。PPPoS 路径下申请发送
+ *          pbuf，按需做 VJ 头压缩并换算协议号，依次写入前导 flag（链路空闲
+ *          超时）、地址/控制域（未协商地址控制压缩时）、协议域、逐字节
+ *          转义的数据与 FCS、结尾 flag，最后交给 nPut()。
+ *          任一环节失败都会累计相应统计并返回错误码。
+ *
+ * @param[in] netif  PPP 网络接口
+ * @param[in] pb     待发送报文
+ * @param[in] ipaddr 下一跳地址（未使用）
+ *
+ * @return ERR_OK 成功；ERR_ARG 参数非法；ERR_RTE 链路未建立；ERR_MEM 申请失败；ERR_VAL VJ 压缩失败；
+ *         PPPoE 路径还可能返回 PPPERR_DEVICE
+ */
 static err_t pppifOutput(struct netif *netif, struct pbuf *pb, ip_addr_t *ipaddr)
 {
     int         pd = (int)(size_t)netif->state;
@@ -925,8 +1097,19 @@ static err_t pppifOutput(struct netif *netif, struct pbuf *pb, ip_addr_t *ipaddr
     return ERR_OK;
 }
 
-/* Get and set parameters for the given connection.
- * Return 0 on success, an error code on failure. */
+/**
+ * @brief PPP 控制命令的统一入口。
+ *
+ * @details 支持 PPPCTLG_UPSTATUS（取接口 up 状态）、PPPCTLS_ERRCODE（设置
+ *          错误码）、PPPCTLG_ERRCODE（读取错误码）与 PPPCTLG_FD（读取串口
+ *          句柄）。单元号越界、命令未知或 arg 为空均返回 PPPERR_PARAM。
+ *
+ * @param[in]     pd  PPP 单元号
+ * @param[in]     cmd 控制命令
+ * @param[in,out] arg 命令参数缓冲区
+ *
+ * @return 0 成功；PPPERR_PARAM 失败
+ */
 int pppIOCtl(int pd, int cmd, void *arg)
 {
     PPPControl *pc = &pppControl[pd];
@@ -983,8 +1166,15 @@ int pppIOCtl(int pd, int cmd, void *arg)
     return st;
 }
 
-/*
- * Return the Maximum Transmission Unit for the given PPP connection.
+/**
+ * @brief 返回指定连接的 MTU。
+ *
+ * @details MTU 由 ppp_send_config() 按协商结果写入；单元号越界或会话未
+ *          打开时返回 0。
+ *
+ * @param[in] pd PPP 单元号
+ *
+ * @return MTU 字节数，无效时为 0
  */
 u_short pppMTU(int pd)
 {
@@ -1002,6 +1192,19 @@ u_short pppMTU(int pd)
 }
 
 #if PPPOE_SUPPORT
+
+/**
+ * @brief 通过 PPPoE 发送一段带协议头的 PPP 数据。
+ *
+ * @details 跳过调用方数据前的 2 字节地址/控制域，申请预留 PPPoE 头空间的
+ *          pbuf 并拷贝剩余数据，随后交给 pppoe_xmit() 封装发送。
+ *
+ * @param[in] pd PPP 单元号
+ * @param[in] s  数据起始地址（前 2 字节为地址/控制域）
+ * @param[in] n  数据长度
+ *
+ * @return PPPERR_NONE 成功；PPPERR_ALLOC 申请失败；PPPERR_DEVICE 发送失败
+ */
 int pppWriteOverEthernet(int pd, const uint8_t *s, int n)
 {
     PPPControl  *pc = &pppControl[pd];
@@ -1040,10 +1243,21 @@ int pppWriteOverEthernet(int pd, const uint8_t *s, int n)
 }
 #endif /* PPPOE_SUPPORT */
 
-/*
- * Write n characters to a ppp link.
- *  RETURN: >= 0 Number of characters written
- *           -1 Failed to write to device
+/**
+ * @brief 向 PPP 链路写入一段原始数据。
+ *
+ * @details PPPoE 会话直接转 pppWriteOverEthernet()；PPPoS 路径申请发送
+ *          pbuf，按需补前导 flag，逐字节计算 FCS 并按 outACCM 转义，追加
+ *          FCS 与结尾 flag 后交给 nPut()。
+ *
+ * @param[in] pd PPP 单元号
+ * @param[in] s  待发送数据
+ * @param[in] n  数据长度
+ *
+ * @return PPPERR_NONE 表示已交给底层；PPPERR_ALLOC 表示缓冲区申请失败
+ *
+ * @note nPut() 内部若发生 sio_write 短写，只累计统计并丢弃报文，本函数仍
+ *       返回 PPPERR_NONE，调用方无法感知写失败；属代码现状，本批仅登记不改。
  */
 int pppWrite(int pd, const uint8_t *s, int n)
 {
@@ -1122,9 +1336,17 @@ int pppWrite(int pd, const uint8_t *s, int n)
     return PPPERR_NONE;
 }
 
-/*
- * ppp_send_config - configure the transmit characteristics of
- * the ppp interface.
+/**
+ * @brief 配置 PPP 接口的发送特性。
+ *
+ * @details 保存 MTU、协议压缩与地址/控制压缩标志，并按 asyncmap 的低 4 字节
+ *          填充 outACCM；其余字节保持不变，因此 0x7D/0x7E 仍然始终转义。
+ *
+ * @param[in] unit    PPP 单元号
+ * @param[in] mtu     发送 MTU
+ * @param[in] asyncmap 发送侧需转义的控制字符位图
+ * @param[in] pcomp   是否启用协议域压缩
+ * @param[in] accomp  是否启用地址/控制域压缩
  */
 void ppp_send_config(int unit, u16_t mtu, u32_t asyncmap, int pcomp, int accomp)
 {
@@ -1143,8 +1365,13 @@ void ppp_send_config(int unit, u16_t mtu, u32_t asyncmap, int pcomp, int accomp)
     PPPDEBUG(LOG_INFO, ("ppp_send_config[%d]: outACCM=%X %X %X %X\n", unit, pc->outACCM[0], pc->outACCM[1], pc->outACCM[2], pc->outACCM[3]));
 }
 
-/*
- * ppp_set_xaccm - set the extended transmit ACCM for the interface.
+/**
+ * @brief 设置扩展发送 ACCM。
+ *
+ * @details 把调用方给出的完整 ext_accm 拷贝到控制块的 outACCM。
+ *
+ * @param[in] unit PPP 单元号
+ * @param[in] accm 新的扩展 ACCM
  */
 void ppp_set_xaccm(int unit, ext_accm *accm)
 {
@@ -1154,9 +1381,18 @@ void ppp_set_xaccm(int unit, ext_accm *accm)
                    pppControl[unit].outACCM[2], pppControl[unit].outACCM[3]));
 }
 
-/*
- * ppp_recv_config - configure the receive-side characteristics of
- * the ppp interface.
+/**
+ * @brief 配置 PPP 接口的接收特性。
+ *
+ * @details 当前实现只使用 asyncmap：在关中断保护下用其低 4 字节填充
+ *          rx.inACCM；mru、pcomp 与 accomp 三个参数被忽略（接收侧压缩由
+ *          协议层自行处理）。
+ *
+ * @param[in] unit    PPP 单元号
+ * @param[in] mru     接收 MRU（未使用）
+ * @param[in] asyncmap 接收侧需转义的控制字符位图
+ * @param[in] pcomp   协议压缩标志（未使用）
+ * @param[in] accomp  地址/控制压缩标志（未使用）
  */
 void ppp_recv_config(int unit, int mru, u32_t asyncmap, int pcomp, int accomp)
 {
@@ -1215,8 +1451,15 @@ ccp_fatal_error(int unit)
 }
 #endif
 
-/*
- * get_idle_time - return how long the link has been idle.
+/**
+ * @brief 查询链路空闲时间。
+ *
+ * @details 空实现，不做任何统计，也不写 ip。
+ *
+ * @param[in]  u  PPP 单元号（未使用）
+ * @param[out] ip 空闲时间输出（未使用）
+ *
+ * @return 恒返回 0
  */
 int get_idle_time(int u, struct ppp_idle *ip)
 {
@@ -1227,13 +1470,20 @@ int get_idle_time(int u, struct ppp_idle *ip)
     return 0;
 }
 
-/*
- * Return user specified netmask, modified by any mask we might determine
- * for address `addr' (in network byte order).
- * Here we scan through the system's list of interfaces, looking for
- * any non-point-to-point interfaces which might appear to be on the same
- * network as `addr'.  If we find any, we OR in their netmask to the
- * user-specified netmask.
+/**
+ * @brief 计算指定地址对应的子网掩码。
+ *
+ * @details 先对入参做 htonl() 转换，再按地址类别（A/B/C）取默认掩码，最后
+ *          与全局 subnetMask 按位或得到结果。实现中未扫描系统接口列表，
+ *          与旧注释描述的行为不同。
+ *
+ * @param[in] addr 主机字节序的 IP 地址
+ *
+ * @return 子网掩码
+ *
+ * @note 入参实际来自 IPCP 协商结果，已是网络字节序，此处又被 htonl() 转换
+ *       一次；IP_CLASSx_NET 常量同样是网络字节序却再次经过 htonl()，在小端
+ *       平台上会导致地址类别判断和掩码取值错误；属代码现状，本批仅登记不改。
  */
 u32_t GetMask(u32_t addr)
 {
@@ -1260,8 +1510,18 @@ u32_t GetMask(u32_t addr)
     return mask;
 }
 
-/*
- * sifvjcomp - config tcp header compression
+/**
+ * @brief 配置 TCP 头压缩（VJ）。
+ *
+ * @details 在启用 PPPoS 与 VJ 时将压缩开关、槽位压缩标志与最大槽号写入
+ *          控制块；未启用时忽略全部参数。当前实现恒返回 0。
+ *
+ * @param[in] pd      PPP 单元号
+ * @param[in] vjcomp  是否启用 VJ 压缩
+ * @param[in] cidcomp 是否压缩连接标识
+ * @param[in] maxcid  最大槽号
+ *
+ * @return 恒返回 0
  */
 int sifvjcomp(int pd, int vjcomp, u8_t cidcomp, u8_t maxcid)
 {
@@ -1282,8 +1542,15 @@ int sifvjcomp(int pd, int vjcomp, u8_t cidcomp, u8_t maxcid)
     return 0;
 }
 
-/*
- * pppifNetifInit - netif init callback
+/**
+ * @brief PPP 网络接口的 init 回调。
+ *
+ * @details 设置接口名为 "pp"、output 回调为 pppifOutput、MTU 取自
+ *          pppMTU()，并标记为点到点且链路已 UP。
+ *
+ * @param[in] netif 待初始化的网络接口
+ *
+ * @return 恒返回 ERR_OK
  */
 static err_t pppifNetifInit(struct netif *netif)
 {
@@ -1299,8 +1566,17 @@ static err_t pppifNetifInit(struct netif *netif)
     return ERR_OK;
 }
 
-/*
- * sifup - Config the interface up and enable IP packets to pass.
+/**
+ * @brief 配置接口为 UP，允许 IP 报文通过。
+ *
+ * @details 先移除旧的 netif，再以协商得到的本端/对端地址与掩码重新
+ *          netif_add()（输出走 pppifNetifInit，输入接 ip_input）；成功后
+ *          netif_set_up()、置 if_up=1、清空错误码，并以地址信息回调上层。
+ *          参数非法或 netif_add 失败返回 0。
+ *
+ * @param[in] pd PPP 单元号
+ *
+ * @return 1 成功；0 失败
  */
 int sifup(int pd)
 {
@@ -1332,8 +1608,16 @@ int sifup(int pd)
     return st;
 }
 
-/*
- * sifnpmode - Set the mode for handling packets for a given NP.
+/**
+ * @brief 设置指定网络层协议的处理模式。
+ *
+ * @details 空实现，忽略全部参数，恒返回 0。
+ *
+ * @param[in] u     PPP 单元号（未使用）
+ * @param[in] proto 协议号（未使用）
+ * @param[in] mode  处理模式（未使用）
+ *
+ * @return 恒返回 0
  */
 int sifnpmode(int u, int proto, enum NPmode mode)
 {
@@ -1343,8 +1627,15 @@ int sifnpmode(int u, int proto, enum NPmode mode)
     return 0;
 }
 
-/*
- * sifdown - Config the interface down and disable IP.
+/**
+ * @brief 配置接口为 DOWN，禁止 IP 报文通过。
+ *
+ * @details 清除 if_up，调用 netif_set_down() 触发状态回调后移除 netif，
+ *          再以 PPPERR_CONNECT 与空地址回调上层。参数非法时返回 0。
+ *
+ * @param[in] pd PPP 单元号
+ *
+ * @return 1 成功；0 失败
  */
 int sifdown(int pd)
 {
@@ -1370,13 +1661,19 @@ int sifdown(int pd)
 }
 
 /**
- * sifaddr - Config the interface IP addresses and netmask.
- * @param pd Interface unit ???
- * @param o Our IP address ???
- * @param h His IP address ???
- * @param m IP subnet mask ???
- * @param ns1 Primary DNS
- * @param ns2 Secondary DNS
+ * @brief 配置接口的 IP 地址、对端地址、掩码与 DNS。
+ *
+ * @details 把本端地址、对端地址、子网掩码与主/备 DNS 原样保存到控制块的
+ *          addrs 中，供 sifup() 建立 netif 时使用。参数非法时返回 0。
+ *
+ * @param[in] pd  PPP 单元号
+ * @param[in] o   本端 IP 地址
+ * @param[in] h   对端 IP 地址
+ * @param[in] m   子网掩码
+ * @param[in] ns1 主 DNS
+ * @param[in] ns2 备 DNS
+ *
+ * @return 1 成功；0 失败
  */
 int sifaddr(int pd, u32_t o, u32_t h, u32_t m, u32_t ns1, u32_t ns2)
 {
@@ -1398,11 +1695,16 @@ int sifaddr(int pd, u32_t o, u32_t h, u32_t m, u32_t ns1, u32_t ns2)
 }
 
 /**
- * cifaddr - Clear the interface IP addresses, and delete routes
- * through the interface if possible.
- * @param pd Interface unit ???
- * @param o Our IP address ???
- * @param h IP broadcast address ???
+ * @brief 清除接口的 IP 地址与路由信息。
+ *
+ * @details 把本端地址、对端地址、DNS 清零，掩码复位为 255.255.255.0；
+ *          参数 o 与 h 未被使用。参数非法时返回 0。
+ *
+ * @param[in] pd PPP 单元号
+ * @param[in] o  本端地址（未使用）
+ * @param[in] h  对端/广播地址（未使用）
+ *
+ * @return 1 成功；0 失败
  */
 int cifaddr(int pd, u32_t o, u32_t h)
 {
@@ -1426,8 +1728,17 @@ int cifaddr(int pd, u32_t o, u32_t h)
     return st;
 }
 
-/*
- * sifdefaultroute - assign a default route through the address given.
+/**
+ * @brief 把该 PPP 接口设为默认路由出口。
+ *
+ * @details 调用 netif_set_default() 指定默认接口；参数 l 与 g 未使用。
+ *          参数非法时返回 0。
+ *
+ * @param[in] pd PPP 单元号
+ * @param[in] l  本端地址（未使用）
+ * @param[in] g  网关地址（未使用）
+ *
+ * @return 1 成功；0 失败
  */
 int sifdefaultroute(int pd, u32_t l, u32_t g)
 {
@@ -1449,8 +1760,17 @@ int sifdefaultroute(int pd, u32_t l, u32_t g)
     return st;
 }
 
-/*
- * cifdefaultroute - delete a default route through the address given.
+/**
+ * @brief 取消该 PPP 接口的默认路由。
+ *
+ * @details 调用 netif_set_default(NULL) 清除默认接口；参数 l 与 g 未使用。
+ *          参数非法时返回 0。
+ *
+ * @param[in] pd PPP 单元号
+ * @param[in] l  本端地址（未使用）
+ * @param[in] g  网关地址（未使用）
+ *
+ * @return 1 成功；0 失败
  */
 int cifdefaultroute(int pd, u32_t l, u32_t g)
 {
@@ -1475,8 +1795,14 @@ int cifdefaultroute(int pd, u32_t l, u32_t g)
 /**********************************/
 
 #if PPPOS_SUPPORT && PPP_INPROC_OWNTHREAD
-/* The main PPP process function.  This implements the state machine according
- * to section 4 of RFC 1661: The Point-To-Point Protocol. */
+/**
+ * @brief PPP 串口接收线程主循环。
+ *
+ * @details 在 LCP 相位不为 PHASE_DEAD 期间循环从串口读取原始字节并交给
+ *          pppInProc() 解码组帧；读不到数据时休眠 1ms 让出 CPU。
+ *
+ * @param[in] arg 指向该单元 PPPControlRx 的指针
+ */
 static void pppInputThread(void *arg)
 {
     int           count;
@@ -1497,6 +1823,18 @@ static void pppInputThread(void *arg)
 
 #if PPPOE_SUPPORT
 
+/**
+ * @brief PPPoE 初始化/发现失败时的收尾处理。
+ *
+ * @details 依次执行 pppHup() 与 pppStop()，销毁 PPPoE softc 并清除
+ *          openFlag，最后以 errCode（为 0 时用 PPPERR_PROTOCOL）回调上层。
+ *
+ * @param[in] pd PPP 单元号
+ *
+ * @note 与 pppOverEthernetClose() 相同，pppoe_destroy(&pc->netif) 的入参与
+ *       softc 记录的 sc_ethif 不一致，softc 实际不会被释放；属代码现状，
+ *       本批仅登记不改。
+ */
 void pppOverEthernetInitFailed(int pd)
 {
     PPPControl *pc;
@@ -1513,6 +1851,15 @@ void pppOverEthernetInitFailed(int pd)
     }
 }
 
+/**
+ * @brief PPPoE 发现流程的状态回调。
+ *
+ * @details up 非 0 表示会话建立，调用 pppStart() 开始 LCP 协商；否则调用
+ *          pppOverEthernetInitFailed() 做失败收尾。
+ *
+ * @param[in] pd PPP 单元号
+ * @param[in] up 非 0 表示链路可用
+ */
 static void pppOverEthernetLinkStatusCB(int pd, int up)
 {
     if (up) {
@@ -1524,6 +1871,19 @@ static void pppOverEthernetLinkStatusCB(int pd, int up)
 }
 #endif /* PPPOE_SUPPORT */
 
+/**
+ * @brief 把 pbuf 链整理为单个连续缓冲区。
+ *
+ * @details 若 p 本身已是单块则原样返回；否则申请一块 PBUF_RAM 连续缓冲，
+ *          逐段拷贝后释放原链并返回新块。
+ *
+ * @param[in] p 待整理的 pbuf 链（成功时被释放）
+ *
+ * @return 连续缓冲；申请失败时返回原 p 指针
+ *
+ * @note 申请失败时直接返回原链（代码注释自述 live dangerously），而调用方
+ *       均按连续缓冲区解析 payload，多块链会被误读；属代码现状，本批仅登记不改。
+ */
 struct pbuf *pppSingleBuf(struct pbuf *p)
 {
     struct pbuf *q, *b;
@@ -1555,9 +1915,17 @@ struct pppInputHeader {
     u16_t proto;
 };
 
-/*
- * Pass the processed input packet to the appropriate handler.
- * This function and all handlers run in the context of the tcpip_thread
+/**
+ * @brief 把已组帧的 PPP 报文分派给对应协议处理。
+ *
+ * @details 从 pbuf 首部取出单元号与协议号并剥掉内部头，更新收包统计；在
+ *          LCP 相位不高于 PHASE_AUTHENTICATE 时只放行 LCP（认证阶段额外
+ *          放行 LQR/PAP/CHAP），其余丢弃。随后按协议分派：VJ 压缩/非压缩
+ *          TCP 先解压再交给 netif 输入，PPP_IP 直接交给 IP 层，其他协议
+ *          遍历 ppp_protocols 调用其 input 回调；无匹配协议时把协议号写回
+ *          载荷并发送 Protocol-Reject。所有路径最终释放 pbuf。
+ *
+ * @param[in] arg 指向 pbuf 的指针，payload 起始处为 struct pppInputHeader
  */
 static void pppInput(void *arg)
 {
@@ -1686,8 +2054,13 @@ out:
 }
 
 #if PPPOS_SUPPORT
-/*
- * Drop the input packet.
+/**
+ * @brief 释放接收侧尚未组完的输入报文。
+ *
+ * @details 先释放 inTail（与 inHead 不同一时），再释放 inHead，并把两个
+ *          指针清空，避免跨会话残留引用。
+ *
+ * @param[in] pcrx 接收控制块
  */
 static void pppFreeCurrentInputPacket(PPPControlRx *pcrx)
 {
@@ -1703,8 +2076,13 @@ static void pppFreeCurrentInputPacket(PPPControlRx *pcrx)
     pcrx->inTail = NULL;
 }
 
-/*
- * Drop the input packet and increase error counters.
+/**
+ * @brief 丢弃当前输入报文并累计错误统计。
+ *
+ * @details 打印报文长度与地址后释放接收缓冲，通知 VJ 模块发生错误，再
+ *          累加 link.drop 与接口入向丢弃计数。
+ *
+ * @param[in] pcrx 接收控制块
  */
 static void pppDrop(PPPControlRx *pcrx)
 {
@@ -1725,12 +2103,15 @@ static void pppDrop(PPPControlRx *pcrx)
 }
 
 #if !PPP_INPROC_OWNTHREAD
-/** Pass received raw characters to PPPoS to be decoded. This function is
- * thread-safe and can be called from a dedicated RX-thread or from a main-loop.
+/**
+ * @brief 把收到的原始字符送入 PPPoS 解码器。
  *
- * @param pd PPP descriptor index, returned by pppOpen()
- * @param data received data
- * @param len length of received data
+ * @details 直接调用 pppInProc()，线程安全性由内部的状态机与保护机制保证；
+ *          可由独立接收线程或主循环调用。
+ *
+ * @param[in] pd   PPP 单元号（pppOpen 返回的描述符）
+ * @param[in] data 收到的数据
+ * @param[in] len  数据长度
  */
 void pppos_input(int pd, uint8_t *data, int len)
 {
@@ -1739,7 +2120,22 @@ void pppos_input(int pd, uint8_t *data, int len)
 #endif
 
 /**
- * Process a received octet string.
+ * @brief PPPoS 字节级接收状态机。
+ *
+ * @details 逐字节处理：
+ *          - 命中 ACCM 的字符：PPP_ESCAPE 置转义标志，PPP_FLAG 触发帧边界
+ *            处理（丢弃残帧/校验 FCS/剥掉 FCS 后投递），其他控制字符丢弃；
+ *          - 普通字符：按需反转义，再依 PDIDLE→PDSTART→PDADDRESS→PDCONTROL
+ *            →PDPROTOCOL1/2→PDDATA 状态推进，识别地址/控制域压缩、单/双
+ *            字节协议号，并把数据写入按需申请的 PBUF_POOL 链；
+ *          - 每字节都更新 FCS。
+ *          完整帧校验通过后剥掉尾部 FCS，多线程模式下经 tcpip_callback()
+ *          异步投递给 pppInput，否则直接调用；函数末尾调用 avRandomize()
+ *          为魔术字生成器补充随机性。
+ *
+ * @param[in] pcrx 接收控制块
+ * @param[in] s    收到的字节流
+ * @param[in] l    字节数
  */
 static void pppInProc(PPPControlRx *pcrx, uint8_t *s, int l)
 {
@@ -1960,6 +2356,18 @@ static void pppInProc(PPPControlRx *pcrx, uint8_t *s, int l)
 #endif /* PPPOS_SUPPORT */
 
 #if PPPOE_SUPPORT
+
+/**
+ * @brief 处理 PPPoE 会话阶段收到的 PPP 载荷。
+ *
+ * @details 从载荷前 2 字节读取协议号，前移 payload 腾出内部
+ *          struct pppInputHeader 的空间，填入单元号与协议号后交给
+ *          pppInput() 分派。报文过短或头部空间申请失败时累计丢弃统计并
+ *          释放 pbuf。
+ *
+ * @param[in] pd PPP 单元号
+ * @param[in] pb 已剥掉 PPPoE 头的报文（函数内移交或释放）
+ */
 void pppInProcOverEthernet(int pd, struct pbuf *pb)
 {
     struct pppInputHeader *pih;
@@ -1996,12 +2404,13 @@ drop:
 #endif /* PPPOE_SUPPORT */
 
 #if LWIP_NETIF_STATUS_CALLBACK
-/** Set the status callback of a PPP's netif
+/**
+ * @brief 设置 PPP 网络接口的状态回调。
  *
- * @param pd The PPP descriptor returned by pppOpen()
- * @param status_callback pointer to the status callback function
+ * @details 转调 netif_set_status_callback() 注册回调。
  *
- * @see netif_set_status_callback
+ * @param[in] pd              PPP 单元号
+ * @param[in] status_callback 状态回调函数
  */
 void ppp_set_netif_statuscallback(int pd, netif_status_callback_fn status_callback)
 {
@@ -2010,12 +2419,13 @@ void ppp_set_netif_statuscallback(int pd, netif_status_callback_fn status_callba
 #endif /* LWIP_NETIF_STATUS_CALLBACK */
 
 #if LWIP_NETIF_LINK_CALLBACK
-/** Set the link callback of a PPP's netif
+/**
+ * @brief 设置 PPP 网络接口的链路回调。
  *
- * @param pd The PPP descriptor returned by pppOpen()
- * @param link_callback pointer to the link callback function
+ * @details 转调 netif_set_link_callback() 注册回调。
  *
- * @see netif_set_link_callback
+ * @param[in] pd            PPP 单元号
+ * @param[in] link_callback 链路状态回调函数
  */
 void ppp_set_netif_linkcallback(int pd, netif_status_callback_fn link_callback)
 {

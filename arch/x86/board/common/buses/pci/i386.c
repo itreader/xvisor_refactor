@@ -78,7 +78,12 @@ static LIST_HEAD(pcibios_fwaddrmappings);
 static DEFINE_SPINLOCK(pcibios_fwaddrmap_lock);
 static bool pcibios_fw_addr_done;
 
-/* Must be called with 'pcibios_fwaddrmap_lock' lock held. */
+/**
+ * @brief 在 BIOS 原始 BAR 地址映射表中查找指定设备对应的映射记录
+ * @param dev 指向目标 PCI 设备的指针
+ * @return 找到时返回映射记录指针，未找到时返回 NULL
+ * @note 调用前必须持有 pcibios_fwaddrmap_lock 自旋锁
+ */
 static struct pcibios_fwaddrmap *pcibios_fwaddrmap_lookup(struct pci_dev *dev)
 {
     struct pcibios_fwaddrmap *map;
@@ -90,6 +95,16 @@ static struct pcibios_fwaddrmap *pcibios_fwaddrmap_lookup(struct pci_dev *dev)
     return NULL;
 }
 
+/**
+ * @brief 将设备某个资源索引上 BIOS 分配的原始 BAR 地址保存到映射表
+ *
+ * @details 若该设备尚无映射记录则新建一条并挂入链表；映射表已被
+ *          清理（pcibios_fw_addr_done 为真）时不做任何操作。
+ *
+ * @param dev 指向 PCI 设备的指针
+ * @param idx 资源索引（设备 BAR 数组中的下标）
+ * @param fw_addr BIOS 固件为该资源分配的原始地址
+ */
 static void pcibios_save_fw_addr(struct pci_dev *dev, int idx, resource_size_t fw_addr)
 {
     uint64_t                  flags;
@@ -123,6 +138,12 @@ static void pcibios_save_fw_addr(struct pci_dev *dev, int idx, resource_size_t f
     spin_unlock_irq_restore(&pcibios_fwaddrmap_lock, flags);
 }
 
+/**
+ * @brief 从映射表中读取设备某个资源索引上保存的 BIOS 原始 BAR 地址
+ * @param dev 指向 PCI 设备的指针
+ * @param idx 资源索引（设备 BAR 数组中的下标）
+ * @return 命中记录时返回保存的原始地址；映射表已清理或未找到记录时返回 0
+ */
 resource_size_t pcibios_retrieve_fw_addr(struct pci_dev *dev, int idx)
 {
     uint64_t                  flags;
@@ -162,6 +183,12 @@ static void __init pcibios_fw_addr_list_del(void)
 }
 #endif
 
+/**
+ * @brief 判断设备的 IO 资源分配是否可以跳过 ISA 对齐规则
+ * @param dev 指向 PCI 设备的指针
+ * @return 开启 PCI_CAN_SKIP_ISA_ALIGN 探测标志且设备所属总线的桥控制寄存器
+ *         未置 PCI_BRIDGE_CTL_ISA 位（总线上无 ISA 设备）时返回 1，否则返回 0
+ */
 static int skip_isa_ioresource_align(struct pci_dev *dev)
 {
 
@@ -184,6 +211,20 @@ static int skip_isa_ioresource_align(struct pci_dev *dev)
  * bits, so it's ok to allocate at, say, 0x2800-0x28ff,
  * but we want to try to avoid allocating at 0x2900-0x2bff
  * which might have be mirrored at 0x0100-0x03ff..
+ */
+/**
+ * @brief PCI 设备资源分配时的起始地址对齐回调
+ *
+ * @details IO 资源：若允许跳过 ISA 对齐则原样返回，否则将起始地址
+ *          向上取整到 0x400 边界，避免与镜像 VGA 端口等 ISA 硬件冲突；
+ *          MEM 资源：起始地址低于 BIOS_END（低 1MB 保留给 ISA 卡）时
+ *          抬升到 BIOS_END。
+ *
+ * @param data 指向 PCI 设备的指针（以 void * 传入的 struct pci_dev *）
+ * @param res  指向待分配资源项的指针，其 start 字段为候选起始地址
+ * @param size 所需资源大小（本实现未使用）
+ * @param align 要求的对齐粒度（本实现未使用）
+ * @return 调整后的资源起始地址
  */
 resource_size_t pcibios_align_resource(void *data, const struct resource *res, resource_size_t size, resource_size_t align)
 {
@@ -244,6 +285,15 @@ EXPORT_SYMBOL(pcibios_align_resource);
  *      as well.
  */
 
+/**
+ * @brief 认领（claim）PCI-to-PCI 桥设备自身的桥资源（含其后的桥接资源）
+ *
+ * @details 遍历 PCI_BRIDGE_RESOURCES 之后的各资源：未设置标志或已有
+ *          父资源（已分配）则跳过；认领失败（或起始地址无效）时将资源
+ *          置为无效（start=end=0、flags=0），以防止子资源在该范围内分配。
+ *
+ * @param dev 指向桥设备（pci_dev）的指针
+ */
 static void pcibios_allocate_bridge_resources(struct pci_dev *dev)
 {
     int              idx;
@@ -273,6 +323,10 @@ static void pcibios_allocate_bridge_resources(struct pci_dev *dev)
     }
 }
 
+/**
+ * @brief 沿总线树深度优先递归分配各级桥的总线资源
+ * @param bus 指向待处理的 PCI 总线的指针
+ */
 static void pcibios_allocate_bus_resources(struct pci_bus *bus)
 {
     struct pci_bus *child;
@@ -290,6 +344,18 @@ struct pci_check_idx_range {
     int end;
 };
 
+/**
+ * @brief 按轮次认领设备标准 BAR（及 IOV BAR）资源区域
+ *
+ * @details 依据命令寄存器判断各资源对应功能是否被禁用，仅处理
+ *          pass 与 disabled 相等的资源；认领失败且资源非固定时，
+ *          保存 BIOS 原始地址并把区间改为待重新分配（end 变为大小、
+ *          start 清零）。pass 为 0 时还会关闭已使能的扩展 ROM
+ *          （保留区域但不注册）。
+ *
+ * @param dev  指向 PCI 设备的指针
+ * @param pass 分配轮次：0 处理已启用设备的资源，1 处理已禁用设备的资源
+ */
 static void pcibios_allocate_dev_resources(struct pci_dev *dev, int pass)
 {
     int              idx, disabled, i;
@@ -355,6 +421,11 @@ static void pcibios_allocate_dev_resources(struct pci_dev *dev, int pass)
     }
 }
 
+/**
+ * @brief 遍历总线上全部设备执行资源认领，并递归处理桥设备挂载的子总线
+ * @param bus  指向待处理的 PCI 总线的指针
+ * @param pass 分配轮次：0 处理已启用设备的资源，1 处理已禁用设备的资源
+ */
 static void pcibios_allocate_resources(struct pci_bus *bus, int pass)
 {
     struct pci_dev *dev;
@@ -372,6 +443,15 @@ static void pcibios_allocate_resources(struct pci_bus *bus, int pass)
     }
 }
 
+/**
+ * @brief 尝试认领设备扩展 ROM 的 BIOS 分配地址
+ *
+ * @details ROM 资源无标志或起始地址时直接返回；已分配（存在父资源）
+ *          时跳过；认领失败则把区间改为待重新分配（end 变为大小、
+ *          start 清零），留给 pci_assign_unassigned_resources() 处理。
+ *
+ * @param dev 指向 PCI 设备的指针
+ */
 static void pcibios_allocate_dev_rom_resource(struct pci_dev *dev)
 {
     struct resource *r;
@@ -397,6 +477,10 @@ static void pcibios_allocate_dev_rom_resource(struct pci_dev *dev)
     }
 }
 
+/**
+ * @brief 遍历总线上全部设备尝试认领扩展 ROM 资源，并递归处理子总线
+ * @param bus 指向待处理的 PCI 总线的指针
+ */
 static void pcibios_allocate_rom_resources(struct pci_bus *bus)
 {
     struct pci_dev *dev;
@@ -431,6 +515,14 @@ static int __init pcibios_assign_resources(void)
 }
 #endif
 
+/**
+ * @brief 对指定 PCI 总线执行完整的资源调查与分配流程
+ *
+ * @details 依次为：递归分配桥/总线资源 → 两轮认领设备资源（先启用
+ *          后禁用）→ 未设置 PCI_ASSIGN_ROMS 探测标志时认领 ROM 资源。
+ *
+ * @param bus 指向待调查的 PCI 总线的指针
+ */
 void pcibios_resource_survey_bus(struct pci_bus *bus)
 {
     dev_printk(KERN_DEBUG, &bus->dev, "Allocating resources\n");
@@ -445,6 +537,14 @@ void pcibios_resource_survey_bus(struct pci_bus *bus)
     }
 }
 
+/**
+ * @brief 对全部 PCI 根总线做资源调查与认领
+ *
+ * @details 分三轮遍历 pci_root_buses：先递归分配桥/总线资源窗口，再以
+ *          "启用"和"禁用"两种策略各认领一次设备 BAR 资源，使 BIOS 已分配的
+ *          窗口被标记为已占用，避免后续重复分配。原 Linux 代码中保留 E820 与
+ *          IO-APIC 资源的片段在此被 #if 0 屏蔽，故不做处理。
+ */
 void __init pcibios_resource_survey(void)
 {
     struct pci_bus *bus;

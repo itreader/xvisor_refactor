@@ -19,7 +19,7 @@
  * @file vmm_threads.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
  * @author Anup Patel (anup@brainfault.org)
- * @brief Hypervisor线程源文件，线程运行在VCPU之上.
+ * @brief Hypervisor 线程实现，线程运行在 VCPU 之上
  */
 
 #include <libs/stringlib.h>
@@ -33,21 +33,24 @@
 #include <vmm_threads.h>
 
 /**
- * @brief 线程控制结构，管理内核线程的生命周期
+ * @brief 线程子系统全局控制结构
  */
 struct vmm_threads_ctrl {
-    vmm_cpumask_t  default_affinity; /**< 默认亲和性 */
-    vmm_spinlock_t lock; /**< 自旋锁 */
-    uint32_t       thread_count; /**< thread_count成员 */
-    double_list_t  thread_list; /**< thread_list成员 */
+    vmm_cpumask_t  default_affinity; /**< 新建线程的默认 CPU 亲和性 */
+    vmm_spinlock_t lock;             /**< 保护线程链表的自旋锁 */
+    uint32_t       thread_count;     /**< 活动线程数量 */
+    double_list_t  thread_list;      /**< 活动线程链表 */
 };
 
 static struct vmm_threads_ctrl thctrl;
 
 /**
- * @brief 启动threads
- * @param thread_info 线程信息结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          启动线程（踢醒其 VCPU）
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 thread_info
+ *                 为空；否则返回 VCPU 踢醒的错误码
  */
 int vmm_threads_start(vmm_thread_t *thread_info)
 {
@@ -65,9 +68,12 @@ int vmm_threads_start(vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 停止threads
- * @param thread_info 线程信息结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          停止线程（复位其 VCPU）
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 thread_info
+ *                 为空；否则返回 VCPU 复位的错误码
  */
 int vmm_threads_stop(vmm_thread_t *thread_info)
 {
@@ -85,9 +91,12 @@ int vmm_threads_stop(vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 使线程进入休眠状态
- * @param thread_info 线程信息结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          使线程休眠（暂停其 VCPU）
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 thread_info
+ *                 为空；否则返回 VCPU 暂停的错误码
  */
 int vmm_threads_sleep(vmm_thread_t *thread_info)
 {
@@ -105,9 +114,12 @@ int vmm_threads_sleep(vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 唤醒休眠线程
- * @param thread_info 线程信息结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          唤醒休眠中的线程（恢复其 VCPU）
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 thread_info
+ *                 为空；否则返回 VCPU 恢复的错误码
  */
 int vmm_threads_wakeup(vmm_thread_t *thread_info)
 {
@@ -125,9 +137,12 @@ int vmm_threads_wakeup(vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 获取threads的ID
- * @param thread_info 线程信息结构体指针
- * @return 成功返回线程ID，失败返回U32_MAX
+ * @brief          获取线程 ID
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         线程 ID（即其 VCPU 的 ID）；thread_info 为空时
+ *                 返回 0
  */
 uint32_t vmm_threads_get_id(vmm_thread_t *thread_info)
 {
@@ -139,9 +154,11 @@ uint32_t vmm_threads_get_id(vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 获取threads的优先级
- * @param thread_info 线程信息结构体指针
- * @return 编号值
+ * @brief          获取线程优先级
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         线程优先级；thread_info 为空时返回 0
  */
 uint8_t vmm_threads_get_priority(vmm_thread_t *thread_info)
 {
@@ -153,10 +170,13 @@ uint8_t vmm_threads_get_priority(vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 获取threads的名称
- * @param dst 目标缓冲区指针
- * @param thread_info 线程信息结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          获取线程名称
+ *
+ * @param[out]     dst         存储线程名称的缓冲区（长度至少
+ *                             VMM_FIELD_NAME_SIZE）
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数为空
  */
 int vmm_threads_get_name(char *dst, vmm_thread_t *thread_info)
 {
@@ -170,9 +190,12 @@ int vmm_threads_get_name(char *dst, vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 获取threads的状态
- * @param thread_info 线程信息结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          获取线程状态
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         VMM_THREAD_STATE_CREATED/SLEEPING/STOPPED/RUNNING
+ *                 之一；参数为空或状态未知时返回 -1
  */
 int vmm_threads_get_state(vmm_thread_t *thread_info)
 {
@@ -201,10 +224,13 @@ int vmm_threads_get_state(vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 获取threads的hcpu
- * @param thread_info 线程信息结构体指针
- * @param host_cpu 主机CPU编号
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          获取线程当前所在的主机 CPU 编号
+ *
+ * @param[in]      thread_info 线程结构体指针
+ * @param[out]     host_cpu    存储主机 CPU 编号的位置
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数为空；
+ *                 否则返回 VCPU 查询的错误码
  */
 int vmm_threads_get_hcpu(vmm_thread_t *thread_info, uint32_t *host_cpu)
 {
@@ -216,10 +242,13 @@ int vmm_threads_get_hcpu(vmm_thread_t *thread_info, uint32_t *host_cpu)
 }
 
 /**
- * @brief 设置线程的hcpu
- * @param thread_info 线程信息结构体指针
- * @param host_cpu 主机CPU编号
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          将线程迁移到指定主机 CPU
+ *
+ * @param[in]      thread_info 线程结构体指针
+ * @param[in]      host_cpu    目标主机 CPU 编号
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 thread_info
+ *                 为空；否则返回 VCPU 迁移的错误码
  */
 int vmm_thread_set_hcpu(vmm_thread_t *thread_info, uint32_t host_cpu)
 {
@@ -231,9 +260,12 @@ int vmm_thread_set_hcpu(vmm_thread_t *thread_info, uint32_t host_cpu)
 }
 
 /**
- * @brief 获取threads的亲和性
- * @param thread_info 线程信息结构体指针
- * @return 目标对象指针，不存在返回NULL
+ * @brief          获取线程的 CPU 亲和性掩码
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         线程的 CPU 亲和性掩码指针；thread_info 为空时
+ *                 返回 NULL
  */
 const vmm_cpumask_t *vmm_threads_get_affinity(vmm_thread_t *thread_info)
 {
@@ -245,10 +277,17 @@ const vmm_cpumask_t *vmm_threads_get_affinity(vmm_thread_t *thread_info)
 }
 
 /**
- * @brief 设置threads的亲和性
- * @param thread_info 线程信息结构体指针
- * @param cpu_mask CPU亲和性掩码
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          设置线程的 CPU 亲和性
+ *
+ * @param[in]      thread_info 线程结构体指针
+ * @param[in]      cpu_mask    目标 CPU 亲和性掩码
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示参数为空；
+ *                 VMM_ERR_INVALID 表示掩码与在线 CPU 无交集；
+ *                 否则返回 VCPU 亲和性设置的错误码
+ *
+ * @note           先强制绑定全部在线 CPU 再设置目标掩码，
+ *                 确保目标 CPU 上已有线程副本可接管执行
  */
 int vmm_threads_set_affinity(vmm_thread_t *thread_info, const vmm_cpumask_t *cpu_mask)
 {
@@ -259,28 +298,30 @@ int vmm_threads_set_affinity(vmm_thread_t *thread_info, const vmm_cpumask_t *cpu
         return VMM_ERR_FAIL;
     }
 
-    /* Check affinity mask */
+    /* 校验亲和性掩码 */
     vmm_cpumask_and(&mask, cpu_mask, cpu_online_mask);
 
     if (!vmm_cpumask_weight(&mask)) {
         return VMM_ERR_INVALID;
     }
 
-    /* Forcefully set online mask */
+    /* 先强制绑定全部在线 CPU */
     rc = vmm_manager_vcpu_set_affinity(thread_info->vcpu_on_thread, cpu_online_mask);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
-    /* Set final mask */
+    /* 再设置最终掩码 */
     return vmm_manager_vcpu_set_affinity(thread_info->vcpu_on_thread, cpu_mask);
 }
 
 /**
- * @brief threads id2thread
- * @param thread_id 标识符
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          根据线程 ID 查找线程
+ *
+ * @param[in]      thread_id 线程 ID（即其 VCPU 的 ID）
+ *
+ * @return         匹配的线程指针；未找到时返回 NULL
  */
 vmm_thread_t *vmm_threads_id2thread(uint32_t thread_id)
 {
@@ -291,7 +332,7 @@ vmm_thread_t *vmm_threads_id2thread(uint32_t thread_id)
     thread_info = NULL;
     found       = FALSE;
 
-    /* Lock threads control */
+    /* 加锁线程控制结构 */
     vmm_spin_lock_irq_save(&thctrl.lock, flags);
 
     list_for_each_entry(thread_info, &thctrl.thread_list, head)
@@ -302,7 +343,7 @@ vmm_thread_t *vmm_threads_id2thread(uint32_t thread_id)
         }
     }
 
-    /* Unlock threads control */
+    /* 解锁线程控制结构 */
     vmm_spin_unlock_irq_restore(&thctrl.lock, flags);
 
     if (!found) {
@@ -313,9 +354,12 @@ vmm_thread_t *vmm_threads_id2thread(uint32_t thread_id)
 }
 
 /**
- * @brief threads index2thread
- * @param index 数组中的索引位置
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          根据索引查找线程
+ *
+ * @param[in]      index 线程在活动链表中的索引（从 0 开始）
+ *
+ * @return         对应索引的线程指针；索引非法或超出范围时
+ *                 返回 NULL
  */
 vmm_thread_t *vmm_threads_index2thread(int index)
 {
@@ -330,7 +374,7 @@ vmm_thread_t *vmm_threads_index2thread(int index)
     thread_info = NULL;
     found       = FALSE;
 
-    /* Lock threads control */
+    /* 加锁线程控制结构 */
     vmm_spin_lock_irq_save(&thctrl.lock, flags);
 
     list_for_each_entry(thread_info, &thctrl.thread_list, head)
@@ -343,7 +387,7 @@ vmm_thread_t *vmm_threads_index2thread(int index)
         index--;
     }
 
-    /* Unlock threads control */
+    /* 解锁线程控制结构 */
     vmm_spin_unlock_irq_restore(&thctrl.lock, flags);
 
     if (!found) {
@@ -354,8 +398,9 @@ vmm_thread_t *vmm_threads_index2thread(int index)
 }
 
 /**
- * @brief 获取threads的数量
- * @return 数量值
+ * @brief          获取线程总数
+ *
+ * @return         当前活动线程数量
  */
 uint32_t vmm_threads_count(void)
 {
@@ -363,41 +408,55 @@ uint32_t vmm_threads_count(void)
 }
 
 /**
- * @brief 线程入口函数
+ * @brief          线程 VCPU 的入口函数
+ *
+ * @note           在目标线程的 VCPU 上下文中执行：查找线程结构体、
+ *                 运行线程函数、记录返回值并停止线程；线程函数
+ *                 返回后进入挂起状态等待被销毁
  */
 static void vmm_threads_entry(void)
 {
     vmm_vcpu_t   *vcpu        = vmm_scheduler_current_vcpu();
     vmm_thread_t *thread_info = NULL;
 
-    /* Sanity check */
+    /* 合法性检查 */
     if (!vcpu) {
         vmm_panic("Error: Null vcpu at thread entry.\n");
     }
 
-    /* Sanity check */
+    /* 合法性检查 */
     thread_info = vmm_threads_id2thread(vcpu->id);
 
     if (!thread_info) {
         vmm_panic("Error: Null thread at thread entry.\n");
     }
 
-    /* Enter the thread function */
+    /* 进入线程函数 */
     thread_info->thread_ret_value = thread_info->thread_func(thread_info->tdata);
 
-    /* Thread finished so, stop it. */
+    /* 线程已结束，将其停止 */
     vmm_threads_stop(thread_info);
 
-    /* Nothing else to do for this thread.
-     * Let us hope someone else will destroy it.
-     * For now just hang. :( :(
-     */
+    /* 该线程已无事可做，等待被其他上下文销毁，暂时挂起 */
     vmm_hang();
 }
 
 /**
- * @brief 创建实时线程
- * @return 成功返回目标指针，失败返回NULL
+ * @brief          创建实时线程
+ *
+ * @param[in]      thread_name       线程名称
+ * @param[in]      thread_fn         线程入口函数
+ * @param[in]      thread_data       传给线程函数的私有数据
+ * @param[in]      thread_priority   线程优先级
+ * @param[in]      thread_nsecs      线程时间片（纳秒）；为 0 时使用
+ *                                   默认时间片 VMM_THREAD_DEF_TIME_SLICE
+ * @param[in]      thread_deadline   线程截止期限（纳秒）；小于
+ *                                   时间片时自动提升为时间片值
+ * @param[in]      thread_periodicity 线程周期（纳秒）；小于截止
+ *                                   期限时自动提升为截止期限值
+ *
+ * @return         新创建的线程指针；参数为空或资源分配失败时
+ *                 返回 NULL
  */
 vmm_thread_t *vmm_threads_create_rt(
     const char *thread_name, int (*thread_fn)(void *udata), void *thread_data, uint8_t thread_priority, uint64_t thread_nsecs,
@@ -407,19 +466,19 @@ vmm_thread_t *vmm_threads_create_rt(
     vmm_thread_t *thread_info;
     vmm_cpumask_t mask;
 
-    /* Sanity check */
+    /* 合法性检查 */
     if (!thread_name || !thread_fn) {
         return NULL;
     }
 
-    /* Prepare affinity mask */
+    /* 准备亲和性掩码：默认亲和性与在线 CPU 求交集 */
     vmm_cpumask_and(&mask, &thctrl.default_affinity, cpu_online_mask);
 
     if (!vmm_cpumask_weight(&mask)) {
         memcpy(&mask, cpu_online_mask, sizeof(mask));
     }
 
-    /* Create thread structure instance */
+    /* 创建线程结构体实例 */
     thread_info = vmm_malloc(sizeof(vmm_thread_t));
 
     if (!thread_info) {
@@ -446,7 +505,7 @@ vmm_thread_t *vmm_threads_create_rt(
         thread_info->thread_periodicity = thread_info->thread_deadline;
     }
 
-    /* Create an orphan vcpu for this thread */
+    /* 为该线程创建孤儿 VCPU */
     thread_info->vcpu_on_thread = vmm_manager_vcpu_orphan_create(
         thread_name, (virtual_addr_t)&vmm_threads_entry, CONFIG_THREAD_STACK_SIZE, thread_priority, thread_nsecs, thread_deadline, thread_periodicity,
         &mask);
@@ -456,56 +515,66 @@ vmm_thread_t *vmm_threads_create_rt(
         return NULL;
     }
 
-    /* Lock threads control */
+    /* 加锁线程控制结构 */
     vmm_spin_lock_irq_save(&thctrl.lock, flags);
 
     list_add_tail(&thread_info->head, &thctrl.thread_list);
     thctrl.thread_count++;
 
-    /* Unlock threads control */
+    /* 解锁线程控制结构 */
     vmm_spin_unlock_irq_restore(&thctrl.lock, flags);
 
     return thread_info;
 }
 
 /**
- * @brief 销毁threads
- * @param thread_info 线程信息结构体指针
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          销毁线程
+ *
+ * @param[in]      thread_info 线程结构体指针
+ *
+ * @return         VMM_OK 表示成功；VMM_ERR_FAIL 表示 thread_info
+ *                 为空；否则返回孤儿 VCPU 销毁的错误码
+ *
+ * @note           调用者需确保线程已停止且不再被使用；函数从全局
+ *                 链表摘除线程、销毁其孤儿 VCPU 并释放内存
  */
 int vmm_threads_destroy(vmm_thread_t *thread_info)
 {
     int         rc = VMM_OK;
     irq_flags_t flags;
 
-    /* Sanity Check */
+    /* 合法性检查 */
     if (!thread_info) {
         return VMM_ERR_FAIL;
     }
 
-    /* Lock threads control */
+    /* 加锁线程控制结构 */
     vmm_spin_lock_irq_save(&thctrl.lock, flags);
 
     list_del(&thread_info->head);
     thctrl.thread_count--;
 
-    /* Unlock threads control */
+    /* 解锁线程控制结构 */
     vmm_spin_unlock_irq_restore(&thctrl.lock, flags);
 
-    /* Destroy the thread VCPU */
+    /* 销毁线程的孤儿 VCPU */
     if ((rc = vmm_manager_vcpu_orphan_destroy(thread_info->vcpu_on_thread))) {
         return rc;
     }
 
-    /* Free thread memory */
+    /* 释放线程结构体内存 */
     vmm_free(thread_info);
 
     return VMM_OK;
 }
 
 /**
- * @brief 初始化threads
- * @return 成功返回VMM_OK，失败返回错误码
+ * @brief          初始化线程子系统
+ *
+ * @return         VMM_OK 表示初始化成功
+ *
+ * @note           从设备树 chosen 节点的 affinity 属性读取各 CPU
+ *                 的默认亲和性配置（属性值非法的项自动忽略）
  */
 int __init vmm_threads_init(void)
 {
@@ -513,13 +582,14 @@ int __init vmm_threads_init(void)
     int                     index;
     vmm_device_tree_node_t *node;
 
+    /* 清零线程控制结构体并设置空的默认亲和性 */
     memset(&thctrl, 0, sizeof(thctrl));
 
     thctrl.default_affinity = VMM_CPU_MASK_NONE;
 
     node                    = vmm_device_tree_getnode(VMM_DEVICE_TREE_PATH_SEPARATOR_STRING VMM_DEVICE_TREE_CHOSEN_NODE_NAME);
 
-    if (node) {
+    if (node != NULL) {
         index = 0;
 
         while (vmm_device_tree_read_u32_atindex(node, VMM_DEVICE_TREE_THREADS_AFFINITY_ATTR_NAME, &cpu, index) == VMM_OK) {

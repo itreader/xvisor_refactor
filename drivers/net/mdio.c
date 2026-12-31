@@ -21,12 +21,17 @@ MODULE_LICENSE("GPL");
 #endif
 
 /**
- * mdio45_probe - probe for an MDIO (clause 45) device
- * @mdio: MDIO interface
- * @prtad: Expected PHY address
+ * @brief 探测指定地址上是否存在 MDIO（Clause 45）设备并记录其 MMD 能力
  *
- * This sets @prtad and @mmds in the MDIO interface if successful.
- * Returns 0 on success, negative on error.
+ * @details 依次访问 MMD 1~5，读取 STAT2 并要求 DEVPRST 字段匹配约定值；
+ *          命中后再读 DEVS1/DEVS2 取得该设备支持的 MMD 位图。任一寄存器
+ *          读取失败或特征不匹配即尝试下一个 MMD。成功后把 PHY 地址写入
+ *          @c mdio->prtad，把 @c DEVS1 | (DEVS2 << 16) 写入 @c mdio->mmds。
+ *
+ * @param[in,out] mdio MDIO 接口描述，成功时写入 prtad 与 mmds
+ * @param[in] prtad 期望的 PHY 地址
+ *
+ * @return 探测成功返回 0，五个 MMD 均不匹配返回 -ENODEV
  */
 int mdio45_probe(struct mdio_if_info *mdio, int prtad)
 {
@@ -61,16 +66,20 @@ int mdio45_probe(struct mdio_if_info *mdio, int prtad)
 EXPORT_SYMBOL(mdio45_probe);
 
 /**
- * mdio_set_flag - set or clear flag in an MDIO register
- * @mdio: MDIO interface
- * @prtad: PHY address
- * @devad: MMD address
- * @addr: Register address
- * @mask: Mask for flag (single bit set)
- * @sense: New value of flag
+ * @brief 置位或清除 MDIO 寄存器中的单个标志位（带去抖）
  *
- * This debounces changes: it does not write the register if the flag
- * already has the proper value.  Returns 0 on success, negative on error.
+ * @details 先读取寄存器原值，读失败直接返回该负错误码；再按 @p sense 用
+ *          @p mask 置位或清除，若新值与旧值相同则不产生写操作，否则写回并
+ *          返回写操作的结果。
+ *
+ * @param[in] mdio MDIO 接口
+ * @param[in] prtad PHY 地址
+ * @param[in] devad MMD 地址
+ * @param[in] addr 寄存器地址
+ * @param[in] mask 标志位掩码，通常只含一个比特
+ * @param[in] sense 为 true 置位，为 false 清除
+ *
+ * @return 成功（含无需写入）返回 0，读或写失败返回负错误码
  */
 int mdio_set_flag(const struct mdio_if_info *mdio, int prtad, int devad, uint16_t addr, int mask, bool sense)
 {
@@ -97,13 +106,18 @@ int mdio_set_flag(const struct mdio_if_info *mdio, int prtad, int devad, uint16_
 EXPORT_SYMBOL(mdio_set_flag);
 
 /**
- * mdio_link_ok - is link status up/OK
- * @mdio: MDIO interface
- * @mmd_mask: Mask for MMDs to check
+ * @brief 检查 Clause 45 PHY 的链路与故障状态是否正常
  *
- * Returns 1 if the PHY reports link status up/OK, 0 otherwise.
- * @mmd_mask is normally @mdio->mmds, but if loopback is enabled
- * the MMDs being bypassed should be excluded from the mask.
+ * @details 当 @p mmd_mask 为 0 时，改用 PHYXS 的 STAT2 判断：读成功且没有
+ *          RXFAULT 位即认为链路正常。否则遍历掩码中的每个 MMD：先读 STAT1
+ *          （对 PMAPMD/PCS/PHYXS/DTEXS 再读 STAT2）以清除锁存的状态与故障位，
+ *          然后重新读 STAT1，要求 LSTATUS 置位且 FAULT 清零，任一 MMD 不满足
+ *          立即返回失败。
+ *
+ * @param[in] mdio MDIO 接口
+ * @param[in] mmd_mask 需要检查的 MMD 位图，通常取 mdio->mmds
+ *
+ * @return 链路正常返回 1，否则返回 0
  */
 int mdio45_links_ok(const struct mdio_if_info *mdio, uint32_t mmd_mask)
 {
@@ -141,10 +155,17 @@ int mdio45_links_ok(const struct mdio_if_info *mdio, uint32_t mmd_mask)
 EXPORT_SYMBOL(mdio45_links_ok);
 
 /**
- * mdio45_nway_restart - restart auto-negotiation for this interface
- * @mdio: MDIO interface
+ * @brief 重启 Clause 45 设备的自协商
  *
- * Returns 0 on success, negative on error.
+ * @details 若接口未声明 AN MMD 则不支持该操作；否则在 AN 的 CTRL1 中置位
+ *          RESTART 标志触发自协商重启。
+ *
+ * @param[in] mdio MDIO 接口
+ *
+ * @return 成功返回 0，设备不支持自协商返回 -EOPNOTSUPP
+ *
+ * @note 属代码现状，本批仅登记不改：未检查 mdio_set_flag 的返回值，
+ *       寄存器写失败时仍返回 0。
  */
 int mdio45_nway_restart(const struct mdio_if_info *mdio)
 {
@@ -157,6 +178,21 @@ int mdio45_nway_restart(const struct mdio_if_info *mdio)
 }
 
 EXPORT_SYMBOL(mdio45_nway_restart);
+
+/**
+ * @brief 把 AN MMD 寄存器中的自协商能力位翻译为 ethtool 广告位图
+ *
+ * @details 读取 AN MMD 的指定寄存器，逐位检查 10/100 Mbps 半双工、全双工
+ *          以及 Pause/Asym Pause 广告位，拼装成 ADVERTISED_* 掩码返回。
+ *
+ * @param[in] mdio MDIO 接口
+ * @param[in] addr AN MMD 内的寄存器地址（如 MDIO_AN_ADVERTISE、MDIO_AN_LPA）
+ *
+ * @return 由 ADVERTISED_* 位或运算得到的掩码
+ *
+ * @note 属代码现状，本批仅登记不改：未判断 mdio_read 的负返回值，
+ *       读取失败时所有位判断都会成立，从而错误地报告支持全部模式。
+ */
 
 static uint32_t mdio45_get_an(const struct mdio_if_info *mdio, uint16_t addr)
 {
@@ -193,18 +229,21 @@ static uint32_t mdio45_get_an(const struct mdio_if_info *mdio, uint16_t addr)
 }
 
 /**
- * mdio45_ethtool_gset_npage - get settings for ETHTOOL_GSET
- * @mdio: MDIO interface
- * @ecmd: Ethtool request structure
- * @npage_adv: Modes currently advertised on next pages
- * @npage_lpa: Modes advertised by link partner on next pages
+ * @brief 读取 Clause 45 PHY 的链路设置并填充 ethtool 命令结构
  *
- * The @ecmd parameter is expected to have been cleared before calling
- * mdio45_ethtool_gset_npage().
+ * @details 先填写收发器类型、PHY 地址与 MDIO 支持模式，再读 PMAPMD 的 CTRL2
+ *          判定端口类型：双绞线按 SPEED 寄存器补充支持的速率，背板按异常表
+ *          与 FEC 能力补充，其余模式一律按光口处理。若设备带 AN MMD，则读
+ *          AN CTRL1 决定自协商开关，开启时把本端广告、下一页面广告合并进
+ *          advertising；随后读 AN STAT1，协商完成时以本端与对端广告的交集
+ *          选择最高速率与双工，否则退化为本端广告模式；自协商关闭时直接由
+ *          PMAPMD CTRL1 推算强制速率与双工。最后写入速率，并对 10GBASE-T
+ *          读取 SWAPPOL 填充 MDI/MDI-X 状态。
  *
- * Since the CSRs for auto-negotiation using next pages are not fully
- * standardised, this function does not attempt to decode them.  The
- * caller must pass them in.
+ * @param[in] mdio MDIO 接口
+ * @param[out] ecmd ethtool 命令结构，调用前须已清零
+ * @param[in] npage_adv 本端在下一页面中广告的模式
+ * @param[in] npage_lpa 对端在下一页面中广告的模式
  */
 void mdio45_ethtool_gset_npage(const struct mdio_if_info *mdio, struct ethtool_cmd *ecmd, uint32_t npage_adv, uint32_t npage_lpa)
 {
@@ -370,12 +409,14 @@ void mdio45_ethtool_gset_npage(const struct mdio_if_info *mdio, struct ethtool_c
 EXPORT_SYMBOL(mdio45_ethtool_gset_npage);
 
 /**
- * mdio45_ethtool_spauseparam_an - set auto-negotiated pause parameters
- * @mdio: MDIO interface
- * @ecmd: Ethtool request structure
+ * @brief 按 ethtool 请求调整自协商流控广告
  *
- * This function assumes that the PHY has an auto-negotiation MMD.  It
- * will enable and disable advertising of flow control as appropriate.
+ * @details 假定设备带有 AN MMD（否则触发 WARN_ON）。读取 AN ADVERTISE 原值，
+ *          把 Pause/Asym Pause 位替换为按 @c rx_pause/@c tx_pause 计算出的
+ *          流控编码；仅当广告值发生变化时才写回寄存器并重启自协商。
+ *
+ * @param[in] mdio MDIO 接口
+ * @param[in] ecmd 期望的暂停帧参数
  */
 void mdio45_ethtool_spauseparam_an(const struct mdio_if_info *mdio, const struct ethtool_pauseparam *ecmd)
 {
@@ -398,12 +439,20 @@ EXPORT_SYMBOL(mdio45_ethtool_spauseparam_an);
 
 #if 0
 /**
- * mdio_mii_ioctl - MII ioctl interface for MDIO (clause 22 or 45) PHYs
- * @mdio: MDIO interface
- * @mii_data: MII ioctl data structure
- * @cmd: MII ioctl command
+ * @brief MDIO（Clause 22/45）PHY 的 MII ioctl 接口
  *
- * Returns 0 on success, negative on error.
+ * @details 该函数整体位于 @c \#if 0 中，当前不参与编译。其逻辑为：把
+ *          SIOCGMIIPHY 转换为 SIOCGMIIREG 并回填 PHY 地址，其余命令只接受
+ *          SIOCGMIIREG/SIOCSMIIREG；再依据设备支持的 C45、C22 或模拟 C22
+ *          模式解析 phy_id 得到 prtad/devad，模拟模式下还会把常用 MII 寄存器
+ *          重映射到对应 MMD；最后执行读操作并回填 @c val_out，或执行写操作。
+ *
+ * @param[in] mdio MDIO 接口
+ * @param[in,out] mii_data MII ioctl 数据，读操作时回填 val_out
+ * @param[in] cmd ioctl 命令
+ *
+ * @return 成功返回 0，命令或地址不被支持时返回 -EOPNOTSUPP/-EINVAL，
+ *         寄存器读写失败返回底层错误码
  */
 int mdio_mii_ioctl(const struct mdio_if_info *mdio,
                    struct mii_ioctl_data *mii_data, int cmd)

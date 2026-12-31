@@ -64,15 +64,42 @@ struct bcm2835_i2c_dev {
     size_t             msg_buf_remaining;
 };
 
+/**
+ * @brief 写 BCM2835 I2C 寄存器
+ *
+ * @param[in] i2c_dev 控制器私有数据，提供寄存器基址
+ * @param[in] reg 寄存器偏移
+ * @param[in] val 待写入的值
+ */
+
 static inline void bcm2835_i2c_writel(struct bcm2835_i2c_dev *i2c_dev, uint32_t reg, uint32_t val)
 {
     writel(val, i2c_dev->regs + reg);
 }
 
+/**
+ * @brief 读 BCM2835 I2C 寄存器
+ *
+ * @param[in] i2c_dev 控制器私有数据，提供寄存器基址
+ * @param[in] reg 寄存器偏移
+ *
+ * @return 寄存器当前值
+ */
+
 static inline uint32_t bcm2835_i2c_readl(struct bcm2835_i2c_dev *i2c_dev, uint32_t reg)
 {
     return readl(i2c_dev->regs + reg);
 }
+
+/**
+ * @brief 向发送 FIFO 填充数据
+ *
+ * @details 只要还有待发字节，就读取状态寄存器；状态中 TXD 位表示 FIFO
+ *          仍可写入，置位则写入一个字节并推进缓冲区指针、减少剩余计数；
+ *          TXD 未置位（FIFO 已满）时立即返回，等待后续中断再继续。
+ *
+ * @param[in,out] i2c_dev 控制器私有数据，msg_buf 与 msg_buf_remaining 会被推进
+ */
 
 static void bcm2835_fill_txfifo(struct bcm2835_i2c_dev *i2c_dev)
 {
@@ -91,6 +118,16 @@ static void bcm2835_fill_txfifo(struct bcm2835_i2c_dev *i2c_dev)
     }
 }
 
+/**
+ * @brief 从接收 FIFO 取出数据
+ *
+ * @details 只要还有待收字节，就读取状态寄存器；状态中 RXD 位表示 FIFO
+ *          有数据，置位则读出一个字节写入缓冲区并推进指针、减少剩余计数；
+ *          RXD 未置位（FIFO 为空）时立即返回。
+ *
+ * @param[in,out] i2c_dev 控制器私有数据，msg_buf 与 msg_buf_remaining 会被推进
+ */
+
 static void bcm2835_drain_rxfifo(struct bcm2835_i2c_dev *i2c_dev)
 {
     uint32_t val;
@@ -107,6 +144,24 @@ static void bcm2835_drain_rxfifo(struct bcm2835_i2c_dev *i2c_dev)
         i2c_dev->msg_buf_remaining--;
     }
 }
+
+/**
+ * @brief BCM2835 I2C 中断处理
+ *
+ * @details 实现要点：
+ *          - 读状态寄存器并把原值写回（写 1 清标志）；
+ *          - 出现 CLKT（时钟拉伸超时）或 ERR（NAK）时记录错误码并唤醒等待者；
+ *          - RXD 置位时先排空接收 FIFO，若传输未完成则直接返回；
+ *          - DONE 置位时按剩余字节数记录 LEN 错误（伪错误位）或清零错误码，
+ *            并唤醒等待者；
+ *          - TXD 置位时继续填充发送 FIFO；
+ *          - 以上均不满足时返回 IRQ_NONE。
+ *
+ * @param[in] this_irq 中断号（未使用）
+ * @param[in] data 注册时传入的 struct bcm2835_i2c_dev 指针
+ *
+ * @return IRQ_HANDLED 或 IRQ_NONE
+ */
 
 static irqreturn_t bcm2835_i2c_isr(int this_irq, void *data)
 {
@@ -150,6 +205,24 @@ static irqreturn_t bcm2835_i2c_isr(int this_irq, void *data)
 
     return IRQ_NONE;
 }
+
+/**
+ * @brief 在 BCM2835 控制器上完成一条 I2C 消息
+ *
+ * @details 实现要点：
+ *          - 记录缓冲区与长度，重置完成量，写 C 寄存器清空 FIFO；
+ *          - 读消息置 READ|INTR，写消息置 INTT 并预先填充发送 FIFO；
+ *          - 追加 ST（起始）、INTD（DONE 中断）、I2CEN（使能）位；
+ *          - 依次写地址、长度与控制寄存器启动传输，等待 1 秒超时；
+ *          - 超时后清 FIFO 并返回 -ETIMEDOUT；
+ *          - 无错误返回 0；若为 NAK 且消息带 I2C_M_IGNORE_NAK 也返回 0；
+ *            其余情况按 ERR 位返回 -EREMOTEIO，否则 -EIO。
+ *
+ * @param[in,out] i2c_dev 控制器私有数据
+ * @param[in] msg 待传输的消息
+ *
+ * @return 0 表示成功，负值表示超时或总线错误
+ */
 
 static int bcm2835_i2c_xfer_msg(struct bcm2835_i2c_dev *i2c_dev, struct i2c_msg *msg)
 {
@@ -200,6 +273,18 @@ static int bcm2835_i2c_xfer_msg(struct bcm2835_i2c_dev *i2c_dev, struct i2c_msg 
     }
 }
 
+/**
+ * @brief 顺序传输一组 I2C 消息
+ *
+ * @details 逐条调用 bcm2835_i2c_xfer_msg()，遇到错误立即停止。
+ *
+ * @param[in] adap I2C 适配器，其数据指向 struct bcm2835_i2c_dev
+ * @param[in] msgs 消息数组
+ * @param[in] num 消息个数
+ *
+ * @return 成功时返回已传输的消息条数；出错时返回该条消息的错误码
+ */
+
 static int bcm2835_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 {
     struct bcm2835_i2c_dev *i2c_dev = i2c_get_adapdata(adap);
@@ -217,6 +302,14 @@ static int bcm2835_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int
     return ret ?: i;
 }
 
+/**
+ * @brief 报告适配器支持的功能
+ *
+ * @param[in] adap I2C 适配器（未使用）
+ *
+ * @return I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL
+ */
+
 static uint32_t bcm2835_i2c_func(struct i2c_adapter *adap)
 {
     return I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL;
@@ -226,6 +319,24 @@ static const struct i2c_algorithm bcm2835_i2c_algo = {
     .master_xfer   = bcm2835_i2c_xfer,
     .functionality = bcm2835_i2c_func,
 };
+
+/**
+ * @brief BCM2835 I2C 控制器探测
+ *
+ * @details 实现要点：
+ *          - 分配并清零私有结构，保存为驱动数据，初始化完成量；
+ *          - 映射第 0 个寄存器区域，取得时钟；
+ *          - 读取 clock-frequency（缺失时按 100KHz），按核心时钟向上取整算出分频值，
+ *            若为奇数再加一（硬件忽略最低位）；
+ *          - 解析第 0 个中断并注册共享中断处理；
+ *          - 填充 i2c_adapter（名称、算法、父设备、设备树节点），清控制寄存器
+ *            后调用 i2c_add_adapter() 注册适配器；
+ *          - 失败路径会注销中断并解除寄存器映射。
+ *
+ * @param[in] dev 匹配 "brcm,bcm2835-i2c" 的设备
+ *
+ * @return 0 表示成功，负值表示内存、映射、时钟、中断或适配器注册失败
+ */
 
 static int bcm2835_i2c_probe(vmm_device_t *dev)
 {
@@ -318,6 +429,16 @@ static int bcm2835_i2c_probe(vmm_device_t *dev)
     return ret;
 }
 
+/**
+ * @brief BCM2835 I2C 控制器移除
+ *
+ * @details 注销中断、解除寄存器映射、删除 I2C 适配器。
+ *
+ * @param[in] dev 待移除的设备
+ *
+ * @return 始终返回 0
+ */
+
 static int bcm2835_i2c_remove(vmm_device_t *dev)
 {
     struct bcm2835_i2c_dev *i2c_dev = vmm_device_driver_get_data(dev);
@@ -358,10 +479,24 @@ static vmm_driver_t bcm2835_i2c_driver = {
     .match_table = bcm2835_i2c_of_match,
 };
 
+/**
+ * @brief BCM2835 I2C 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 bcm2835_i2c_driver。
+ *
+ * @return 注册结果，0 表示成功
+ */
+
 static int __init bcm2835_i2c_driver_init(void)
 {
     return vmm_device_driver_register_driver(&bcm2835_i2c_driver);
 }
+
+/**
+ * @brief BCM2835 I2C 驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 bcm2835_i2c_driver，触发已绑定设备的 remove。
+ */
 
 static void __exit bcm2835_i2c_driver_exit(void)
 {

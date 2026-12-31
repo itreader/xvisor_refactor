@@ -31,25 +31,32 @@
 #include <vmm_modules.h>
 #include <vmm_stdio.h>
 
+/**
+ * @brief 分配并初始化网络端口
+ *
+ * @param name 端口名称
+ * @param queue_size 发送队列长度
+ * @return 端口指针，失败返回 NULL
+ */
 struct vmm_netport *vmm_netport_alloc(char *name, uint32_t queue_size)
 {
     struct vmm_netport *port; /**< 端口 */
 
-    port = vmm_zalloc(sizeof(struct vmm_netport)); /**< vmm_netport))成员 */
+    port = vmm_zalloc(sizeof(struct vmm_netport));
 
     if (!port) {
-        vmm_printf("%s Failed to allocate net port\n", __func__); /**< __func__)成员 */
-        return NULL; /**< NULL成员 */
+        vmm_printf("%s Failed to allocate net port\n", __func__);
+        return NULL;
     }
 
     INIT_LIST_HEAD(&port->head);
 
     if (strlcpy(port->name, name, sizeof(port->name)) >= sizeof(port->name)) {
         vmm_free(port);
-        return NULL; /**< NULL成员 */
+        return NULL;
     };
 
-    port->queue_size = (queue_size < VMM_NETPORT_MAX_QUEUE_SIZE) ? queue_size : VMM_NETPORT_MAX_QUEUE_SIZE; /**< VMM_NETPORT_MAX_QUEUE_SIZE成员 */
+    port->queue_size = (queue_size < VMM_NETPORT_MAX_QUEUE_SIZE) ? queue_size : VMM_NETPORT_MAX_QUEUE_SIZE;
 
     INIT_SPIN_LOCK(&port->switch2port_xfer_lock);
 
@@ -138,7 +145,7 @@ int vmm_netport_unregister(struct vmm_netport *port)
 
     rc = vmm_netswitch_port_remove(port);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -147,17 +154,23 @@ int vmm_netport_unregister(struct vmm_netport *port)
 
 VMM_ERR_XPORT_SYMBOL(vmm_netport_unregister);
 
+/**
+ * @brief 按名称查找网络端口
+ *
+ * @param name 端口名称
+ * @return 端口指针，未找到返回 NULL
+ */
 struct vmm_netport *vmm_netport_find(const char *name)
 {
     vmm_device_t *dev; /**< 设备 */
 
-    dev = vmm_device_driver_class_find_device_by_name(&netport_class, name); /**< name)成员 */
+    dev = vmm_device_driver_class_find_device_by_name(&netport_class, name);
 
     if (!dev) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return vmm_device_driver_get_data(dev); /**< vmm_device_driver_get_data(dev)成员 */
+    return vmm_device_driver_get_data(dev);
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_netport_find);
@@ -166,7 +179,7 @@ VMM_ERR_XPORT_SYMBOL(vmm_netport_find);
  * @brief 网络端口遍历上下文结构，私有上下文
  */
 struct netport_iterate_priv {
-    void *data; /**< 数据 */
+    void *data;                                      /**< 数据 */
     int (*fn)(struct vmm_netport *port, void *data); /**< 函数指针 */
 };
 
@@ -188,7 +201,7 @@ static int netport_iterate(vmm_device_t *dev, void *data)
  * @brief 网络端口 遍历
  * @param start 遍历起始节点（NULL表示从头开始）
  * @param data 用户自定义数据指针
- * @param (*fn 指针参数
+ * @param fn 指针参数
  * @return 成功返回VMM_OK，失败返回错误码
  */
 int vmm_netport_iterate(struct vmm_netport *start, void *data, int (*fn)(struct vmm_netport *dev, void *data))
@@ -197,7 +210,7 @@ int vmm_netport_iterate(struct vmm_netport *start, void *data, int (*fn)(struct 
     struct netport_iterate_priv p;
 
     if (!fn) {
-        return VMM_ERR_INVALID; /**< VMM_ERR_INVALID成员 */
+        return VMM_ERR_INVALID;
     }
 
     p.data = data;
@@ -231,7 +244,7 @@ int __init vmm_netport_init(void)
 
     rc = vmm_device_driver_register_class(&netport_class);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("Failed to register %s class\n", VMM_NETPORT_CLASS_NAME);
         return rc;
     }
@@ -249,7 +262,7 @@ int __exit vmm_netport_exit(void)
 
     rc = vmm_device_driver_unregister_class(&netport_class);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_printf("Failed to unregister %s class", VMM_NETPORT_CLASS_NAME);
         return rc;
     }

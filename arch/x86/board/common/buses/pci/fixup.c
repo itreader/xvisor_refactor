@@ -1,5 +1,22 @@
-/*
+/**
  * Exceptions for specific devices. Usually work-arounds for fatal design flaws.
+ *
+ * @file fixup.c
+ * @brief 常见 PCI 设备缺陷（quirk）修正集合
+ *
+ * @details 汇集针对特定厂商/芯片组的 PCI 配置空间修正：i450NX 与 i450GX
+ *          多桥次级总线扫描、UMC IDE 延迟、NCR53c810 潜后期、Intel PIIX4
+ *          ACPI 挂死、VIA 北桥内存写队列定时器、Intel 82801 透明桥识别、
+ *          nForce2 C1 Halt 断连、Intel MCH 根端口禁用 ASPM、启动显卡 ROM
+ *          阴影标记、MSI K8T Neo2-FIR 板载声卡、东芝 TSB43AB22/A OHCI-1394、
+ *          Cyrix 5530 早期内存写入、Siemens 中断控制器、AMD SB600 HPET BAR
+ *          以及 Twinhead 保留区等。
+ *
+ *          每个修正函数通过 DECLARE_PCI_FIXUP_HEADER / RESUME / FINAL /
+ *          EARLY 等宏登记到 PCI 修正表段，由 PCI 核心在枚举、恢复、探测等
+ *          阶段按厂商 ID、设备 ID 或设备类别自动调用。
+ *
+ * 本文件为 Linux 内核 PCI 框架（arch/x86/pci/fixup.c）的派生作品。
  */
 
 #include <asm/hpet.h>
@@ -9,6 +26,10 @@
 #include <linux/pci.h>
 #include <linux/vgaarb.h>
 
+/**
+ * @brief i450NX 修正（fixup）：查找并扫描所有 PXB 上的次级总线
+ * @param d 指向 i450NX 宿主桥设备的指针
+ */
 static void pci_fixup_i450nx(struct pci_dev *d)
 {
     /*
@@ -40,6 +61,10 @@ static void pci_fixup_i450nx(struct pci_dev *d)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82451NX, pci_fixup_i450nx);
 
+/**
+ * @brief i450GX/i450KX 修正（fixup）：查找并扫描次级总线
+ * @param d 指向 i450GX 宿主桥设备的指针
+ */
 static void pci_fixup_i450gx(struct pci_dev *d)
 {
     /*
@@ -55,6 +80,10 @@ static void pci_fixup_i450gx(struct pci_dev *d)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82454GX, pci_fixup_i450gx);
 
+/**
+ * @brief UM8886BF IDE 控制器修正（fixup）：修正错误的区域类型标志位
+ * @param d 指向 UM8886BF IDE 设备的指针
+ */
 static void pci_fixup_umc_ide(struct pci_dev *d)
 {
     /*
@@ -72,6 +101,10 @@ static void pci_fixup_umc_ide(struct pci_dev *d)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_UMC, PCI_DEVICE_ID_UMC_UM8886BF, pci_fixup_umc_ide);
 
+/**
+ * @brief NCR 53C810 修正（fixup）：将类代码修正为 SCSI 存储设备
+ * @param d 指向 NCR 53C810 设备的指针
+ */
 static void pci_fixup_ncr53c810(struct pci_dev *d)
 {
     /*
@@ -86,6 +119,10 @@ static void pci_fixup_ncr53c810(struct pci_dev *d)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_NCR, PCI_DEVICE_ID_NCR_53C810, pci_fixup_ncr53c810);
 
+/**
+ * @brief SiS 5597/5598 修正（fixup）：将最大延迟计时器限制为 32 以避免死锁
+ * @param d 指向 SiS 芯片组设备的指针
+ */
 static void pci_fixup_latency(struct pci_dev *d)
 {
     /*
@@ -99,6 +136,10 @@ static void pci_fixup_latency(struct pci_dev *d)
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SI, PCI_DEVICE_ID_SI_5597, pci_fixup_latency);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SI, PCI_DEVICE_ID_SI_5598, pci_fixup_latency);
 
+/**
+ * @brief PIIX4 ACPI 设备修正（fixup）：设置硬接线的 IRQ9
+ * @param d 指向 PIIX4 ACPI 设备的指针
+ */
 static void pci_fixup_piix4_acpi(struct pci_dev *d)
 {
     /*
@@ -126,9 +167,15 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82371AB_3, pci
  *  - bits     6, 7 at offset 0x55 need to be turned off
  */
 
+/** @brief VIA 8363 北桥 KL133 版本的修订号，仅需关闭 bit 6、7 */
 #define VIA_8363_KL133_REVISION_ID 0x81
+/** @brief VIA 8363 北桥 KM133 版本的修订号，仅需关闭 bit 6、7 */
 #define VIA_8363_KM133_REVISION_ID 0x84
 
+/**
+ * @brief VIA 北桥内存写队列定时器缺陷（quirk）修正（fixup）
+ * @param d 指向 VIA 北桥设备的指针
+ */
 static void pci_fixup_via_northbridge_bug(struct pci_dev *d)
 {
     uint8_t v;
@@ -177,6 +224,10 @@ DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8367_0, pci_fixup_
  * system to PCI bus no matter what are their window settings, so they are
  * "transparent" (or subtractive decoding) from programmers point of view.
  */
+/**
+ * @brief 将 Intel 82801 系列 HUB-to-PCI 桥标记为透明（减法式解码）桥
+ * @param dev 指向 PCI 桥设备的指针
+ */
 static void pci_fixup_transparent_bridge(struct pci_dev *dev)
 {
     if ((dev->device & 0xff00) == 0x2400) {
@@ -197,6 +248,10 @@ DECLARE_PCI_FIXUP_CLASS_HEADER(PCI_VENDOR_ID_INTEL, PCI_ANY_ID, PCI_CLASS_BRIDGE
  * 80 ns of the CONNECT and probe appearing together.  Since the CPU will not
  * issue another HALT within 80 ns of the initial HALT, the failure condition
  * is avoided.
+ */
+/**
+ * @brief nForce2 C1 Halt 断连问题修正（fixup）：将 SYSTEM_IDLE_TIMEOUT 设为 80ns
+ * @param dev 指向 nForce2 北桥设备的指针
  */
 static void pci_fixup_nforce2(struct pci_dev *dev)
 {
@@ -225,11 +280,23 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_NFORCE2, pci
 DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_NFORCE2, pci_fixup_nforce2);
 
 /* Max PCI Express root ports */
+/** @brief Intel MCH 支持的 PCI Express 根端口最大数量 */
 #define MAX_PCIEROOT 6
+/** @brief 各根端口下每个设备的 ASPM 控制寄存器偏移缓存（按 GET_INDEX 索引） */
 static int quirk_aspm_offset[MAX_PCIEROOT << 3];
 
+/** @brief 由根端口设备 ID 与设备功能号换算 quirk_aspm_offset 数组下标 */
 #define GET_INDEX(a, b) ((((a) - PCI_DEVICE_ID_INTEL_MCH_PA) << 3) + ((b) & 7))
 
+/**
+ * @brief quirk 用配置空间读取：直接转发到原始 PCI 配置读取
+ * @param bus 目标 PCI 总线
+ * @param devfn 设备/功能号
+ * @param where 配置寄存器偏移
+ * @param size 访问字节数
+ * @param value 读出的配置值输出指针
+ * @return 返回 raw_pci_read 的执行结果（PCIBIOS 状态码）
+ */
 static int quirk_pcie_aspm_read(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t *value)
 {
     return raw_pci_read(pci_domain_nr(bus), bus->number, devfn, where, size, value);
@@ -238,6 +305,15 @@ static int quirk_pcie_aspm_read(struct pci_bus *bus, uint32_t devfn, int where, 
 /*
  * Replace the original pci bus ops for write with a new one that will filter
  * the request to insure ASPM cannot be enabled.
+ */
+/**
+ * @brief quirk 用配置空间写入：过滤 ASPM 控制位后再写入，确保 ASPM 无法开启
+ * @param bus 目标 PCI 总线
+ * @param devfn 设备/功能号
+ * @param where 配置寄存器偏移
+ * @param size 访问字节数
+ * @param value 待写入的配置值
+ * @return 返回 raw_pci_write 的执行结果（PCIBIOS 状态码）
  */
 static int quirk_pcie_aspm_write(struct pci_bus *bus, uint32_t devfn, int where, int size, uint32_t value)
 {
@@ -252,6 +328,13 @@ static int quirk_pcie_aspm_write(struct pci_bus *bus, uint32_t devfn, int where,
     return raw_pci_write(pci_domain_nr(bus), bus->number, devfn, where, size, value);
 }
 
+/**
+ * @brief 屏蔽 ASPM 控制位写入的配置空间访问操作集
+ *
+ * @details 替换根端口下游总线的 pci_ops，读路径原样转发，写路径在目标偏移
+ *          与该设备缓存的 ASPM 链路控制寄存器偏移一致时清除 PCI_EXP_LNKCTL_ASPMC
+ *          位，使 BIOS/驱动无法通过配置空间重新开启 ASPM。
+ */
 static struct pci_ops quirk_pcie_aspm_ops = {
     .read  = quirk_pcie_aspm_read,
     .write = quirk_pcie_aspm_write,
@@ -264,6 +347,10 @@ static struct pci_ops quirk_pcie_aspm_ops = {
  * for each PCI Express device that is in the device list of
  * the root port in an array for fast indexing. Replace the bus ops
  * with the modified one.
+ */
+/**
+ * @brief 禁用 PCI Express ASPM 的根端口缺陷（quirk）修正（fixup）
+ * @param pdev 指向 Intel MCH 根端口设备的指针
  */
 static void pcie_rootport_aspm_quirk(struct pci_dev *pdev)
 {
@@ -336,6 +423,10 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_MCH_PC1, pcie_r
  * already determined primary video card.
  */
 
+/**
+ * @brief 标记 BIOS 选定的启动显卡设备并为其 ROM 资源设置阴影（shadow）标志
+ * @param pdev 指向 VGA 显示设备的指针
+ */
 static void pci_fixup_video(struct pci_dev *pdev)
 {
     struct pci_dev *bridge;
@@ -378,6 +469,7 @@ static void pci_fixup_video(struct pci_dev *pdev)
 
 DECLARE_PCI_FIXUP_CLASS_FINAL(PCI_ANY_ID, PCI_ANY_ID, PCI_CLASS_DISPLAY_VGA, 8, pci_fixup_video);
 
+/** @brief MSI K8T Neo2-FIR 主板的 DMI 匹配表，用于判定修正是否生效 */
 static const struct dmi_system_id msi_k8t_dmi_table[] = {
     {
      .ident = "MSI-K8T-Neo2Fir",
@@ -398,6 +490,10 @@ static const struct dmi_system_id msi_k8t_dmi_table[] = {
  *
  * The soundcard is only enabled, if the mainborad is identified
  * via DMI-tables and the soundcard is detected to be off.
+ */
+/**
+ * @brief MSI K8T Neo2-FIR 主板修正（fixup）：强制启用板载声卡
+ * @param dev 指向 VIA 8237 南桥设备的指针
  */
 static void pci_fixup_msi_k8t_onboard_sound(struct pci_dev *dev)
 {
@@ -439,8 +535,10 @@ DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8237, pci_fixup_ms
  * the wrong IRQ line, causing any devices sharing the line it's
  * *supposed* to use to be disabled by the kernel's IRQ debug code.
  */
+/** @brief 前置修正中保存的 TSB43AB22/A 缓存行长度寄存器原值，供后置修正恢复 */
 static uint16_t toshiba_line_size;
 
+/** @brief 需要启用 OHCI-1394 修正的东芝笔记本 DMI 匹配表（PS5、PSM4、A40 系列） */
 static const struct dmi_system_id toshiba_ohci1394_dmi_table[] = {
     {
      .ident = "Toshiba PS5 based laptop",
@@ -466,6 +564,10 @@ static const struct dmi_system_id toshiba_ohci1394_dmi_table[] = {
     {                                  }
 };
 
+/**
+ * @brief 东芝笔记本 OHCI1394 前置修正（fixup）：记录设备状态与缓存行大小
+ * @param dev 指向 TI TSB43AB22/A 设备的指针
+ */
 static void pci_pre_fixup_toshiba_ohci1394(struct pci_dev *dev)
 {
     if (!dmi_check_system(toshiba_ohci1394_dmi_table)) {
@@ -478,6 +580,10 @@ static void pci_pre_fixup_toshiba_ohci1394(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_TI, 0x8032, pci_pre_fixup_toshiba_ohci1394);
 
+/**
+ * @brief 东芝笔记本 OHCI1394 后置修正（fixup）：恢复 IRQ、缓存行大小与基地址寄存器
+ * @param dev 指向 TI TSB43AB22/A 设备的指针
+ */
 static void pci_post_fixup_toshiba_ohci1394(struct pci_dev *dev)
 {
     if (!dmi_check_system(toshiba_ohci1394_dmi_table)) {
@@ -497,6 +603,10 @@ DECLARE_PCI_FIXUP_ENABLE(PCI_VENDOR_ID_TI, 0x8032, pci_post_fixup_toshiba_ohci13
  * Prevent the BIOS trapping accesses to the Cyrix CS5530A video device
  * configuration space.
  */
+/**
+ * @brief Cyrix CS5530A 早期修正（fixup）：清除视频配置陷阱位，防止 BIOS 截获配置访问
+ * @param dev 指向 Cyrix 5530 设备的指针
+ */
 static void pci_early_fixup_cyrix_5530(struct pci_dev *dev)
 {
     uint8_t r;
@@ -513,6 +623,10 @@ DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_CYRIX, PCI_DEVICE_ID_CYRIX_5530_LEGACY, p
  * Siemens Nixdorf AG FSC Multiprocessor Interrupt Controller:
  * prevent update of the BAR0, which doesn't look like a normal BAR.
  */
+/**
+ * @brief 西门子 Nixdorf 多处理器中断控制器修正（fixup）：固定 BAR0 资源禁止更新
+ * @param dev 指向中断控制器设备的指针
+ */
 static void pci_siemens_interrupt_controller(struct pci_dev *dev)
 {
     dev->resource[0].flags |= IORESOURCE_PCI_FIXED;
@@ -523,6 +637,10 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SIEMENS, 0x0015, pci_siemens_interrupt_co
 /*
  * SB600: Disable BAR1 on device 14.0 to avoid HPET resources from
  * confusing the PCI engine:
+ */
+/**
+ * @brief SB600 修正（fixup）：置位 PM 寄存器 0x55 的第 7 位以禁用 HPET BAR1
+ * @param dev 指向 ATI SB600 设备的指针
  */
 static void sb600_disable_hpet_bar(struct pci_dev *dev)
 {
@@ -550,6 +668,10 @@ static void sb600_disable_hpet_bar(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_ATI, 0x4385, sb600_disable_hpet_bar);
 
 #ifdef CONFIG_HPET_TIMER
+/**
+ * @brief SB600 HPET 修正（fixup）：将指向 HPET 地址的 BAR1 标记为不可移动
+ * @param dev 指向 ATI SB600 设备的指针
+ */
 static void sb600_hpet_quirk(struct pci_dev *dev)
 {
     struct resource *r = &dev->resource[1];
@@ -570,6 +692,10 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_ATI, 0x4385, sb600_hpet_quirk);
  *   See: https://bugzilla.kernel.org/show_bug.cgi?id=10231
  *
  * Match off the LPC and svid/sdid (older kernels lose the bridge subvendor)
+ */
+/**
+ * @brief Twinhead H12Y 修正（fixup）：保留危险内存区域，避免访问导致死机
+ * @param dev 指向 Intel LPC 接口设备的指针
  */
 static void twinhead_reserve_killing_zone(struct pci_dev *dev)
 {

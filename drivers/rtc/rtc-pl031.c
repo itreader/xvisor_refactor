@@ -105,6 +105,19 @@ struct pl031_local {
     uint8_t            hw_revision : 4;
 };
 
+/**
+ * @brief 使能或禁止 PL031 闹钟中断
+ *
+ * @details 先向 RTC_ICR 写 RTC_BIT_AI 清除可能挂起的闹钟中断，
+ *          再读 RTC_IMSC：enabled 等于 1 时置 AI 位，否则清除 AI 位，
+ *          其他中断屏蔽位保持不变。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[in] enabled 等于 1 表示使能闹钟中断，其余值表示禁止
+ *
+ * @return 始终返回 0
+ */
+
 static int pl031_alarm_irq_enable(struct rtc_device *rd, uint32_t enabled)
 {
     uint64_t            imsc;
@@ -124,8 +137,22 @@ static int pl031_alarm_irq_enable(struct rtc_device *rd, uint32_t enabled)
     return 0;
 }
 
-/*
- * Convert Gregorian date to ST v2 RTC format.
+/**
+ * @brief 把日历时间编码为 ST v2 专有寄存器格式
+ *
+ * @details 实现要点：
+ *          - 校验星期字段：允许 -1（未提供）或 0..6；硬件不做星期掩码，
+ *            因此 -1 时先用 rtc_tm_to_time()/rtc_time_to_tm() 反算出真实星期；
+ *          - 年份以 BCD 编码：低字节为 year %% 100，高字节为 year / 100；
+ *          - 时间字段按位打包：月（1..12）、日、星期（1..7，1 表示周日）、
+ *            时、分、秒。
+ *
+ * @param[in] rd RTC 设备（用于打印错误日志）
+ * @param[in] tm 待编码的日历时间
+ * @param[out] st_time 打包后的时间寄存器值
+ * @param[out] bcd_year 打包后的年份寄存器值
+ *
+ * @return 0 表示成功，VMM_ERR_INVALID 表示星期字段非法
  */
 static int pl031_stv2_tm_to_time(struct rtc_device *rd, struct rtc_time *tm, uint64_t *st_time, uint64_t *bcd_year)
 {
@@ -154,8 +181,18 @@ static int pl031_stv2_tm_to_time(struct rtc_device *rd, struct rtc_time *tm, uin
     return 0;
 }
 
-/*
- * Convert ST v2 RTC format to Gregorian date.
+/**
+ * @brief 把 ST v2 寄存器格式解码为日历时间
+ *
+ * @details 由 BCD 年份还原公历年，再逐字段解出月（减 1 变成 0 基）、日、
+ *          星期（减 1）、时、分、秒；先用完整年份计算年内序号，
+ *          最后把 tm_year 换算为相对 1900 的值。
+ *
+ * @param[in] st_time 时间寄存器原始值
+ * @param[in] bcd_year 年份寄存器原始值（BCD 编码）
+ * @param[out] tm 输出的日历时间
+ *
+ * @return 始终返回 0
  */
 static int pl031_stv2_time_to_tm(uint64_t st_time, uint64_t bcd_year, struct rtc_time *tm)
 {
@@ -173,6 +210,17 @@ static int pl031_stv2_time_to_tm(uint64_t st_time, uint64_t bcd_year, struct rtc
     return 0;
 }
 
+/**
+ * @brief 读取 ST v2 变体的当前时间
+ *
+ * @details 读取 RTC_DR 与 RTC_YDR，经 pl031_stv2_time_to_tm() 解码后写入 tm。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[out] tm 输出的当前日历时间
+ *
+ * @return 始终返回 0
+ */
+
 static int pl031_stv2_read_time(struct rtc_device *rd, struct rtc_time *tm)
 {
     struct pl031_local *ldata = rd->private;
@@ -181,6 +229,17 @@ static int pl031_stv2_read_time(struct rtc_device *rd, struct rtc_time *tm)
 
     return 0;
 }
+
+/**
+ * @brief 设置 ST v2 变体的当前时间
+ *
+ * @details 先编码年份与时间，成功时先写 RTC_YLR（年份）再写 RTC_LR（时间）。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[in] tm 待设置的日历时间
+ *
+ * @return 0 表示成功，否则为编码失败的错误码
+ */
 
 static int pl031_stv2_set_time(struct rtc_device *rd, struct rtc_time *tm)
 {
@@ -199,6 +258,18 @@ static int pl031_stv2_set_time(struct rtc_device *rd, struct rtc_time *tm)
     return ret;
 }
 
+/**
+ * @brief 读取 ST v2 变体的闹钟设置
+ *
+ * @details 由 RTC_MR 与 RTC_YMR 解码出闹钟时间；pending 取自 RTC_RIS 的
+ *          AI 位，enabled 取自 RTC_IMSC 的 AI 位。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[out] alarm 输出的闹钟信息
+ *
+ * @return 始终返回 0
+ */
+
 static int pl031_stv2_read_alarm(struct rtc_device *rd, struct rtc_wkalrm *alarm)
 {
     struct pl031_local *ldata = rd->private;
@@ -211,6 +282,22 @@ static int pl031_stv2_read_alarm(struct rtc_device *rd, struct rtc_wkalrm *alarm
 
     return ret;
 }
+
+/**
+ * @brief 设置 ST v2 变体的闹钟
+ *
+ * @details 要求闹钟时间为非通配（逐字段确定）的时间，编码成功后写入
+ *          RTC_YMR 与 RTC_MR，并按 alarm->enabled 使能闹钟中断。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[in] alarm 待设置的闹钟信息
+ *
+ * @return 0 表示成功，否则为校验或编码失败的错误码
+ *
+ * @note 属代码现状，本批仅登记不改：rtc_valid_tm() 在时间合法时返回
+ *       TRUE(1)，本函数却在返回值为 0 时才写入闹钟，判断条件与返回值
+ *       语义相反，导致合法闹钟时间不会被真正编程到硬件。
+ */
 
 static int pl031_stv2_set_alarm(struct rtc_device *rd, struct rtc_wkalrm *alarm)
 {
@@ -235,6 +322,20 @@ static int pl031_stv2_set_alarm(struct rtc_device *rd, struct rtc_wkalrm *alarm)
 
     return ret;
 }
+
+/**
+ * @brief PL031 RTC 中断处理
+ *
+ * @details 读取 RTC_MIS；非零时把该值写回 RTC_ICR 清除中断，
+ *          并按位生成事件：AI 对应 RTC_AF | RTC_IRQF，
+ *          仅当厂商为 AMBA_VENDOR_ST 时 PI 对应 RTC_PF | RTC_IRQF，
+ *          随后调用 rtc_update_irq() 上报。
+ *
+ * @param[in] irq_no 中断号（未使用）
+ * @param[in] dev 注册时传入的 struct pl031_local 指针
+ *
+ * @return 有中断时返回 VMM_IRQ_HANDLED，否则返回 VMM_IRQ_NONE
+ */
 
 static vmm_irq_return_t pl031_irq_handler(int irq_no, void *dev)
 {
@@ -264,6 +365,17 @@ static vmm_irq_return_t pl031_irq_handler(int irq_no, void *dev)
     return VMM_IRQ_NONE;
 }
 
+/**
+ * @brief 读取 PL031 当前时间
+ *
+ * @details 读取 RTC_DR（32 位秒计数）并拆解为日历时间。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[out] tm 输出的当前日历时间
+ *
+ * @return 始终返回 0
+ */
+
 static int pl031_read_time(struct rtc_device *rd, struct rtc_time *tm)
 {
     struct pl031_local *ldata = rd->private;
@@ -272,6 +384,17 @@ static int pl031_read_time(struct rtc_device *rd, struct rtc_time *tm)
 
     return 0;
 }
+
+/**
+ * @brief 设置 PL031 当前时间
+ *
+ * @details 把日历时间换算为秒后写入 RTC_LR 触发装载。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[in] tm 待设置的日历时间
+ *
+ * @return 0 表示成功，否则为时间换算失败的错误码
+ */
 
 static int pl031_set_time(struct rtc_device *rd, struct rtc_time *tm)
 {
@@ -288,6 +411,18 @@ static int pl031_set_time(struct rtc_device *rd, struct rtc_time *tm)
     return ret;
 }
 
+/**
+ * @brief 读取 PL031 闹钟设置
+ *
+ * @details 由 RTC_MR（秒计数）解码出闹钟时间；pending 取自 RTC_RIS 的 AI 位，
+ *          enabled 取自 RTC_IMSC 的 AI 位。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[out] alarm 输出的闹钟信息
+ *
+ * @return 始终返回 0
+ */
+
 static int pl031_read_alarm(struct rtc_device *rd, struct rtc_wkalrm *alarm)
 {
     struct pl031_local *ldata = rd->private;
@@ -299,6 +434,22 @@ static int pl031_read_alarm(struct rtc_device *rd, struct rtc_wkalrm *alarm)
 
     return 0;
 }
+
+/**
+ * @brief 设置 PL031 闹钟
+ *
+ * @details 要求闹钟时间为非通配时间，换算为秒后写入 RTC_MR，
+ *          并按 alarm->enabled 使能闹钟中断。
+ *
+ * @param[in] rd RTC 设备，private 指向 struct pl031_local
+ * @param[in] alarm 待设置的闹钟信息
+ *
+ * @return 0 表示成功，否则为校验或换算失败的错误码
+ *
+ * @note 属代码现状，本批仅登记不改：rtc_valid_tm() 在时间合法时返回
+ *       TRUE(1)，本函数却在返回值为 0 时才写入闹钟，判断条件与返回值
+ *       语义相反，导致合法闹钟时间不会被真正编程到硬件。
+ */
 
 static int pl031_set_alarm(struct rtc_device *rd, struct rtc_wkalrm *alarm)
 {
@@ -344,6 +495,23 @@ static struct rtc_class_ops pl031_stv2_ops = {
     .set_alarm        = pl031_stv2_set_alarm,
     .alarm_irq_enable = pl031_alarm_irq_enable,
 };
+
+/**
+ * @brief PL031 RTC 设备探测
+ *
+ * @details 实现要点：
+ *          - 分配并清零 struct pl031_local，映射第 0 个寄存器区域；
+ *          - 记录 AMBA 厂商号与版本号，解析第 0 个中断并注册中断处理；
+ *          - 按 AMBA 外设 ID 选择操作集：0x00041031 为 ARM 变体、
+ *            0x00180031 为 ST v1、0x00280031 为 ST v2，其他值视为不支持；
+ *          - 调用 rtc_device_register() 注册 RTC 设备并保存驱动数据；
+ *          - 失败路径按逆序注销中断、解除映射并释放内存。
+ *
+ * @param[in] dev 匹配 "arm,pl031" 的设备
+ *
+ * @return VMM_OK 表示成功，否则为 VMM_ERR_NOMEM、VMM_ERR_NODEV、VMM_ERR_FAIL
+ *         或映射/注册错误码
+ */
 
 static int pl031_driver_probe(vmm_device_t *dev)
 {
@@ -419,6 +587,17 @@ free_nothing:
     return rc;
 }
 
+/**
+ * @brief PL031 RTC 设备移除
+ *
+ * @details 注销 RTC 设备、注销中断、解除寄存器映射并释放私有结构，
+ *          最后清空设备驱动数据；驱动数据为空时不做任何操作。
+ *
+ * @param[in] dev 待移除的设备
+ *
+ * @return 始终返回 VMM_OK
+ */
+
 static int pl031_driver_remove(vmm_device_t *dev)
 {
     struct pl031_local *ldata = vmm_device_driver_get_data(dev);
@@ -446,10 +625,24 @@ static vmm_driver_t pl031_driver = {
     .remove      = pl031_driver_remove,
 };
 
+/**
+ * @brief PL031 RTC 驱动模块初始化
+ *
+ * @details 向设备驱动框架注册 pl031_driver。
+ *
+ * @return 注册结果，VMM_OK 表示成功
+ */
+
 static int __init pl031_driver_init(void)
 {
     return vmm_device_driver_register_driver(&pl031_driver);
 }
+
+/**
+ * @brief PL031 RTC 驱动模块卸载
+ *
+ * @details 从设备驱动框架注销 pl031_driver，触发已绑定设备的 remove。
+ */
 
 static void __exit pl031_driver_exit(void)
 {

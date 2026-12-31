@@ -1,4 +1,8 @@
-/*****************************************************************************
+/**
+ * @file pap.c
+ * @brief PAP（密码认证协议）客户端与服务器状态机实现。
+ *
+ *****************************************************************************
  * pap.c - Network Password Authentication Protocol program file.
  *
  * Copyright (c) 2003 by Marc Boucher, Services Informatiques (MBSI) inc.
@@ -133,8 +137,14 @@ static void upap_rauthnak(upap_state *, uint8_t *, int, int);
 static void upap_sauthreq(upap_state *);
 static void upap_sresp(upap_state *, uint8_t, uint8_t, char *, int);
 
-/*
- * upap_init - Initialize a UPAP unit.
+/**
+ * @brief 初始化一个 UPAP 单元。
+ *
+ * @details 清空用户名/密码指针与长度，把客户端状态和服务端状态都置为
+ *          UPAPCS_INITIAL/UPAPSS_INITIAL，复位报文 id，并恢复默认的
+ *          重传超时、最大重传次数和对端请求等待时间。
+ *
+ * @param[in] unit PPP 单元号，用于索引 upap[] 状态数组。
  */
 static void upap_init(int unit)
 {
@@ -154,10 +164,17 @@ static void upap_init(int unit)
     u->us_reqtimeout   = UPAP_DEFREQTIME;
 }
 
-/*
- * upap_authwithpeer - Authenticate us with our peer (start client).
+/**
+ * @brief 以客户端身份向对端发起 PAP 认证。
  *
- * Set new state and send authenticate's.
+ * @details 只保存 user/password 指针及其 strlen 长度，并清零重传计数。
+ *          若底层尚未就绪则把客户端状态置为 UPAPCS_PENDING，等待
+ *          upap_lowerup() 再发送；否则立即调用 upap_sauthreq() 发送
+ *          Authenticate-Request。
+ *
+ * @param[in] unit     PPP 单元号。
+ * @param[in] user     用户名（调用者需保证生命周期）。
+ * @param[in] password 密码（调用者需保证生命周期）。
  */
 void upap_authwithpeer(int unit, char *user, char *password)
 {
@@ -182,10 +199,14 @@ void upap_authwithpeer(int unit, char *user, char *password)
     upap_sauthreq(u); /* Start protocol */
 }
 
-/*
- * upap_authpeer - Authenticate our peer (start server).
+/**
+ * @brief 以服务器身份开始认证对端。
  *
- * Set new state.
+ * @details 若底层尚未就绪，把服务端状态置为 UPAPSS_PENDING；否则进入
+ *          UPAPSS_LISTEN 状态，并在 us_reqtimeout 大于 0 时启动等待对端
+ *          Authenticate-Request 的定时器。
+ *
+ * @param[in] unit PPP 单元号。
  */
 void upap_authpeer(int unit)
 {
@@ -204,8 +225,14 @@ void upap_authpeer(int unit)
     }
 }
 
-/*
- * upap_timeout - Retransmission timer for sending auth-reqs expired.
+/**
+ * @brief 客户端 Authenticate-Request 重传定时器回调。
+ *
+ * @details 仅在 UPAPCS_AUTHREQ 状态有效；当已发送次数达到
+ *          us_maxtransmits 时把状态置为 UPAPCS_BADAUTH 并调用
+ *          auth_withpeer_fail()，否则调用 upap_sauthreq() 重发请求并重启定时器。
+ *
+ * @param[in] arg 指向对应 upap_state 的指针。
  */
 static void upap_timeout(void *arg)
 {
@@ -229,8 +256,13 @@ static void upap_timeout(void *arg)
     upap_sauthreq(u); /* Send Authenticate-Request and set upap timeout*/
 }
 
-/*
- * upap_reqtimeout - Give up waiting for the peer to send an auth-req.
+/**
+ * @brief 服务器等待对端 Authenticate-Request 的超时回调。
+ *
+ * @details 仅在 UPAPSS_LISTEN 状态处理：调用 auth_peer_fail() 并把握手
+ *          状态置为 UPAPSS_BADAUTH。
+ *
+ * @param[in] arg 指向对应 upap_state 的指针。
  */
 static void upap_reqtimeout(void *arg)
 {
@@ -244,10 +276,15 @@ static void upap_reqtimeout(void *arg)
     u->us_serverstate = UPAPSS_BADAUTH;
 }
 
-/*
- * upap_lowerup - The lower layer is up.
+/**
+ * @brief 通知 PAP 底层链路已就绪。
  *
- * Start authenticating if pending.
+ * @details 客户端：UPAPCS_INITIAL 转为 UPAPCS_CLOSED；UPAPCS_PENDING 则
+ *          发送 Authenticate-Request。服务器：UPAPSS_INITIAL 转为
+ *          UPAPSS_CLOSED；UPAPSS_PENDING 则进入 UPAPSS_LISTEN 并按需启动
+ *          等待请求的定时器。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void upap_lowerup(int unit)
 {
@@ -273,10 +310,13 @@ static void upap_lowerup(int unit)
     }
 }
 
-/*
- * upap_lowerdown - The lower layer is down.
+/**
+ * @brief 通知 PAP 底层链路已关闭。
  *
- * Cancel all timeouts.
+ * @details 取消客户端重传定时器和服务器等待定时器（如处于对应状态），
+ *          并把客户端与服务端状态都复位为 INITIAL。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void upap_lowerdown(int unit)
 {
@@ -296,10 +336,14 @@ static void upap_lowerdown(int unit)
     u->us_serverstate = UPAPSS_INITIAL;
 }
 
-/*
- * upap_protrej - Peer doesn't speak this protocol.
+/**
+ * @brief 处理对端发来的 Protocol-Reject。
  *
- * This shouldn't happen.  In any case, pretend lower layer went down.
+ * @details 客户端处于 AUTHREQ 时调用 auth_withpeer_fail()；服务器处于
+ *          LISTEN 时调用 auth_peer_fail()；随后执行 upap_lowerdown()
+ *          复位状态并取消定时器。
+ *
+ * @param[in] unit PPP 单元号。
  */
 static void upap_protrej(int unit)
 {
@@ -318,8 +362,16 @@ static void upap_protrej(int unit)
     upap_lowerdown(unit);
 }
 
-/*
- * upap_input - Input UPAP packet.
+/**
+ * @brief 解析并分发收到的 PAP 报文。
+ *
+ * @details 校验报文头（code、id、length）是否完整及长度是否越过实际接收
+ *          长度，然后按 code 分派给 upap_rauthreq()、upap_rauthack() 或
+ *          upap_rauthnak()；无法识别的 code 仅记录调试日志后丢弃。
+ *
+ * @param[in] unit     PPP 单元号。
+ * @param[in] inpacket 报文起始地址。
+ * @param[in] l        报文总长度。
  */
 static void upap_input(int unit, uint8_t *inpacket, int l)
 {
@@ -377,8 +429,19 @@ static void upap_input(int unit, uint8_t *inpacket, int l)
     }
 }
 
-/*
- * upap_rauth - Receive Authenticate.
+/**
+ * @brief 服务器处理收到的 Authenticate-Request。
+ *
+ * @details 状态低于 LISTEN 时忽略；已 OPEN 时重发 AuthAck，已 BADAUTH 时
+ *          重发 AuthNak。其余情况解析用户名/密码长度和内容，调用
+ *          check_passwd() 校验，清零报文中的密码副本后发送响应，并按结果
+ *          更新状态、通知 auth_peer_success()/auth_peer_fail()，最后取消
+ *          等待定时器。
+ *
+ * @param[in,out] u   对应单元的 UPAP 状态。
+ * @param[in]     inp 指向用户名长度字段的报文指针。
+ * @param[in]     id  请求报文 id，用于回复。
+ * @param[in]     len 报文净荷长度。
  */
 static void upap_rauthreq(upap_state *u, uint8_t *inp, uint8_t id, int len)
 {
@@ -457,8 +520,17 @@ static void upap_rauthreq(upap_state *u, uint8_t *inp, uint8_t id, int len)
     }
 }
 
-/*
- * upap_rauthack - Receive Authenticate-Ack.
+/**
+ * @brief 客户端处理收到的 Authenticate-Ack。
+ *
+ * @details 仅在 UPAPCS_AUTHREQ 状态处理；若带有消息则解析消息长度并打印。
+ *          随后取消重传定时器，把状态置为 UPAPCS_OPEN，并调用
+ *          auth_withpeer_success() 通知认证成功。
+ *
+ * @param[in,out] u   对应单元的 UPAP 状态。
+ * @param[in]     inp 指向消息长度字段的报文指针。
+ * @param[in]     id  报文 id，本实现未使用。
+ * @param[in]     len 报文净荷长度。
  */
 static void upap_rauthack(upap_state *u, uint8_t *inp, int id, int len)
 {
@@ -501,8 +573,17 @@ static void upap_rauthack(upap_state *u, uint8_t *inp, int id, int len)
     auth_withpeer_success(u->us_unit, PPP_PAP);
 }
 
-/*
- * upap_rauthnak - Receive Authenticate-Nak.
+/**
+ * @brief 客户端处理收到的 Authenticate-Nak。
+ *
+ * @details 仅在 UPAPCS_AUTHREQ 状态处理；若带有消息则解析消息长度并打印。
+ *          随后把状态置为 UPAPCS_BADAUTH，并调用 auth_withpeer_fail()
+ *          通知认证失败。
+ *
+ * @param[in,out] u   对应单元的 UPAP 状态。
+ * @param[in]     inp 指向消息长度字段的报文指针。
+ * @param[in]     id  报文 id，本实现未使用。
+ * @param[in]     len 报文净荷长度。
  */
 static void upap_rauthnak(upap_state *u, uint8_t *inp, int id, int len)
 {
@@ -544,8 +625,15 @@ static void upap_rauthnak(upap_state *u, uint8_t *inp, int id, int len)
     auth_withpeer_fail(u->us_unit, PPP_PAP);
 }
 
-/*
- * upap_sauthreq - Send an Authenticate-Request.
+/**
+ * @brief 组装并发送 Authenticate-Request。
+ *
+ * @details 按用户名、密码长度计算报文总长，写入 PPP 协议头、code、
+ *          自增后的报文 id、长度、用户名和密码，调用 pppWrite() 发送，
+ *          然后启动重传定时器、递增发送计数并把客户端状态置为
+ *          UPAPCS_AUTHREQ。
+ *
+ * @param[in,out] u 对应单元的 UPAP 状态。
  */
 static void upap_sauthreq(upap_state *u)
 {
@@ -575,8 +663,17 @@ static void upap_sauthreq(upap_state *u)
     u->us_clientstate = UPAPCS_AUTHREQ;
 }
 
-/*
- * upap_sresp - Send a response (ack or nak).
+/**
+ * @brief 发送 Authenticate-Ack 或 Authenticate-Nak 响应。
+ *
+ * @details 按消息长度计算报文总长，依次写入 PPP 协议头、code、id、
+ *          长度、消息长度和消息体，最后通过 pppWrite() 发送。
+ *
+ * @param[in] u      对应单元的 UPAP 状态。
+ * @param[in] code   UPAP_AUTHACK 或 UPAP_AUTHNAK。
+ * @param[in] id     被响应的请求报文 id。
+ * @param[in] msg    可选的提示消息。
+ * @param[in] msglen 提示消息长度，可为 0。
  */
 static void upap_sresp(upap_state *u, uint8_t code, uint8_t id, char *msg, int msglen)
 {
@@ -600,8 +697,17 @@ static void upap_sresp(upap_state *u, uint8_t code, uint8_t id, char *msg, int m
 #if PPP_ADDITIONAL_CALLBACKS
 static char *upap_codenames[] = {"AuthReq", "AuthAck", "AuthNak"};
 
-/*
- * upap_printpkt - print the contents of a PAP packet.
+/**
+ * @brief 打印 PAP 报文内容（调试回调）。
+ *
+ * @details 当前实现为空，仅把参数标记为未使用并直接返回 0。
+ *
+ * @param[in] p       报文起始地址。
+ * @param[in] plen    报文长度。
+ * @param[in] printer 输出回调。
+ * @param[in] arg     传给输出回调的上下文。
+ *
+ * @return 恒为 0。
  */
 static int upap_printpkt(uint8_t *p, int plen, void (*printer)(void *, char *, ...), void *arg)
 {

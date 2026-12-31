@@ -23,6 +23,17 @@
 
 #include <vmm_types.h>
 
+/**
+ * @brief 基于字符串指令的内存拷贝（字符串操作）
+ *
+ * 用 rep movsl 按 4 字节块拷贝，剩余不足 4 字节的尾字节用 rep movsb
+ * 补齐；ecx 同时作为计数器，rdi/rsi 分别为目的与源指针。
+ *
+ * @param[out] dest  目的缓冲区地址
+ * @param[in]  src   源缓冲区地址
+ * @param[in]  count 拷贝字节数
+ * @return 返回目的缓冲区地址 dest
+ */
 void *memcpy(void *dest, const void *src, size_t count)
 {
     int d0, d1, d2;

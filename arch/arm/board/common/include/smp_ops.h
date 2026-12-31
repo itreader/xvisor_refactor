@@ -54,10 +54,32 @@ struct smp_operations {
 
 #define SMP_OPS_DECLARE(name, ops) VMM_DEVICE_TREE_NIDTBL_ENTRY(name, "smp_ops", "", "", "", ops)
 
+/**
+ * @brief 写入 start_secondary_pen_release 并保证其全局可见
+ *
+ * @param val 要写入的 pen release 值
+ */
 void     smp_write_pen_release(uint64_t val);
+
+/**
+ * @brief 读取 start_secondary_pen_release 的当前值
+ *
+ * @return 返回 pen release 的当前值（初始为 MPIDR_INVALID）
+ */
 uint64_t smp_read_pen_release(void);
 
+/**
+ * @brief 写入 start_secondary_smp_id 并保证其全局可见
+ *
+ * @param val 要写入的逻辑 CPU ID（secondary SMP id）值
+ */
 void     smp_write_logical_id(uint64_t val);
+
+/**
+ * @brief 读取 start_secondary_smp_id 的当前值
+ *
+ * @return 返回逻辑 CPU ID 的当前值（初始为 0）
+ */
 uint64_t smp_read_logical_id(void);
 
 #endif

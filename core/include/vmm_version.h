@@ -18,17 +18,24 @@
  *
  * @file vmm_version.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief VMM版本号头文件
+ * @brief VMM 版本号定义
+ *
+ * @details 版本号取自 OpenConf 生成的 CONFIG_MAJOR、CONFIG_MINOR 和
+ *          CONFIG_RELEASE；配置了 CONFIG_GITDESC 时还会提供 git 描述串。
  */
 #ifndef _VMM_VERSION_H__
 #define _VMM_VERSION_H__
 
-#define VMM_NAME            "Xvisor"
-#define VMM_VERSION_MAJOR   CONFIG_MAJOR
-#define VMM_VERSION_MINOR   CONFIG_MINOR
-#define VMM_VERSION_RELEASE CONFIG_RELEASE
+/** @name 版本标识
+ * @{
+ */
+#define VMM_NAME            "Xvisor"       /**< 产品名称字符串 */
+#define VMM_VERSION_MAJOR   CONFIG_MAJOR   /**< 主版本号 */
+#define VMM_VERSION_MINOR   CONFIG_MINOR   /**< 次版本号 */
+#define VMM_VERSION_RELEASE CONFIG_RELEASE /**< 发布版本号 */
 #ifdef CONFIG_GITDESC
-#define VMM_VERSION_GITDESC CONFIG_GITDESC
+#define VMM_VERSION_GITDESC CONFIG_GITDESC /**< git 版本描述字符串（通常为 git describe 输出） */
 #endif
+/** @} */
 
 #endif

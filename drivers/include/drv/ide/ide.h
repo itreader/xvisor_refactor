@@ -23,7 +23,9 @@
 #ifndef _IDE_H
 #define _IDE_H
 
+#include <block/vmm_block_device.h>
 #include <vmm_completion.h>
+#include <vmm_device_driver.h>
 #include <vmm_mutex.h>
 #include <vmm_threads.h>
 

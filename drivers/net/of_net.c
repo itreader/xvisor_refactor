@@ -31,11 +31,15 @@ static const char *phy_modes[] = {
 };
 
 /**
- * of_get_phy_mode - Get phy mode for given device_node
- * @np: Pointer to the given device_node
+ * @brief 从设备树节点读取 PHY 接口模式
  *
- * The function gets phy interface string from property 'phy-mode',
- * and return its index in phy_modes table, or errno in error case.
+ * @details 读取节点的 @c phy-mode 属性字符串，在 phy_modes 表中做忽略大小写的
+ *          匹配，返回命中项的下标（即 @c phy_interface_t 枚举值）。
+ *          属性缺失或字符串无法识别时统一返回 -ENODEV。
+ *
+ * @param[in] np 设备树节点
+ *
+ * @return 成功返回 @c phy_interface_t 枚举下标，失败返回 -ENODEV
  */
 int of_get_phy_mode(struct device_node *np)
 {
@@ -58,22 +62,18 @@ int of_get_phy_mode(struct device_node *np)
 }
 
 /**
- * Search the device tree for the best MAC address to use.  'mac-address' is
- * checked first, because that is supposed to contain to "most recent" MAC
- * address. If that isn't set, then 'local-mac-address' is checked next,
- * because that is the default address.  If that isn't set, then the obsolete
- * 'address' is checked, just in case we're using an old device tree.
+ * @brief 从设备树节点中挑选一个有效的 MAC 地址
  *
- * Note that the 'address' property is supposed to contain a virtual address of
- * the register set, but some DTS files have redefined that property to be the
- * MAC address.
+ * @details 依次检查 @c mac-address、@c local-mac-address、@c address 三个属性，
+ *          每个属性都要求长度为 6 字节且通过 is_valid_ether_addr 校验
+ *          （全零或组播地址会被拒绝），返回第一个满足条件的属性原始数据。
+ *          三个属性都不可用时返回 NULL。
  *
- * All-zero MAC addresses are rejected, because those could be properties that
- * exist in the device tree, but were not set by U-Boot.  For example, the
- * DTS could define 'mac-address' and 'local-mac-address', with zero MAC
- * addresses.  Some older U-Boots only initialized 'local-mac-address'.  In
- * this case, the real MAC is in 'local-mac-address', and 'mac-address' exists
- * but is all zeros.
+ * @param[in] np 设备树节点
+ *
+ * @return 指向 6 字节 MAC 地址数据的指针，未找到时返回 NULL
+ *
+ * @note 返回的指针指向设备树属性内部存储，调用者不应修改或释放。
  */
 const void *of_get_mac_address(struct device_node *np)
 {

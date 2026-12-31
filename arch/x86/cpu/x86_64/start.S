@@ -1,4 +1,4 @@
-/*
+/**
  * File: start.S
  * E-mail: hschauhan@nulltrace.org
  *
@@ -7,6 +7,12 @@
  *
  * This is released under GNU GPLv2.
  *
+ * @file start.S
+ * @brief x86_64 引导启动汇编（32 位保护模式到 64 位长模式）
+ *
+ * @details 提供 Multiboot 头、32 位入口 _start_32（复制引导信息与
+ *          命令行、探测长模式支持）、引导页表建立例程、切换到 64 位
+ *          长模式的 bootstrap32 流程，以及最终进入 cpu_init 的跳板。
  */
 #include <cpu_mmu.h>
 #include <multiboot.h>
@@ -38,6 +44,13 @@ mboot:
 .globl _start_32
 .extern _bss_bootstrap_end
 
+/*
+ * @brief 32 位引导入口（由 GRUB 等 Multiboot 兼容引导程序跳转至此）
+ *
+ * 屏蔽 PIC 中断后搭建引导栈，将 %ebx 指向的 Multiboot 信息区和命令行
+ * 字符串复制到 _mboot_info / _cmd_line，再通过 CPUID 检查长模式支持，
+ * 最终调用 bootstrap32；不支持时陷入死循环。
+ */
 _start_32:
         cli /* no interrupts please. */
 	/*
@@ -113,6 +126,18 @@ _no_longmode:
 _pe_not_enabled:
         jmp _pe_not_enabled
 
+/*
+ * @brief 在引导四级页表中为一段地址建立恒等映射表项
+ *
+ * cdecl 风格调用，栈帧参数依次为：
+ *   8(%ebp)  VA 起始地址（恒等映射时与 PA 相同）
+ *   12(%ebp) PA 起始地址（按 PAGE_MASK 对齐后写入）
+ *   16(%ebp) 要映射的页数 NR_PAGES
+ * 循环内依次填充 __pgti（叶子项，置 present+rw 即 0x3）、__pgdi、
+ * __pgdp、__pml4 各级表项，每轮将 VA/PA 各推进 4096 字节。
+ * 注意：本例程假定 VA 落在单一 PGDI 页区间内（PGTI 基址按 PGDI
+ * 索引偏移计算），且仅写 __pml4 索引 0 的表项。
+ */
         .type create_page_table_entry, @function
 create_page_table_entry:
         pushl   %ebp
@@ -187,6 +212,12 @@ __fill_IMP_table:
         leave
         ret
 
+/*
+ * @brief 为内核代码段（_code_start 到 _code_end）建立恒等映射
+ *
+ * 以 PAGE_SIZE 为除数计算代码段所占页数，将 CPU_TEXT_LMA 左移 20 位
+ * 得到的 VA/PA 一并压栈调用 create_page_table_entry 完成映射。
+ */
 .extern _code_end
         .type __do_IMP, @function
 __do_IMP:
@@ -204,6 +235,9 @@ __do_IMP:
         leave
         ret
 
+/*
+ * @brief 恒等映射 VGA 文本缓冲区（基址 0xb8000，共 4 页 16KB）
+ */
 	.type __map_vga_base, @function
 __map_vga_base:
 	pushl   %ebp
@@ -228,6 +262,14 @@ __test_pagetables:
         ret
 #endif
 
+/*
+ * @brief 32 位环境下完成长模式切换的准备流程
+ *
+ * 依次调用 __do_IMP 与 __map_vga_base 建立恒等映射页表，开启 PAE
+ * （CR4.PSE-PAE 位 5）、将 __pml4 装入 CR3、经 MSR 0xc0000080 置
+ * EFER.LME 位进入 IA32e 模式、开启 CR0.PG 与 PE，再加载 64 位 GDT
+ * 与各数据段选择子，最后通过远跳转进入 __64_bit_entry_trampoline。
+ */
         .type	bootstrap32, @function
 bootstrap32:
         pushl   %ebp
@@ -295,6 +337,7 @@ bootstrap32:
  * has to be changed accordingly. - Himanshu 13/10/2013
  */
 .section .bootstrap.bss,"aw",@progbits
+	/* PML4 级根页表占 NR_PML4_PAGES 页，CR3 指向此处 */
         .globl __pml4
         .align 32
 	.type	__pml4, @object
@@ -303,12 +346,14 @@ __pml4:
 	.zero   (PAGE_SIZE * NR_PML4_PAGES)
 
 	.align 32
+	/* PDPT 级页表（表项指向 PDT），引导期固定使用 */
         .globl __pgdp
 	.type	__pgdp, @object
 	.size	__pgdp, (PAGE_SIZE * NR_PGDP_PAGES)
 __pgdp:
 	.zero	(PAGE_SIZE * NR_PGDP_PAGES)
 
+	/* PDT 级页表（表项指向 PT），引导期固定使用 */
         .globl __pgdi
 	.align 32
 	.type	__pgdi, @object
@@ -316,6 +361,7 @@ __pgdp:
 __pgdi:
 	.zero	(PAGE_SIZE * NR_PGDI_PAGES)
 
+	/* PT 级末级页表（叶子表项指向物理页框） */
         .globl __pgti
 	.align 32
 	.type	__pgti, @object
@@ -375,6 +421,13 @@ _gdt64:
 	 * six integer or pointer arguments are passed in
 	 * registers RDI, RSI, RDX, RCX, R8, and R9.
 	 */
+/*
+ * @brief 64 位长模式入口跳板
+ *
+ * 设置 64 位栈指针后，按 System V AMD64 ABI 用 %rdi 传递 _mboot_info、
+ * %rsi 传递 _cmd_line 调用 cpu_init 开始 hypervisor 初始化；正常情况
+ * 不应返回，返回则执行 hlt 停机。
+ */
 .code64
 .section .bootstrap.text
 __64_bit_entry_trampoline:

@@ -18,7 +18,12 @@
  *
  * @file cmd_vcpu.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief Implementation of vcpu command
+ * @brief vcpu 命令的实现
+ * @details 向命令栈（command stack）注册 `vcpu` 命令，提供子命令 help/list/
+ *          orphan_list/normal_list/monitor/reset/kick/pause/resume/halt/
+ *          set_hcpu/set_affinity/dumpreg/dumpstat，用于查询虚拟 CPU（vcpu）
+ *          的列表、状态、亲和性与统计信息，并控制其生命周期（复位、唤醒、
+ *          暂停、恢复、停机）及宿主 CPU 绑定。
  */
 
 #include <arch_vcpu.h>
@@ -43,6 +48,10 @@
 #define MODULE_INIT      cmd_vcpu_init
 #define MODULE_EXIT      cmd_vcpu_exit
 
+/**
+ * @brief 向终端打印 vcpu 命令的全部子命令用法。
+ * @param[in] cdev 接收用法文本的虚拟字符设备（输出终端）
+ */
 static void cmd_vcpu_usage(vmm_char_device_t *cdev)
 {
     vmm_cdev_printf(cdev, "Usage:\n");
@@ -64,18 +73,35 @@ static void cmd_vcpu_usage(vmm_char_device_t *cdev)
     vmm_cdev_printf(cdev, "   vcpu dumpstat <vcpu_id>\n");
 }
 
+/**
+ * @brief 处理 `vcpu help`：打印用法后返回成功。
+ * @param[in] cdev 接收帮助文本的虚拟字符设备
+ * @param[in] argc 未使用（help 子命令不校验多余参数）
+ * @param[in] argv 未使用
+ * @return 恒为 VMM_OK
+ */
 static int cmd_vcpu_help(vmm_char_device_t *cdev, int argc, char **argv)
 {
     cmd_vcpu_usage(cdev);
     return VMM_OK;
 }
 
+/** @brief vcpu_list_iter() 的遍历上下文：输出设备与列表过滤开关 */
 struct vcpu_list_priv {
-    vmm_char_device_t *cdev;
-    bool               normal;
-    bool               orphan;
+    vmm_char_device_t *cdev;    /**< 打印列表行所用的虚拟字符设备 */
+    bool               normal;  /**< TRUE 表示输出正常 vcpu */
+    bool               orphan;  /**< TRUE 表示输出孤儿 vcpu */
 };
 
+/**
+ * @brief vmm_manager_vcpu_iterate() 的回调：按过滤条件打印单个 vcpu 的一行信息。
+ * @details 仅当 (vcpu 为正常且 normal 为真) 或 (vcpu 为孤儿且 orphan 为真) 时
+ *          输出一行：ID、（CONFIG_SMP 下）当前宿主 CPU、优先级、状态名、
+ *          名称以及花括号列出的亲和 CPU 集合；否则直接跳过。
+ * @param[in] vcpu    被遍历的虚拟 CPU
+ * @param[in] private 指向 struct vcpu_list_priv 的遍历上下文
+ * @return 恒为 VMM_OK（不中断遍历）
+ */
 static int vcpu_list_iter(vmm_vcpu_t *vcpu, void *private)
 {
     uint32_t               host_cpu, afflen;
@@ -141,6 +167,15 @@ static int vcpu_list_iter(vmm_vcpu_t *vcpu, void *private)
     return VMM_OK;
 }
 
+/**
+ * @brief 打印带表头的 vcpu 列表表格。
+ * @details 输出表头后调用 vmm_manager_vcpu_iterate()，由 vcpu_list_iter()
+ *          按 normal/orphan 开关逐行输出匹配的 vcpu。
+ * @param[in] cdev   接收表格输出的虚拟字符设备
+ * @param[in] normal TRUE 表示输出正常 vcpu
+ * @param[in] orphan TRUE 表示输出孤儿 vcpu
+ * @return vmm_manager_vcpu_iterate() 的返回值透传（成功为 VMM_OK）
+ */
 static int vcpu_list(vmm_char_device_t *cdev, bool normal, bool orphan)
 {
     int                   rc;
@@ -171,21 +206,55 @@ static int vcpu_list(vmm_char_device_t *cdev, bool normal, bool orphan)
     return rc;
 }
 
+/**
+ * @brief 处理 `vcpu list`：输出全部 vcpu（正常+孤儿）列表。
+ * @param[in] cdev 接收输出的虚拟字符设备
+ * @param[in] argc 未使用
+ * @param[in] argv 未使用
+ * @return vcpu_list() 的返回值透传
+ */
 static int cmd_vcpu_list(vmm_char_device_t *cdev, int argc, char **argv)
 {
     return vcpu_list(cdev, TRUE, TRUE);
 }
 
+/**
+ * @brief 处理 `vcpu orphan_list`：仅输出孤儿 vcpu 列表。
+ * @param[in] cdev 接收输出的虚拟字符设备
+ * @param[in] argc 未使用
+ * @param[in] argv 未使用
+ * @return vcpu_list() 的返回值透传
+ */
 static int cmd_vcpu_orphan_list(vmm_char_device_t *cdev, int argc, char **argv)
 {
     return vcpu_list(cdev, FALSE, TRUE);
 }
 
+/**
+ * @brief 处理 `vcpu normal_list`：仅输出正常 vcpu 列表。
+ * @param[in] cdev 接收输出的虚拟字符设备
+ * @param[in] argc 未使用
+ * @param[in] argv 未使用
+ * @return vcpu_list() 的返回值透传
+ */
 static int cmd_vcpu_normal_list(vmm_char_device_t *cdev, int argc, char **argv)
 {
     return vcpu_list(cdev, TRUE, FALSE);
 }
 
+/**
+ * @brief 处理 `vcpu monitor [<output_char_device_name>]`：全屏循环刷新系统状态。
+ * @details 每次循环用 VT100 转义序列清屏并回原点，依次打印：各在线宿主 CPU
+ *          的使用率（按空闲时间/采样周期折算，上限 100.0%）、虚拟地址池
+ *          （VIRTUAL_ADDR_POOL）空闲/已用/总量、宿主 RAM 空闲/已用/总量
+ *          （单位 KiB），以及 vcpu_list() 输出的完整 vcpu 列表；随后每秒
+ *          刷新一次。若在 cdev 上读到字符 `q` 则退出；读到其他字符则跳过
+ *          本次休眠立即刷新。
+ * @param[in] cdev 输入终端；未指定输出设备时也用作输出设备
+ * @param[in] argc 子命令参数个数（不含子命令名）
+ * @param[in] argv argv[0] 可选：输出用虚拟字符设备名称，找不到时回退为 cdev
+ * @return 退出循环后恒为 VMM_OK
+ */
 static int cmd_vcpu_monitor(vmm_char_device_t *cdev, int argc, char **argv)
 {
     char               ch;
@@ -282,6 +351,14 @@ static int cmd_vcpu_monitor(vmm_char_device_t *cdev, int argc, char **argv)
     return VMM_OK;
 }
 
+/**
+ * @brief 处理 `vcpu reset <vcpu_id>`：复位指定虚拟 CPU。
+ * @param[in] cdev 接收提示文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名）
+ * @param[in] argv argv[0] 为 vcpu ID 的十进制字符串
+ * @return 缺参数返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则返回 vmm_manager_vcpu_reset() 的结果
+ */
 static int cmd_vcpu_reset(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int         ret, id;
@@ -311,6 +388,14 @@ static int cmd_vcpu_reset(vmm_char_device_t *cdev, int argc, char **argv)
     return ret;
 }
 
+/**
+ * @brief 处理 `vcpu kick <vcpu_id>`：唤醒（kick）指定虚拟 CPU。
+ * @param[in] cdev 接收提示文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名）
+ * @param[in] argv argv[0] 为 vcpu ID 的十进制字符串
+ * @return 缺参数返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则返回 vmm_manager_vcpu_kick() 的结果
+ */
 static int cmd_vcpu_kick(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int         ret, id;
@@ -340,6 +425,14 @@ static int cmd_vcpu_kick(vmm_char_device_t *cdev, int argc, char **argv)
     return ret;
 }
 
+/**
+ * @brief 处理 `vcpu pause <vcpu_id>`：暂停指定虚拟 CPU。
+ * @param[in] cdev 接收提示文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名）
+ * @param[in] argv argv[0] 为 vcpu ID 的十进制字符串
+ * @return 缺参数返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则返回 vmm_manager_vcpu_pause() 的结果
+ */
 static int cmd_vcpu_pause(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int         ret, id;
@@ -369,6 +462,14 @@ static int cmd_vcpu_pause(vmm_char_device_t *cdev, int argc, char **argv)
     return ret;
 }
 
+/**
+ * @brief 处理 `vcpu resume <vcpu_id>`：恢复运行指定虚拟 CPU。
+ * @param[in] cdev 接收提示文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名）
+ * @param[in] argv argv[0] 为 vcpu ID 的十进制字符串
+ * @return 缺参数返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则返回 vmm_manager_vcpu_resume() 的结果
+ */
 static int cmd_vcpu_resume(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int         ret, id;
@@ -398,6 +499,14 @@ static int cmd_vcpu_resume(vmm_char_device_t *cdev, int argc, char **argv)
     return ret;
 }
 
+/**
+ * @brief 处理 `vcpu halt <vcpu_id>`：停机指定虚拟 CPU。
+ * @param[in] cdev 接收提示文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名）
+ * @param[in] argv argv[0] 为 vcpu ID 的十进制字符串
+ * @return 缺参数返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则返回 vmm_manager_vcpu_halt() 的结果
+ */
 static int cmd_vcpu_halt(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int         ret, id;
@@ -427,6 +536,15 @@ static int cmd_vcpu_halt(vmm_char_device_t *cdev, int argc, char **argv)
     return ret;
 }
 
+/**
+ * @brief 处理 `vcpu set_hcpu <vcpu_id> <host_cpu>`：将 vcpu 绑定到指定宿主 CPU。
+ * @param[in] cdev 接收提示文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名），必须恰为 2
+ * @param[in] argv argv[0] 为 vcpu ID，argv[1] 为宿主 CPU 号（十进制字符串）
+ * @return 参数数不符返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则返回 vmm_manager_vcpu_set_hcpu() 的结果
+ * @note 未校验 host_cpu 是否在合法范围内，直接强转 uint32_t 传入下层接口。
+ */
 static int cmd_vcpu_set_hcpu(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int         ret, id, host_cpu;
@@ -457,6 +575,17 @@ static int cmd_vcpu_set_hcpu(vmm_char_device_t *cdev, int argc, char **argv)
     return ret;
 }
 
+/**
+ * @brief 处理 `vcpu set_affinity <vcpu_id> <hcpu0> <hcpu1> ...`：设置 vcpu 亲和掩码。
+ * @details 将 argv[1..argc-1] 逐个解析为宿主 CPU 号，越界（>= CONFIG_CPU_COUNT）
+ *          或不在线的 CPU 会立即报错退出；全部合法则置入 cpumask 后调用
+ *          vmm_manager_vcpu_set_affinity()。
+ * @param[in] cdev 接收提示文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名），至少为 2
+ * @param[in] argv argv[0] 为 vcpu ID；其余为宿主 CPU 号列表
+ * @return 参数不足或 CPU 非法返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则返回 vmm_manager_vcpu_set_affinity() 的结果
+ */
 static int cmd_vcpu_set_affinity(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int           ret, i, id, host_cpu;
@@ -505,6 +634,14 @@ static int cmd_vcpu_set_affinity(vmm_char_device_t *cdev, int argc, char **argv)
     return ret;
 }
 
+/**
+ * @brief 处理 `vcpu dumpreg <vcpu_id>`：转储 vcpu 的体系结构寄存器。
+ * @param[in] cdev 接收转储文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名）
+ * @param[in] argv argv[0] 为 vcpu ID 的十进制字符串
+ * @return 缺参数返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则调用 arch_vcpu_regs_dump() 后返回 VMM_OK
+ */
 static int cmd_vcpu_dumpreg(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int         id;
@@ -531,6 +668,16 @@ static int cmd_vcpu_dumpreg(vmm_char_device_t *cdev, int argc, char **argv)
     return VMM_OK;
 }
 
+/**
+ * @brief 将纳秒时长拆分为 时:分:秒:毫秒 四元组。
+ * @param[in]  nsecs  待拆分的纳秒数
+ * @param[out] hours  拆分出的小时（对 60 取模，见 @note）
+ * @param[out] mins   拆分出的分钟（0~59）
+ * @param[out] secs   拆分出的秒（0~59）
+ * @param[out] msecs  拆分出的毫秒（0~999）
+ * @note hours 亦被对 60 取模，即超过 60 小时会回绕；末尾还有一次对 nsecs
+ *       的除法但结果未被使用。
+ */
 static void nsecs_to_hhmmsstt(uint64_t nsecs, uint32_t *hours, uint32_t *mins, uint32_t *secs, uint32_t *msecs)
 {
     nsecs  = udiv64(nsecs, 1000000ULL);
@@ -548,6 +695,18 @@ static void nsecs_to_hhmmsstt(uint64_t nsecs, uint32_t *hours, uint32_t *mins, u
     nsecs  = udiv64(nsecs, 60ULL);
 }
 
+/**
+ * @brief 处理 `vcpu dumpstat <vcpu_id>`：转储 vcpu 的调度统计数据。
+ * @details 通过 vmm_scheduler_get_status() 取得状态、优先级、宿主 CPU
+ *          （CONFIG_SMP 下）、复位次数、最近复位时刻以及就绪/运行/暂停/
+ *          停机/系统各态累计时长，格式化打印后（总时长为四态之和），
+ *          再调用 arch_vcpu_stat_dump() 输出体系结构相关统计。
+ * @param[in] cdev 接收转储文本的虚拟字符设备
+ * @param[in] argc 子命令参数个数（不含子命令名）
+ * @param[in] argv argv[0] 为 vcpu ID 的十进制字符串
+ * @return 缺参数返回 VMM_ERR_INVALID；vcpu 不存在返回 VMM_ERR_FAIL；
+ *         否则返回 vmm_scheduler_get_status() 的结果（成功时为 VMM_OK）
+ */
 static int cmd_vcpu_dumpstat(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int         ret, id;
@@ -651,10 +810,11 @@ static int cmd_vcpu_dumpstat(vmm_char_device_t *cdev, int argc, char **argv)
     return ret;
 }
 
+/** @brief vcpu 子命令分发表：子命令名 -> 处理函数 -> 最少参数个数 */
 static const struct {
-    char *name;
-    int (*function)(vmm_char_device_t *, int, char **);
-    int argc;
+    char *name;                                             /**< 子命令名 */
+    int (*function)(vmm_char_device_t *, int, char **);     /**< 子命令处理函数 */
+    int argc;                                               /**< 除子命令名外要求的最少参数数 */
 } command[] = {
     {"help",         cmd_vcpu_help,         0},
     {"list",         cmd_vcpu_list,         0},
@@ -673,6 +833,16 @@ static const struct {
     {NULL,           NULL,                  0},
 };
 
+/**
+ * @brief `vcpu` 命令总入口：解析子命令并查表分发。
+ * @details argv[1] 为子命令名，逐表匹配且要求剩余参数数 (argc-2) 不低于
+ *          该子命令声明的最少值；匹配成功时以去掉 `vcpu <子命令>` 两个
+ *          token 后的参数调用处理函数。未知子命令或参数不足则打印用法。
+ * @param[in] cdev 当前终端对应的虚拟字符设备
+ * @param[in] argc 完整命令行 token 数（argv[0] 为 "vcpu"）
+ * @param[in] argv 完整命令行 token 数组
+ * @return 命中子命令时透传其返回值；命令行过短或子命令未知返回 VMM_ERR_FAIL
+ */
 static int cmd_vcpu_exec(vmm_char_device_t *cdev, int argc, char **argv)
 {
     int index = 0;
@@ -702,11 +872,18 @@ static vmm_command_t cmd_vcpu = {
     .exec  = cmd_vcpu_exec,
 };
 
+/**
+ * @brief 模块初始化：向命令管理器注册 cmd_vcpu。
+ * @return vmm_command_manager_register_cmd() 的结果（成功为 VMM_OK）
+ */
 static int __init cmd_vcpu_init(void)
 {
     return vmm_command_manager_register_cmd(&cmd_vcpu);
 }
 
+/**
+ * @brief 模块退出：从命令管理器注销 cmd_vcpu。
+ */
 static void __exit cmd_vcpu_exit(void)
 {
     vmm_command_manager_unregister_cmd(&cmd_vcpu);

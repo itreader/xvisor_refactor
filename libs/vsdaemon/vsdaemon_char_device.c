@@ -18,7 +18,7 @@
  *
  * @file vsdaemon_char_device.c
  * @author Anup Patel (anup@brainfault.org)
- * @brief vserial daemon char_device transport implementation
+ * @brief vserial 守护进程 char_device 传输实现
  */
 
 #include <libs/vsdaemon.h>
@@ -42,6 +42,15 @@ struct vsdaemon_char_device {
     vmm_char_device_t *cdev;
 };
 
+/**
+ * @brief char_device 传输的字符接收回调
+ *
+ * @details 把守护进程收到的字符写入底层字符设备。
+ *
+ * @param[in] vsd vsdaemon 实例
+ * @param[in] ch 待输出的字符
+ */
+
 static void vsdaemon_char_device_receive_char(struct vsdaemon *vsd, uint8_t ch)
 {
     struct vsdaemon_char_device *vcdev = vsdaemon_transport_get_data(vsd);
@@ -49,20 +58,45 @@ static void vsdaemon_char_device_receive_char(struct vsdaemon *vsd, uint8_t ch)
     vmm_cdev_putc(vcdev->cdev, ch);
 }
 
+/**
+ * @brief char_device 传输的主循环
+ *
+ * @details 以阻塞方式从底层字符设备读取单个字符，读到后送入关联的虚拟
+ *          串口；串口暂时无法接收时原地自旋重试。循环不会主动退出。
+ *
+ * @param[in] vsd vsdaemon 实例
+ *
+ * @return 仅在循环退出时返回 VMM_OK（当前实现中不可达）
+ */
+
 static int vsdaemon_char_device_main_loop(struct vsdaemon *vsd)
 {
     char                         ch;
     struct vsdaemon_char_device *vcdev = vsdaemon_transport_get_data(vsd);
 
-    while (1) {
+    for (;;) {
         if (!vmm_scanchars(vcdev->cdev, &ch, 1, TRUE)) {
-            while (!vmm_vserial_send(vsd->vser, (uint8_t *)&ch, 1))
-                ;
+            while (!vmm_vserial_send(vsd->vser, (uint8_t *)&ch, 1)) {
+            }
         }
     }
 
     return VMM_OK;
 }
+
+/**
+ * @brief 初始化 char_device 传输
+ *
+ * @details 要求至少一个参数，argv[0] 为底层字符设备名称；分配传输私有
+ *          数据并查找该字符设备，查找失败时释放已分配内存。
+ *
+ * @param[in] vsd vsdaemon 实例
+ * @param[in] argc 参数个数，至少为 1
+ * @param[in] argv 参数数组，argv[0] 为字符设备名
+ *
+ * @return VMM_OK 表示成功；参数不足或设备不存在返回 VMM_ERR_INVALID；
+ *         内存不足返回 VMM_ERR_NOMEM
+ */
 
 static int vsdaemon_char_device_setup(struct vsdaemon *vsd, int argc, char **argv)
 {
@@ -90,6 +124,14 @@ static int vsdaemon_char_device_setup(struct vsdaemon *vsd, int argc, char **arg
     return VMM_OK;
 }
 
+/**
+ * @brief 释放 char_device 传输资源
+ *
+ * @details 清空传输私有数据并释放其内存。
+ *
+ * @param[in] vsd vsdaemon 实例
+ */
+
 static void vsdaemon_char_device_cleanup(struct vsdaemon *vsd)
 {
     struct vsdaemon_char_device *vcdev = vsdaemon_transport_get_data(vsd);
@@ -107,10 +149,22 @@ static struct vsdaemon_transport char_device = {
     .receive_char = vsdaemon_char_device_receive_char,
 };
 
+/**
+ * @brief char_device 传输模块初始化
+ *
+ * @return 注册 char_device 传输实现的返回值
+ */
+
 static int __init vsdaemon_char_device_init(void)
 {
     return vsdaemon_transport_register(&char_device);
 }
+
+/**
+ * @brief char_device 传输模块退出清理
+ *
+ * @details 注销 char_device 传输实现。
+ */
 
 static void __exit vsdaemon_char_device_exit(void)
 {

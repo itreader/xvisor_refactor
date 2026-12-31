@@ -348,6 +348,16 @@ size_t regmap_get_raw_write_max(struct regmap *map);
 
 int regmap_parse_val(struct regmap *map, const void *buf, uint32_t *val);
 
+/**
+ * @brief 判断单个寄存器地址是否落在给定的访问区间之内。
+ *
+ * 把 reg 与 range 所指的两个边界比较：只有同时不小于 range_min 且不大于 range_max
+ * 才算命中，供 readable、writeable、volatile、precious 等访问检查函数复用。
+ *
+ * @param[in] reg 待检查的寄存器地址
+ * @param[in] range 指向 regmap_range 区间描述符的指针
+ * @return 地址落在闭区间内返回真，否则返回假
+ */
 static inline bool regmap_reg_in_range(uint32_t reg, const struct regmap_range *range)
 {
     return reg >= range->range_min && reg <= range->range_max;
@@ -364,66 +374,191 @@ bool regmap_reg_in_ranges(uint32_t reg, const struct regmap_range *ranges, uint3
  * REGMAP.
  */
 
+/**
+ * @brief 向单个寄存器写入一个完整数值（未启用 REGMAP 时的退化桩）。
+ *
+ * 正常构建里该接口按配置的 val_bits 对 val 编码后经总线落到 reg 所指寄存器；本头
+ * 的未启用分支不具备此能力，只登记一次 WARN_ON 便直接失败，不发起任何总线访问。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @param[in] reg 被写入的寄存器地址，退化桩下被忽略
+ * @param[in] val 待写入的寄存器数值，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID，表示当前构建不具备 regmap 能力
+ */
 static inline int regmap_write(struct regmap *map, uint32_t reg, uint32_t val)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 以原始字节流方式向某寄存器起始的连续区域写入指定长度数据（退化桩）。
+ *
+ * 与按单值写的 regmap_write 不同，它跳过按值宽度的切分，把 val 指向的 val_len 个
+ * 字节一次性交给总线；本分支仅触发 WARN_ON 并返回错误，既不读取也不发送任何字节。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @param[in] reg 连续写入的起始寄存器地址，退化桩下被忽略
+ * @param[in] val 待发送数据缓冲区，退化桩下被忽略
+ * @param[in] val_len 待发送数据的字节长度，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_raw_write(struct regmap *map, uint32_t reg, const void *val, size_t val_len)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 按值元素个数批量写入自 reg 起的一组寄存器（退化桩）。
+ *
+ * 它把 val 视作 val_count 个值元素，依寄存器步长逐个落到连续寄存器，区别于
+ * raw_write 的按字节计长；本分支只登记 WARN_ON 并返回错误。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @param[in] reg 批量写入的起始寄存器地址，退化桩下被忽略
+ * @param[in] val 存放若干值元素的源缓冲区，退化桩下被忽略
+ * @param[in] val_count 值元素个数而非字节数，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_bulk_write(struct regmap *map, uint32_t reg, const void *val, size_t val_count)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 从单个寄存器读取一个完整数值（退化桩）。
+ *
+ * 正常构建下读取 reg 所指寄存器并按 val_bits 解码后写回 val 出参；本分支只触发
+ * WARN_ON 并返回错误，出参 val 不会被改动。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @param[in] reg 被读取的寄存器地址，退化桩下被忽略
+ * @param[out] val 回存读回数值的目的指针，退化桩下保持不被写入
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_read(struct regmap *map, uint32_t reg, uint32_t *val)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 以原始字节流方式读取自 reg 起始的连续 val_len 个字节（退化桩）。
+ *
+ * 对应 raw_write 的读侧：不做值宽度切分，直接让总线把 val_len 个字节填入 val 缓冲；
+ * 本分支仅登记 WARN_ON 并失败返回，缓冲区内容保持不变。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @param[in] reg 连续读取的起始寄存器地址，退化桩下被忽略
+ * @param[out] val 接收原始字节的目的缓冲区，退化桩下不被填充
+ * @param[in] val_len 期望读取的字节长度，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_raw_read(struct regmap *map, uint32_t reg, void *val, size_t val_len)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 按值元素个数批量读取自 reg 起的一组寄存器（退化桩）。
+ *
+ * 与 raw_read 的按字节计长相对，它按 val_count 个值元素配合寄存器步长逐个采集到
+ * val 缓冲；本分支只触发 WARN_ON 并返回错误，不执行任何读操作。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @param[in] reg 批量读取的起始寄存器地址，退化桩下被忽略
+ * @param[out] val 接收若干值元素的目的缓冲区，退化桩下不被填充
+ * @param[in] val_count 期望读取的值元素个数而非字节数，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_bulk_read(struct regmap *map, uint32_t reg, void *val, size_t val_count)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 读改写或强制写位的基础实现，支持异步路径与是否回传变化（退化桩）。
+ *
+ * 正常构建里它先读 reg，用 mask 挑选需改动的位、以 val 填入，再依 force 决定新旧值
+ * 相同时是否仍写回、依 async 决定是否走延迟刷出的缓存路径，并在 change 非空时回报
+ * 位是否真的改变；regmap_update_bits 与 regmap_write_bits 两个宏正是分别以 force 为
+ * 假和为真调用本函数。本分支只登记 WARN_ON 并失败返回，不触碰 map 也不写 change。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @param[in] reg 被更新的目标寄存器地址，退化桩下被忽略
+ * @param[in] mask 需改动位的掩码，退化桩下被忽略
+ * @param[in] val 掩码范围内要写入的新值，退化桩下被忽略
+ * @param[out] change 可选出参，回传位是否发生改变，退化桩下不被写入
+ * @param[in] async 是否走异步缓存写入路径，退化桩下被忽略
+ * @param[in] force 即便新旧值相同是否仍强制写回，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_update_bits_base(struct regmap *map, uint32_t reg, uint32_t mask, uint32_t val, bool *change, bool async, bool force)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 查询单个寄存器值以字节为单位的宽度（退化桩）。
+ *
+ * 正常构建由 val_bits 换算成字节数，供批量与原始接口切分缓冲；本分支只触发 WARN_ON
+ * 并返回错误，不给出任何长度。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_get_val_bytes(struct regmap *map)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 查询映射允许的最大有效寄存器地址（退化桩）。
+ *
+ * 正常构建返回配置里的 max_register 作为地址上界校验依据；本分支仅登记 WARN_ON 并
+ * 失败返回，不提供任何边界。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_get_max_register(struct regmap *map)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 查询寄存器地址步长（退化桩）。
+ *
+ * 正常构建返回配置的 reg_stride，为 0 时按 1 处理，决定合法地址的对齐倍数；本分支
+ * 只触发 WARN_ON 并返回错误。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_get_reg_stride(struct regmap *map)
 {
     WARN_ON(1);
     return VMM_ERR_INVALID;
 }
 
+/**
+ * @brief 从原始字节缓冲里按总线字节序解析出一个寄存器值（退化桩）。
+ *
+ * 正常构建依据 map 的值端序把 buf 指向的若干字节还原成 val 出参，常在 raw_read 之后
+ * 用于解码；本分支只登记 WARN_ON 并失败返回，出参 val 保持不被写回。
+ *
+ * @param[in] map 目标寄存器映射对象，退化桩下被忽略
+ * @param[in] buf 存放已格式化字节序列的源缓冲，退化桩下不被解析
+ * @param[out] val 接收解析结果的目的指针，退化桩下不被写入
+ * @return 恒返回 VMM_ERR_INVALID
+ */
 static inline int regmap_parse_val(struct regmap *map, const void *buf, uint32_t *val)
 {
     WARN_ON(1);

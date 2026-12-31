@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright 2004-2013 Freescale Semiconductor, Inc. All Rights Reserved.
  * Copyright (C) 2014 Institut de Recherche Technologique SystemX and OpenWide.
  * All rights reserved.
@@ -14,17 +14,17 @@
  *
  * @file mxcfb.c
  * @author Jimmy Durand Wesolowski (jimmy.durand-wesolowski@openwide.fr)
- * @brief MXC Frame buffer driver for SDC
+ * @brief MXC SDC 帧缓冲驱动
  *
  * @ingroup Framebuffer
  */
 
 /*!
- * @defgroup Framebuffer Framebuffer Driver for SDC and ADC.
+ * @defgroup Framebuffer MXC SDC 与 ADC 帧缓冲驱动。
  */
 
 /*!
- * Include files
+ * 包含的头文件
  */
 #include <vmm_completion.h>
 #include <vmm_device_driver.h>
@@ -65,6 +65,22 @@
     do {                                                                                                                                             \
     } while (0)
 
+/**
+ * @brief 分配 DMA 内存并把虚拟地址转换为物理地址
+ *
+ * @details 用 @c vmm_dma_zalloc 按 @p size 分配并清零，再通过宿主地址空间
+ *          接口取物理地址写入 @p dma_handle；转换失败时把
+ *          @p dma_handle 置 0，但仍返回虚拟地址。@p flags 与 @p attrs 未使用。
+ *
+ * @param[in] dev 设备（未使用）
+ * @param[in] size 分配字节数
+ * @param[out] dma_handle 返回物理地址，失败时置 0
+ * @param[in] flags 分配标志（未使用）
+ * @param[in] attrs 属性（未使用）
+ *
+ * @return 虚拟地址；内存不足返回 NULL
+ */
+
 static void *dma_alloc_attrs(
     vmm_device_t __unused *dev, virtual_size_t size, physical_addr_t *dma_handle, uint32_t __unused flags, uint32_t __unused *attrs)
 {
@@ -79,6 +95,19 @@ static void *dma_alloc_attrs(
     return vma;
 }
 
+/**
+ * @brief 释放由 @c dma_alloc_attrs 分配的 DMA 内存
+ *
+ * @details 仅把虚拟地址交给 @c vmm_dma_free，@p size、@p dma_handle 与
+ *          @p attrs 均被忽略。
+ *
+ * @param[in] dev 设备（未使用）
+ * @param[in] size 长度（未使用）
+ * @param[in] cpu_addr 虚拟地址
+ * @param[in] dma_handle 物理地址（未使用）
+ * @param[in] attrs 属性（未使用）
+ */
+
 static void dma_free_attrs(
     vmm_device_t __unused *dev, virtual_size_t __unused size, void *cpu_addr, physical_addr_t __unused dma_handle, uint32_t __unused *attrs)
 {
@@ -91,15 +120,15 @@ static void dma_free_attrs(
 #define dma_free_writecombine(d, s, c, h)  dma_free_attrs(d, s, c, h, NULL)
 
 /*
- * Driver name
+ * 驱动名称
  */
 #define MXCFB_NAME                         "mxc_sdc_fb"
 
-/* Display port number */
+/* 显示端口数量 */
 #define MXCFB_PORT_NUM                     2
 
 /*!
- * Structure containing the MXC specific framebuffer information.
+ * MXC 专用帧缓冲信息结构。
  */
 struct mxcframe_buffer_info {
     struct ipuv3_fb_platform_data *pdata;
@@ -152,7 +181,7 @@ struct mxcfb_pfmt {
 };
 
 static const struct mxcfb_pfmt mxcfb_pfmts[] = {
-    /*     pixel         bpp    red         green        blue      transp */
+    /*     像素格式      位深    红          绿           蓝         透明 */
     {IPU_PIX_FMT_RGB565, 16, {11, 5, 0}, {5, 6, 0},  {0, 5, 0},  {0, 0, 0} },
     {IPU_PIX_FMT_RGB24,  24, {0, 8, 0},  {8, 8, 0},  {16, 8, 0}, {0, 0, 0} },
     {IPU_PIX_FMT_BGR24,  24, {16, 8, 0}, {8, 8, 0},  {0, 8, 0},  {0, 0, 0} },
@@ -178,7 +207,16 @@ enum {
 static bool g_dp_in_use[2];
 LIST_HEAD(fb_alloc_list);
 
-/* Return default standard(RGB) pixel format */
+/**
+ * @brief 按位深选择默认（标准 RGB）像素格式
+ *
+ * @details 24 位对应 BGR24、32 位对应 BGR32、16 位对应 RGB565；其它位深
+ *          返回 0 表示不支持。
+ *
+ * @param[in] bpp 每像素位数
+ *
+ * @return 对应的 IPU 像素格式，不支持时返回 0
+ */
 static uint32_t bpp_to_pixfmt(int bpp)
 {
     uint32_t pixfmt = 0;
@@ -195,15 +233,40 @@ static uint32_t bpp_to_pixfmt(int bpp)
         case 16:
             pixfmt = IPU_PIX_FMT_RGB565;
             break;
+        default:
+            break;
     }
 
     return pixfmt;
 }
 
+/**
+ * @brief 比较两个颜色位域描述是否完全相同
+ *
+ * @details 按结构体整体做 @c memcmp，因此长度、偏移与 msb_right 均参与比较。
+ *
+ * @param[in] f1 位域 1（按值传递）
+ * @param[in] f2 位域 2（按值传递）
+ *
+ * @return 非 0 表示相同，0 表示不同
+ */
+
 static inline int bitfield_is_equal(struct frame_buffer_bitfield f1, struct frame_buffer_bitfield f2)
 {
     return !memcmp(&f1, &f2, sizeof(f1));
 }
+
+/**
+ * @brief 由 IPU 像素格式查表填写显示变量的位域与位深
+ *
+ * @details 在 @c mxcfb_pfmts 中查找 @p pixfmt，命中则一次写入红/绿/蓝/透明
+ *          四个位域与 @c bits_per_pixel。
+ *
+ * @param[in] pixfmt IPU 像素格式
+ * @param[out] var 待填写的显示变量
+ *
+ * @return 0 表示找到；-1 表示格式不在表中
+ */
 
 static int pixfmt_to_var(uint32_t pixfmt, struct frame_buffer_var_screeninfo *var)
 {
@@ -224,6 +287,18 @@ static int pixfmt_to_var(uint32_t pixfmt, struct frame_buffer_var_screeninfo *va
     return ret;
 }
 
+/**
+ * @brief 由位深先选像素格式再填写显示变量
+ *
+ * @details 组合 @c bpp_to_pixfmt 与 @c pixfmt_to_var，用于位域未知时按
+ *          位深回退到默认格式。
+ *
+ * @param[in] bpp 每像素位数
+ * @param[out] var 待填写的显示变量
+ *
+ * @return 0 表示成功；-1 表示位深不受支持
+ */
+
 static int bpp_to_var(int bpp, struct frame_buffer_var_screeninfo *var)
 {
     uint32_t pixfmt = 0;
@@ -236,6 +311,16 @@ static int bpp_to_var(int bpp, struct frame_buffer_var_screeninfo *var)
         return -1;
     }
 }
+
+/**
+ * @brief 检查显示变量的像素格式是否与支持表完全一致
+ *
+ * @details 同时比较四个颜色位域与位深，避免仅位域相同但位深不符的组合。
+ *
+ * @param[in] var 待检查的显示变量
+ *
+ * @return 0 表示匹配表中某项；-1 表示不匹配
+ */
 
 static int check_var_pixfmt(struct frame_buffer_var_screeninfo *var)
 {
@@ -252,6 +337,18 @@ static int check_var_pixfmt(struct frame_buffer_var_screeninfo *var)
 
     return ret;
 }
+
+/**
+ * @brief 由帧缓冲变量推导 IPU 输入像素格式
+ *
+ * @details 变量 @c nonstd 非 0 时直接把它当作像素格式返回（用于 YUV 等
+ *          非标准格式）；否则只按颜色位域在表中匹配（不比较位深），
+ *          未命中时打印错误并返回 0。
+ *
+ * @param[in] fbi 帧缓冲设备
+ *
+ * @return IPU 像素格式；无法识别时返回 0
+ */
 
 static uint32_t fbi_to_pixfmt(struct frame_buffer_info *fbi)
 {
@@ -276,6 +373,18 @@ static uint32_t fbi_to_pixfmt(struct frame_buffer_info *fbi)
 
     return pixfmt;
 }
+
+/**
+ * @brief 按 IPU 通道与 IPU 编号查找已注册的帧缓冲
+ *
+ * @details 遍历当前全部帧缓冲，通过私有区比较 @c ipu_ch 与 @c ipu_id，
+ *          用于定位同一 IPU 上的背景层/覆盖层配对设备。
+ *
+ * @param[in] ipu_ch IPU 通道
+ * @param[in] ipu_id IPU 编号
+ *
+ * @return 命中的帧缓冲；未找到返回 NULL
+ */
 
 static struct frame_buffer_info *found_registered_fb(ipu_channel_t ipu_ch, int ipu_id)
 {
@@ -303,10 +412,15 @@ static int              mxcfb_blank(int blank, struct frame_buffer_info *info);
 static int              mxcfb_map_video_memory(struct frame_buffer_info *fbi);
 static int              mxcfb_unmap_video_memory(struct frame_buffer_info *fbi);
 
-/*
- * Set fixed framebuffer parameters based on variable settings.
+/**
+ * @brief 依据显示变量填写固定屏幕信息
  *
- * @param       info     framebuffer information pointer
+ * @details 行跨度取 @c xres_virtual * bpp / 8；类型固定为打包像素、无硬件
+ *          加速、真彩色视觉；x/y 平移与 y 回绕步长均置 1。
+ *
+ * @param[in] info 帧缓冲设备，@c var 需已有效
+ *
+ * @return 恒为 0
  */
 static int mxcfb_set_fix(struct frame_buffer_info *info)
 {
@@ -324,6 +438,20 @@ static int mxcfb_set_fix(struct frame_buffer_info *info)
 
     return 0;
 }
+
+/**
+ * @brief 初始化 IPU 显示通道的静态参数
+ *
+ * @details 清零参数结构后按通道类型填两种变体：@c MEM_DC_SYNC 使用
+ *          @c mem_dc_sync 分支，其它（DP 背景层）使用 @c mem_dp_bg_sync 分支；
+ *          两者都写入 DI 号、隔行标志（来自 @c FB_VMODE_INTERLACED）、
+ *          DI 输出格式与帧缓冲输入格式，DP 分支还带上按像素 alpha 使能位。
+ *          随后调用 @c ipu_init_channel（返回值被忽略）。
+ *
+ * @param[in] fbi 帧缓冲设备
+ *
+ * @return 恒为 0
+ */
 
 static int _setup_disp_channel1(struct frame_buffer_info *fbi)
 {
@@ -360,6 +488,28 @@ static int _setup_disp_channel1(struct frame_buffer_info *fbi)
 
     return 0;
 }
+
+/**
+ * @brief 初始化 IPU 通道缓冲区、双缓冲地址与 UV 偏移
+ *
+ * @details 平面 YUV 格式以 @c xres_virtual 作为行跨度，其余格式使用
+ *          @c fix.line_length。未启用 Y 回绕时按 yres 为一屏计算屏幕内偏移
+ *          与帧缓冲基址增量；启用 @c FB_VMODE_YWRAP 时偏移即 yoffset、
+ *          高度取 @c yres_virtual。基址再加上偏移乘跨度与 x 偏移。
+ *          随后把当前缓冲区置 2，重置并立即完成 flip 完成量（首次 pan 不
+ *          等 vsync）；alpha 通道使能时同样处理 alpha 缓冲并置 1。
+ *          最后调用 @c ipu_init_channel_buffer 设置输入缓冲（按
+ *          @c FB_ACCEL_DOUBLE_FLAG 决定是否给出第二缓冲地址）、更新 UV
+ *          偏移，并在 alpha 使能时初始化 alpha 输入缓冲。
+ *
+ * @param[in] fbi 帧缓冲设备
+ *
+ * @return 0 表示成功；否则为 @c ipu_init_channel_buffer 的错误码
+ *
+ * @note 属代码现状，本批仅登记不改：非回绕分支的基址增量固定使用
+ *       @c fix.line_length，而跨度对 YUV 使用了 @c xres_virtual，两者
+ *       多屏切换时可能不一致。
+ */
 
 static int _setup_disp_channel2(struct frame_buffer_info *fbi)
 {
@@ -403,23 +553,22 @@ static int _setup_disp_channel2(struct frame_buffer_info *fbi)
 
     mxc_fbi->cur_ipu_buf = 2;
     /*
-     * FIXME: We may have to use INIT_COMPLETION and then
+     * FIXME: 这里可能应当先 INIT_COMPLETION 再
      * REINIT_COMPLETION
      */
     INIT_COMPLETION(&mxc_fbi->flip_complete);
     /*
-     * We don't need to wait for vsync at the first time
-     * we do pan display after fb is initialized, as IPU will
-     * switch to the newly selected buffer automatically,
-     * so we call complete() for both mxc_fbi->flip_complete
-     * and mxc_fbi->alpha_flip_complete.
+     * 帧缓冲初始化后的第一次 pan display 无需等待 vsync：
+     * IPU 会自动切换到新选择的缓冲，因此这里对
+     * mxc_fbi->flip_complete 与
+     * mxc_fbi->alpha_flip_complete 都调用 complete()。
      */
     vmm_completion_complete(&mxc_fbi->flip_complete);
 
     if (mxc_fbi->alpha_chan_en) {
         mxc_fbi->cur_ipu_alpha_buf = 1;
         /*
-         * FIXME: We may have to use INIT_COMPLETION and then
+         * FIXME: 这里可能应当先 INIT_COMPLETION 再
          * REINIT_COMPLETION
          */
         INIT_COMPLETION(&mxc_fbi->alpha_flip_complete);
@@ -435,7 +584,7 @@ static int _setup_disp_channel2(struct frame_buffer_info *fbi)
         return retval;
     }
 
-    /* update u/v offset */
+    /* 更新 u/v 偏移 */
     ipu_update_channel_offset(mxc_fbi->ipu, mxc_fbi->ipu_ch, IPU_INPUT_BUFFER, fbi_to_pixfmt(fbi), fr_w, fr_h, fr_w, 0, 0, fr_yoff, fr_xoff);
 
     if (mxc_fbi->alpha_chan_en) {
@@ -452,6 +601,18 @@ static int _setup_disp_channel2(struct frame_buffer_info *fbi)
     return retval;
 }
 
+/**
+ * @brief 判断当前变量是否需要重新配置硬件
+ *
+ * @details 同时带 @c FB_ACTIVATE_FORCE 与 @c FB_ACTIVATE_NOW 时直接返回真。
+ *          否则先把缓存的 x/y 偏移同步为当前值（平移由 pan 接口负责，
+ *          不应触发重配），再整体比较缓存的 var 与当前 var。
+ *
+ * @param[in] fbi 帧缓冲设备
+ *
+ * @return true 表示需要重新设置，false 表示无变化
+ */
+
 static bool mxcfb_need_to_set_par(struct frame_buffer_info *fbi)
 {
     struct mxcframe_buffer_info *mxc_fbi = fbi->par;
@@ -461,8 +622,8 @@ static bool mxcfb_need_to_set_par(struct frame_buffer_info *fbi)
     }
 
     /*
-     * Ignore xoffset and yoffset update,
-     * because pan display handles this case.
+     * 忽略 xoffset 与 yoffset 的变化，
+     * 因为它们由 pan display 处理。
      */
     mxc_fbi->cur_var.xoffset = fbi->var.xoffset;
     mxc_fbi->cur_var.yoffset = fbi->var.yoffset;
@@ -470,10 +631,25 @@ static bool mxcfb_need_to_set_par(struct frame_buffer_info *fbi)
     return !!memcmp(&mxc_fbi->cur_var, &fbi->var, sizeof(struct frame_buffer_var_screeninfo));
 }
 
-/*
- * Set framebuffer parameters and change the operating mode.
+/**
+ * @brief 按当前 var 重新配置 IPU 通道、面板时序与显存
  *
- * @param       info     framebuffer information pointer
+ * @details 流程：若存在开启中的覆盖层则记录其窗口位置并关闭其通道；随后
+ *          关闭本通道（清中断、禁中断、停通道、反初始化）；首次设置且为
+ *          late init 时额外关闭 HSP 时钟；重算 fix；显存缺失或不足时重新
+ *          分配；首次设置时按需清屏；alpha 通道使能时确保两块 alpha 缓冲
+ *          足够大（不足则先释放再分配）；若目标状态为消隐则到此返回。
+ *          接着调用显示驱动的 @c setup 钩子、初始化本通道与覆盖层通道，
+ *          非覆盖层时按 var 组装同步极性等信号配置并调用
+ *          @c ipu_init_sync_panel 设定像素时钟与全部时序、匹配 video mode、
+ *          把窗口位置归零；然后设置通道缓冲，覆盖层恢复原窗口位置并同样
+ *          设置缓冲；使能两个通道并调用显示驱动 @c enable。最终缓存 var。
+ *
+ * @param[in] fbi 帧缓冲设备
+ *
+ * @return 0 表示成功；@c VMM_ERR_NOMEM 表示显存或 alpha 缓冲分配失败；
+ *         @c VMM_ERR_INVALID 表示显示驱动 setup/enable 或面板初始化失败；
+ *         其余为通道缓冲初始化错误码
  */
 static int mxcfb_set_par(struct frame_buffer_info *fbi)
 {
@@ -534,8 +710,8 @@ static int mxcfb_set_par(struct frame_buffer_info *fbi)
     ipu_uninit_channel(mxc_fbi->ipu, mxc_fbi->ipu_ch);
 
     /*
-     * Disable IPU hsp clock if it is enabled for an
-     * additional time in ipu common driver.
+     * 若该时钟曾被 ipu 公共驱动额外使能，
+     * 则在此关闭 IPU hsp 时钟。
      */
     if (mxc_fbi->first_set_par && mxc_fbi->late_init) {
         ipu_disable_hsp_clock(mxc_fbi->ipu);
@@ -557,8 +733,7 @@ static int mxcfb_set_par(struct frame_buffer_info *fbi)
 
     if (mxc_fbi->first_set_par) {
         /*
-         * Clear the screen in case uboot fb pixel format is not
-         * the same to kernel fb pixel format.
+         * 清屏，避免 bootloader 与内核帧缓冲的像素格式不一致。
          */
         if (mxc_fbi->late_init) {
             memset((char *)fbi->screen_base, 0, fbi->fix.smem_len);
@@ -633,7 +808,7 @@ static int mxcfb_set_par(struct frame_buffer_info *fbi)
 
         out_pixel_fmt = mxc_fbi->ipu_di_pix_fmt;
 
-        if (fbi->var.vmode & FB_VMODE_ODD_FLD_FIRST) { /* PAL */
+        if (fbi->var.vmode & FB_VMODE_ODD_FLD_FIRST) { /* PAL 制式 */
             sig_cfg.odd_field_first = true;
         }
 
@@ -721,6 +896,23 @@ static int mxcfb_set_par(struct frame_buffer_info *fbi)
     return retval;
 }
 
+/**
+ * @brief 切换帧缓冲使用的显存并重新配置显示通道
+ *
+ * @details 先校验当前虚拟分辨率所需字节数不超过 @p len，超出返回
+ *          @c -EINVAL。随后执行与 @c mxcfb_set_par 相同的关闭、alpha 缓冲
+ *          重分配、显示驱动 setup、通道初始化、面板时序配置、通道缓冲
+ *          设置与使能流程，区别在于显存直接采用调用者给出的
+ *          @p start/@p len 而不重新分配，并且不检查当前是否处于消隐状态。
+ *
+ * @param[in] fbi 帧缓冲设备
+ * @param[in] start 新显存物理起始地址
+ * @param[in] len 新显存长度（字节）
+ *
+ * @return 0 表示成功；@c -EINVAL 表示显存不足；@c VMM_ERR_NOMEM 表示
+ *         alpha 缓冲分配失败；其余为配置失败的错误码
+ */
+
 static int mxcfb_set_smem(struct frame_buffer_info *fbi, uint64_t start, uint32_t len)
 {
     int                          retval = 0;
@@ -775,8 +967,8 @@ static int mxcfb_set_smem(struct frame_buffer_info *fbi, uint64_t start, uint32_
     ipu_uninit_channel(mxc_fbi->ipu, mxc_fbi->ipu_ch);
 
     /*
-     * Disable IPU hsp clock if it is enabled for an
-     * additional time in ipu common driver.
+     * 若该时钟曾被 ipu 公共驱动额外使能，
+     * 则在此关闭 IPU hsp 时钟。
      */
     if (mxc_fbi->first_set_par && mxc_fbi->late_init) {
         ipu_disable_hsp_clock(mxc_fbi->ipu);
@@ -853,7 +1045,7 @@ static int mxcfb_set_smem(struct frame_buffer_info *fbi, uint64_t start, uint32_
 
         out_pixel_fmt = mxc_fbi->ipu_di_pix_fmt;
 
-        if (fbi->var.vmode & FB_VMODE_ODD_FLD_FIRST) { /* PAL */
+        if (fbi->var.vmode & FB_VMODE_ODD_FLD_FIRST) { /* PAL 制式 */
             sig_cfg.odd_field_first = true;
         }
 
@@ -943,6 +1135,26 @@ static int mxcfb_set_smem(struct frame_buffer_info *fbi, uint64_t start, uint32_
     return 0;
 }
 
+/**
+ * @brief 在两个帧缓冲之间交换 IPU 通道并重建硬件
+ *
+ * @details @p both_on 为真时先关闭并反初始化目标通道。随后交换双方的
+ *           @c ipu_ch、EOF/NFACK 中断号与覆盖层指针，重建源设备的通道与
+ *           缓冲，调用 @c ipu_swap_channel 完成硬件通道互换并反初始化旧
+ *           通道；@p both_on 为真时再重建并重新使能目标通道。
+ *
+ * @param[in,out] fbi_from 源帧缓冲
+ * @param[in,out] fbi_to 目标帧缓冲
+ * @param[in] both_on 目标通道是否处于开启状态
+ *
+ * @return 0 表示成功；@c _setup_disp_channel2 的错误码，或 @p both_on 为
+ *         假时 @c ipu_swap_channel 的错误码
+ *
+ * @note 属代码现状，本批仅登记不改：@p both_on 为真时
+ *       @c ipu_swap_channel 的返回值会被随后的
+ *       @c _setup_disp_channel2 覆盖，交换失败可能被忽略。属代码现状，
+ *       本批仅登记不改。
+ */
 static int _swap_channels(struct frame_buffer_info *fbi_from, struct frame_buffer_info *fbi_to, bool both_on)
 {
     int                          retval, tmp;
@@ -956,7 +1168,7 @@ static int _swap_channels(struct frame_buffer_info *fbi_from, struct frame_buffe
         ipu_uninit_channel(mxc_fbi_to->ipu, mxc_fbi_to->ipu_ch);
     }
 
-    /* switch the mxc fbi parameters */
+    /* 交换 mxc fbi 参数 */
     old_ch                      = mxc_fbi_from->ipu_ch;
     mxc_fbi_from->ipu_ch        = mxc_fbi_to->ipu_ch;
     mxc_fbi_to->ipu_ch          = old_ch;
@@ -977,7 +1189,7 @@ static int _swap_channels(struct frame_buffer_info *fbi_from, struct frame_buffe
         return retval;
     }
 
-    /* switch between dp and dc, disable old idmac, enable new idmac */
+    /* 在 dp 与 dc 之间切换：关闭旧 idmac，启用新 idmac */
     retval = ipu_swap_channel(mxc_fbi_from->ipu, old_ch, mxc_fbi_from->ipu_ch);
     ipu_uninit_channel(mxc_fbi_from->ipu, old_ch);
 
@@ -995,6 +1207,27 @@ static int _swap_channels(struct frame_buffer_info *fbi_from, struct frame_buffe
     return retval;
 }
 
+/**
+ * @brief 在同一 IPU 的背景层与数据通道之间互换显示通道
+ *
+ * @details 按源通道确定对端：源为 @c MEM_BG_SYNC 时对端是
+ *           @c MEM_DC_SYNC，否则对端是 @c MEM_BG_SYNC；再按 IPU 编号查找
+ *           已注册的对端帧缓冲，找不到返回 -1。随后清中断并释放双方的
+ *           EOF 与 NFACK 中断，并按双方 @c cur_blank 组合出四种模式：都
+ *           开启时走 @c _swap_channels 的完整路径；仅源开启时只重建源；
+ *           仅目标开启时以目标为源做单向交换；都关闭时只交换 @c ipu_ch
+ *           与两个中断号、不碰硬件。最后重新注册并禁用双方的 EOF 与
+ *           NFACK 中断。
+ *
+ * @param[in] fbi_from 发起交换的帧缓冲
+ *
+ * @return 0 表示成功；-1 表示找不到对端帧缓冲；@c VMM_ERR_BUSY 表示
+ *         中断注册失败
+ *
+ * @note 属代码现状，本批仅登记不改：任一 @c ipu_request_irq 失败即返回，
+ *       先前已注册的中断不会释放；且四种模式下 @c _swap_channels 的
+ *       返回值均被丢弃。属代码现状，本批仅登记不改。
+ */
 int swap_channels(struct frame_buffer_info *fbi_from)
 {
     int                          i;
@@ -1004,7 +1237,7 @@ int swap_channels(struct frame_buffer_info *fbi_from)
     struct frame_buffer_info    *fbi_to       = NULL;
     struct mxcframe_buffer_info *mxc_fbi_to;
 
-    /* what's the target channel? */
+    /* 目标通道是哪一个？ */
     if (mxc_fbi_from->ipu_ch == MEM_BG_SYNC) {
         ch_to = MEM_DC_SYNC;
     } else {
@@ -1044,22 +1277,22 @@ int swap_channels(struct frame_buffer_info *fbi_from)
 
     switch (swap_mode) {
         case BOTH_ON:
-            /* disable target->switch src->enable target */
+            /* 关闭目标 -> 切换源 -> 重新使能目标 */
             _swap_channels(fbi_from, fbi_to, true);
             break;
 
         case SRC_ON:
-            /* just switch src */
+            /* 只切换源 */
             _swap_channels(fbi_from, fbi_to, false);
             break;
 
         case TGT_ON:
-            /* just switch target */
+            /* 只切换目标 */
             _swap_channels(fbi_to, fbi_from, false);
             break;
 
         case BOTH_OFF:
-            /* switch directly, no more need to do */
+            /* 直接交换通道号，无需操作硬件 */
             mxc_fbi_to->ipu_ch          = mxc_fbi_from->ipu_ch;
             mxc_fbi_from->ipu_ch        = ch_to;
             i                           = mxc_fbi_from->ipu_ch_irq;
@@ -1105,12 +1338,26 @@ int swap_channels(struct frame_buffer_info *fbi_from)
     return 0;
 }
 
-/*
- * Check framebuffer variable parameters and adjust to valid values.
+/**
+ * @brief 校验并就地修正帧缓冲的可变参数
  *
- * @param       var      framebuffer variable parameters
+ * @details 分辨率为 0 时直接返回。覆盖层（@c MEM_FG_SYNC）会读取当前
+ *           窗口位置，并把 xres/yres 裁剪到背景层范围内。旋转值超过
+ *           @c IPU_ROTATE_VERT_FLIP 时复位为 @c IPU_ROTATE_NONE；
+ *           xres_virtual 小于 xres 时取 xres，yres_virtual 小于 yres 时
+ *           取 yres 的 3 倍；位深不在 8/12/16/24/32 之内时改为 16；
+ *           颜色位域组合不在支持表中时按位深回退到默认格式；pixclock
+ *           小于 1000 时按 60Hz 估算；最后把 height/width 置 -1、
+ *           grayscale 清 0。
  *
- * @param       info     framebuffer information pointer
+ * @param[in,out] var 待校验并就地修正的可变参数
+ * @param[in] info 帧缓冲设备
+ *
+ * @return 恒为 0
+ *
+ * @note 属代码现状，本批仅登记不改：@c ipu_disp_get_window_pos 的返回值
+ *       被忽略，失败时 @c pos_x/@c pos_y 未初始化即参与裁剪计算。
+ *       属代码现状，本批仅登记不改。
  */
 static int mxcfb_check_var(struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info)
 {
@@ -1122,7 +1369,7 @@ static int mxcfb_check_var(struct frame_buffer_var_screeninfo *var, struct frame
         return 0;
     }
 
-    /* fg should not bigger than bg */
+    /* 覆盖层不应大于背景层 */
     if (mxc_fbi->ipu_ch == MEM_FG_SYNC) {
         struct frame_buffer_info *fbi_tmp;
         int                       bg_xres = 0, bg_yres = 0;
@@ -1167,7 +1414,7 @@ static int mxcfb_check_var(struct frame_buffer_var_screeninfo *var, struct frame
     }
 
     if (check_var_pixfmt(var)) {
-        /* Fall back to default */
+        /* 回退到默认格式 */
         bpp_to_var(var->bits_per_pixel, var);
     }
 
@@ -1186,6 +1433,17 @@ static int mxcfb_check_var(struct frame_buffer_var_screeninfo *var, struct frame
     return 0;
 }
 
+/**
+ * @brief 把 16 位颜色分量压缩并平移到目标位域
+ *
+ * @details 先只保留 @p chan 的低 16 位，右移 (16 - @c length) 位截取
+ *           有效位，再左移 @c offset 位放到位域位置。
+ *
+ * @param[in] chan 颜色分量，仅低 16 位有效
+ * @param[in] bf 目标位域描述
+ *
+ * @return 已对齐到目标位域的取值
+ */
 static inline u_int _chan_to_field(u_int chan, struct frame_buffer_bitfield *bf)
 {
     chan &= 0xffff;
@@ -1193,14 +1451,31 @@ static inline u_int _chan_to_field(u_int chan, struct frame_buffer_bitfield *bf)
     return chan << bf->offset;
 }
 
+/**
+ * @brief 设置伪调色板表项
+ *
+ * @details @c var.grayscale 非 0 时先用定点系数把 RGB 折算为灰度。仅当
+ *           视觉类型为 @c FB_VISUAL_TRUECOLOR 且 @p regno 小于 16 时，
+ *           按 var 的红/绿/蓝位域打包写入 @c pseudo_palette[@p regno] 并
+ *           返回 0；伪彩色、静态伪彩色及其它视觉类型不做任何设置而返回 1。
+ *
+ * @param[in] regno 调色板索引
+ * @param[in] red 红色分量
+ * @param[in] green 绿色分量
+ * @param[in] blue 蓝色分量
+ * @param[in] trans 透明分量（未使用）
+ * @param[in] fbi 帧缓冲设备
+ *
+ * @return 0 表示已写入；1 表示未处理
+ */
 static int mxcfb_setcolreg(u_int regno, u_int red, u_int green, u_int blue, u_int trans, struct frame_buffer_info *fbi)
 {
     uint32_t val;
     int      ret = 1;
 
     /*
-     * If greyscale is true, then we convert the RGB value
-     * to greyscale no matter what visual we are using.
+     * grayscale 为真时，无论使用哪种视觉类型，
+     * 都把 RGB 值折算为灰度。
      */
     if (fbi->var.grayscale) {
         red = green = blue = (19595 * red + 38470 * green + 7471 * blue) >> 16;
@@ -1210,8 +1485,7 @@ static int mxcfb_setcolreg(u_int regno, u_int red, u_int green, u_int blue, u_in
         case FB_VISUAL_TRUECOLOR:
 
             /*
-             * 16-bit True Colour.  We encode the RGB value
-             * according to the RGB bitfield information.
+             * 16 位真彩色：按 RGB 位域信息对颜色值编码。
              */
             if (regno < 16) {
                 uint32_t *pal = fbi->pseudo_palette;
@@ -1229,23 +1503,50 @@ static int mxcfb_setcolreg(u_int regno, u_int red, u_int green, u_int blue, u_in
         case FB_VISUAL_STATIC_PSEUDOCOLOR:
         case FB_VISUAL_PSEUDOCOLOR:
             break;
+        default:
+            break;
     }
 
     return ret;
 }
 
-/*
- * Function to handle custom ioctls for MXC framebuffer.
+/**
+ * @brief 处理 MXC 帧缓冲私有 ioctl 命令
  *
- * @param       inode   inode struct
+ * @details 按 @p cmd 分派：@c MXCFB_SET_GBL_ALPHA 取用户态全局 alpha
+ *           参数并下发，使能时关闭本地 alpha 标志；
+ *           @c MXCFB_SET_LOC_ALPHA 开关本地 alpha，启用像素内 alpha 时
+ *           打开本通道 alpha 并清除兄弟通道的同名标志，随后强制重配
+ *           硬件并把两块 alpha 缓冲物理地址回写；@c MXCFB_SET_LOC_ALP_BUF
+ *           仅在背景/覆盖层且本地 alpha 使能时切换 alpha 缓冲；
+ *           @c MXCFB_SET_CLR_KEY 下发颜色键；@c MXCFB_SET_GAMMA 下发
+ *           gamma 参数；@c MXCFB_WAIT_FOR_VSYNC 检查覆盖层与背景层均未
+ *           消隐后等待一帧；@c FBIO_ALLOC 与 @c FBIO_FREE 在全局链表中
+ *           分配/释放 DMA 缓冲并交换物理地址；@c MXCFB_SET_OVERLAY_POS
+ *           仅覆盖层可用，按背景层范围裁剪窗口位置后下发并回写；
+ *           @c MXCFB_GET_FB_IPU_CHAN、@c MXCFB_GET_DIFMT、
+ *           @c MXCFB_GET_FB_IPU_DI、@c MXCFB_GET_FB_BLANK 与
+ *           @c MXCFB_SET_DIFMT 读写通道、DI 格式、DI 号与消隐状态；
+ *           @c MXCFB_CSC_UPDATE 下发 CSC 系数。其余命令返回
+ *           @c VMM_ERR_INVALID。
  *
- * @param       file    file struct
+ * @param[in] fbi 帧缓冲设备
+ * @param[in] cmd ioctl 命令号
+ * @param[in] arg 用户态参数地址
  *
- * @param       cmd     Ioctl command to handle
+ * @return 0 表示成功；@c VMM_ERR_FAULT 表示参数访问失败；
+ *         @c VMM_ERR_INVALID、@c VMM_ERR_NOMEM、@c VMM_ERR_NOENT、
+ *         @c VMM_ERR_TIMEDOUT、@c VMM_ERR_TIME 表示具体失败原因
  *
- * @param       arg     User pointer to command arguments
- *
- * @param       fbi     framebuffer information pointer
+ * @note 属代码现状，本批仅登记不改：等待完成量后把返回值 0（即
+ *       @c VMM_OK）当作超时处理，且超时参数按 jiffies 传入而接口要求
+ *       纳秒，导致该路径的行为与预期相反。属代码现状，本批仅登记不改。
+ * @note 属代码现状，本批仅登记不改：@c MXCFB_CSC_UPDATE 分支缺少
+ *       @c break，下发成功后继续落入 @c default 返回 @c VMM_ERR_INVALID。
+ *       属代码现状，本批仅登记不改。
+ * @note 属代码现状，本批仅登记不改：@c get_user/@c put_user 在本文件被
+ *       宏定义为定长 @c memcpy，64 位的 @c base/@c offset 只填充低
+ *       32 位，高 32 位保持未初始化。属代码现状，本批仅登记不改。
  */
 static int mxcfb_ioctl(struct frame_buffer_info *fbi, uint32_t cmd, uint64_t arg)
 {
@@ -1425,7 +1726,7 @@ static int mxcfb_ioctl(struct frame_buffer_info *fbi, uint32_t cmd, uint64_t arg
             uint64_t timeout = 1 * HZ;
 
             if (mxc_fbi->ipu_ch == MEM_FG_SYNC) {
-                /* BG should poweron */
+                /* 背景层必须已上电 */
                 struct mxcframe_buffer_info *bg_mxcfbi = NULL;
                 struct frame_buffer_info    *fbi_tmp;
 
@@ -1554,7 +1855,7 @@ static int mxcfb_ioctl(struct frame_buffer_info *fbi, uint32_t cmd, uint64_t arg
                 break;
             }
 
-            /* if fb is unblank, check if the pos fit the display */
+            /* 未消隐时检查位置是否落在显示区域内 */
             if (mxc_fbi->cur_blank == FB_BLANK_UNBLANK) {
                 if (fbi->var.xres + pos.x > bg_fbi->var.xres) {
                     if (bg_fbi->var.xres < fbi->var.xres) {
@@ -1660,9 +1961,21 @@ static int mxcfb_ioctl(struct frame_buffer_info *fbi, uint32_t cmd, uint64_t arg
     return retval;
 }
 
-/*
- * mxcfb_blank():
- *      Blank the display.
+/**
+ * @brief 消隐或恢复显示
+ *
+ * @details 目标级别与当前级别相同时直接返回。先记录 @c next_blank，再按
+ *           @p blank 处理：进入任一消隐级别时调用显示驱动 @c disable、
+ *           停通道、DI 号非负时反初始化同步面板并反初始化通道；
+ *           @c FB_BLANK_UNBLANK 时把 @c var.activate 置为
+ *           @c FB_ACTIVATE_NOW|@c FB_ACTIVATE_FORCE 后调用
+ *           @c mxcfb_set_par 重建硬件；其它取值不做动作。仅当处理成功
+ *           才把 @p blank 记入 @c cur_blank。
+ *
+ * @param[in] blank 目标消隐级别
+ * @param[in] info 帧缓冲设备
+ *
+ * @return 0 表示成功；开屏路径下为 @c mxcfb_set_par 的错误码
  */
 static int mxcfb_blank(int blank, struct frame_buffer_info *info)
 {
@@ -1699,6 +2012,8 @@ static int mxcfb_blank(int blank, struct frame_buffer_info *info)
             info->var.activate = (info->var.activate & ~FB_ACTIVATE_MASK) | FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
             ret                = mxcfb_set_par(info);
             break;
+        default:
+            break;
     }
 
     if (!ret) {
@@ -1708,13 +2023,30 @@ static int mxcfb_blank(int blank, struct frame_buffer_info *info)
     return ret;
 }
 
-/*
- * Pan or Wrap the Display
+/**
+ * @brief 平移或回绕显示窗口
  *
- * This call looks only at xoffset, yoffset and the FB_VMODE_YWRAP flag
+ * @details 只使用 @p var 的 xoffset/yoffset 与 @c FB_VMODE_YWRAP 标志。
+ *           覆盖层要求背景层已注册且未消隐，自身也必须未消隐；yoffset
+ *           大于 yres_virtual 时返回 @c VMM_ERR_INVALID。平面 YUV 格式以
+ *           xres_virtual 作行跨度，其余用 @c fix.line_length。未回绕时
+ *           按整屏倍数推进基址、屏内偏移取 yoffset 对 yres 取模；回绕时
+ *           偏移直接取 yoffset、高度取 yres_virtual。接着在已注册帧缓冲
+ *           中查找带本地 alpha 的 "DISP3 BG"/"DISP3 FG"，等待一次 flip
+ *           完成，轮换三缓冲索引与 alpha 索引，更新通道缓冲与 UV 偏移、
+ *           选中缓冲并清/使能 EOF 中断；更新失败时回退索引并返回
+ *           @c VMM_ERR_BUSY。成功时把 yoffset 写回 @c info->var。
  *
- * @param               var     Variable screen buffer information
- * @param               info    Framebuffer information pointer
+ * @param[in] var 调用者给出的可变参数
+ * @param[in,out] info 帧缓冲设备
+ *
+ * @return 0 表示成功；@c VMM_ERR_INVALID、@c VMM_ERR_BUSY、
+ *         @c VMM_ERR_TIMEDOUT 表示对应失败
+ *
+ * @note 属代码现状，本批仅登记不改：等待 flip 完成量后把返回值 0
+ *       （@c VMM_OK）当作超时，且超时按 jiffies 传入而接口要求纳秒，
+ *       正常完成时也会返回 @c VMM_ERR_TIMEDOUT。属代码现状，本批仅登记
+ *       不改。
  */
 static int mxcfb_pan_display(struct frame_buffer_var_screeninfo *var, struct frame_buffer_info *info)
 {
@@ -1728,7 +2060,7 @@ static int mxcfb_pan_display(struct frame_buffer_var_screeninfo *var, struct fra
     int                          ret;
     uint64_t                     timeout = HZ / 2;
 
-    /* no pan display during fb blank */
+    /* 消隐期间禁止平移显示 */
     if (mxc_fbi->ipu_ch == MEM_FG_SYNC) {
         struct mxcframe_buffer_info *bg_mxcfbi = NULL;
         struct frame_buffer_info    *fbi_tmp;
@@ -1790,7 +2122,7 @@ static int mxcfb_pan_display(struct frame_buffer_var_screeninfo *var, struct fra
 
     base += fr_yoff * fb_stride + fr_xoff;
 
-    /* Check if DP local alpha is enabled and find the graphic fb */
+    /* 检查 DP 本地 alpha 是否使能，并查找图形层帧缓冲 */
     if (mxc_fbi->ipu_ch == MEM_BG_SYNC || mxc_fbi->ipu_ch == MEM_FG_SYNC) {
         for (i = 0; i < fb_count(); i++) {
             char  bg_id[] = "DISP3 BG";
@@ -1827,14 +2159,14 @@ static int mxcfb_pan_display(struct frame_buffer_var_screeninfo *var, struct fra
     dev_dbg(&info->dev, "Updating SDC %s buf %d address=0x%08lX\n", info->fix.id, mxc_fbi->cur_ipu_buf, base);
 
     if (ipu_update_channel_buffer(mxc_fbi->ipu, mxc_fbi->ipu_ch, IPU_INPUT_BUFFER, mxc_fbi->cur_ipu_buf, base) == 0) {
-        /* Update the DP local alpha buffer only for graphic plane */
+        /* 仅图形层需要更新 DP 本地 alpha 缓冲 */
         if (loc_alpha_en && mxc_graphic_fbi == mxc_fbi &&
             ipu_update_channel_buffer(
                 mxc_graphic_fbi->ipu, mxc_graphic_fbi->ipu_ch, IPU_ALPHA_IN_BUFFER, mxc_fbi->cur_ipu_alpha_buf, active_alpha_phy_addr) == 0) {
             ipu_select_buffer(mxc_graphic_fbi->ipu, mxc_graphic_fbi->ipu_ch, IPU_ALPHA_IN_BUFFER, mxc_fbi->cur_ipu_alpha_buf);
         }
 
-        /* update u/v offset */
+        /* 更新 u/v 偏移 */
         ipu_update_channel_offset(mxc_fbi->ipu, mxc_fbi->ipu_ch, IPU_INPUT_BUFFER, fbi_to_pixfmt(info), fr_w, fr_h, fr_w, 0, 0, fr_yoff, fr_xoff);
 
         ipu_select_buffer(mxc_fbi->ipu, mxc_fbi->ipu_ch, IPU_INPUT_BUFFER, mxc_fbi->cur_ipu_buf);
@@ -1868,12 +2200,21 @@ static int mxcfb_pan_display(struct frame_buffer_var_screeninfo *var, struct fra
 }
 
 #if 0
-/*
- * Function to handle custom mmap for MXC framebuffer.
+/**
+ * @brief 把显存、alpha 缓冲或 FBIO_ALLOC 缓冲映射到用户空间
  *
- * @param       fbi     framebuffer information pointer
+ * @details 该函数位于 @c #if 0 区域内，当前不参与编译。逻辑上先由
+ *           @c vm_pgoff 算出偏移：偏移落在显存内时映射剩余部分并把
+ *           @c vm_pgoff 改为对应物理页号；等于 alpha 缓冲物理页号时映射
+ *           整个 alpha 缓冲；否则在分配链表中按物理地址查找。请求长度
+ *           超过可用长度返回 @c VMM_ERR_INVALID；随后把页属性改为
+ *           writecombine、加上 @c VM_IO 标志并调用 @c remap_pfn_range，
+ *           失败返回 @c VMM_ERR_NOBUFS。
  *
- * @param       vma     Pointer to vm_area_struct
+ * @param[in] fbi 帧缓冲设备
+ * @param[in,out] vma 待映射的虚拟内存区域
+ *
+ * @return 0 表示成功；@c VMM_ERR_INVALID 或 @c VMM_ERR_NOBUFS 表示失败
  */
 static int mxcfb_mmap(struct frame_buffer_info *fbi, struct vm_area_struct *vma)
 {
@@ -1884,7 +2225,7 @@ static int mxcfb_mmap(struct frame_buffer_info *fbi, struct vm_area_struct *vma)
     struct mxcframe_buffer_info *mxc_fbi = (struct mxcframe_buffer_info *)fbi->par;
 
     if (offset < fbi->fix.smem_len) {
-        /* mapping framebuffer memory */
+        /* 映射帧缓冲内存 */
         len = fbi->fix.smem_len - offset;
         vma->vm_pgoff = (fbi->fix.smem_start + offset) >> PAGE_SHIFT;
     } else if ((vma->vm_pgoff ==
@@ -1910,7 +2251,7 @@ static int mxcfb_mmap(struct frame_buffer_info *fbi, struct vm_area_struct *vma)
     if (vma->vm_end - vma->vm_start > len)
         return VMM_ERR_INVALID;
 
-    /* make buffers bufferable */
+    /* 把缓冲设置为可写合并 */
     vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
 
     vma->vm_flags |= VM_IO;
@@ -1926,9 +2267,8 @@ static int mxcfb_mmap(struct frame_buffer_info *fbi, struct vm_area_struct *vma)
 #endif /* 0 */
 
 /*!
- * This structure contains the pointers to the control functions that are
- * invoked by the core framebuffer driver to perform operations like
- * blitting, rectangle filling, copy regions and cursor definition.
+ * 该结构保存帧缓冲核心调用的控制函数指针，用于完成位块传送、
+ * 矩形填充、区域拷贝与光标定义等操作。
  */
 static struct fb_ops mxcfb_ops = {
     .fb_set_par     = mxcfb_set_par,
@@ -1946,6 +2286,16 @@ static struct fb_ops mxcfb_ops = {
     .fb_blank               = mxcfb_blank,
 };
 
+/**
+ * @brief EOF 中断处理：唤醒等待 flip 完成的线程
+ *
+ * @details 触发 @c flip_complete 完成量。@p irq 未使用。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev_id 帧缓冲设备
+ *
+ * @return 恒为 @c VMM_IRQ_HANDLED
+ */
 static vmm_irq_return_t mxcfb_irq_handler(int irq, void *dev_id)
 {
     struct frame_buffer_info    *fbi     = dev_id;
@@ -1955,6 +2305,16 @@ static vmm_irq_return_t mxcfb_irq_handler(int irq, void *dev_id)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief NFACK 中断处理：唤醒等待垂直同步的线程
+ *
+ * @details 触发 @c vsync_complete 完成量。@p irq 未使用。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev_id 帧缓冲设备
+ *
+ * @return 恒为 @c VMM_IRQ_HANDLED
+ */
 static vmm_irq_return_t mxcfb_nf_irq_handler(int irq, void *dev_id)
 {
     struct frame_buffer_info    *fbi     = dev_id;
@@ -1964,6 +2324,16 @@ static vmm_irq_return_t mxcfb_nf_irq_handler(int irq, void *dev_id)
     return VMM_IRQ_HANDLED;
 }
 
+/**
+ * @brief alpha 缓冲 EOF 中断处理：唤醒等待 alpha flip 的线程
+ *
+ * @details 触发 @c alpha_flip_complete 完成量。@p irq 未使用。
+ *
+ * @param[in] irq 中断号（未使用）
+ * @param[in] dev_id 帧缓冲设备
+ *
+ * @return 恒为 @c VMM_IRQ_HANDLED
+ */
 static vmm_irq_return_t mxcfb_alpha_irq_handler(int irq, void *dev_id)
 {
     struct frame_buffer_info    *fbi     = dev_id;
@@ -1974,8 +2344,18 @@ static vmm_irq_return_t mxcfb_alpha_irq_handler(int irq, void *dev_id)
 }
 
 #if 0
-/*
- * Suspends the framebuffer and blanks the screen. Power management support
+/**
+ * @brief 挂起帧缓冲并关屏
+ *
+ * @details 位于 @c #if 0 区域，当前不参与编译。存在覆盖层时先锁定控制台、
+ *           标记其挂起、记录原消隐级别并强制 @c FB_BLANK_POWERDOWN，再把
+ *           @c next_blank 恢复为原值；随后对主帧缓冲做同样处理。
+ *           @p state 未使用。
+ *
+ * @param[in] pdev 平台设备
+ * @param[in] state 电源状态（未使用）
+ *
+ * @return 恒为 0
  */
 static int mxcfb_suspend(struct platform_device *pdev, pm_message_t state)
 {
@@ -2008,8 +2388,15 @@ static int mxcfb_suspend(struct platform_device *pdev, pm_message_t state)
     return 0;
 }
 
-/*
- * Resumes the framebuffer and unblanks the screen. Power management support
+/**
+ * @brief 恢复帧缓冲并重新开屏
+ *
+ * @details 位于 @c #if 0 区域，当前不参与编译。先把主帧缓冲恢复到记录的
+ *           @c next_blank 并清除挂起标志，再对存在的覆盖层做同样处理。
+ *
+ * @param[in] pdev 平台设备
+ *
+ * @return 恒为 0
  */
 static int mxcfb_resume(struct platform_device *pdev)
 {
@@ -2035,18 +2422,21 @@ static int mxcfb_resume(struct platform_device *pdev)
 #endif /* 0 */
 
 /*
- * Main framebuffer functions
+ * 主要帧缓冲函数
  */
 
-/*!
- * Allocates the DRAM memory for the frame buffer.      This buffer is remapped
- * into a non-cached, non-buffered, memory region to allow palette and pixel
- * writes to occur without flushing the cache.  Once this area is remapped,
- * all virtual memory access to the video memory should occur at the new region.
+/**
+ * @brief 为帧缓冲分配显存并清零
  *
- * @param       fbi     framebuffer information pointer
+ * @details 显存长度不足以容纳 yres_virtual 行时按 yres_virtual *
+ *           line_length 抬高；用 @c dma_alloc_writecombine 分配并记录
+ *           虚拟地址、物理地址与 @c screen_size，成功后整块清零。分配
+ *           失败时把 @c smem_len 与 @c smem_start 清零并返回
+ *           @c VMM_ERR_BUSY。
  *
- * @return      Error code indicating success or failure
+ * @param[in,out] fbi 帧缓冲设备
+ *
+ * @return 0 表示成功；@c VMM_ERR_BUSY 表示分配失败
  */
 static int mxcfb_map_video_memory(struct frame_buffer_info *fbi)
 {
@@ -2067,18 +2457,22 @@ static int mxcfb_map_video_memory(struct frame_buffer_info *fbi)
 
     fbi->screen_size = fbi->fix.smem_len;
 
-    /* Clear the screen */
+    /* 清屏 */
     memset((char *)fbi->screen_base, 0, fbi->fix.smem_len);
 
     return 0;
 }
 
-/*!
- * De-allocates the DRAM memory for the frame buffer.
+/**
+ * @brief 释放帧缓冲占用的显存
  *
- * @param       fbi     framebuffer information pointer
+ * @details 用当前长度、虚拟地址与物理地址调用
+ *           @c dma_free_writecombine，再把 @c screen_base、@c smem_start 与
+ *           @c smem_len 清零。
  *
- * @return      Error code indicating success or failure
+ * @param[in,out] fbi 帧缓冲设备
+ *
+ * @return 恒为 0
  */
 static int mxcfb_unmap_video_memory(struct frame_buffer_info *fbi)
 {
@@ -2089,14 +2483,18 @@ static int mxcfb_unmap_video_memory(struct frame_buffer_info *fbi)
     return 0;
 }
 
-/*!
- * Initializes the framebuffer information pointer. After allocating
- * sufficient memory for the framebuffer structure, the fields are
- * filled with custom information passed in from the configurable
- * structures.  This includes information such as bits per pixel,
- * color maps, screen width/height and RGBA offsets.
+/**
+ * @brief 分配并初始化帧缓冲结构
  *
- * @return      Framebuffer structure initialized with our information
+ * @details 通过 @c fb_alloc 分配本体与私有数据区；设置激活方式为
+ *           @c FB_ACTIVATE_NOW、复制设备名、绑定操作表、使用默认标志、
+ *           把 @c pseudo_palette 指向私有区中的 16 项调色板，初始化锁与
+ *           用户链表，最后申请 16 项颜色表。
+ *
+ * @param[in] dev 设备
+ * @param[in] ops 帧缓冲操作表
+ *
+ * @return 帧缓冲指针；内存不足返回 NULL
  */
 static struct frame_buffer_info *mxcfb_init_fbinfo(vmm_device_t *dev, struct fb_ops *ops)
 {
@@ -2104,7 +2502,7 @@ static struct frame_buffer_info *mxcfb_init_fbinfo(vmm_device_t *dev, struct fb_
     struct mxcframe_buffer_info *mxcfbi;
 
     /*
-     * Allocate sufficient memory for the fb structure
+     * 为帧缓冲结构分配足够的内存
      */
     fbi = fb_alloc(sizeof(struct mxcframe_buffer_info), dev);
 
@@ -2121,14 +2519,13 @@ static struct frame_buffer_info *mxcfb_init_fbinfo(vmm_device_t *dev, struct fb_
     fbi->pseudo_palette = mxcfbi->pseudo_palette;
 
     /*
-     * Initialize mutex and list as they are used for the framebuffer
-     * deallocation
+     * 初始化互斥锁与链表，帧缓冲释放时会用到
      */
     INIT_MUTEX(&fbi->lock);
     INIT_LIST_HEAD(&fbi->user_list);
 
     /*
-     * Allocate colormap
+     * 分配颜色表
      */
     fb_alloc_cmap(&fbi->cmap, 16, 0);
 
@@ -2136,6 +2533,20 @@ static struct frame_buffer_info *mxcfb_init_fbinfo(vmm_device_t *dev, struct fb_
 }
 
 #if 0
+
+/**
+ * @brief 读取显示通道类型（sysfs 属性）
+ *
+ * @details 位于 @c #if 0 区域，当前不参与编译。按私有区的 @c ipu_ch 输出
+ *           "2-layer-fb-bg"、"2-layer-fb-fg"、"1-layer-fb" 或错误提示。
+ *           @p attr 未使用。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
 static ssize_t show_disp_chan(vmm_device_t *dev,
                               struct device_attribute *attr, char *buf)
 {
@@ -2152,6 +2563,21 @@ static ssize_t show_disp_chan(vmm_device_t *dev,
         return sprintf(buf, "err: no display chan\n");
 }
 
+/**
+ * @brief 通过 sysfs 在单层与双层显示通道之间切换
+ *
+ * @details 位于 @c #if 0 区域，当前不参与编译。锁定控制台后，仅在“当前为
+ *           BG 且写入 1-layer-fb”或“当前为 DC 且写入 2-layer-fb-bg”时
+ *           尝试切换；找不到覆盖层或覆盖层未消隐则打印错误并放弃，否则
+ *           调用 @c swap_channels 并在失败时打印错误。@p attr 未使用。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[in] buf 写入内容
+ * @param[in] count 写入长度
+ *
+ * @return @p count（内容未参与判断）
+ */
 static ssize_t swap_disp_chan(struct device *dev,
                               struct device_attribute *attr,
                               const char *buf, size_t count)
@@ -2162,7 +2588,7 @@ static ssize_t swap_disp_chan(struct device *dev,
 
     console_lock();
 
-    /* swap only happen between DP-BG and DC, while DP-FG disable */
+    /* 仅在 DP-BG 与 DC 之间切换，且要求 DP-FG 已关闭 */
     if (((mxcfbi->ipu_ch == MEM_BG_SYNC) &&
             (strstr(buf, "1-layer-fb") != NULL)) ||
             ((mxcfbi->ipu_ch == MEM_DC_SYNC) &&
@@ -2191,6 +2617,18 @@ static ssize_t swap_disp_chan(struct device *dev,
 }
 static DEVICE_ATTR(fsl_disp_property, 644, show_disp_chan, swap_disp_chan);
 
+/**
+ * @brief 读取显示设备名（sysfs 属性）
+ *
+ * @details 位于 @c #if 0 区域，当前不参与编译。覆盖层输出 "overlay"，
+ *           其它情况输出显示驱动名。@p attr 未使用。
+ *
+ * @param[in] dev 设备
+ * @param[in] attr 设备属性（未使用）
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
 static ssize_t show_disp_dev(struct device *dev,
                              struct device_attribute *attr, char *buf)
 {
@@ -2205,6 +2643,21 @@ static ssize_t show_disp_dev(struct device *dev,
 static DEVICE_ATTR(fsl_disp_dev_property, S_IRUGO, show_disp_dev, NULL);
 #endif /* 0 */
 
+/**
+ * @brief 查找并绑定 MXC 显示驱动
+ *
+ * @details 用平台数据填充 @c mxc_dispdrv_setting（接口格式、模式串、默认
+ *           位深与帧缓冲指针），位深为 0 时取 16；设备名为空时用 "lcd"，
+ *           否则复制平台数据中的名字。调用 @c mxc_dispdrv_gethandle 获取
+ *           句柄，失败或为空时返回其错误码；成功时把接口格式、默认位深、
+ *           设备号与显示号回填到私有区的 @c ipu_di_pix_fmt、
+ *           @c default_bpp、@c ipu_id 与 @c ipu_di。
+ *
+ * @param[in] dev 设备
+ * @param[in,out] fbi 帧缓冲设备
+ *
+ * @return 0 表示成功；否则为显示驱动查找失败的错误码
+ */
 static int mxcfb_dispdrv_init(vmm_device_t *dev, struct frame_buffer_info *fbi)
 {
     struct mxcframe_buffer_info   *mxcfbi    = (struct mxcframe_buffer_info *)fbi->par;
@@ -2240,11 +2693,11 @@ static int mxcfb_dispdrv_init(vmm_device_t *dev, struct frame_buffer_info *fbi)
         dev_err(dev, "NO mxc display driver found!\n");
         return ret;
     } else {
-        /* fix-up  */
+        /* 回填修正值 */
         mxcfbi->ipu_di_pix_fmt = setting.if_fmt;
         mxcfbi->default_bpp    = setting.default_bpp;
 
-        /* setting */
+        /* 设置通道参数 */
         mxcfbi->ipu_id         = setting.dev_id;
         mxcfbi->ipu_di         = setting.disp_id;
         dev_dbg(dev, "di_pixfmt:0x%x, bpp:0x%x, di:%d, ipu:%d\n", setting.if_fmt, setting.default_bpp, setting.disp_id, setting.dev_id);
@@ -2254,11 +2707,24 @@ static int mxcfb_dispdrv_init(vmm_device_t *dev, struct frame_buffer_info *fbi)
 }
 
 #if 0
-/*
- * Parse user specified options (`video=trident:')
- * example:
- *  video=mxcfb0:dev=lcd,800x480M-16@55,if=RGB565,bpp=16,noaccel
- *  video=mxcfb0:dev=lcd,800x480M-16@55,if=RGB565,fbpix=RGB565
+/**
+ * @brief 解析设备树 options 字符串中的显示配置
+ *
+ * @details 位于 @c #if 0 区域，当前不参与编译。读取 "options" 属性后按
+ *           逗号拆分：dev= 覆盖显示设备名；if= 映射接口像素格式；
+ *           fbpix= 映射帧缓冲像素格式并据此填写 var 与默认位深；
+ *           int_clock 置内部时钟标志；bpp= 在未指定 fbpix 时设置默认位深
+ *           并推导像素格式；其余选项作为模式串。
+ *
+ * @param[in] dev 设备
+ * @param[in,out] fbi 帧缓冲设备
+ *
+ * @return 0 表示成功；@c VMM_ERR_NODEV 表示缺少 options 属性
+ *
+ * @note 属代码现状，本批仅登记不改：缓冲区按 strlen 分配且只拷贝
+ *       strlen 个字节，缺少字符串结束符；模式串指针指向该缓冲区，而
+ *       函数返回前缓冲区已被释放，成为悬空指针。属代码现状，本批仅登记
+ *       不改。
  */
 static int mxcfb_option_setup(vmm_device_t *dev, struct frame_buffer_info *fbi)
 {
@@ -2286,6 +2752,12 @@ static int mxcfb_option_setup(vmm_device_t *dev, struct frame_buffer_info *fbi)
 
         if (!strncmp(opt, "dev=", 4)) {
             memcpy(pdata->disp_dev, opt + 4, strlen(opt) - 4);
+
+            /**
+             * @brief 为 dev= 选项补写字符串结束符
+             *
+             * 上一行按选项长度拷贝设备名后，此处在其末尾写入 0。
+             */
             pdata->disp_dev[strlen(opt) - 4] = '\0';
         } else if (!strncmp(opt, "if=", 3)) {
             if (!strncmp(opt+3, "RGB24", 5))
@@ -2333,7 +2805,7 @@ static int mxcfb_option_setup(vmm_device_t *dev, struct frame_buffer_info *fbi)
             pdata->int_clock = true;
             continue;
         } else if (!strncmp(opt, "bpp=", 4)) {
-            /* bpp setting cannot overwirte fbpix setting */
+            /* bpp 设置不能覆盖 fbpix 设置 */
             if (fb_pix_fmt)
                 continue;
 
@@ -2357,6 +2829,23 @@ static int mxcfb_option_setup(vmm_device_t *dev, struct frame_buffer_info *fbi)
 }
 #endif /* 0 */
 
+/**
+ * @brief 注册帧缓冲：命名、建立模式表、申请中断并按需初始化硬件
+ *
+ * @details 按 @c ipu_di 生成 fix.id（0 为 "DISP3 BG"，1 为
+ *           "DISP3 BG - DI1"，其它视为覆盖层 "DISP3 FG"，其中的数字随
+ *           @c ipu_id 递增）。随后校验并修正 var、刷新 fix、把当前模式
+ *           加入模式表；依次申请并禁用 EOF、NFACK 中断，alpha 中断号有效
+ *           时再申请 alpha 中断。非 late init 时强制 @c fb_set_var，需要
+ *           时再 @c fb_blank 开屏；late init 时只重建通道并直接使能。
+ *           最后 @c fb_register。任一步失败时从 err5 到 err0 逐级释放已
+ *           申请的中断并返回错误码。
+ *
+ * @param[in,out] fbi 帧缓冲设备
+ *
+ * @return 0 表示成功；@c VMM_ERR_BUSY 表示中断注册失败；其余为
+ *         @c fb_set_var、@c fb_blank 或 @c fb_register 的错误码
+ */
 static int mxcfb_register(struct frame_buffer_info *fbi)
 {
     struct mxcframe_buffer_info *mxcfbi = (struct mxcframe_buffer_info *)fbi->par;
@@ -2372,7 +2861,7 @@ static int mxcfb_register(struct frame_buffer_info *fbi)
     } else if (mxcfbi->ipu_di == 1) {
         bg1_id[4] += mxcfbi->ipu_id;
         strcpy(fbi->fix.id, bg1_id);
-    } else { /* Overlay */
+    } else { /* 覆盖层 */
         fg_id[4] += mxcfbi->ipu_id;
         strcpy(fbi->fix.id, fg_id);
     }
@@ -2381,7 +2870,7 @@ static int mxcfb_register(struct frame_buffer_info *fbi)
 
     mxcfb_set_fix(fbi);
 
-    /* Added first mode to fbi modelist. */
+    /* 把首个模式加入 fbi 的模式表。 */
     if (!fbi->modelist.next || !fbi->modelist.prev) {
         INIT_LIST_HEAD(&fbi->modelist);
     }
@@ -2440,9 +2929,8 @@ static int mxcfb_register(struct frame_buffer_info *fbi)
         }
     } else {
         /*
-         * Setup the channel again though bootloader
-         * has done this, then set_par() can stop the
-         * channel neatly and re-initialize it .
+         * 即使 bootloader 已完成配置也再设置一次通道，
+         * 这样 set_par() 才能干净地停止通道并重新初始化。
          */
         if (mxcfbi->next_blank == FB_BLANK_UNBLANK) {
             console_lock();
@@ -2489,6 +2977,14 @@ err0:
     return ret;
 }
 
+/**
+ * @brief 注销帧缓冲并释放其占用的中断
+ *
+ * @details alpha 中断号有效时释放 alpha 中断，EOF 与 NFACK 中断号非 0 时
+ *           分别释放，最后调用 @c fb_unregister。
+ *
+ * @param[in] fbi 帧缓冲设备
+ */
 static void mxcfb_unregister(struct frame_buffer_info *fbi)
 {
     struct mxcframe_buffer_info *mxcfbi = (struct mxcframe_buffer_info *)fbi->par;
@@ -2508,6 +3004,24 @@ static void mxcfb_unregister(struct frame_buffer_info *fbi)
     fb_unregister(fbi);
 }
 
+/**
+ * @brief 创建并与背景帧缓冲绑定覆盖层帧缓冲
+ *
+ * @details 先初始化覆盖层帧缓冲结构，取得与背景层相同的 IPU，填充 FG 的
+ *           EOF/NFACK/alpha 中断号、@c MEM_FG_SYNC 通道、-1 的 DI 号，
+ *           复制 DI 像素格式并把初始消隐状态置为
+ *           @c FB_BLANK_POWERDOWN；用 240x320 作为临时分辨率。若同时给出
+ *           @p start 与 @p size，则直接采用该显存并做宿主地址映射。随后
+ *           注册覆盖层并把句柄记入背景层私有区。失败时释放帧缓冲结构。
+ *
+ * @param[in] dev 设备
+ * @param[in,out] fbi_bg 背景帧缓冲
+ * @param[in] start 预留显存物理起始地址，0 表示不预置
+ * @param[in] size 预留显存长度，0 表示不预置
+ *
+ * @return 0 表示成功；@c VMM_ERR_NOMEM 表示结构分配失败；
+ *         @c VMM_ERR_NODEV 表示取 IPU 失败；其余为注册失败的错误码
+ */
 static int mxcfb_setup_overlay(vmm_device_t *dev, struct frame_buffer_info *fbi_bg, virtual_addr_t start, virtual_size_t size)
 {
     struct frame_buffer_info    *ovfbi;
@@ -2541,7 +3055,7 @@ static int mxcfb_setup_overlay(vmm_device_t *dev, struct frame_buffer_info *fbi_
     mxcfbi_fg->overlay        = true;
     mxcfbi_fg->cur_blank = mxcfbi_fg->next_blank = FB_BLANK_POWERDOWN;
 
-    /* Need dummy values until real panel is configured */
+    /* 真实面板配置前先使用临时值 */
     ovfbi->var.xres                              = 240;
     ovfbi->var.yres                              = 320;
 
@@ -2569,6 +3083,13 @@ init_ovfbinfo_failed:
     return ret;
 }
 
+/**
+ * @brief 注销并释放覆盖层帧缓冲
+ *
+ * @details 注销覆盖层、释放其颜色表并释放帧缓冲结构。
+ *
+ * @param[in] fbi_bg 背景帧缓冲
+ */
 static void mxcfb_unsetup_overlay(struct frame_buffer_info *fbi_bg)
 {
     struct mxcframe_buffer_info *mxcfbi_bg = (struct mxcframe_buffer_info *)fbi_bg->par;
@@ -2585,6 +3106,21 @@ static void mxcfb_unsetup_overlay(struct frame_buffer_info *fbi_bg)
 
 static bool ipu_usage[2][2];
 
+/**
+ * @brief 占用指定 IPU 的 DI 资源
+ *
+ * @details @c ipu_usage[@p ipu][@p di] 已被占用时返回 @c VMM_ERR_BUSY，
+ *           否则置为已占用并返回 0。
+ *
+ * @param[in] ipu IPU 编号
+ * @param[in] di DI 号
+ *
+ * @return 0 表示占用成功；@c VMM_ERR_BUSY 表示已被占用
+ *
+ * @note 属代码现状，本批仅登记不改：@c ipu_usage 为 2x2 数组，函数未
+ *       校验 @p ipu 与 @p di 的范围，越界值会造成数组越界访问。
+ *       属代码现状，本批仅登记不改。
+ */
 static int ipu_test_set_usage(int ipu, int di)
 {
     if (ipu_usage[ipu][di]) {
@@ -2596,11 +3132,34 @@ static int ipu_test_set_usage(int ipu, int di)
     return 0;
 }
 
+/**
+ * @brief 释放指定 IPU 的 DI 资源
+ *
+ * @details 把 @c ipu_usage[@p ipu][@p di] 置为未占用。
+ *
+ * @param[in] ipu IPU 编号
+ * @param[in] di DI 号
+ */
 static void ipu_clear_usage(int ipu, int di)
 {
     ipu_usage[ipu][di] = false;
 }
 
+/**
+ * @brief 从设备树读取帧缓冲平台数据
+ *
+ * @details 依次读取字符串属性 "disp_dev"、"mode_str"、
+ *           "interface_pix_fmt" 与整数属性 "default_bpp"、"int_clock"、
+ *           "late_init"，任一项失败即打印调试信息并返回该错误码。接口
+ *           格式字符串映射为 @c IPU_PIX_FMT_* 常量，无法识别时返回
+ *           @c VMM_ERR_NOENT；设备名按目标缓冲区长度截断并补 0，模式串
+ *           以指针方式保存（不复制内容），其余字段直接赋值。
+ *
+ * @param[in] dev 设备
+ * @param[out] plat_data 待填写的平台数据
+ *
+ * @return 0 表示成功；负的错误码表示属性读取或格式映射失败
+ */
 static int mxcfb_get_of_property(vmm_device_t *dev, struct ipuv3_fb_platform_data *plat_data)
 {
     vmm_device_tree_node_t *np = dev->of_node;
@@ -2691,13 +3250,23 @@ static int mxcfb_get_of_property(vmm_device_t *dev, struct ipuv3_fb_platform_dat
     return err;
 }
 
-/*!
- * Probe routine for the framebuffer driver. It is called during the
- * driver binding process.      The following functions are performed in
- * this routine: Framebuffer initialization, Memory allocation and
- * mapping, Framebuffer registration, IPU initialization.
+/**
+ * @brief 帧缓冲驱动探测：解析设备树、初始化并注册帧缓冲
  *
- * @return      Appropriate error code to the kernel common code
+ * @details 先分配平台数据并读取设备树；初始化帧缓冲结构，记录内部时钟、
+ *           late init 与首次 set_par 标志，绑定显示驱动并占用 IPU/DI
+ *           资源，调用显示驱动的 @c post_init。若设备树给出第 0 段寄存器
+ *           区域，则直接把它当作显存并做宿主映射，非 late init 时清零。
+ *           取得 IPU 后按该 IPU 是否已被占用选择角色：首个使用者使用
+ *           @c MEM_BG_SYNC 与 BG 中断（仅当系统只有一个帧缓冲时默认开
+ *           屏），注册后设置全局 alpha 与颜色键，再用第 1 段区域建立覆盖
+ *           层；后续使用者使用 @c MEM_DC_SYNC 与 DC 中断，初始关屏。
+ *           成功后把帧缓冲指针保存到设备私有数据。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 0 表示成功；@c VMM_ERR_NOMEM、@c VMM_ERR_NODEV、
+ *         @c VMM_ERR_BUSY 及注册失败的错误码表示具体失败原因
  */
 static int mxcfb_probe(vmm_device_t *dev)
 {
@@ -2732,7 +3301,7 @@ static int mxcfb_probe(vmm_device_t *dev)
         return ret;
     }
 
-    /* Initialize FB structures */
+    /* 初始化帧缓冲结构 */
     fbi = mxcfb_init_fbinfo(dev, &mxcfb_ops);
 
     if (!fbi) {
@@ -2788,7 +3357,7 @@ static int mxcfb_probe(vmm_device_t *dev)
         fbi->fix.smem_start = start;
         fbi->screen_base    = (char *)vmm_host_iomap(fbi->fix.smem_start, fbi->fix.smem_len);
 
-        /* Do not clear the fb content drawn in bootloader. */
+        /* 保留 bootloader 已绘制的内容，不清屏。 */
         if (!mxcfbi->late_init) {
             memset(fbi->screen_base, 0, fbi->fix.smem_len);
         }
@@ -2801,14 +3370,14 @@ static int mxcfb_probe(vmm_device_t *dev)
         goto get_ipu_failed;
     }
 
-    /* first user uses DP with alpha feature */
+    /* 首个使用者使用带 alpha 功能的 DP 通道 */
     if (!g_dp_in_use[mxcfbi->ipu_id]) {
         mxcfbi->ipu_ch_irq     = IPU_IRQ_BG_SYNC_EOF;
         mxcfbi->ipu_ch_nf_irq  = IPU_IRQ_BG_SYNC_NFACK;
         mxcfbi->ipu_alp_ch_irq = IPU_IRQ_BG_ALPHA_SYNC_EOF;
         mxcfbi->ipu_ch         = MEM_BG_SYNC;
 
-        /* Unblank the primary fb only by default */
+        /* 默认只让主帧缓冲开屏 */
         if (fb_count() == 1) {
             mxcfbi->cur_blank = mxcfbi->next_blank = FB_BLANK_UNBLANK;
         } else {
@@ -2908,6 +3477,21 @@ init_fbinfo_failed:
     return ret;
 }
 
+/**
+ * @brief 卸载帧缓冲：关屏、注销并释放全部资源
+ *
+ * @details 先以 @c FB_BLANK_POWERDOWN 关屏、注销帧缓冲并释放显存；存在
+ *           覆盖层时同样关屏、注销并释放其显存；随后释放 IPU/DI 占用、
+ *           颜色表与帧缓冲结构。
+ *
+ * @param[in] dev 设备
+ *
+ * @return 恒为 0
+ *
+ * @note 属代码现状，本批仅登记不改：@c mxc_fbi 在判空之前就由
+ *       @c fbi->par 取得，@p dev 未绑定数据时会对空指针解引用。
+ *       属代码现状，本批仅登记不改。
+ */
 static int mxcfb_remove(vmm_device_t *dev)
 {
     struct frame_buffer_info    *fbi     = vmm_device_driver_get_data(dev);
@@ -2947,10 +3531,10 @@ static int mxcfb_remove(vmm_device_t *dev)
     return 0;
 }
 
-static const struct vmm_device_tree_nodeid imx_mxcfb_device_tree_ids[] = {{.compatible = "fsl,mxc_sdc_fb"}, {/* sentinel */}};
+static const struct vmm_device_tree_nodeid imx_mxcfb_device_tree_ids[] = {{.compatible = "fsl,mxc_sdc_fb"}, {/* 结束标记 */}};
 
 /*!
- * This structure contains pointers to the power management callback functions.
+ * 该结构保存驱动名称、匹配表以及探测与移除回调。
  */
 static vmm_driver_t mxcfb_driver                                       = {
                                           .name        = MXCFB_NAME,
@@ -2963,18 +3547,25 @@ static vmm_driver_t mxcfb_driver                                       = {
 #endif /* 0 */
 };
 
-/*!
- * Main entry function for the framebuffer. The function registers the power
- * management callback functions with the kernel and also registers the MXCFB
- * callback functions with the core Linux framebuffer driver \b fbmem.c
+/**
+ * @brief 模块初始化入口：注册帧缓冲驱动
  *
- * @return      Error code indicating success or failure
+ * @details 调用 @c vmm_device_driver_register_driver 注册
+ *           @c mxcfb_driver。
+ *
+ * @return 注册结果，0 表示成功
  */
 int __init mxcfb_init(void)
 {
     return vmm_device_driver_register_driver(&mxcfb_driver);
 }
 
+/**
+ * @brief 模块退出入口：注销帧缓冲驱动
+ *
+ * @details 调用 @c vmm_device_driver_unregister_driver 注销
+ *           @c mxcfb_driver。
+ */
 void mxcfb_exit(void)
 {
     vmm_device_driver_unregister_driver(&mxcfb_driver);

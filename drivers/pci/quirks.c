@@ -18,6 +18,7 @@
  *
  * @file quirks.c
  * @author Himanshu Chauhan (hschauhan@nulltrace.org)
+ * @brief 针对已知 PCI 硬件缺陷的设备修正（quirk）集合
  *
  * All the work under drivers/pci/ is a derived work from Linux's
  * PCI Framework. The following is the commit ID from which it has
@@ -55,11 +56,14 @@
 #include <linux/types.h>
 #include "pci.h"
 
-/*
- * Decoding should be disabled for a PCI device during BAR sizing to avoid
- * conflict. But doing so may cause problems on host bridge and perhaps other
- * key system devices. For devices that need to have mmio decoding always-on,
- * we need to set the dev->mmio_always_on bit.
+/**
+ * @brief 标记宿主桥设备在 BAR 探测期间保持 MMIO 译码开启
+ *
+ * @details BAR 尺寸探测通常要先关闭设备译码以避免冲突，但宿主桥等关键
+ *          设备关闭译码会导致系统异常，因此置 dev->mmio_always_on，
+ *          让探测路径保持译码开启。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_mmio_always_on(struct pci_dev *dev)
 {
@@ -68,9 +72,13 @@ static void quirk_mmio_always_on(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_CLASS_EARLY(PCI_ANY_ID, PCI_ANY_ID, PCI_CLASS_BRIDGE_HOST, 8, quirk_mmio_always_on);
 
-/* The Mellanox Tavor device gives false positive parity errors
- * Mark this device with a broken_parity_status, to allow
- * PCI scanning code to "skip" this now blacklisted device.
+/**
+ * @brief 把 Mellanox Tavor 标记为奇偶校验状态不可信
+ *
+ * @details 该器件会上报虚假的奇偶校验错误，置 broken_parity_status 后
+ *          PCI 扫描代码会跳过该设备，避免误判总线故障。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_mellanox_tavor(struct pci_dev *dev)
 {
@@ -80,8 +88,15 @@ static void quirk_mellanox_tavor(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_MELLANOX, PCI_DEVICE_ID_MELLANOX_TAVOR, quirk_mellanox_tavor);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_MELLANOX, PCI_DEVICE_ID_MELLANOX_TAVOR_BRIDGE, quirk_mellanox_tavor);
 
-/* Deal with broken BIOSes that neglect to enable passive release,
-   which can cause problems in combination with the 82441FX/PPro MTRRs */
+/**
+ * @brief 为未开启 Passive Release 的 BIOS 补写 PIIX3 寄存器
+ *
+ * @details 遍历所有 82371SB ISA 桥，读取偏移 0x82 并检查 bit1；未置位时
+ *          打印提示并把该位置 1，使芯片组被动释放与 82441FX 的 MTRR
+ *          配合工作。遍历结束后释放临时设备引用。
+ *
+ * @param[in] dev 触发该 quirk 的 82441FX 设备（未使用）
+ */
 static void quirk_passive_release(struct pci_dev *dev)
 {
     struct pci_dev *d = NULL;
@@ -103,12 +118,14 @@ static void quirk_passive_release(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82441, quirk_passive_release);
 DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82441, quirk_passive_release);
 
-/*  The VIA VP2/VP3/MVP3 seem to have some 'features'. There may be a workaround
-    but VIA don't answer queries. If you happen to have good contacts at VIA
-    ask them for me please -- Alan
-
-    This appears to be BIOS not version dependent. So presumably there is a
-    chipset level fix */
+/**
+ * @brief 打开 ISA DMA 挂起规避开关
+ *
+ * @details 首次命中时把全局 isa_dma_bridge_buggy 置 1 并打印提示；后续
+ *          设备不再重复打印。该标志让 ISA DMA 路径采用规避措施。
+ *
+ * @param[in] dev 触发该 quirk 的设备
+ */
 
 static void quirk_isa_dma_hangs(struct pci_dev *dev)
 {
@@ -130,9 +147,14 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_NEC, PCI_DEVICE_ID_NEC_CBUS_1, quirk_isa_d
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_NEC, PCI_DEVICE_ID_NEC_CBUS_2, quirk_isa_dma_hangs);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_NEC, PCI_DEVICE_ID_NEC_CBUS_3, quirk_isa_dma_hangs);
 
-/*
- * Intel NM10 "TigerPoint" LPC PM1a_STS.BM_STS must be clear
- * for some HT machines to use C4 w/o hanging.
+/**
+ * @brief 清除 TigerPoint LPC 的 BM_STS 位
+ *
+ * @details 从配置偏移 0x40 取得 PMBASE 并对齐到 0x80 边界，读取 PM1a
+ *          状态寄存器；若 BM_STS（0x10）置位，打印固件缺陷提示并写 1
+ *          清除该位，避免部分 HT 机器进入 C4 时挂起。
+ *
+ * @param[in] dev 目标 PCI 设备
  */
 static void quirk_tigerpoint_bm_sts(struct pci_dev *dev)
 {
@@ -151,8 +173,13 @@ static void quirk_tigerpoint_bm_sts(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_TGP_LPC, quirk_tigerpoint_bm_sts);
 
-/*
- *  Chipsets where PCI->PCI transfers vanish or hang
+/**
+ * @brief 禁用存在缺陷芯片组的直接 PCI/PCI 传输
+ *
+ * @details 首次命中时把 PCIPCI_FAIL 标志并入全局 pci_pci_problems 并
+ *          打印提示，后续设备不重复处理。
+ *
+ * @param[in] dev 触发该 quirk 的设备
  */
 static void quirk_nopcipci(struct pci_dev *dev)
 {
@@ -164,6 +191,14 @@ static void quirk_nopcipci(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_SI, PCI_DEVICE_ID_SI_5597, quirk_nopcipci);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_SI, PCI_DEVICE_ID_SI_496, quirk_nopcipci);
+
+/**
+ * @brief 处理 AMD 8151 勘误 24：禁用直接 PCI/AGP 传输
+ *
+ * @details 读取设备版本号，若为 0x13 则置 PCIAGP_FAIL 标志并打印提示。
+ *
+ * @param[in] dev 目标 PCI 设备
+ */
 
 static void quirk_nopciamd(struct pci_dev *dev)
 {
@@ -179,8 +214,13 @@ static void quirk_nopciamd(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_8151_0, quirk_nopciamd);
 
-/*
- *  Triton requires workarounds to be used by the drivers
+/**
+ * @brief 对 Intel Triton 芯片组限制直接 PCI/PCI 传输
+ *
+ * @details 首次命中时把 PCIPCI_TRITON 并入全局 pci_pci_problems 并打印
+ *          提示，供后续总线传输路径采用规避措施。
+ *
+ * @param[in] dev 触发该 quirk 的设备
  */
 static void quirk_triton(struct pci_dev *dev)
 {
@@ -195,16 +235,15 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82437VX, quirk_
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82439, quirk_triton);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82439TX, quirk_triton);
 
-/*
- *  VIA Apollo KT133 needs PCI latency patch
- *  Made according to a windows driver based patch by George E. Breese
- *  see PCI Latency Adjust on http://www.viahardware.com/download/viatweak.shtm
- *  and http://www.georgebreese.com/net/software/#PCI
- *  Also see http://www.au-ja.org/review-kt133a-1-en.phtml for
- *  the info on which Mr Breese based his work.
+/**
+ * @brief 修正 VIA KT133 的 PCI 主设备仲裁延迟
  *
- *  Updated based on further information from the site and also on
- *  information provided by VIA
+ * @details 先查找 82C686（版本 0x40 到 0x42）或 8231（版本 0x10 到 0x12）
+ *          南桥，版本不在缺陷范围时直接退出。命中后把偏移 0x76 的 bit5
+ *          清零、bit4 置 1，使主设备优先级在每个 PCI 主设备授权时轮转，
+ *          避免高负载下 CPU 被占用三个总线周期而丢失数据。
+ *
+ * @param[in] dev 目标 PCI 设备
  */
 static void quirk_vialatency(struct pci_dev *dev)
 {
@@ -266,8 +305,13 @@ DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8363_0, quirk_vial
 DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8371_1, quirk_vialatency);
 DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8361, quirk_vialatency);
 
-/*
- *  VIA Apollo VP3 needs ETBF on BT848/878
+/**
+ * @brief 为 VIA VP3 的 BT848/878 场景设置 ETBF 规避标志
+ *
+ * @details 首次命中时把 PCIPCI_VIAETBF 并入全局 pci_pci_problems 并打印
+ *          提示。
+ *
+ * @param[in] dev 触发该 quirk 的设备
  */
 static void quirk_viaetbf(struct pci_dev *dev)
 {
@@ -279,6 +323,14 @@ static void quirk_viaetbf(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_82C597_0, quirk_viaetbf);
 
+/**
+ * @brief 为 VIA 82C576 设置 VSFX 规避标志
+ *
+ * @details 首次命中时把 PCIPCI_VSFX 并入全局 pci_pci_problems 并打印提示。
+ *
+ * @param[in] dev 触发该 quirk 的设备
+ */
+
 static void quirk_vsfx(struct pci_dev *dev)
 {
     if ((pci_pci_problems & PCIPCI_VSFX) == 0) {
@@ -289,11 +341,13 @@ static void quirk_vsfx(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_82C576, quirk_vsfx);
 
-/*
- *  Ali Magik requires workarounds to be used by the drivers
- *  that DMA to AGP space. Latency must be set to 0xA and triton
- *  workaround applied too
- *  [Info kindly provided by ALi]
+/**
+ * @brief 为 ALi Magik 设置 DMA 到 AGP 空间的规避标志
+ *
+ * @details 首次命中时同时置上 PCIPCI_ALIMAGIK 与 PCIPCI_TRITON，使驱动
+ *          在向 AGP 空间 DMA 时采用延迟设置与 Triton 规避措施。
+ *
+ * @param[in] dev 触发该 quirk 的设备
  */
 static void quirk_alimagik(struct pci_dev *dev)
 {
@@ -306,9 +360,13 @@ static void quirk_alimagik(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AL, PCI_DEVICE_ID_AL_M1647, quirk_alimagik);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AL, PCI_DEVICE_ID_AL_M1651, quirk_alimagik);
 
-/*
- *  Natoma has some interesting boundary conditions with Zoran stuff
- *  at least
+/**
+ * @brief 为 Intel Natoma 芯片组设置边界条件规避标志
+ *
+ * @details 首次命中时把 PCIPCI_NATOMA 并入全局 pci_pci_problems 并打印
+ *          提示，用于限制与 Zoran 设备的直接 PCI/PCI 传输。
+ *
+ * @param[in] dev 触发该 quirk 的设备
  */
 static void quirk_natoma(struct pci_dev *dev)
 {
@@ -325,9 +383,13 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82443BX_0, quir
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82443BX_1, quirk_natoma);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82443BX_2, quirk_natoma);
 
-/*
- *  This chip can cause PCI parity errors if config register 0xA0 is read
- *  while DMAs are occurring.
+/**
+ * @brief 缩短 IBM Citrine 的可访问配置空间
+ *
+ * @details 该芯片在 DMA 进行时读取偏移 0xA0 会引发奇偶校验错误，因此把
+ *          cfg_size 限制为 0xA0，使配置空间访问止于该偏移之前。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_citrine(struct pci_dev *dev)
 {
@@ -336,7 +398,15 @@ static void quirk_citrine(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_IBM, PCI_DEVICE_ID_IBM_CITRINE, quirk_citrine);
 
-/*  On IBM Crocodile ipr SAS adapters, expand BAR to system page size */
+/**
+ * @brief 把不足一页的 BAR 扩展到整页
+ *
+ * @details 遍历标准 BAR，凡属内存类型且跨度小于 PAGE_SIZE 的资源，都把
+ *          区间改为从 0 开始的整页并置 IORESOURCE_UNSET，要求重新分配，
+ *          以适配 IBM Crocodile ipr SAS 适配器。
+ *
+ * @param[in,out] dev 目标 PCI 设备
+ */
 static void quirk_extend_bar_to_page(struct pci_dev *dev)
 {
     int i;
@@ -355,9 +425,14 @@ static void quirk_extend_bar_to_page(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_IBM, 0x034a, quirk_extend_bar_to_page);
 
-/*
- *  S3 868 and 968 chips report region size equal to 32M, but they decode 64M.
- *  If it's needed, re-allocate the region.
+/**
+ * @brief 修正 S3 868/968 报告的 32M 窗口为实际译码的 64M
+ *
+ * @details 若 BAR0 起始地址未对齐 64M 或结束地址不等于起始加 0x3ffffff，
+ *          则把区间改为 0 到 0x3ffffff 并置 IORESOURCE_UNSET，触发重新
+ *          分配。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_s3_64M(struct pci_dev *dev)
 {
@@ -373,11 +448,13 @@ static void quirk_s3_64M(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_S3, PCI_DEVICE_ID_S3_868, quirk_s3_64M);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_S3, PCI_DEVICE_ID_S3_968, quirk_s3_64M);
 
-/*
- * Some CS5536 BIOSes (for example, the Soekris NET5501 board w/ comBIOS
- * ver. 1.33  20070103) don't set the correct ISA PCI region header info.
- * BAR0 should be 8 bytes; instead, it may be set to something like 8k
- * (which conflicts w/ BAR1's memory range).
+/**
+ * @brief 修正 CS5536 ISA 桥 BAR0 的尺寸信息
+ *
+ * @details 部分 BIOS 把本应为 8 字节的 BAR0 描述成更大的范围，函数在长度
+ *          不等于 8 时把区间收缩为 8 字节并打印提示，避免与 BAR1 冲突。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_cs5536_vsa(struct pci_dev *dev)
 {
@@ -389,6 +466,21 @@ static void quirk_cs5536_vsa(struct pci_dev *dev)
 }
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_CS5536_ISA, quirk_cs5536_vsa);
+
+/**
+ * @brief 从配置寄存器解析 I/O 区间并尝试占用
+ *
+ * @details 读取 port 处的 16 位寄存器，按 size 对齐后作为总线地址；为 0
+ *          表示该区间被禁用。有效时把区间转换到 CPU 资源地址写入
+ *          dev->resource[nr]，并调用 pci_claim_resource() 登记，成功时
+ *          打印占用信息。
+ *
+ * @param[in,out] dev  目标 PCI 设备
+ * @param[in]     port 指向区间基址的配置寄存器偏移
+ * @param[in]     size 区间字节数
+ * @param[in]     nr   写入 dev->resource 的槽位号
+ * @param[in]     name 用于日志的区间名称
+ */
 
 static void quirk_io_region(struct pci_dev *dev, int port, unsigned size, int nr, const char *name)
 {
@@ -416,9 +508,13 @@ static void quirk_io_region(struct pci_dev *dev, int port, unsigned size, int nr
     }
 }
 
-/*
- *  ATI Northbridge setups MCE the processor if you even
- *  read somewhere between 0x3b0->0x3bb or read 0x3d3
+/**
+ * @brief 预留 ATI 北桥会触发 MCE 的 I/O 端口
+ *
+ * @details 把 0x3b0 到 0x3bb 以及 0x3d3 登记为 RadeonIGP 占用，阻止其他
+ *          驱动访问这些会导致处理器机器检查异常的端口。
+ *
+ * @param[in] dev 目标 PCI 设备
  */
 static void quirk_ati_exploding_mce(struct pci_dev *dev)
 {
@@ -430,15 +526,14 @@ static void quirk_ati_exploding_mce(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_ATI, PCI_DEVICE_ID_ATI_RS100, quirk_ati_exploding_mce);
 
-/*
- * In the AMD NL platform, this device ([1022:7912]) has a class code of
- * PCI_CLASS_SERIAL_USB_XHCI (0x0c0330), which means the xhci driver will
- * claim it.
- * But the dwc3 driver is a more specific driver for this device, and we'd
- * prefer to use it instead of xhci. To prevent xhci from claiming the
- * device, change the class code to 0x0c03fe, which the PCI r3.0 spec
- * defines as "USB device (not host controller)". The dwc3 driver can then
- * claim it based on its Vendor and Device ID.
+/**
+ * @brief 把 AMD NL 平台的 USB 设备改标为普通 USB 设备
+ *
+ * @details 该设备原始 class 为 XHCI 主机控制器，会被 xhci 驱动抢占；
+ *          改为规范定义的“USB device (not host controller)”，使更专用的
+ *          dwc3 驱动能按厂商与设备 ID 匹配。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
  */
 static void quirk_amd_nl_class(struct pci_dev *pdev)
 {
@@ -450,16 +545,13 @@ static void quirk_amd_nl_class(struct pci_dev *pdev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_NL_USB, quirk_amd_nl_class);
 
-/*
- * Let's make the southbridge information explicit instead
- * of having to worry about people probing the ACPI areas,
- * for example.. (Yes, it happens, and if you read the wrong
- * ACPI register it will put the machine to sleep with no
- * way of waking it up again. Bummer).
+/**
+ * @brief 显式登记 ALi M7101 的 ACPI 与 SMB I/O 区间
  *
- * ALI M7101: Two IO regions pointed to by words at
- *  0xE0 (64 bytes of ACPI registers)
- *  0xE2 (32 bytes of SMB registers)
+ * @details 由偏移 0xE0 描述 64 字节 ACPI 寄存器、0xE2 描述 32 字节 SMB
+ *          寄存器，分别登记到桥资源槽，避免其他代码误探测 ACPI 区域。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_ali7101_acpi(struct pci_dev *dev)
 {
@@ -468,6 +560,19 @@ static void quirk_ali7101_acpi(struct pci_dev *dev)
 }
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_AL, PCI_DEVICE_ID_AL_M7101, quirk_ali7101_acpi);
+
+/**
+ * @brief 解析并打印 PIIX4 可编程 I/O 资源
+ *
+ * @details 读取 port 处的双字，enable 位未全部置位时表示该资源未启用。
+ *          由高 16 位的尺寸掩码从 16 字节开始逐次折半求出实际尺寸，再按
+ *          尺寸对齐基址并打印区间。当前只打印，不占用资源。
+ *
+ * @param[in] dev    目标 PCI 设备
+ * @param[in] name   资源名称
+ * @param[in] port   配置寄存器偏移
+ * @param[in] enable 启用位掩码
+ */
 
 static void piix4_io_quirk(struct pci_dev *dev, const char *name, uint32_t port, uint32_t enable)
 {
@@ -503,6 +608,19 @@ static void piix4_io_quirk(struct pci_dev *dev, const char *name, uint32_t port,
     dev_info(&dev->dev, "%s PIO at %04x-%04x\n", name, base, base + size - 1);
 }
 
+/**
+ * @brief 解析并打印 PIIX4 可编程内存资源
+ *
+ * @details 读取 port 处的双字，enable 位未全部置位时返回。由低 6 位的
+ *          尺寸掩码从 8MB 开始逐次折半求出实际尺寸，再按尺寸对齐基址并
+ *          打印区间。当前只打印，不占用资源。
+ *
+ * @param[in] dev    目标 PCI 设备
+ * @param[in] name   资源名称
+ * @param[in] port   配置寄存器偏移
+ * @param[in] enable 启用位掩码
+ */
+
 static void piix4_mem_quirk(struct pci_dev *dev, const char *name, uint32_t port, uint32_t enable)
 {
     uint32_t devres;
@@ -536,11 +654,15 @@ static void piix4_mem_quirk(struct pci_dev *dev, const char *name, uint32_t port
     dev_info(&dev->dev, "%s MMIO at %04x-%04x\n", name, base, base + size - 1);
 }
 
-/*
- * PIIX4 ACPI: Two IO regions pointed to by longwords at
- *  0x40 (64 bytes of ACPI registers)
- *  0x90 (16 bytes of SMB registers)
- * and a few strange programmable PIIX4 device resources.
+/**
+ * @brief 登记 PIIX4 的 ACPI、SMB 与可编程设备资源
+ *
+ * @details 由偏移 0x40 描述 64 字节 ACPI 区间、0x90 描述 16 字节 SMB
+ *          区间；随后按偏移 0x5c 的使能位，有条件地解析 devres B、C、E 到
+ *          J 对应的 I/O 与内存资源并打印。设备 12 与 13 的使能分别由
+ *          该寄存器的 bit29 与 bit30 控制。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_piix4_acpi(struct pci_dev *dev)
 {
@@ -587,10 +709,15 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82443MX_3, qui
 #define ICH6_GPIO_CNTL 0x4c
 #define ICH6_GPIO_EN   0x10
 
-/*
- * ICH4, ICH4-M, ICH5, ICH5-M ACPI: Three IO regions pointed to by longwords at
- *  0x40 (128 bytes of ACPI, GPIO & TCO registers)
- *  0x58 (64 bytes of GPIO I/O space)
+/**
+ * @brief 登记 ICH4/ICH5 LPC 的 ACPI 与 GPIO I/O 区间
+ *
+ * @details 读取 ACPI 控制寄存器，使能位置位时把 PMBASE 起的 128 字节
+ *          登记为 ACPI/GPIO/TCO 区间；再读取 GPIO 控制寄存器，使能位置位
+ *          时把 GPIOBASE 起的 64 字节登记为 GPIO 区间。低端遗留端口是否
+ *          冲突无法判定，由 pci_claim_resource() 的结果决定。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_ich4_lpc_acpi(struct pci_dev *dev)
 {
@@ -628,6 +755,16 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801DB_12, qu
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801EB_0, quirk_ich4_lpc_acpi);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ESB_1, quirk_ich4_lpc_acpi);
 
+/**
+ * @brief 登记 ICH6 及以上 LPC 的 ACPI 与 GPIO I/O 区间
+ *
+ * @details 与 ICH4 逻辑相同，只是使能位改为 ICH6 定义的位：ACPI 控制
+ *          寄存器 bit7 控制 128 字节 ACPI/GPIO/TCO 区间，GPIO 控制寄存器
+ *          bit4 控制 64 字节 GPIO 区间。
+ *
+ * @param[in,out] dev 目标 PCI 设备
+ */
+
 static void ich6_lpc_acpi_gpio(struct pci_dev *dev)
 {
     uint8_t enable;
@@ -644,6 +781,20 @@ static void ich6_lpc_acpi_gpio(struct pci_dev *dev)
         quirk_io_region(dev, ICH6_GPIOBASE, 64, PCI_BRIDGE_RESOURCES + 1, "ICH6 GPIO");
     }
 }
+
+/**
+ * @brief 打印 ICH6 LPC 通用 I/O 译码区间
+ *
+ * @details 读取 reg 处的双字，bit0 为 0 表示未启用。基址取 bit15 到
+ *          bit2，按尺寸对齐后打印。dynsize 非 0 时实际尺寸由其他寄存器
+ *          决定，此处仅按 16 字节近似；否则按 128 字节计算。当前只打印，
+ *          不占用资源。
+ *
+ * @param[in] dev     目标 PCI 设备
+ * @param[in] reg     配置寄存器偏移
+ * @param[in] name    资源名称
+ * @param[in] dynsize 非 0 表示尺寸需动态判定
+ */
 
 static void ich6_lpc_generic_decode(struct pci_dev *dev, unsigned reg, const char *name, int dynsize)
 {
@@ -677,6 +828,15 @@ static void ich6_lpc_generic_decode(struct pci_dev *dev, unsigned reg, const cha
     dev_info(&dev->dev, "%s PIO at %04x-%04x\n", name, base, base + size - 1);
 }
 
+/**
+ * @brief 初始化 ICH6 LPC 的 ACPI/GPIO 与通用译码信息
+ *
+ * @details 先调用共享的 ICH6 ACPI/GPIO 登记例程，再解析偏移 0x84 与 0x88
+ *          两个通用 I/O 译码寄存器，后者尺寸需动态判定。
+ *
+ * @param[in,out] dev 目标 PCI 设备
+ */
+
 static void quirk_ich6_lpc(struct pci_dev *dev)
 {
     /* Shared ACPI/GPIO decode with all ICH6+ */
@@ -689,6 +849,18 @@ static void quirk_ich6_lpc(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH6_0, quirk_ich6_lpc);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH6_1, quirk_ich6_lpc);
+
+/**
+ * @brief 打印 ICH7 及以上 LPC 通用 I/O 译码区间
+ *
+ * @details 读取 reg 处的双字，bit0 为 0 表示未启用。基址取 bit15 到
+ *          bit2，掩码取 bit23 到 bit18 并补上低两位，随后打印基址与掩码。
+ *          当前只打印，不占用资源。
+ *
+ * @param[in] dev  目标 PCI 设备
+ * @param[in] reg  配置寄存器偏移
+ * @param[in] name 资源名称
+ */
 
 static void ich7_lpc_generic_decode(struct pci_dev *dev, unsigned reg, const char *name)
 {
@@ -714,7 +886,14 @@ static void ich7_lpc_generic_decode(struct pci_dev *dev, unsigned reg, const cha
     dev_info(&dev->dev, "%s PIO at %04x (mask %04x)\n", name, base, mask);
 }
 
-/* ICH7-10 has the same common LPC generic IO decode registers */
+/**
+ * @brief 初始化 ICH7 到 ICH10 LPC 的译码信息
+ *
+ * @details 先调用共享的 ICH6 ACPI/GPIO 登记例程，再依次解析偏移 0x84、
+ *          0x88、0x8c、0x90 四个 ICH7 及以上通用 I/O 译码寄存器。
+ *
+ * @param[in,out] dev 目标 PCI 设备
+ */
 static void quirk_ich7_lpc(struct pci_dev *dev)
 {
     /* We share the common ACPI/GPIO decode with ICH6 */
@@ -741,9 +920,13 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH9_7, quirk_
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH9_8, quirk_ich7_lpc);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH10_1, quirk_ich7_lpc);
 
-/*
- * VIA ACPI: One IO region pointed to by longword at
- *  0x48 or 0x20 (256 bytes of ACPI registers)
+/**
+ * @brief 登记 VIA VT82C586 的 ACPI I/O 区间
+ *
+ * @details 仅当版本号 bit4 置位时，把偏移 0x48 描述的 256 字节区间登记为
+ *          桥资源槽中的 ACPI 区间。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_vt82c586_acpi(struct pci_dev *dev)
 {
@@ -754,11 +937,14 @@ static void quirk_vt82c586_acpi(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_82C586_3, quirk_vt82c586_acpi);
 
-/*
- * VIA VT82C686 ACPI: Three IO region pointed to by (long)words at
- *  0x48 (256 bytes of ACPI registers)
- *  0x70 (128 bytes of hardware monitoring register)
- *  0x90 (16 bytes of SMB registers)
+/**
+ * @brief 登记 VIA VT82C686 的 ACPI、硬件监控与 SMB I/O 区间
+ *
+ * @details 先按 VT82C586 的规则登记 ACPI 区间，再把偏移 0x70 描述的
+ *          128 字节区间登记为硬件监控、0x90 描述的 16 字节区间登记为
+ *          SMB。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_vt82c686_acpi(struct pci_dev *dev)
 {
@@ -771,10 +957,13 @@ static void quirk_vt82c686_acpi(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_82C686_4, quirk_vt82c686_acpi);
 
-/*
- * VIA VT8235 ISA Bridge: Two IO regions pointed to by words at
- *  0x88 (128 bytes of power management registers)
- *  0xd0 (16 bytes of SMB registers)
+/**
+ * @brief 登记 VIA VT8235 的电源管理与 SMB I/O 区间
+ *
+ * @details 把偏移 0x88 描述的 128 字节区间登记为桥资源槽中的电源管理
+ *          区间，偏移 0xd0 描述的 16 字节区间登记为 SMB 区间。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_vt8235_acpi(struct pci_dev *dev)
 {
@@ -784,9 +973,14 @@ static void quirk_vt8235_acpi(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8235, quirk_vt8235_acpi);
 
-/*
- * TI XIO2000a PCIe-PCI Bridge erroneously reports it supports fast back-to-back:
- *  Disable fast back-to-back on the secondary bus segment
+/**
+ * @brief 关闭 TI XIO2000a 下游设备的快速背靠背传输
+ *
+ * @details 该桥错误地声明支持快速背靠背事务，函数遍历其 subordinate
+ *          总线上的设备，把命令寄存器中的 PCI_COMMAND_FAST_BACK 位清除，
+ *          避免不支持的传输模式。
+ *
+ * @param[in] dev 目标 PCIe 转 PCI 桥
  */
 static void quirk_xio2000a(struct pci_dev *dev)
 {
@@ -810,12 +1004,14 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_TI, PCI_DEVICE_ID_TI_XIO2000A, quirk_xio20
 
 #include <asm/io_apic.h>
 
-/*
- * VIA 686A/B: If an IO-APIC is active, we need to route all on-chip
- * devices to the external APIC.
+/**
+ * @brief 把 VIA 686 的片上中断路由到外部 APIC
  *
- * TODO: When we have device-specific interrupt routers,
- * this code will go away from quirks.
+ * @details 系统存在 I/O APIC 时向配置偏移 0x58 写入 0x1f，把 4 到 0 号
+ *          片上中断源全部路由到外部 APIC；没有 I/O APIC 时写 0 关闭路由。
+ *          同时按结果打印启用或禁用信息。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_via_ioapic(struct pci_dev *dev)
 {
@@ -836,11 +1032,13 @@ static void quirk_via_ioapic(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_82C686, quirk_via_ioapic);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_82C686, quirk_via_ioapic);
 
-/*
- * VIA 8237: Some BIOSes don't set the 'Bypass APIC De-Assert Message' Bit.
- * This leads to doubled level interrupt rates.
- * Set this bit to get rid of cycle wastage.
- * Otherwise uncritical.
+/**
+ * @brief 打开 VIA 8237 的 APIC 去断言旁路
+ *
+ * @details 读取偏移 0x5B，若 BYPASS_APIC_DEASSERT 位未置位则写入置位后的
+ *          值并打印提示，避免电平中断被重复触发而浪费总线周期。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_via_vt8237_bypass_apic_deassert(struct pci_dev *dev)
 {
@@ -858,14 +1056,14 @@ static void quirk_via_vt8237_bypass_apic_deassert(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8237, quirk_via_vt8237_bypass_apic_deassert);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8237, quirk_via_vt8237_bypass_apic_deassert);
 
-/*
- * The AMD io apic can hang the box when an apic irq is masked.
- * We check all revs >= B0 (yet not in the pre production!) as the bug
- * is currently marked NoFix
+/**
+ * @brief 提示 AMD 7410 可能受勘误 22 影响
  *
- * We have multiple reports of hangs with this chipset that went away with
- * noapic specified. For the moment we assume it's the erratum. We may be wrong
- * of course. However the advice is demonstrably good even if so..
+ * @details 版本号不小于 0x02 时打印警告，说明 I/O APIC 在屏蔽中断时可能
+ *          挂死系统，并建议在不稳定时使用 noapic 启动参数。该勘误被标为
+ *          不修复，函数不做寄存器改动。
+ *
+ * @param[in] dev 目标 PCI 设备
  */
 static void quirk_amd_ioapic(struct pci_dev *dev)
 {
@@ -877,6 +1075,15 @@ static void quirk_amd_ioapic(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_VIPER_7410, quirk_amd_ioapic);
 
+/**
+ * @brief 识别需要读改写规避的 SiS 中断控制器
+ *
+ * @details 若设备位于 0 号总线的 0 号功能，则置全局 sis_apic_bug，供
+ *          I/O APIC 访问路径改用读改写方式避免丢失写入。
+ *
+ * @param[in] dev 目标 PCI 设备
+ */
+
 static void quirk_ioapic_rmw(struct pci_dev *dev)
 {
     if (dev->devfn == 0 && dev->bus->number == 0) {
@@ -887,9 +1094,14 @@ static void quirk_ioapic_rmw(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_SI, PCI_ANY_ID, quirk_ioapic_rmw);
 #endif /* CONFIG_X86_IO_APIC */
 
-/*
- * Some settings of MMRBC can lead to data corruption so block changes.
- * See AMD 8131 HyperTransport PCI-X Tunnel Revision Guide
+/**
+ * @brief 禁止 AMD 8131 早期版本修改 MMRBC
+ *
+ * @details 桥存在下级总线且版本号不大于 0x12 时，在子总线标志中置
+ *          PCI_BUS_FLAGS_NO_MMRBC，阻止后续代码更改 MMRBC 设置以避免
+ *          数据损坏。
+ *
+ * @param[in,out] dev 目标 PCI 桥
  */
 static void quirk_amd_8131_mmrbc(struct pci_dev *dev)
 {
@@ -901,13 +1113,13 @@ static void quirk_amd_8131_mmrbc(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_8131_BRIDGE, quirk_amd_8131_mmrbc);
 
-/*
- * FIXME: it is questionable that quirk_via_acpi
- * is needed.  It shows up as an ISA bridge, and does not
- * support the PCI_INTERRUPT_LINE register at all.  Therefore
- * it seems like setting the pci_dev's 'irq' to the
- * value of the ACPI SCI interrupt is only done for convenience.
- *  -jgarzik
+/**
+ * @brief 用 ACPI SCI 编号修正 VIA ACPI 设备的中断号
+ *
+ * @details 该设备不支持 PCI_INTERRUPT_LINE，SCI 中断号实际位于配置偏移
+ *          0x42 的低 4 位。读取后若为非 0 且不等于 2，则写入 d->irq。
+ *
+ * @param[in,out] d 目标 VIA ACPI 设备
  */
 static void quirk_via_acpi(struct pci_dev *d)
 {
@@ -931,6 +1143,16 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_82C686_4, quirk_vi
  */
 
 static int via_vlink_dev_lo = -1, via_vlink_dev_hi = 18;
+
+/**
+ * @brief 记录 VIA 南桥的 VLink 内部设备号范围
+ *
+ * @details 按设备 ID 设定全局 via_vlink_dev_lo/hi：82C686 的所有子设备
+ *          与桥同槽位，因此上下限都取该槽位号；8237/8237A 下限为 15，
+ *          8235 为 16，8231 与 8233 系列为 17，上限保持默认 18。
+ *
+ * @param[in] dev 目标 VIA 南桥
+ */
 
 static void quirk_via_bridge(struct pci_dev *dev)
 {
@@ -959,6 +1181,8 @@ static void quirk_via_bridge(struct pci_dev *dev)
         case PCI_DEVICE_ID_VIA_8233C_0:
             via_vlink_dev_lo = 17;
             break;
+        default:
+            break;
     }
 }
 
@@ -972,16 +1196,14 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8237, quirk_via_br
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8237A, quirk_via_bridge);
 
 /**
- *  quirk_via_vlink     -   VIA VLink IRQ number update
- *  @dev: PCI device
+ * @brief 为重定向到 PIC 的 VIA 内部设备补写中断线寄存器
  *
- *  If the device we are dealing with is on a PIC IRQ we need to
- *  ensure that the IRQ line register which usually is not relevant
- *  for PCI cards, is actually written so that interrupts get sent
- *  to the right place.
- *  We only do this on systems where a VIA south bridge was detected,
- *  and only for VIA devices on the motherboard (see quirk_via_bridge
- *  above).
+ * @details 未检测到 VLink（via_vlink_dev_lo 为 -1）时返回。中断号不在
+ *          1 到 15 范围内时返回；设备必须位于 0 号总线且槽位号处于 VLink
+ *          记录范围内才继续。若 dev->irq 与配置寄存器中的中断线不同，
+ *          延时后把正确值写回 PCI_INTERRUPT_LINE 并打印修正信息。
+ *
+ * @param[in] dev 目标 PCI 设备
  */
 
 static void quirk_via_vlink(struct pci_dev *dev)
@@ -1019,11 +1241,13 @@ static void quirk_via_vlink(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_ENABLE(PCI_VENDOR_ID_VIA, PCI_ANY_ID, quirk_via_vlink);
 
-/*
- * VIA VT82C598 has its device ID settable and many BIOSes
- * set it to the ID of VT82C597 for backward compatibility.
- * We need to switch it off to be able to recognize the real
- * type of the chip.
+/**
+ * @brief 关闭 VT82C598 的兼容设备 ID 以读出真实型号
+ *
+ * @details 向配置偏移 0xfc 写 0 关闭可编程设备 ID 的兼容映射，再重新读取
+ *          PCI_DEVICE_ID 写回 dev->device。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_vt82c598_id(struct pci_dev *dev)
 {
@@ -1033,11 +1257,13 @@ static void quirk_vt82c598_id(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_82C597_0, quirk_vt82c598_id);
 
-/*
- * CardBus controllers have a legacy base address that enables them
- * to respond as i82365 pcmcia controllers.  We don't want them to
- * do this even if the Linux CardBus driver is not loaded, because
- * the Linux i82365 driver does not (and should not) handle CardBus.
+/**
+ * @brief 清除 CardBus 控制器的 legacy 模式基址
+ *
+ * @details 把 PCI_CB_LEGACY_MODE_BASE 写 0，禁止控制器以 i82365 PCMCIA
+ *          控制器身份响应，避免与 CardBus 驱动之外的代码冲突。
+ *
+ * @param[in] dev 目标 CardBus 控制器
  */
 static void quirk_cardbus_legacy(struct pci_dev *dev)
 {
@@ -1047,12 +1273,14 @@ static void quirk_cardbus_legacy(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_CLASS_FINAL(PCI_ANY_ID, PCI_ANY_ID, PCI_CLASS_BRIDGE_CARDBUS, 8, quirk_cardbus_legacy);
 DECLARE_PCI_FIXUP_CLASS_RESUME_EARLY(PCI_ANY_ID, PCI_ANY_ID, PCI_CLASS_BRIDGE_CARDBUS, 8, quirk_cardbus_legacy);
 
-/*
- * Following the PCI ordering rules is optional on the AMD762. I'm not
- * sure what the designers were smoking but let's not inhale...
+/**
+ * @brief 补开 AMD 762 的 PCI 顺序规则
  *
- * To be fair to AMD, it follows the spec by default, its BIOS people
- * who turn it off!
+ * @details 读取偏移 0x4C，若 bit1 与 bit2 未同时置位，则置位二者并打印
+ *          告警，再读取 0x84 置上 bit23（该模式要求），恢复符合 PCI 规范
+ *          的排序行为。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_amd_ordering(struct pci_dev *dev)
 {
@@ -1072,12 +1300,14 @@ static void quirk_amd_ordering(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_FE_GATE_700C, quirk_amd_ordering);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_FE_GATE_700C, quirk_amd_ordering);
 
-/*
- *  DreamWorks provided workaround for Dunord I-3000 problem
+/**
+ * @brief 为 Dunord I-3000 预留更大的 BAR1 空间
  *
- *  This card decodes and responds to addresses not apparently
- *  assigned to it. We force a larger allocation to ensure that
- *  nothing gets put too close to it.
+ * @details 该卡会译码未分配给它的地址，因此把 BAR1 改为 0 到 0xffffff 的
+ *          16MB 区间并置 IORESOURCE_UNSET，保证重新分配时与相邻设备保持
+ *          足够距离。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_dunord(struct pci_dev *dev)
 {
@@ -1090,11 +1320,14 @@ static void quirk_dunord(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_DUNORD, PCI_DEVICE_ID_DUNORD_I3000, quirk_dunord);
 
-/*
- * i82380FB mobile docking controller: its PCI-to-PCI bridge
- * is subtractive decoding (transparent), and does indicate this
- * in the ProgIf. Unfortunately, the ProgIf value is wrong - 0x80
- * instead of 0x01.
+/**
+ * @brief 把编程接口错误的桥标记为透明译码
+ *
+ * @details i82380FB 等桥的 ProgIf 被写成 0x80 而非规范要求的 0x01，函数
+ *          直接置 dev->transparent，使资源分配按 subtractive decode
+ *          处理。
+ *
+ * @param[in,out] dev 目标 PCI 桥
  */
 static void quirk_transparent_bridge(struct pci_dev *dev)
 {
@@ -1104,11 +1337,13 @@ static void quirk_transparent_bridge(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82380FB, quirk_transparent_bridge);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_TOSHIBA, 0x605, quirk_transparent_bridge);
 
-/*
- * Common misconfiguration of the MediaGX/Geode PCI master that will
- * reduce PCI bandwidth from 70MB/s to 25MB/s.  See the GXM/GXLV/GX1
- * datasheets found at http://www.national.com/analog for info on what
- * these bits do.  <christer@weinigel.se>
+/**
+ * @brief 修正 MediaGX/Geode PCI 主设备的从设备断开边界
+ *
+ * @details 读取偏移 0x41，若 bit1 置位会显著降低 PCI 带宽，则清除该位、
+ *          写回并打印修正信息。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_mediagx_master(struct pci_dev *dev)
 {
@@ -1126,10 +1361,13 @@ static void quirk_mediagx_master(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_CYRIX, PCI_DEVICE_ID_CYRIX_PCI_MASTER, quirk_mediagx_master);
 DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_CYRIX, PCI_DEVICE_ID_CYRIX_PCI_MASTER, quirk_mediagx_master);
 
-/*
- *  Ensure C0 rev restreaming is off. This is normally done by
- *  the BIOS but in the odd case it is not the results are corruption
- *  hence the presence of a Linux check
+/**
+ * @brief 关闭 450NX C0 版本的 PCI 重流
+ *
+ * @details 仅版本号 0x04 的设备需要处理；读取偏移 0x40，若 bit6 置位则
+ *          清除并写回，避免未关闭重流导致的数据损坏。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
  */
 static void quirk_disable_pxb(struct pci_dev *pdev)
 {
@@ -1150,6 +1388,16 @@ static void quirk_disable_pxb(struct pci_dev *pdev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82454NX, quirk_disable_pxb);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82454NX, quirk_disable_pxb);
+
+/**
+ * @brief 把 AMD SATA 控制器的 IDE 模式切换为 AHCI 模式
+ *
+ * @details 读取 class 设备字段，值为 0x01（IDE）时临时打开配置偏移 0x40
+ *          的 bit0，写入偏移 0x9 与 0xa 切换到 AHCI，再恢复原 0x40 值，
+ *          最后把 class 改为 SATA AHCI 并打印提示。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
+ */
 
 static void quirk_amd_ide_mode(struct pci_dev *pdev)
 {
@@ -1179,8 +1427,13 @@ DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_HUDSON2_SATA
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_AMD, 0x7900, quirk_amd_ide_mode);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_AMD, 0x7900, quirk_amd_ide_mode);
 
-/*
- *  Serverworks CSB5 IDE does not fully support native mode
+/**
+ * @brief 关闭 ServerWorks CSB5 IDE 的本地模式位
+ *
+ * @details 读取编程接口寄存器，若包含本地模式相关位则清除，并同步清除
+ *          dev->class 中的对应位后写回，交由 PCI 资源层重新处理。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
  */
 static void quirk_svwks_csb5ide(struct pci_dev *pdev)
 {
@@ -1197,8 +1450,14 @@ static void quirk_svwks_csb5ide(struct pci_dev *pdev)
 
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_SERVERWORKS, PCI_DEVICE_ID_SERVERWORKS_CSB5IDE, quirk_svwks_csb5ide);
 
-/*
- *  Intel 82801CAM ICH3-M datasheet says IDE modes must be the same
+/**
+ * @brief 强制 ICH3-M 的两个 IDE 通道使用相同模式
+ *
+ * @details 当主/从通道模式位不一致时，清除两个模式位、同步修正
+ *          dev->class 并写回，使控制器退回 legacy 模式，符合芯片数据手册
+ *          要求。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
  */
 static void quirk_ide_samemode(struct pci_dev *pdev)
 {
@@ -1216,8 +1475,13 @@ static void quirk_ide_samemode(struct pci_dev *pdev)
 
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801CA_10, quirk_ide_samemode);
 
-/*
- * Some ATA devices break if put into D3
+/**
+ * @brief 禁止旧式 ATA 设备进入 D3 电源状态
+ *
+ * @details 在 dev_flags 中置 PCI_DEVICE_FLAGS_NO_D3，避免部分 ATA 控制器
+ *          进入 D3 后无法恢复。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
  */
 
 static void quirk_no_ata_d3(struct pci_dev *pdev)
@@ -1234,8 +1498,13 @@ DECLARE_PCI_FIXUP_CLASS_EARLY(PCI_VENDOR_ID_AL, PCI_ANY_ID, PCI_CLASS_STORAGE_ID
    occur when mode detecting */
 DECLARE_PCI_FIXUP_CLASS_EARLY(PCI_VENDOR_ID_VIA, PCI_ANY_ID, PCI_CLASS_STORAGE_IDE, 8, quirk_no_ata_d3);
 
-/* This was originally an Alpha specific thing, but it really fits here.
- * The i82375 PCI/EISA bridge appears as non-classified. Fix that.
+/**
+ * @brief 修正 i82375 PCI/EISA 桥的未分类 class
+ *
+ * @details 该桥在配置空间中显示为未分类设备，函数把 class 改为
+ *          PCI_CLASS_BRIDGE_EISA，使其被正确识别。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_eisa_bridge(struct pci_dev *dev)
 {
@@ -1271,6 +1540,17 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82375, quirk_e
  */
 static int asus_hides_smbus;
 
+/**
+ * @brief 识别隐藏 SMBus 的 ASUS/HP 等主板
+ *
+ * @details 该 quirk 自身不直接改寄存器，而是作为两步修正的触发点：按
+ *          子系统厂商与设备 ID 匹配已知主板型号（ASUS、HP、Samsung、
+ *          Compaq 等），命中后把全局 asus_hides_smbus 置 1，后续 LPC
+ *          桥 quirk 据此打开被隐藏的 SMBus 设备。
+ *
+ * @param[in] dev 宿主桥或板载显示/USB 控制器
+ */
+
 static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
 {
     if (unlikely(dev->subsystem_vendor == PCI_VENDOR_ID_ASUSTEK)) {
@@ -1281,6 +1561,8 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
                 case 0x8088: /* P4B533 */
                 case 0x1626: /* L3C notebook */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82845G_HB) {
             switch (dev->subsystem_device) {
@@ -1288,21 +1570,29 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
                 case 0x80b2: /* P4PE */
                 case 0x8093: /* P4B533-V */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82850_HB) {
             switch (dev->subsystem_device) {
                 case 0x8030: /* P4T533 */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_7205_0) {
             switch (dev->subsystem_device) {
                 case 0x8070: /* P4G8X Deluxe */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_E7501_MCH) {
             switch (dev->subsystem_device) {
                 case 0x80c9: /* PU-DLS */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82855GM_HB) {
             switch (dev->subsystem_device) {
@@ -1310,23 +1600,31 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
                 case 0x1821: /* M5N notebook */
                 case 0x1897: /* A6L notebook */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82855PM_HB) {
             switch (dev->subsystem_device) {
                 case 0x184b: /* W1N notebook */
                 case 0x186a: /* M6Ne notebook */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82865_HB) {
             switch (dev->subsystem_device) {
                 case 0x80f2: /* P4P800-X */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82915GM_HB) {
             switch (dev->subsystem_device) {
                 case 0x1882: /* M6V notebook */
                 case 0x1977: /* A6VA notebook */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         }
     } else if (unlikely(dev->subsystem_vendor == PCI_VENDOR_ID_HP)) {
@@ -1335,6 +1633,8 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
                 case 0x088C: /* HP Compaq nc8000 */
                 case 0x0890: /* HP Compaq nc6000 */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82865_HB) {
             switch (dev->subsystem_device) {
@@ -1342,11 +1642,15 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
                 case 0x12bd: /* HP D530 */
                 case 0x006a: /* HP Compaq nx9500 */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82875_HB) {
             switch (dev->subsystem_device) {
                 case 0x12bf: /* HP xw4100 */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         }
     } else if (unlikely(dev->subsystem_vendor == PCI_VENDOR_ID_SAMSUNG)) {
@@ -1354,6 +1658,8 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
             switch (dev->subsystem_device) {
                 case 0xC00C: /* Samsung P35 notebook */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         }
     } else if (unlikely(dev->subsystem_vendor == PCI_VENDOR_ID_COMPAQ)) {
@@ -1361,6 +1667,8 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
             switch (dev->subsystem_device) {
                 case 0x0058: /* Compaq Evo N620c */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82810_IG3) {
             switch (dev->subsystem_device) {
@@ -1369,6 +1677,8 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
                      * subvendor/subdevice IDs, therefore checking
                      * its on-board VGA controller */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82801DB_2) {
             switch (dev->subsystem_device) {
@@ -1381,6 +1691,8 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
                      * inserted, therefore checking USB UHCI
                      * Controller #1 */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         } else if (dev->device == PCI_DEVICE_ID_INTEL_82815_CGC) {
             switch (dev->subsystem_device) {
@@ -1389,6 +1701,8 @@ static void asus_hides_smbus_hostbridge(struct pci_dev *dev)
                      * subvendor/subdevice IDs, therefore checking
                      * its on-board VGA controller */
                     asus_hides_smbus = 1;
+                default:
+                    break;
             }
         }
     }
@@ -1408,6 +1722,16 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82915GM_HB, as
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82810_IG3, asus_hides_smbus_hostbridge);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801DB_2, asus_hides_smbus_hostbridge);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82815_CGC, asus_hides_smbus_hostbridge);
+
+/**
+ * @brief 打开被主板隐藏的 i801 SMBus 设备
+ *
+ * @details 未命中已知主板（asus_hides_smbus 为 0）时返回。读取 LPC 桥
+ *          偏移 0xF2，若 bit3 置位则清除并回读确认；仍置位时打印“继续
+ *          躲藏”提示，否则打印已启用信息。
+ *
+ * @param[in,out] dev 目标 LPC 桥
+ */
 
 static void asus_hides_smbus_lpc(struct pci_dev *dev)
 {
@@ -1449,6 +1773,16 @@ DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82801EB_
 /* It appears we just have one such device. If not, we have a warning */
 static void __iomem *asus_rcba_base;
 
+/**
+ * @brief 挂起时为 ICH6 SMBus 修正映射 RCBA 空间
+ *
+ * @details 未命中已知主板时返回。若 asus_rcba_base 已存在则告警，随后从
+ *          偏移 0xF0 读取 RCBA 基址，按 16KB 对齐映射 0x4000 字节，映射
+ *          结果留待恢复阶段使用。
+ *
+ * @param[in] dev 目标 LPC 桥
+ */
+
 static void asus_hides_smbus_lpc_ich6_suspend(struct pci_dev *dev)
 {
     uint32_t rcba;
@@ -1468,6 +1802,15 @@ static void asus_hides_smbus_lpc_ich6_suspend(struct pci_dev *dev)
     }
 }
 
+/**
+ * @brief 恢复早期阶段清除 ICH6 的功能禁用位
+ *
+ * @details 未命中主板或 RCBA 未映射时返回；否则在 RCBA 偏移 0x3418 的
+ *          功能禁用寄存器中清除 bit3，重新使能 SMBus 设备。
+ *
+ * @param[in] dev 目标 LPC 桥
+ */
+
 static void asus_hides_smbus_lpc_ich6_resume_early(struct pci_dev *dev)
 {
     uint32_t val;
@@ -1481,6 +1824,15 @@ static void asus_hides_smbus_lpc_ich6_resume_early(struct pci_dev *dev)
     writel(val & 0xFFFFFFF7, asus_rcba_base + 0x3418); /* enable the SMBus device */
 }
 
+/**
+ * @brief 恢复阶段解除 RCBA 映射
+ *
+ * @details 未命中主板或 RCBA 未映射时返回；否则 iounmap 映射并清空
+ *          asus_rcba_base，同时打印 SMBus 已启用信息。
+ *
+ * @param[in] dev 目标 LPC 桥
+ */
+
 static void asus_hides_smbus_lpc_ich6_resume(struct pci_dev *dev)
 {
     if (likely(!asus_hides_smbus || !asus_rcba_base)) {
@@ -1491,6 +1843,15 @@ static void asus_hides_smbus_lpc_ich6_resume(struct pci_dev *dev)
     asus_rcba_base = NULL;
     dev_info(&dev->dev, "Enabled ICH6/i801 SMBus device\n");
 }
+
+/**
+ * @brief 一次性完成 ICH6 SMBus 的挂起、恢复与解除映射
+ *
+ * @details 用于初始扫描阶段：依次调用挂起、恢复早期与恢复三个步骤，使
+ *          设备在扫描时立即打开 SMBus 而不必等待真实电源状态迁移。
+ *
+ * @param[in] dev 目标 LPC 桥
+ */
 
 static void asus_hides_smbus_lpc_ich6(struct pci_dev *dev)
 {
@@ -1504,8 +1865,13 @@ DECLARE_PCI_FIXUP_SUSPEND(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH6_1, asus_
 DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH6_1, asus_hides_smbus_lpc_ich6_resume);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ICH6_1, asus_hides_smbus_lpc_ich6_resume_early);
 
-/*
- * SiS 96x south bridge: BIOS typically hides SMBus device...
+/**
+ * @brief 打开被 BIOS 隐藏的 SiS 96x SMBus 设备
+ *
+ * @details 读取偏移 0x77，bit4 置位表示 SMBus 被隐藏；清除该位写回并
+ *          打印启用信息。
+ *
+ * @param[in,out] dev 目标 SiS 南桥
  */
 static void quirk_sis_96x_smbus(struct pci_dev *dev)
 {
@@ -1537,6 +1903,17 @@ DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_SI, PCI_DEVICE_ID_SI_LPC, quirk_sis
  */
 #define SIS_DETECT_REGISTER 0x40
 
+/**
+ * @brief 处理伪装成 85C503/5513 的 SiS 96x 南桥
+ *
+ * @details 先在检测寄存器中置上 bit6 让设备暴露真实 ID，再读取设备 ID；
+ *          若不属于 0x0960 系列且不是 0x0018，则恢复检测寄存器原值并
+ *          返回。确认是 96x 后更新 dev->device 并手工调用
+ *          quirk_sis_96x_smbus()，避免依赖 quirk 的注册顺序。
+ *
+ * @param[in,out] dev 目标 SiS 南桥
+ */
+
 static void quirk_sis_503(struct pci_dev *dev)
 {
     uint8_t  reg;
@@ -1563,11 +1940,14 @@ static void quirk_sis_503(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SI, PCI_DEVICE_ID_SI_503, quirk_sis_503);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_SI, PCI_DEVICE_ID_SI_503, quirk_sis_503);
 
-/*
- * On ASUS A8V and A8V Deluxe boards, the onboard AC97 audio controller
- * and MC97 modem controller are disabled when a second PCI soundcard is
- * present. This patch, tweaking the VT8237 ISA bridge, enables them.
- * -- bjd
+/**
+ * @brief 打开 ASUS A8V 主板上被隐藏的 AC97/MC97 设备
+ *
+ * @details 仅在设备为 ASUS 子系统且为 VT8237 时继续。读取偏移 0x50，若
+ *          bit6 或 bit7 置位则清除并回读：仍置位时打印“继续躲藏”提示，
+ *          否则打印已启用信息。
+ *
+ * @param[in,out] dev 目标 LPC 桥
  */
 static void asus_hides_ac97_lpc(struct pci_dev *dev)
 {
@@ -1603,10 +1983,17 @@ DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8237, asus_h
 
 #if defined(CONFIG_ATA) || defined(CONFIG_ATA_MODULE)
 
-/*
- *  If we are using libata we can drive this chip properly but must
- *  do this early on to make the additional device appear during
- *  the PCI scanning.
+/**
+ * @brief 按型号重配 JMicron ATA 控制器的功能与 class
+ *
+ * @details 只处理功能 0。读取偏移 0x40 与 0x80 的配置字，先清掉功能与
+ *          模式相关位，再按具体型号设置：单口/双口 SATA 型号强制单功能
+ *          AHCI；365/366 额外重定向第二个 PATA 端口，并与 361/363/369
+ *          一样启用双功能模式（功能 0 为 AHCI、功能 1 为 IDE）；368 则
+ *          保持单功能 IDE 模式。写回后重新读取头部类型与 class，使扫描
+ *          代码看到修正后的功能布局。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
  */
 static void quirk_jmicron_ata(struct pci_dev *pdev)
 {
@@ -1650,6 +2037,8 @@ static void quirk_jmicron_ata(struct pci_dev *pdev)
             /* The controller should be in single function IDE mode */
             conf1 |= 0x00C00000; /* Set 22, 23 */
             break;
+        default:
+            break;
     }
 
     pci_write_config_dword(pdev, 0x40, conf1);
@@ -1686,6 +2075,16 @@ DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_JMICRON, PCI_DEVICE_ID_JMICRON_JMB3
 #endif
 
 #ifdef CONFIG_X86_IO_APIC
+/**
+ * @brief 清理 Alder 平台 IO APIC 的异常 BAR
+ *
+ * @details 仅处理 class 为 0xff00 的设备。BAR0 指向 I/O APIC，已被固定
+ *          映射占用，函数在区间有效时把它插入 iomem 资源树，避免被再次
+ *          分配；其余 5 个 BAR 内容无意义，直接清零。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
+ */
+
 static void quirk_alder_ioapic(struct pci_dev *pdev)
 {
     int i;
@@ -1711,6 +2110,14 @@ static void quirk_alder_ioapic(struct pci_dev *pdev)
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_EESSC, quirk_alder_ioapic);
 #endif
 
+/**
+ * @brief 关闭 Intel PCIe 内存控制器中枢的 MSI
+ *
+ * @details 调用 pci_msi_off() 并置 no_msi，避免这些设备使用 MSI 中断。
+ *
+ * @param[in,out] pdev 目标 PCI 设备
+ */
+
 static void quirk_pcie_mch(struct pci_dev *pdev)
 {
     pci_msi_off(pdev);
@@ -1721,9 +2128,13 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_E7520_MCH, quir
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_E7320_MCH, quirk_pcie_mch);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_E7525_MCH, quirk_pcie_mch);
 
-/*
- * It's possible for the MSI to get corrupted if shpc and acpi
- * are used together on certain PXH-based systems.
+/**
+ * @brief 关闭 PXH 桥的 MSI 以避免与 SHPC/ACPI 冲突
+ *
+ * @details 在特定 PXH 系统上 SHPC 与 ACPI 同时使用会破坏 MSI，因此调用
+ *          pci_msi_off()、置 no_msi 并打印告警。
+ *
+ * @param[in,out] dev 目标 PCI 设备
  */
 static void quirk_pcie_pxh(struct pci_dev *dev)
 {
@@ -1738,9 +2149,13 @@ DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_PXH_0, quirk_pc
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_PXH_1, quirk_pcie_pxh);
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_PXHV, quirk_pcie_pxh);
 
-/*
- * Some Intel PCI Express chipsets have trouble with downstream
- * device power management.
+/**
+ * @brief 修正 Intel PCIe 芯片组的下游设备电源管理行为
+ *
+ * @details 将全局 D3 延时调整为 120ms，并禁止设备进入 D1/D2 状态，
+ *          规避部分 Intel PCIe 芯片组与下游设备之间的电源管理兼容问题。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_intel_pcie_pm(struct pci_dev *dev)
 {
@@ -1771,11 +2186,14 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x260a, quirk_intel_pcie_pm);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x260b, quirk_intel_pcie_pm);
 
 #ifdef CONFIG_X86_IO_APIC
-/*
- * Boot interrupts on some chipsets cannot be turned off. For these chipsets,
- * remap the original interrupt in the linux kernel to the boot interrupt, so
- * that a PCI device's interrupt handler is installed on the boot interrupt
- * line instead.
+/**
+ * @brief 将中断重定向到 boot interrupt 线
+ *
+ * @details 部分芯片组的 boot interrupt 无法关闭；若未禁用 IO-APIC 修正
+ *          与中断重路由，则把设备的 irq_reroute_variant 设为 Intel 变体，
+ *          使中断处理程序安装在 boot interrupt 线上。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_reroute_to_boot_interrupts_intel(struct pci_dev *dev)
 {
@@ -1816,6 +2234,15 @@ DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_80332_1, quirk
 #define INTEL_6300_IOAPIC_ABAR      0x40
 #define INTEL_6300_DISABLE_BOOT_IRQ (1 << 14)
 
+/**
+ * @brief 关闭 Intel 6300ESB 的 IO-APIC boot interrupt 产生
+ *
+ * @details 在 ABAR 配置寄存器 0x40 中置位 bit14，禁止该芯片组
+ *          继续产生遗留 INTx boot interrupt。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void quirk_disable_intel_boot_interrupt(struct pci_dev *dev)
 {
     uint16_t pci_config_word;
@@ -1841,6 +2268,15 @@ DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_ESB_10, quirk_
 #define BC_HT1000_PIC_REGS_ENABLE (1 << 0)
 #define BC_HT1000_MAP_IDX         0xC00
 #define BC_HT1000_MAP_DATA        0xC01
+
+/**
+ * @brief 关闭 Broadcom HT-1000 的 boot interrupt
+ *
+ * @details 先使能 0x64 寄存器中的 PIC 寄存器映射，再通过索引/数据端口
+ *          依次将 IRQ 0x10..0x2f 的映射清零，最后恢复原寄存器值。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 static void quirk_disable_broadcom_boot_interrupt(struct pci_dev *dev)
 {
@@ -1880,6 +2316,15 @@ DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_SERVERWORKS, PCI_DEVICE_ID_SERVERWORKS_HT
 #define AMD_813X_REV_B1    0x12
 #define AMD_813X_REV_B2    0x13
 
+/**
+ * @brief 关闭 AMD 8131/8132 芯片组的 boot interrupt
+ *
+ * @details 清除 MISC 寄存器 0x40 的 NOIOAMODE 位；rev B1/B2 的 8131
+ *          已通过关闭该位修正 IO-APIC 模式，故跳过。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void quirk_disable_amd_813x_boot_interrupt(struct pci_dev *dev)
 {
     uint32_t pci_config_dword;
@@ -1906,6 +2351,15 @@ DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_8132_BRIDGE, quirk
 
 #define AMD_8111_PCI_IRQ_ROUTING 0x56
 
+/**
+ * @brief 关闭 AMD 8111 SMBus 控制器所在的 boot interrupt
+ *
+ * @details 读取 PCI IRQ 路由寄存器 0x56，若其非零则整体写 0，
+ *          使该芯片组不再产生 boot interrupt。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void quirk_disable_amd_8111_boot_interrupt(struct pci_dev *dev)
 {
     uint16_t pci_config_word;
@@ -1929,10 +2383,14 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_8111_SMBUS, quirk_d
 DECLARE_PCI_FIXUP_RESUME(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_8111_SMBUS, quirk_disable_amd_8111_boot_interrupt);
 #endif /* CONFIG_X86_IO_APIC */
 
-/*
- * Toshiba TC86C001 IDE controller reports the standard 8-byte BAR0 size
- * but the PIO transfers won't work if BAR0 falls at the odd 8 bytes.
- * Re-allocate the region if needed...
+/**
+ * @brief 修正 Toshiba TC86C001 IDE 控制器 BAR0 的地址对齐
+ *
+ * @details 该控制器声明 8 字节 BAR0，但若 BAR0 起始地址落在奇数 8 字节
+ *          边界上 PIO 传输会失败；此时将资源标记为未设置并强制 16 字节长度，
+ *          交由资源分配器重新分配。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_tc86c001_ide(struct pci_dev *dev)
 {
@@ -1947,12 +2405,14 @@ static void quirk_tc86c001_ide(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_TOSHIBA_2, PCI_DEVICE_ID_TOSHIBA_TC86C001_IDE, quirk_tc86c001_ide);
 
-/*
- * PLX PCI 9050 PCI Target bridge controller has an errata that prevents the
- * local configuration registers accessible via BAR0 (memory) or BAR1 (i/o)
- * being read correctly if bit 7 of the base address is set.
- * The BAR0 or BAR1 region may be disabled (size 0) or enabled (size 128).
- * Re-allocate the regions to a 256-byte boundary if necessary.
+/**
+ * @brief 修正 PLX PCI 9050 桥接器 BAR 的 bit7 问题
+ *
+ * @details rev 2 之前的芯片在 BAR 基址 bit7 置位时无法正确访问本地配置
+ *          寄存器；对长度为 0x80 且 bit7 为 1 的 BAR0/BAR1，将其资源
+ *          标记为未设置并改为 256 字节，由资源分配器重新分配。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_plx_pci9050(struct pci_dev *dev)
 {
@@ -1987,6 +2447,16 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_PLX, PCI_DEVICE_ID_PLX_9050, quirk_plx_pc
 DECLARE_PCI_FIXUP_HEADER(0x1402, 0x2000, quirk_plx_pci9050);
 DECLARE_PCI_FIXUP_HEADER(0x1402, 0x2600, quirk_plx_pci9050);
 
+/**
+ * @brief 修正 Netmos 多串口设备的类别码
+ *
+ * @details 这些多串口/并口组合设备即使带并口也被标识为 SERIAL，
+ *          会被串口驱动抢占；当子系统 ID 表明存在并口时，
+ *          将类别改为 COMMUNICATION_OTHER，交给 parport_serial 处理。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void quirk_netmos(struct pci_dev *dev)
 {
     uint32_t num_parallel = (dev->subsystem_device & 0xf0) >> 4;
@@ -2020,10 +2490,21 @@ static void quirk_netmos(struct pci_dev *dev)
                     num_parallel, num_serial);
                 dev->class = (PCI_CLASS_COMMUNICATION_OTHER << 8) | (dev->class & 0xff);
             }
+        default:
+            break;
     }
 }
 
 DECLARE_PCI_FIXUP_CLASS_HEADER(PCI_VENDOR_ID_NETMOS, PCI_ANY_ID, PCI_CLASS_COMMUNICATION_SERIAL, 8, quirk_netmos);
+
+/**
+ * @brief 关闭固件遗留开启的 Intel e100 网卡中断
+ *
+ * @details 仅处理 e100 系列设备：要求设备处于 D0 且内存空间已映射，
+ *          若 CSR 中命令寄存器高位为 0 则写 1，避免驱动加载前的中断风暴。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 static void quirk_e100_interrupt(struct pci_dev *dev)
 {
@@ -2097,9 +2578,13 @@ static void quirk_e100_interrupt(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_CLASS_FINAL(PCI_VENDOR_ID_INTEL, PCI_ANY_ID, PCI_CLASS_NETWORK_ETHERNET, 8, quirk_e100_interrupt);
 
-/*
- * The 82575 and 82598 may experience data corruption issues when transitioning
- * out of L0S.  To prevent this we need to disable L0S on the pci-e link
+/**
+ * @brief 禁用 Intel 82575/82598 链路的 L0S 电源状态
+ *
+ * @details 这些设备退出 L0S 时可能出现数据损坏，
+ *          调用 pci_disable_link_state() 关闭 L0S。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_disable_aspm_l0s(struct pci_dev *dev)
 {
@@ -2122,6 +2607,15 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x10f1, quirk_disable_aspm_l0s);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x10f4, quirk_disable_aspm_l0s);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x1508, quirk_disable_aspm_l0s);
 
+/**
+ * @brief 为 rev 1 的 NCR 53c810 补齐类别码
+ *
+ * @details 该类芯片未设置类别码，导致资源不会被重新映射；
+ *          若类别为 PCI_CLASS_NOT_DEFINED 则设为 STORAGE_SCSI。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void fixup_rev1_53c810(struct pci_dev *dev)
 {
     /* rev 1 ncr53c810 chips don't set the class at all which means
@@ -2136,7 +2630,14 @@ static void fixup_rev1_53c810(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_NCR, PCI_DEVICE_ID_NCR_53C810, fixup_rev1_53c810);
 
-/* Enable 1k I/O space granularity on the Intel P64H2 */
+/**
+ * @brief 启用 Intel P64H2 的 1KB I/O 空间粒度
+ *
+ * @details 读取 0x40 寄存器的 bit9，若已置位则设置 io_window_1k，
+ *          使后续 I/O 窗口按 1KB 粒度对齐。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 static void quirk_p64h2_1k_io(struct pci_dev *dev)
 {
     uint16_t en1k;
@@ -2151,9 +2652,13 @@ static void quirk_p64h2_1k_io(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x1460, quirk_p64h2_1k_io);
 
-/* Under some circumstances, AER is not linked with extended capabilities.
- * Force it to be linked by setting the corresponding control bit in the
- * config space.
+/**
+ * @brief 强制链接 NVIDIA CK804 的 AER 扩展能力
+ *
+ * @details 某些情况下 AER 未链接到扩展能力链；在配置空间 0xf41 中
+ *          置位 bit5，将其挂入扩展能力链。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_nvidia_ck804_pcie_aer_ext_cap(struct pci_dev *dev)
 {
@@ -2169,6 +2674,16 @@ static void quirk_nvidia_ck804_pcie_aer_ext_cap(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_CK804_PCIE, quirk_nvidia_ck804_pcie_aer_ext_cap);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_CK804_PCIE, quirk_nvidia_ck804_pcie_aer_ext_cap);
+
+/**
+ * @brief 关闭 VIA CX700 的 PCI 总线停泊与主设备读缓存
+ *
+ * @details 仅当总线上存在第二个（外置）VT6212L 时生效：清除 0x76 的
+ *          bit6 关闭总线停泊，并在 0x72 非零时清读缓存、将总线超时
+ *          设为 1x16 PCLK 并关闭读 FIFO 定时器，避免 USB2.0 丢包。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 static void quirk_via_cx700_pci_parking_caching(struct pci_dev *dev)
 {
@@ -2223,16 +2738,13 @@ static void quirk_via_cx700_pci_parking_caching(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, 0x324e, quirk_via_cx700_pci_parking_caching);
 
-/*
- * For Broadcom 5706, 5708, 5709 rev. A nics, any read beyond the
- * VPD end tag will hang the device.  This problem was initially
- * observed when a vpd entry was created in sysfs
- * ('/sys/bus/pci/devices/<id>/vpd').   A read to this sysfs entry
- * will dump 32k of data.  Reading a full 32k will cause an access
- * beyond the VPD end tag causing the device to hang.  Once the device
- * is hung, the bnx2 driver will not be able to reset the device.
- * We believe that it is legal to read beyond the end tag and
- * therefore the solution is to limit the read/write length.
+/**
+ * @brief 限制 Broadcom 570x 网卡 VPD 的读写长度
+ *
+ * @details 5706/5706S/5708/5708S 及 rev A 的 5709 在读取超过 VPD
+ *          结束标签后会挂死，故将 vpd->len 限制为 0x80。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_brcm_570x_limit_vpd(struct pci_dev *dev)
 {
@@ -2255,6 +2767,15 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_BROADCOM, PCI_DEVICE_ID_NX2_5708S, quirk_b
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_BROADCOM, PCI_DEVICE_ID_NX2_5709, quirk_brcm_570x_limit_vpd);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_BROADCOM, PCI_DEVICE_ID_NX2_5709S, quirk_brcm_570x_limit_vpd);
 
+/**
+ * @brief 限制 Broadcom 5719 A0 的最大读请求大小
+ *
+ * @details 通过 0xf4 寄存器识别 5719 A0（0x05719000），
+ *          若当前 MRRS 大于 2048 字节则下调为 2048。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void quirk_brcm_5719_limit_mrrs(struct pci_dev *dev)
 {
     uint32_t rev;
@@ -2273,11 +2794,13 @@ static void quirk_brcm_5719_limit_mrrs(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_ENABLE(PCI_VENDOR_ID_BROADCOM, PCI_DEVICE_ID_TIGON3_5719, quirk_brcm_5719_limit_mrrs);
 
-/* Originally in EDAC sources for i82875P:
- * Intel tells BIOS developers to hide device 6 which
- * configures the overflow device access containing
- * the DRBs - this is where we expose device 6.
- * http://www.x86-secret.com/articles/tweak/pat/patsecrets-2.htm
+/**
+ * @brief 暴露 Intel 82865/82875 MCH 的隐藏设备 6
+ *
+ * @details BIOS 通常隐藏用于配置溢出设备访问的 device 6；
+ *          在 0xF4 寄存器中置位 bit1 使其可见。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_unhide_mch_dev6(struct pci_dev *dev)
 {
@@ -2293,13 +2816,13 @@ DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82865_HB, quirk
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82875_HB, quirk_unhide_mch_dev6);
 
 #ifdef CONFIG_TILEPRO
-/*
- * The Tilera TILEmpower tilepro platform needs to set the link speed
- * to 2.5GT(Giga-Transfers)/s (Gen 1). The default link speed
- * setting is 5GT/s (Gen 2). 0x98 is the Link Control2 PCIe
- * capability register of the PEX8624 PCIe switch. The switch
- * supports link speed auto negotiation, but falsely sets
- * the link speed to 5GT/s.
+/**
+ * @brief 将 Tilera tilepro 平台的 PLX PEX8624 链路速度固定为 Gen1
+ *
+ * @details 仅当平台变量 tile_plx_gen1 置位时，向链路控制 2 寄存器
+ *          0x98 写入 1 并延时 50ms，避免交换机错误地协商到 5GT/s。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_tile_plx_gen1(struct pci_dev *dev)
 {
@@ -2313,11 +2836,13 @@ DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_PLX, 0x8624, quirk_tile_plx_gen1);
 #endif /* CONFIG_TILEPRO */
 
 #ifdef CONFIG_PCI_MSI
-/* Some chipsets do not support MSI. We cannot easily rely on setting
- * PCI_BUS_FLAGS_NO_MSI in its bus flags because there are actually
- * some other buses controlled by the chipset even if Linux is not
- * aware of it.  Instead of setting the flag on all buses in the
- * machine, simply disable MSI globally.
+/**
+ * @brief 全局禁用 MSI
+ *
+ * @details 部分芯片组不支持 MSI，且其控制的总线无法逐一标记；
+ *          直接调用 pci_no_msi() 在整个系统中关闭 MSI。
+ *
+ * @param[in] dev 触发修正的 PCI 设备
  */
 static void quirk_disable_all_msi(struct pci_dev *dev)
 {
@@ -2333,7 +2858,14 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_VT3351, quirk_disab
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_VT3364, quirk_disable_all_msi);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, PCI_DEVICE_ID_VIA_8380_0, quirk_disable_all_msi);
 
-/* Disable MSI on chipsets that are known to not support it */
+/**
+ * @brief 禁用下级总线上的 MSI
+ *
+ * @details 若设备带有下级总线，则在其 bus_flags 中置
+ *          PCI_BUS_FLAGS_NO_MSI，禁止该总线上的设备使用 MSI。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 static void quirk_disable_msi(struct pci_dev *dev)
 {
     if (dev->subordinate) {
@@ -2346,11 +2878,13 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_8131_BRIDGE, quirk_
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_VIA, 0xa238, quirk_disable_msi);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_ATI, 0x5a3f, quirk_disable_msi);
 
-/*
- * The APC bridge device in AMD 780 family northbridges has some random
- * OEM subsystem ID in its vendor ID register (erratum 18), so instead
- * we use the possible vendor/device IDs of the host bridge for the
- * declared quirk, and search for the APC bridge by slot number.
+/**
+ * @brief 修正 AMD 780 北桥中 APC 桥的 MSI 支持
+ *
+ * @details 由于勘误 18，APC 桥的厂商/设备 ID 不可靠，故按槽位 1
+ *          查找该桥，确认设备 ID 为 0x9602 后对其禁用 MSI。
+ *
+ * @param[in] host_bridge AMD 780 系列北桥设备
  */
 static void quirk_amd_780_apc_msi(struct pci_dev *host_bridge)
 {
@@ -2370,8 +2904,16 @@ static void quirk_amd_780_apc_msi(struct pci_dev *host_bridge)
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AMD, 0x9600, quirk_amd_780_apc_msi);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AMD, 0x9601, quirk_amd_780_apc_msi);
 
-/* Go through the list of Hypertransport capabilities and
- * return 1 if a HT MSI capability is found and enabled */
+/**
+ * @brief 判断设备的 HT MSI 映射能力是否已使能
+ *
+ * @details 遍历 HyperTransport 能力链查找 HT_CAPTYPE_MSI_MAPPING，
+ *          读取其标志字节并返回使能状态；最多检查 48 项以防环链。
+ *
+ * @param[in] dev 待检查的 PCI 设备
+ *
+ * @return 找到且已使能返回 1，否则返回 0
+ */
 static int msi_ht_cap_enabled(struct pci_dev *dev)
 {
     int pos, ttl = 48;
@@ -2392,7 +2934,14 @@ static int msi_ht_cap_enabled(struct pci_dev *dev)
     return 0;
 }
 
-/* Check the hypertransport MSI mapping to know whether MSI is enabled or not */
+/**
+ * @brief 依据 HT MSI 映射状态禁用下级总线的 MSI
+ *
+ * @details 若设备带有下级总线且其 HT MSI 映射未使能，
+ *          在下级总线的 bus_flags 中置 PCI_BUS_FLAGS_NO_MSI。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 static void quirk_msi_ht_cap(struct pci_dev *dev)
 {
     if (dev->subordinate && !msi_ht_cap_enabled(dev)) {
@@ -2403,8 +2952,14 @@ static void quirk_msi_ht_cap(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_SERVERWORKS, PCI_DEVICE_ID_SERVERWORKS_HT2000_PCIE, quirk_msi_ht_cap);
 
-/* The nVidia CK804 chipset may have 2 HT MSI mappings.
- * MSI are supported if the MSI capability set in any of these mappings.
+/**
+ * @brief 修正 NVIDIA CK804 双 HT MSI 映射的 MSI 使能判断
+ *
+ * @details CK804 可能有两个 HT MSI 映射，只要其中任一使能即支持 MSI；
+ *          同时检查本设备与同总线槽位 0 的根设备，两者均未使能时
+ *          禁用下级总线的 MSI。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_nvidia_ck804_msi_ht_cap(struct pci_dev *dev)
 {
@@ -2433,7 +2988,14 @@ static void quirk_nvidia_ck804_msi_ht_cap(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_CK804_PCIE, quirk_nvidia_ck804_msi_ht_cap);
 
-/* Force enable MSI mapping capability on HT bridges */
+/**
+ * @brief 强制使能 HT 桥的 MSI 映射能力
+ *
+ * @details 遍历 HyperTransport 能力链中的所有 HT_CAPTYPE_MSI_MAPPING，
+ *          在其标志字节中置 HT_MSI_FLAGS_ENABLE。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 static void ht_enable_msi_mapping(struct pci_dev *dev)
 {
     int pos, ttl = 48;
@@ -2457,9 +3019,13 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SERVERWORKS, PCI_DEVICE_ID_SERVERWORKS_HT
 
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_AMD, PCI_DEVICE_ID_AMD_8132_BRIDGE, ht_enable_msi_mapping);
 
-/* The P5N32-SLI motherboards from Asus have a problem with msi
- * for the MCP55 NIC. It is not yet determined whether the msi problem
- * also affects other devices. As for now, turn off msi for this device.
+/**
+ * @brief 在华硕 P5N32-SLI 主板上禁用 MCP55 网卡的 MSI
+ *
+ * @details 通过 DMI 主板名称匹配 P5N32-SLI PREMIUM 或 P5N32-E SLI，
+ *          命中则将设备的 no_msi 置 1。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void nvenet_msi_disable(struct pci_dev *dev)
 {
@@ -2473,15 +3039,13 @@ static void nvenet_msi_disable(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_NVENET_15, nvenet_msi_disable);
 
-/*
- * Some versions of the MCP55 bridge from Nvidia have a legacy IRQ routing
- * config register.  This register controls the routing of legacy
- * interrupts from devices that route through the MCP55.  If this register
- * is misprogrammed, interrupts are only sent to the BSP, unlike
- * conventional systems where the IRQ is broadcast to all online CPUs.  Not
- * having this register set properly prevents kdump from booting up
- * properly, so let's make sure that we have it set correctly.
- * Note that this is an undocumented register.
+/**
+ * @brief 修正 NVIDIA MCP55 桥的遗留中断路由寄存器
+ *
+ * @details 仅处理带 HyperTransport 能力的设备；读取寄存器 0x74，
+ *          清除 bit2 与 bit15，使遗留中断广播到所有在线 CPU 而非仅 BSP。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void nvbridge_check_legacy_irq_routing(struct pci_dev *dev)
 {
@@ -2503,6 +3067,17 @@ static void nvbridge_check_legacy_irq_routing(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_MCP55_BRIDGE_V0, nvbridge_check_legacy_irq_routing);
 
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_MCP55_BRIDGE_V4, nvbridge_check_legacy_irq_routing);
+
+/**
+ * @brief 检查设备的 HT MSI 映射能力存在与使能情况
+ *
+ * @details 遍历 HyperTransport 能力链：发现映射能力记 found=1，
+ *          发现任一映射已使能则记 found=2 并提前结束。
+ *
+ * @param[in] dev 待检查的 PCI 设备
+ *
+ * @return 0 表示无映射能力，1 表示存在但未使能，2 表示已使能
+ */
 
 static int ht_check_msi_mapping(struct pci_dev *dev)
 {
@@ -2533,6 +3108,18 @@ static int ht_check_msi_mapping(struct pci_dev *dev)
 
     return found;
 }
+
+/**
+ * @brief 判断 HT 主桥下方是否存在带 MSI 映射的叶子设备
+ *
+ * @details 从主桥所在槽位之后开始扫描同一总线上的设备，
+ *          遇到下一个 HT 从桥则停止；若途中发现带 HT MSI 映射的设备
+ *          则返回 1。
+ *
+ * @param[in] host_bridge 待检查的 HT 主桥设备
+ *
+ * @return 存在带 MSI 映射的叶子设备返回 1，否则返回 0
+ */
 
 static int host_bridge_with_leaf(struct pci_dev *host_bridge)
 {
@@ -2573,6 +3160,17 @@ static int host_bridge_with_leaf(struct pci_dev *host_bridge)
 #define PCI_HT_CAP_SLAVE_CTRL0 4 /* link control */
 #define PCI_HT_CAP_SLAVE_CTRL1 8 /* link control to */
 
+/**
+ * @brief 判断 HT 设备是否为链末端
+ *
+ * @details 读取 HT 从桥能力中的链路控制寄存器（由能力标志 bit10
+ *          选择 CTRL0 或 CTRL1），若 bit6 置位则认为是链末端。
+ *
+ * @param[in] dev 待检查的 PCI 设备
+ *
+ * @return 链末端返回 1，否则返回 0
+ */
+
 static int is_end_of_ht_chain(struct pci_dev *dev)
 {
     int      pos, ctrl_off;
@@ -2597,6 +3195,16 @@ static int is_end_of_ht_chain(struct pci_dev *dev)
 out:
     return end;
 }
+
+/**
+ * @brief 为 NVIDIA HT 设备启用 MSI 映射
+ *
+ * @details 从当前设备所在槽位向上查找带 HT 从桥能力的主桥；
+ *          若不存在、当前设备本身是带叶子的链末端、或主桥已使能
+ *          HT MSI 映射，则不做处理；否则对该设备启用 MSI 映射。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 static void nv_ht_enable_msi_mapping(struct pci_dev *dev)
 {
@@ -2644,6 +3252,15 @@ out:
     pci_dev_put(host_bridge);
 }
 
+/**
+ * @brief 关闭设备上的 HT MSI 映射
+ *
+ * @details 遍历所有 HT_CAPTYPE_MSI_MAPPING 能力，
+ *          清除其标志字节中的 HT_MSI_FLAGS_ENABLE。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void ht_disable_msi_mapping(struct pci_dev *dev)
 {
     int pos, ttl = 48;
@@ -2662,6 +3279,17 @@ static void ht_disable_msi_mapping(struct pci_dev *dev)
         pos = pci_find_next_ht_capability(dev, pos, HT_CAPTYPE_MSI_MAPPING);
     }
 }
+
+/**
+ * @brief NVIDIA/ALi HT MSI 映射修正的公共实现
+ *
+ * @details 若设备带 HT MSI 映射能力：主桥支持 HT 且映射尚未使能时，
+ *          按 all 决定是直接使能还是仅对叶子设备使能；主桥不支持 HT
+ *          但映射已使能时，关闭该设备上的映射。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ * @param[in] all 非零表示对所有匹配设备使能映射，零表示仅对叶子设备
+ */
 
 static void __nv_msi_ht_cap_quirk(struct pci_dev *dev, int all)
 {
@@ -2720,10 +3348,28 @@ out:
     pci_dev_put(host_bridge);
 }
 
+/**
+ * @brief 对设备执行全量 HT MSI 映射修正
+ *
+ * @details 以 all=1 调用 __nv_msi_ht_cap_quirk()，
+ *          对所有匹配设备尝试使能映射。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void nv_msi_ht_cap_quirk_all(struct pci_dev *dev)
 {
     return __nv_msi_ht_cap_quirk(dev, 1);
 }
+
+/**
+ * @brief 对设备执行仅叶子的 HT MSI 映射修正
+ *
+ * @details 以 all=0 调用 __nv_msi_ht_cap_quirk()，
+ *          仅对叶子设备使能映射。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 static void nv_msi_ht_cap_quirk_leaf(struct pci_dev *dev)
 {
@@ -2736,10 +3382,29 @@ DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_NVIDIA, PCI_ANY_ID, nv_msi_ht_cap_q
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_AL, PCI_ANY_ID, nv_msi_ht_cap_quirk_all);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_AL, PCI_ANY_ID, nv_msi_ht_cap_quirk_all);
 
+/**
+ * @brief 标记设备存在 MSI 与 INTx 互斥缺陷
+ *
+ * @details 置位 PCI_DEVICE_FLAGS_MSI_INTX_DISABLE_BUG，
+ *          供后续 MSI 使能逻辑避开该问题。
+ *
+ * @param[in,out] dev 待标记的 PCI 设备
+ */
+
 static void quirk_msi_intx_disable_bug(struct pci_dev *dev)
 {
     dev->dev_flags |= PCI_DEVICE_FLAGS_MSI_INTX_DISABLE_BUG;
 }
+
+/**
+ * @brief 按 SB700 修订号标记 MSI 与 INTx 互斥缺陷
+ *
+ * @details 查找 ATI SBx00 SMBus 控制器，若其修订号在 0x30~0x3A 之间
+ *          （A21 之前的 SB700），则置位
+ *          PCI_DEVICE_FLAGS_MSI_INTX_DISABLE_BUG。
+ *
+ * @param[in,out] dev 待标记的 PCI 设备
+ */
 
 static void quirk_msi_intx_disable_ati_bug(struct pci_dev *dev)
 {
@@ -2761,6 +3426,15 @@ static void quirk_msi_intx_disable_ati_bug(struct pci_dev *dev)
 
     pci_dev_put(p);
 }
+
+/**
+ * @brief 按芯片修订号标记 QCA 网卡 MSI 与 INTx 互斥缺陷
+ *
+ * @details AR816X/AR817X/E210X 从 rev 0x18 起硬件修复该问题，
+ *          修订号更低时置位 PCI_DEVICE_FLAGS_MSI_INTX_DISABLE_BUG。
+ *
+ * @param[in,out] dev 待标记的 PCI 设备
+ */
 
 static void quirk_msi_intx_disable_qca_bug(struct pci_dev *dev)
 {
@@ -2801,11 +3475,13 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_ATTANSIC, 0x10a1, quirk_msi_intx_disable_q
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_ATTANSIC, 0xe091, quirk_msi_intx_disable_qca_bug);
 #endif /* CONFIG_PCI_MSI */
 
-/* Allow manual resource allocation for PCI hotplug bridges
- * via pci=hpmemsize=nnM and pci=hpiosize=nnM parameters. For
- * some PCI-PCI hotplug bridges, like PLX 6254 (former HINT HB6),
- * kernel fails to allocate resources when hotplug device is
- * inserted and PCI bus is rescanned.
+/**
+ * @brief 将设备标记为热插拔桥
+ *
+ * @details 置位 is_hotplug_bridge，使资源分配支持通过
+ *          pci=hpmemsize/pci=hpiosize 参数为热插拔预留窗口。
+ *
+ * @param[in,out] dev 待标记的 PCI 设备
  */
 static void quirk_hotplug_bridge(struct pci_dev *dev)
 {
@@ -2842,6 +3518,16 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_HINT, 0x0020, quirk_hotplug_bridge);
  */
 
 #ifdef CONFIG_MMC_RICOH_MMC
+/**
+ * @brief 通过 CardBus 接口关闭 Ricoh RL5C476 的专有 MMC 控制器
+ *
+ * @details 仅处理功能 0：若 0xB7 的 bit1 未置位，则借助 0x8E 写使能
+ *          与 0x8D 目标寄存器置位该位，使 MMC 卡交由标准 SDHCI
+ *          控制器处理。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void ricoh_mmc_fixup_rl5c476(struct pci_dev *dev)
 {
     /* disable via cardbus interface */
@@ -2874,6 +3560,16 @@ static void ricoh_mmc_fixup_rl5c476(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_RICOH, PCI_DEVICE_ID_RICOH_RL5C476, ricoh_mmc_fixup_rl5c476);
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_RICOH, PCI_DEVICE_ID_RICOH_RL5C476, ricoh_mmc_fixup_rl5c476);
+
+/**
+ * @brief 通过 FireWire 接口关闭 Ricoh R5C832 的专有 MMC 控制器
+ *
+ * @details 仅处理功能 0：对 R5CE822/R5CE823 先用 0xf9/0xfc 密钥
+ *          将 SD 基频从 200MHz 降到 50MHz；随后通过 0xCA 写使能
+ *          置位 0xCB 的 bit1，禁用 MMC 控制器。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 static void ricoh_mmc_fixup_r5c832(struct pci_dev *dev)
 {
@@ -2936,15 +3632,14 @@ DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_RICOH, PCI_DEVICE_ID_RICOH_R5CE823,
 #define VTUNCERRMSK_REG     0x1ac
 #define VTD_MSK_SPEC_ERRORS (1 << 31)
 
-/*
- * This is a quirk for masking vt-d spec defined errors to platform error
- * handling logic. With out this, platforms using Intel 7500, 5500 chipsets
- * (and the derivative chipsets like X58 etc) seem to generate NMI/SMI (based
- * on the RAS config settings of the platform) when a vt-d fault happens.
- * The resulting SMI caused the system to hang.
+/**
+ * @brief 屏蔽 VT-d 规范定义错误的平台错误上报
  *
- * VT-d spec related errors are already handled by the VT-d OS code, so no
- * need to report the same error through other channels.
+ * @details 在 VTUNCERRMSK 寄存器 0x1ac 中置位 bit31，避免 Intel 7500/5500
+ *          等芯片组因 VT-d 错误产生 NMI/SMI 导致系统挂起；这些错误
+ *          已由 VT-d 代码自行处理。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void vtd_mask_spec_errors(struct pci_dev *dev)
 {
@@ -2958,6 +3653,15 @@ DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INTEL, 0x342e, vtd_mask_spec_errors);
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INTEL, 0x3c28, vtd_mask_spec_errors);
 #endif
 
+/**
+ * @brief 为 TI 816x PCIe 设备补齐类别码
+ *
+ * @details 该系列设备在 PCIe 启动模式下未设置类别码，
+ *          此处将其设为多媒体视频设备类。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void fixup_ti816x_class(struct pci_dev *dev)
 {
     /* TI 816x devices do not have class code set when in PCIe boot mode */
@@ -2967,8 +3671,13 @@ static void fixup_ti816x_class(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_CLASS_EARLY(PCI_VENDOR_ID_TI, 0xb800, PCI_CLASS_NOT_DEFINED, 0, fixup_ti816x_class);
 
-/* Some PCIe devices do not work reliably with the claimed maximum
- * payload size supported.
+/**
+ * @brief 将设备支持的最大负载大小限制为 256 字节
+ *
+ * @details 部分 PCIe 设备按声明的 MPSS 工作不可靠，
+ *          直接将 pcie_mpss 置为 1（对应 256 字节）。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void fixup_mpss_256(struct pci_dev *dev)
 {
@@ -2979,12 +3688,14 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SOLARFLARE, PCI_DEVICE_ID_SOLARFLARE_SFC4
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SOLARFLARE, PCI_DEVICE_ID_SOLARFLARE_SFC4000A_1, fixup_mpss_256);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SOLARFLARE, PCI_DEVICE_ID_SOLARFLARE_SFC4000B, fixup_mpss_256);
 
-/* Intel 5000 and 5100 Memory controllers have an errata with read completion
- * coalescing (which is enabled by default on some BIOSes) and MPS of 256B.
- * Since there is no way of knowing what the PCIE MPS on each fabric will be
- * until all of the devices are discovered and buses walked, read completion
- * coalescing must be disabled.  Unfortunately, it cannot be re-enabled because
- * it is possible to hotplug a device with MPS of 256B.
+/**
+ * @brief 关闭 Intel 5000/5100 内存控制器的读完成合并
+ *
+ * @details 这些控制器在 256B MPS 下存在读完成合并勘误；当 PCIe 总线
+ *          未被配置为 TUNE_OFF 时，清除 0x48 寄存器的 bit10 关闭合并，
+ *          且不会重新开启（可能热插入 256B MPS 设备）。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_intel_mc_errata(struct pci_dev *dev)
 {
@@ -3050,10 +3761,13 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x65f8, quirk_intel_mc_errata);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x65f9, quirk_intel_mc_errata);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x65fa, quirk_intel_mc_errata);
 
-/*
- * Ivytown NTB BAR sizes are misreported by the hardware due to an erratum.  To
- * work around this, query the size it should be configured to by the device and
- * modify the resource end to correspond to this new size.
+/**
+ * @brief 修正 Ivytown NTB 的 BAR 大小
+ *
+ * @details 硬件勘误导致 BAR 大小上报错误；读取 0xD0/0xD1 中记录的
+ *          实际大小指数，按 2 的幂重算 resource[2] 与 resource[4] 的 end。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_intel_ntb(struct pci_dev *dev)
 {
@@ -3080,6 +3794,18 @@ static void quirk_intel_ntb(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x0e08, quirk_intel_ntb);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, 0x0e0d, quirk_intel_ntb);
 
+/**
+ * @brief 记录修正函数调用的起始时间
+ *
+ * @details 输出调试信息；当 initcall_debug 打开时获取当前时间戳，
+ *          供 fixup_debug_report() 计算耗时。
+ *
+ * @param[in] dev 正在修正的 PCI 设备
+ * @param[in] fn 即将调用的修正函数
+ *
+ * @return initcall_debug 打开时返回起始时间戳，否则返回 0
+ */
+
 static ktime_t fixup_debug_start(struct pci_dev *dev, void (*fn)(struct pci_dev *dev))
 {
     ktime_t calltime = ktime_set(0, 0);
@@ -3093,6 +3819,17 @@ static ktime_t fixup_debug_start(struct pci_dev *dev, void (*fn)(struct pci_dev 
 
     return calltime;
 }
+
+/**
+ * @brief 输出修正函数调用的耗时
+ *
+ * @details 当 initcall_debug 打开时，计算与起始时间戳的差值，
+ *          以微秒为单位打印修正函数的执行时间。
+ *
+ * @param[in] dev 正在修正的 PCI 设备
+ * @param[in] calltime fixup_debug_start() 返回的起始时间戳
+ * @param[in] fn 已调用的修正函数
+ */
 
 static void fixup_debug_report(struct pci_dev *dev, ktime_t calltime, void (*fn)(struct pci_dev *dev))
 {
@@ -3121,6 +3858,15 @@ static void fixup_debug_report(struct pci_dev *dev, ktime_t calltime, void (*fn)
  */
 #define I915_DEIER_REG 0x4400c
 
+/**
+ * @brief 关闭 BIOS 遗留开启的 Intel 集成显卡中断
+ *
+ * @details 映射 BAR0 后检查 DEIER 寄存器 0x4400c，若非零则清零，
+ *          避免无人处理的中断持续触发后被内核关闭共享中断线。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
+
 static void disable_igfx_irq(struct pci_dev *dev)
 {
     void __iomem *regs = pci_iomap(dev, 0, 0);
@@ -3144,9 +3890,12 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x0102, disable_igfx_irq);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x010a, disable_igfx_irq);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x0152, disable_igfx_irq);
 
-/*
- * PCI devices which are on Intel chips can skip the 10ms delay
- * before entering D3 mode.
+/**
+ * @brief 取消设备进入 D3 状态前的 10ms 延时
+ *
+ * @details 部分 Intel 芯片上的设备无需该延时，将 d3_delay 置 0。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_remove_d3_delay(struct pci_dev *dev)
 {
@@ -3168,10 +3917,13 @@ DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x8c4e, quirk_remove_d3_delay);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x8c02, quirk_remove_d3_delay);
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_INTEL, 0x8c22, quirk_remove_d3_delay);
 
-/*
- * Some devices may pass our check in pci_intx_mask_supported if
- * PCI_COMMAND_INTX_DISABLE works though they actually do not properly
- * support this feature.
+/**
+ * @brief 标记设备不支持 INTx 屏蔽
+ *
+ * @details 部分设备通过 PCI_COMMAND_INTX_DISABLE 的自检但实际不支持
+ *          该特性，置位 broken_intx_masking 使上层避开 INTx 屏蔽。
+ *
+ * @param[in,out] dev 待标记的 PCI 设备
  */
 static void quirk_broken_intx_masking(struct pci_dev *dev)
 {
@@ -3192,20 +3944,14 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_REALTEK, 0x8169, quirk_broken_intx_maskin
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_MELLANOX, PCI_ANY_ID, quirk_broken_intx_masking);
 
 #ifdef CONFIG_ACPI
-/*
- * Apple: Shutdown Cactus Ridge Thunderbolt controller.
+/**
+ * @brief 在挂起前切断 Apple Cactus Ridge Thunderbolt 控制器电源
  *
- * On Apple hardware the Cactus Ridge Thunderbolt controller needs to be
- * shutdown before suspend. Otherwise the native host interface (NHI) will not
- * be present after resume if a device was plugged in before suspend.
+ * @details 仅对 Apple 主板的 PCIe 上行端口生效，且需存在
+ *          DSB0.NHI0.SXIO/SXFP/SXLV 三个 ACPI 方法；按固定时序
+ *          调用这些方法断电，恢复时由硬件自动上电。
  *
- * The thunderbolt controller consists of a pcie switch with downstream
- * bridges leading to the NHI and to the tunnel pci bridges.
- *
- * This quirk cuts power to the whole chip. Therefore we have to apply it
- * during suspend_noirq of the upstream bridge.
- *
- * Power is automagically restored before resume. No action is needed.
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_apple_poweroff_thunderbolt(struct pci_dev *dev)
 {
@@ -3249,14 +3995,13 @@ static void quirk_apple_poweroff_thunderbolt(struct pci_dev *dev)
 
 DECLARE_PCI_FIXUP_SUSPEND_LATE(PCI_VENDOR_ID_INTEL, 0x1547, quirk_apple_poweroff_thunderbolt);
 
-/*
- * Apple: Wait for the thunderbolt controller to reestablish pci tunnels.
+/**
+ * @brief 恢复时等待 Apple Thunderbolt 控制器重建 PCI 隧道
  *
- * During suspend the thunderbolt controller is reset and all pci
- * tunnels are lost. The NHI driver will try to reestablish all tunnels
- * during resume. We have to manually wait for the NHI since there is
- * no parent child relationship between the NHI and the tunneled
- * bridges.
+ * @details 仅对 Apple 主板的下行端口生效；通过兄弟槽位定位 NHI 设备
+ *          并校验其 ID，随后等待 NHI 完成恢复，确保隧道桥可用。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
  */
 static void quirk_apple_wait_for_thunderbolt(struct pci_dev *dev)
 {
@@ -3307,6 +4052,17 @@ DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_INTEL, 0x1547, quirk_apple_wait_for
 DECLARE_PCI_FIXUP_RESUME_EARLY(PCI_VENDOR_ID_INTEL, 0x156d, quirk_apple_wait_for_thunderbolt);
 #endif
 
+/**
+ * @brief 遍历并执行匹配的 PCI 修正项
+ *
+ * @details 对区间 [f, end) 中的每个修正项，按类别、厂商与设备 ID
+ *          匹配后调用其钩子，并在 initcall_debug 打开时记录耗时。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ * @param[in] f 修正项区间起始
+ * @param[in] end 修正项区间结束（不含）
+ */
+
 static void pci_do_fixups(struct pci_dev *dev, struct pci_fixup *f, struct pci_fixup *end)
 {
     ktime_t calltime;
@@ -3339,6 +4095,16 @@ extern struct pci_fixup __start_pci_fixups_suspend_late[];
 extern struct pci_fixup __end_pci_fixups_suspend_late[];
 
 static bool pci_apply_fixup_final_quirks;
+
+/**
+ * @brief 对设备执行指定阶段的 PCI 修正
+ *
+ * @details 根据修正阶段选择对应的链接器段区间并调用 pci_do_fixups()；
+ *          final 阶段仅在 pci_apply_final_quirks 之后才会执行。
+ *
+ * @param[in] pass 修正阶段
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 void pci_fixup_device(enum pci_fixup_pass pass, struct pci_dev *dev)
 {
@@ -3399,6 +4165,16 @@ void pci_fixup_device(enum pci_fixup_pass pass, struct pci_dev *dev)
 
 EXPORT_SYMBOL(pci_fixup_device);
 
+/**
+ * @brief 对所有 PCI 设备执行 final 阶段修正并确定缓存行大小
+ *
+ * @details 使能 final 修正后遍历全部 PCI 设备；若架构未显式设置
+ *          pci_cache_line_size，则取各设备共享的 CLS 值，
+ *          出现不一致时回退到默认值。
+ *
+ * @return 始终返回 0
+ */
+
 static int __init pci_apply_final_quirks(void)
 {
     struct pci_dev *dev = NULL;
@@ -3445,10 +4221,17 @@ static int __init pci_apply_final_quirks(void)
 
 fs_initcall_sync(pci_apply_final_quirks);
 
-/*
- * Followings are device-specific reset methods which can be used to
- * reset a single function if other methods (e.g. FLR, PM D0->D3) are
- * not available.
+/**
+ * @brief Intel USB 控制器的通用设备复位方法
+ *
+ * @details 设备专用复位方法用于在 FLR、PM D0->D3 等方法不可用时
+ *          复位单个功能。本方法仅支持串行 USB 类设备：查找厂商自定义
+ *          能力，向能力偏移 0x4 写入 1 并延时 100ms 完成复位。
+ *
+ * @param[in] dev 待复位的 PCI 设备
+ * @param[in] probe 非零表示仅探测是否支持该复位方法
+ *
+ * @return 成功返回 0，不支持返回 -ENOTTY
  */
 static int reset_intel_generic_dev(struct pci_dev *dev, int probe)
 {
@@ -3475,7 +4258,19 @@ static int reset_intel_generic_dev(struct pci_dev *dev, int probe)
     }
 }
 
-static int reset_intel_82599_sfp_virtfn(struct pci_dev *dev, int probe)
+/**
+ * @brief 对 Intel 82599 SFP 虚拟功能执行 FLR 复位
+ *
+ * @details 82599 的 VF 仅在 PF DEVCAP 中声明 FLR 支持，无法使用
+ *          pcie_flr()；此处直接等待未完成事务后置位 BCR_FLR 并延时 100ms。
+ *
+ * @param[in] dev 待复位的 PCI 设备
+ * @param[in] probe 非零表示仅探测是否支持该复位方法
+ *
+ * @return 始终返回 0
+ */
+
+static int reset_intel_82599_sfp_virtual_func(struct pci_dev *dev, int probe)
 {
     /*
      * http://www.intel.com/content/dam/doc/datasheet/82599-10-gbe-controller-datasheet.pdf
@@ -3504,6 +4299,19 @@ static int reset_intel_82599_sfp_virtfn(struct pci_dev *dev, int probe)
 #define MSG_CTL               0x45010
 #define NSDE_PWR_STATE        0xd0100
 #define IGD_OPERATION_TIMEOUT 10000 /* set timeout 10 seconds */
+
+/**
+ * @brief 对 Ivy Bridge 集成显卡执行设备专用复位
+ *
+ * @details 映射 BAR0 后按固定序列写 MSG_CTL、SOUTH_CHICKEN2 与
+ *          PCH_PP_CONTROL，轮询 PCH_PP_STATUS 直到复位完成，
+ *          超时（10 秒）则仅告警；最后写 NSDE_PWR_STATE 并解除映射。
+ *
+ * @param[in] dev 待复位的 PCI 设备
+ * @param[in] probe 非零表示仅探测是否支持该复位方法
+ *
+ * @return 成功返回 0，映射失败返回 -ENOMEM
+ */
 
 static int reset_ivb_igd(struct pci_dev *dev, int probe)
 {
@@ -3555,8 +4363,17 @@ reset_complete:
     return 0;
 }
 
-/*
- * Device-specific reset method for Chelsio T4-based adapters.
+/**
+ * @brief Chelsio T4 系列适配器的设备专用复位方法
+ *
+ * @details 仅处理设备 ID 高半字节为 0x4 的 T4 设备：复位期间保持
+ *          总线主控使能并临时开启 MSI-X，避免芯片楔死或队头阻塞，
+ *          执行 FLR 后恢复原配置。
+ *
+ * @param[in] dev 待复位的 PCI 设备
+ * @param[in] probe 非零表示仅探测是否支持该复位方法
+ *
+ * @return 成功返回 0，非 T4 设备返回 -ENOTTY
  */
 static int reset_chelsio_generic_dev(struct pci_dev *dev, int probe)
 {
@@ -3638,7 +4455,7 @@ static int reset_chelsio_generic_dev(struct pci_dev *dev, int probe)
 #define PCI_DEVICE_ID_INTEL_IVB_M2_VGA   0x0166
 
 static const struct pci_dev_reset_methods pci_dev_reset_methods[] = {
-    {PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82599_SFP_VF, reset_intel_82599_sfp_virtfn},
+    {PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82599_SFP_VF, reset_intel_82599_sfp_virtual_func},
     {PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_IVB_M_VGA, reset_ivb_igd},
     {PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_IVB_M2_VGA, reset_ivb_igd},
     {PCI_VENDOR_ID_INTEL, PCI_ANY_ID, reset_intel_generic_dev},
@@ -3646,10 +4463,18 @@ static const struct pci_dev_reset_methods pci_dev_reset_methods[] = {
     {0}
 };
 
-/*
- * These device-specific reset methods are here rather than in a driver
- * because when a host assigns a device to a guest VM, the host may need
- * to reset the device but probably doesn't have a driver for it.
+/**
+ * @brief 按厂商/设备 ID 查找并执行设备专用复位方法
+ *
+ * @details 复位方法放在此处而非驱动中，是因为宿主机把设备分配给
+ *          客户机时可能需要复位设备，而宿主机通常没有对应驱动。
+ *          函数遍历 pci_dev_reset_methods 表，命中首个匹配项后调用
+ *          其复位钩子。
+ *
+ * @param[in] dev 待复位的 PCI 设备
+ * @param[in] probe 非零表示仅探测是否支持复位
+ *
+ * @return 复位方法的返回值，无匹配方法返回 -ENOTTY
  */
 int pci_dev_specific_reset(struct pci_dev *dev, int probe)
 {
@@ -3663,6 +4488,15 @@ int pci_dev_specific_reset(struct pci_dev *dev, int probe)
 
     return -ENOTTY;
 }
+
+/**
+ * @brief 将非功能 0 设备的 DMA 别名指向同一槽位的功能 0
+ *
+ * @details 部分设备以功能 0 作为 DMA 请求者 ID；当当前功能不为 0 时
+ *          设置 dma_alias_devfn 并置位 PCI_DEVICE_FLAGS_DMA_ALIAS_DEVFN。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 static void quirk_dma_func0_alias(struct pci_dev *dev)
 {
@@ -3679,6 +4513,16 @@ static void quirk_dma_func0_alias(struct pci_dev *dev)
  */
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_RICOH, 0xe832, quirk_dma_func0_alias);
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_RICOH, 0xe476, quirk_dma_func0_alias);
+
+/**
+ * @brief 将非功能 1 设备的 DMA 别名指向同一槽位的功能 1
+ *
+ * @details 部分 Marvell 等设备以功能 1 作为 DMA 请求者 ID（即使该功能
+ *          可能不存在）；当前功能不为 1 时设置 dma_alias_devfn
+ *          并置位 PCI_DEVICE_FLAGS_DMA_ALIAS_DEVFN。
+ *
+ * @param[in,out] dev 待修正的 PCI 设备
+ */
 
 static void quirk_dma_func1_alias(struct pci_dev *dev)
 {
@@ -3709,14 +4553,15 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_TTI, 0x0642, quirk_dma_func1_alias);
 /* https://bugs.gentoo.org/show_bug.cgi?id=497630 */
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_JMICRON, PCI_DEVICE_ID_JMICRON_JMB388_ESD, quirk_dma_func1_alias);
 
-/*
- * A few PCIe-to-PCI bridges fail to expose a PCIe capability, resulting in
- * using the wrong DMA alias for the device.  Some of these devices can be
- * used as either forward or reverse bridges, so we need to test whether the
- * device is operating in the correct mode.  We could probably apply this
- * quirk to PCI_ANY_ID, but for now we'll just use known offenders.  The test
- * is for a non-root, non-PCIe bridge where the upstream device is PCIe and
- * is not a PCIe-to-PCI bridge, then @pdev is actually a PCIe-to-PCI bridge.
+/**
+ * @brief 为未暴露 PCIe 能力的 PCIe-to-PCI 桥启用 DMA 别名
+ *
+ * @details 若设备位于非根总线、是 PCI 桥头、自身无 PCIe 能力，
+ *          而其上游设备是 PCIe 设备且不是 PCIe-to-PCI 桥，
+ *          则说明该设备实际上是 PCIe-to-PCI 桥，置位
+ *          PCI_DEVICE_FLAG_PCIE_BRIDGE_ALIAS。
+ *
+ * @param[in,out] pdev 待修正的 PCI 设备
  */
 static void quirk_use_pcie_bridge_dma_alias(struct pci_dev *pdev)
 {
@@ -3735,30 +4580,18 @@ DECLARE_PCI_FIXUP_HEADER(0x1283, 0x8892, quirk_use_pcie_bridge_dma_alias);
 /* Intel 82801, https://bugzilla.kernel.org/show_bug.cgi?id=44881#c49 */
 DECLARE_PCI_FIXUP_HEADER(0x8086, 0x244e, quirk_use_pcie_bridge_dma_alias);
 
-/*
- * AMD has indicated that the devices below do not support peer-to-peer
- * in any system where they are found in the southbridge with an AMD
- * IOMMU in the system.  Multifunction devices that do not support
- * peer-to-peer between functions can claim to support a subset of ACS.
- * Such devices effectively enable request redirect (RR) and completion
- * redirect (CR) since all transactions are redirected to the upstream
- * root complex.
+/**
+ * @brief 判断 AMD 南桥多功能设备是否满足 ACS 语义
  *
- * http://permalink.gmane.org/gmane.comp.emulators.kvm.devel/94086
- * http://permalink.gmane.org/gmane.comp.emulators.kvm.devel/94102
- * http://permalink.gmane.org/gmane.comp.emulators.kvm.devel/99402
+ * @details AMD 表示所列南桥设备在系统带 AMD IOMMU 时不支持点对点传输。
+ *          仅对根总线上的多功能设备生效，且需存在描述 AMD IOMMU 的
+ *          IVRS 表；过滤掉不适用于多功能设备的标志后，若仅剩 RR/CR
+ *          则认为 ACS 等效可用。
  *
- * 1002:4385 SBx00 SMBus Controller
- * 1002:439c SB7x0/SB8x0/SB9x0 IDE Controller
- * 1002:4383 SBx00 Azalia (Intel HDA)
- * 1002:439d SB7x0/SB8x0/SB9x0 LPC host controller
- * 1002:4384 SBx00 PCI to PCI Bridge
- * 1002:4399 SB7x0/SB8x0/SB9x0 USB OHCI2 Controller
+ * @param[in] dev 待检查的 PCI 设备
+ * @param[in] acs_flags 设备上报的 ACS 能力标志
  *
- * https://bugzilla.kernel.org/show_bug.cgi?id=81841#c15
- *
- * 1022:780f [AMD] FCH PCI Bridge
- * 1022:7809 [AMD] FCH USB OHCI Controller
+ * @return 1 表示 ACS 等效可用，0 表示不可用，-ENODEV 表示不适用
  */
 static int pci_quirk_amd_sb_acs(struct pci_dev *dev, uint16_t acs_flags)
 {
@@ -3899,6 +4732,17 @@ static const uint16_t pci_quirk_intel_pch_acs_ids[] = {
     0x1d1e,
 };
 
+/**
+ * @brief 判断设备是否为已知缺少 ACS 能力的 Intel PCH 根端口
+ *
+ * @details 要求设备具备 PCIe 能力且类型为根端口，
+ *          并在 pci_quirk_intel_pch_acs_ids 表中查找其设备 ID。
+ *
+ * @param[in] dev 待检查的 PCI 设备
+ *
+ * @return 匹配返回 true，否则返回 false
+ */
+
 static bool pci_quirk_intel_pch_acs_match(struct pci_dev *dev)
 {
     int i;
@@ -3919,6 +4763,19 @@ static bool pci_quirk_intel_pch_acs_match(struct pci_dev *dev)
 
 #define INTEL_PCH_ACS_FLAGS (PCI_ACS_RR | PCI_ACS_CR | PCI_ACS_UF | PCI_ACS_SV)
 
+/**
+ * @brief 判定 Intel PCH 根端口的 ACS 等效支持情况
+ *
+ * @details 仅对匹配的 PCH 根端口生效；若已通过
+ *          PCI_DEVICE_FLAGS_ACS_ENABLED_QUIRK 启用等效 ACS，
+ *          则允许 INTEL_PCH_ACS_FLAGS 范围内的标志。
+ *
+ * @param[in] dev 待检查的 PCI 设备
+ * @param[in] acs_flags 设备上报的 ACS 能力标志
+ *
+ * @return 1 表示 ACS 等效可用，0 表示不可用，-ENOTTY 表示不适用
+ */
+
 static int pci_quirk_intel_pch_acs(struct pci_dev *dev, uint16_t acs_flags)
 {
     uint16_t flags = dev->dev_flags & PCI_DEVICE_FLAGS_ACS_ENABLED_QUIRK ? INTEL_PCH_ACS_FLAGS : 0;
@@ -3929,6 +4786,18 @@ static int pci_quirk_intel_pch_acs(struct pci_dev *dev, uint16_t acs_flags)
 
     return acs_flags & ~flags ? 0 : 1;
 }
+
+/**
+ * @brief 判定多功能端点是否可视为满足 ACS 语义
+ *
+ * @details 厂商已确认这些设备不会在功能之间进行点对点传输，
+ *          故将 SV/TB/RR/CR/UF/DT 标志全部屏蔽，剩余标志为零即视为可用。
+ *
+ * @param[in] dev 待检查的 PCI 设备
+ * @param[in] acs_flags 设备上报的 ACS 能力标志
+ *
+ * @return 1 表示 ACS 等效可用，0 表示不可用
+ */
 
 static int pci_quirk_mf_endpoint_acs(struct pci_dev *dev, uint16_t acs_flags)
 {
@@ -3985,6 +4854,18 @@ static const struct pci_dev_acs_enabled {
     {0}
 };
 
+/**
+ * @brief 查询设备是否通过专用逻辑提供 ACS 等效支持
+ *
+ * @details 遍历 pci_dev_acs_enabled 表，命中首个返回非负值的匹配项
+ *          即采用其结果，允许未暴露标准 PCIe ACS 能力的设备声明支持。
+ *
+ * @param[in] dev 待检查的 PCI 设备
+ * @param[in] acs_flags 设备上报的 ACS 能力标志
+ *
+ * @return 1 表示 ACS 等效可用，0 表示不可用，-ENOTTY 表示无匹配项
+ */
+
 int pci_dev_specific_acs_enabled(struct pci_dev *dev, uint16_t acs_flags)
 {
     const struct pci_dev_acs_enabled *i;
@@ -4027,6 +4908,18 @@ int pci_dev_specific_acs_enabled(struct pci_dev *dev, uint16_t acs_flags)
 #define INTEL_UPDCR_REG       0x1114
 /* 5:0 Peer Decode Enable bits */
 #define INTEL_UPDCR_REG_MASK  0x3f
+
+/**
+ * @brief 通过 LPC 的 RCBA 寄存器启用 Intel PCH 的 ACS 等效功能
+ *
+ * @details 读取 D31:F0 的 RCBA 寄存器并检查使能位，映射 RCBA 空间后
+ *          检查 BSPR 是否已禁止对等传输；否则清除 UPDCR 的对等译码
+ *          使能位，达到 RR/CR/UF 的 ACS 等效效果。
+ *
+ * @param[in] dev 待处理的 PCH 根端口
+ *
+ * @return 成功返回 0，RCBA 未使能返回 -EINVAL，映射失败返回 -ENOMEM
+ */
 
 static int pci_quirk_enable_intel_lpc_acs(struct pci_dev *dev)
 {
@@ -4079,6 +4972,19 @@ static int pci_quirk_enable_intel_lpc_acs(struct pci_dev *dev)
 /* MPC: Invalid Receive Bus Number Check Enable */
 #define INTEL_MPC_REG_IRBNCE (1 << 26)
 
+/**
+ * @brief 通过 MPC 寄存器为 Intel 根端口启用源验证
+ *
+ * @details 若 MPC 寄存器 0xd8 的 IRBNCE 位未置位，则置位，
+ *          使根端口校验请求者 ID 落在其总线号范围内（等效 PCI_ACS_SV）。
+ *
+ * @param[in,out] dev 待处理的 PCH 根端口
+ *
+ * @note 读取 MPC 使用 32 位配置接口而写回使用 16 位接口，
+ *       高 16 位会被截断，IRBNCE（bit26）实际无法写入。
+ *       属代码现状，本批仅登记不改。
+ */
+
 static void pci_quirk_enable_intel_rp_mpc_acs(struct pci_dev *dev)
 {
     uint32_t mpc;
@@ -4097,6 +5003,18 @@ static void pci_quirk_enable_intel_rp_mpc_acs(struct pci_dev *dev)
         pci_write_config_word(dev, INTEL_MPC_REG, mpc);
     }
 }
+
+/**
+ * @brief 为 Intel PCH 根端口启用 ACS 等效功能
+ *
+ * @details 仅对匹配的 PCH 根端口生效；先通过 LPC 的 RCBA 配置启用
+ *          ACS 等效，再启用 MPC 源验证，最后置位
+ *          PCI_DEVICE_FLAGS_ACS_ENABLED_QUIRK 标记已处理。
+ *
+ * @param[in,out] dev 待处理的 PCI 设备
+ *
+ * @return 匹配并处理返回 0，不匹配返回 -ENOTTY
+ */
 
 static int pci_quirk_enable_intel_pch_acs(struct pci_dev *dev)
 {
@@ -4126,6 +5044,15 @@ static const struct pci_dev_enable_acs {
     {PCI_VENDOR_ID_INTEL, PCI_ANY_ID, pci_quirk_enable_intel_pch_acs},
     {0}
 };
+
+/**
+ * @brief 按厂商/设备 ID 执行设备专用的 ACS 启用逻辑
+ *
+ * @details 遍历 pci_dev_enable_acs 表，命中首个返回非负值的匹配项
+ *          即完成处理。
+ *
+ * @param[in,out] dev 待处理的 PCI 设备
+ */
 
 void pci_dev_specific_enable_acs(struct pci_dev *dev)
 {

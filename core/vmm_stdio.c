@@ -87,9 +87,9 @@ static char const *const _log_prefixes[] = {
  * @brief 标准IO控制结构，管理终端输入输出和打印级别
  */
 struct vmm_stdio_ctrl {
-    atomic_t           loglevel; /**< loglevel成员 */
+    atomic_t           loglevel;
     vmm_spinlock_t     lock; /**< 自旋锁 */
-    vmm_char_device_t *dev; /**< 设备 */
+    vmm_char_device_t *dev;  /**< 设备 */
 };
 
 static struct vmm_stdio_ctrl m_stdio_ctrl;
@@ -150,7 +150,7 @@ int vmm_printchars(vmm_char_device_t *cdev, char *ch, uint32_t num_ch, bool bloc
     }
 
     if (m_stdio_init_done) {
-        if (cdev) {
+        if (cdev != NULL) {
             rc = vmm_char_device_dowrite(cdev, (uint8_t *)ch, num_ch, NULL, block) ? VMM_OK : VMM_ERR_FAIL;
         } else {
             for (i = 0; i < num_ch; i++) {
@@ -203,7 +203,7 @@ void vmm_cdev_puts(vmm_char_device_t *cdev, char *str)
         return;
     }
 
-    while (*str) {
+    while ((*str) != 0) {
         vmm_cdev_putc(cdev, *str);
         str++;
     }
@@ -227,8 +227,8 @@ void vmm_puts(char *str)
  */
 static void printc(char **out, uint32_t *out_len, vmm_char_device_t *cdev, char ch)
 {
-    if (out) {
-        if (*out) {
+    if (out != NULL) {
+        if ((*out) != NULL) {
             if (out_len && (0 < *out_len)) {
                 **out = ch;
                 ++(*out);
@@ -272,7 +272,7 @@ static int prints(char **out, uint32_t *out_len, vmm_char_device_t *cdev, const 
             width -= len;
         }
 
-        if (flags & PAD_ZERO) {
+        if ((flags & PAD_ZERO) != 0) {
             padchar = '0';
         }
     }
@@ -314,10 +314,10 @@ static int printi(char **out, uint32_t *out_len, vmm_char_device_t *cdev, long l
 {
     char     print_buf[PRINT_BUF_LEN];
     char    *s;
-    int t;
-    int neg = 0;
-    int pc = 0;
-    uint64_t u = i;
+    int      t;
+    int      neg = 0;
+    int      pc  = 0;
+    uint64_t u   = i;
 
     if (sg && b == 10 && i < 0) {
         neg = 1;
@@ -330,7 +330,7 @@ static int printi(char **out, uint32_t *out_len, vmm_char_device_t *cdev, long l
     if (!u) {
         *--s = '0';
     } else {
-        while (u) {
+        while (u != 0U) {
             t = umod64(u, b);
 
             if (t >= 10) {
@@ -342,17 +342,18 @@ static int printi(char **out, uint32_t *out_len, vmm_char_device_t *cdev, long l
         }
     }
 
-    if (flags & PAD_ALTERNATE) {
+    if ((flags & PAD_ALTERNATE) != 0) {
         if ((b == 16) && (letbase == 'A')) {
             *--s = 'X';
         } else if ((b == 16) && (letbase == 'a')) {
             *--s = 'x';
+        } else {
         }
 
         *--s = '0';
     }
 
-    if (neg) {
+    if (neg != 0) {
         if (width && (flags & PAD_ZERO)) {
             printc(out, out_len, cdev, '-');
             ++pc;
@@ -376,10 +377,10 @@ static int printi(char **out, uint32_t *out_len, vmm_char_device_t *cdev, long l
  */
 static int print(char **out, uint32_t *out_len, vmm_char_device_t *cdev, const char *format, va_list args)
 {
-    int width;
-    int flags;
-    int acnt = 0;
-    int      pc = 0;
+    int      width;
+    int      flags;
+    int      acnt = 0;
+    int      pc   = 0;
     char     scr[2];
     uint64_t tmp;
 
@@ -400,6 +401,7 @@ static int print(char **out, uint32_t *out_len, vmm_char_device_t *cdev, const c
             } else if (*format == '#') {
                 ++format;
                 flags |= PAD_ALTERNATE;
+            } else {
             }
 
             while (*format == '0') {
@@ -506,7 +508,7 @@ static int print(char **out, uint32_t *out_len, vmm_char_device_t *cdev, const c
         }
     }
 
-    if (out) {
+    if (out != NULL) {
         **out = '\0';
     }
 
@@ -737,21 +739,21 @@ int vmm_scanchars(vmm_char_device_t *cdev, char *ch, uint32_t num_ch, bool block
     }
 
     if (m_stdio_init_done) {
-        if (cdev) {
+        if (cdev != NULL) {
             rc = (vmm_char_device_doread(cdev, (uint8_t *)ch, num_ch, NULL, block) ? VMM_OK : VMM_ERR_FAIL);
         } else {
             for (i = 0; i < num_ch; i++) {
                 if (!block) {
                     rc = arch_default_terminal_getc((uint8_t *)&ch[i]);
 
-                    if (rc) {
+                    if (rc != 0) {
                         break;
                     }
 
                     continue;
                 }
 
-                while (arch_default_terminal_getc((uint8_t *)&ch[i])) {
+                while (arch_default_terminal_getc((uint8_t *)&ch[i]) != 0) {
                     vmm_scheduler_yield();
                 }
             }
@@ -811,30 +813,30 @@ char vmm_getc(bool lecho)
  */
 char *vmm_cgets(vmm_char_device_t *cdev, char *s, int maxwidth, char endchar, struct vmm_history *history, bool lecho)
 {
-    char ch;
-    char ch1;
-    bool add_ch;
-    bool del_ch;
-    bool to_left;
-    bool to_right;
-    bool to_start;
-    bool to_end;
+    char     ch;
+    char     ch1;
+    bool     add_ch;
+    bool     del_ch;
+    bool     to_left;
+    bool     to_right;
+    bool     to_start;
+    bool     to_end;
     uint32_t ite;
-    uint32_t pos = 0;
+    uint32_t pos   = 0;
     uint32_t count = 0;
-    int prev;
-    int hist_cur = 0;
+    int      prev;
+    int      hist_cur = 0;
 
     if (!s) {
         return NULL;
     }
 
-    if (history) {
+    if (history != NULL) {
         hist_cur = history->tail;
         maxwidth = (maxwidth < history->width) ? maxwidth : history->width;
     }
 
-    while (1) {
+    for (;;) {
         to_left  = FALSE;
         to_right = FALSE;
         to_start = FALSE;
@@ -858,7 +860,7 @@ char *vmm_cgets(vmm_char_device_t *cdev, char *s, int maxwidth, char endchar, st
                 if (history && (ch1 == 'A')) { /* Up Key */
                     prev = (hist_cur == 0) ? (history->length - 1) : (hist_cur - 1);
 
-                    if (history->table[prev][0]) {
+                    if (history->table[prev][0] != 0U) {
                         s[count] = '\0';
                         strlcpy(history->table[hist_cur], s, maxwidth);
 
@@ -927,18 +929,22 @@ char *vmm_cgets(vmm_char_device_t *cdev, char *s, int maxwidth, char endchar, st
                             del_ch   = TRUE;
                         }
                     }
+                } else {
                 }
             } else if (ch == 'O') {
                 if (ch1 == 'H') {        /* Home Key */
                     to_start = TRUE;
                 } else if (ch1 == 'F') { /* End Key */
                     to_end = TRUE;
+                } else {
                 }
+            } else {
             }
         } else if ((ch == 127) || (ch == '\b')) { /* Delete character */
             if (pos > 0) {
                 del_ch = TRUE;
             }
+        } else {
         }
 
         if (to_left) {
@@ -1022,11 +1028,11 @@ char *vmm_cgets(vmm_char_device_t *cdev, char *s, int maxwidth, char endchar, st
 
     s[count] = '\0';
 
-    if (history) {
+    if (history != NULL) {
         bool duplicate = FALSE;
         prev           = (history->tail == 0) ? (history->length - 1) : (history->tail - 1);
 
-        if (history->table[prev][0]) {
+        if (history->table[prev][0] != 0U) {
             duplicate = !(strcmp(s, history->table[prev]));
         }
 

@@ -1,4 +1,4 @@
-/*
+/**
  * vmx.c: handling VMX architecture-related operations
  * Copyright (c) 2004, Intel Corporation.
  *
@@ -16,6 +16,22 @@
  * Place - Suite 330, Boston, MA 02111-1307 USA.
  *
  * Largely modified for Xvisor.
+ *
+ * @file vmx.c
+ * @brief Intel VMX（VT-x）架构层初始化、VMXON 进入与 vCPU 运行控制
+ *
+ * @details 本文件实现 Xvisor 在 Intel VT-x 上的宿主侧控制流程：
+ *          enable_vmx() 校验 VMX/EPT/VPID 能力、按 MSR_IA32_VMX_CRx_FIXED0/1
+ *          修正宿主 CR0 与 CR4、检查 IA32_FEATURE_CONTROL 锁定状态，分配并
+ *          初始化 VMXON 区域后执行 VMXON，并把区域地址保存到每 CPU 变量；
+ *          __vmcs_run() 用内联汇编写入宿主返回地址与 RSP、装载与回存 Guest
+ *          通用寄存器，再执行 vmlaunch 或 vmresume 进入客户机；
+ *          vmx_vcpu_run() 负责 VMCS 的 VMPTRLD 与 ACTIVE/CURRENT/LAUNCHED
+ *          状态位维护；intel_setup_vm_control() 为 vCPU 创建、清空并装载
+ *          VMCS，设置控制参数、绑定运行与退出回调并开启调试端口拦截；
+ *          intel_init() 是启动阶段的 Intel 硬件虚拟化使能入口。
+ *
+ * 源自 Linux 内核 KVM 的 VMX 代码（arch/x86/kvm/vmx.c），为 Xvisor 大幅改写。
  */
 
 #include <arch_guest_helper.h>
@@ -36,24 +52,65 @@
 #include <vmm_types.h>
 #include <x86_debug_log.h>
 
+/** @brief 定义本文件所属 vmx 调试日志子系统的默认输出级别 */
 DEFINE_X86_DEBUG_LOG_SUBSYS_LEVEL(vmx, X86_DEBUG_LOG_LVL_INFO);
 
+/**
+ * @brief VMX vCPU 退出统一处理入口（前置声明，实现在 intercept.c）
+ *
+ * @param context vmlaunch/vmresume 返回后待处理的 vCPU 硬件上下文
+ */
 extern void vmx_vcpu_exit(struct vcpu_hw_context *context);
 
+/**
+ * @brief 分配一页清零后的 VMCS（前置声明，实现在 vmcs.c）
+ *
+ * @return 返回新 VMCS 的宿主虚拟地址；页分配失败返回 NULL
+ *         （实现未校验即清零，调用方须自行判空）
+ */
 extern struct vmcs *alloc_vmcs(void);
+/** @brief VMXON 区域所需页数，由 vmcs.c 依据 MSR_IA32_VMX_BASIC 的区域大小换算 */
 extern uint32_t     vmxon_region_nr_pages;
+/** @brief VMCS 修订标识，由 vmcs.c 的 vmx_detect_capability() 保存 MSR_IA32_VMX_BASIC 低 32 位 */
 extern uint32_t     vmcs_revision_id;
 
+/**
+ * @name VMX 操作下 CR0/CR4 的固定位约束
+ * @details 由 enable_vmx() 从 MSR_IA32_VMX_CR0_FIXED0/1、MSR_IA32_VMX_CR4_FIXED0/1
+ *          读出；FIXED0 置 1 的位必须为 1，FIXED1 清 0 的位必须为 0，
+ *          intercept.c 也据此校验 Guest 对控制寄存器的写入。
+ * @{
+ */
 uint64_t vmx_cr0_fixed0;
 uint64_t vmx_cr0_fixed1;
 uint64_t vmx_cr4_fixed0;
 uint64_t vmx_cr4_fixed1;
+/** @} */
 
+/** @brief 每 CPU 变量：本 CPU VMXON 区域的物理地址，供 VMCS 审计（audit_vmcs）使用 */
 DEFINE_PER_CPU(physical_addr_t, vmxon_region_pa);
+/** @brief 每 CPU 变量：本 CPU VMXON 区域的宿主虚拟地址，enable_vmx() 成功后记录 */
 DEFINE_PER_CPU(virtual_addr_t, vmxon_region);
 
-/* VMM Setup */
-/* Intel IA-32 Manual 3B 27.5 p. 221 */
+/*
+ * VMM Setup
+ * Intel IA-32 Manual 3B 27.5 p. 221
+ */
+/**
+ * @brief 在当前 CPU 上启用 VMX 操作并进入 VMXON 状态
+ *
+ * @param cpuinfo 当前 CPU 特性信息，用于检查 hw_virt_available 标志
+ * @return 成功进入 VMX 操作返回 VMM_OK；CPU 无 VMX/EPT/VPID 支持、
+ *         宿主 CR0/CR4 不满足固定位要求或被 BIOS 锁定时返回 VMM_ERR_FAIL；
+ *         VMXON 区域分配失败返回 VMM_ERR_NOMEM；虚拟地址转物理地址失败
+ *         返回 VMM_ERR_INVALID；VMXON 指令失败返回 VMM_ERR_ACCESS
+ *
+ * @details 依次校验 VMX 与 EPT/VPID 能力，按 CR0/CR4 固定位
+ *          （MSR_IA32_VMX_CRx_FIXED0/1）修正并写回控制寄存器，置位
+ *          CR4.VMXE 后检查 IA32_FEATURE_CONTROL 锁定状态；随后分配
+ *          VMXON 区域、写入 VMCS 修订标识并执行 VMXON，成功后把区域
+ *          地址保存到每 CPU 变量。
+ */
 static int enable_vmx(struct cpuinfo_x86 *cpuinfo)
 {
     uint32_t        eax, edx;
@@ -194,6 +251,22 @@ _fail:
     return ret;
 }
 
+/**
+ * @brief 通过内联汇编执行 vmlaunch/vmresume 进入客户机并处理 VM-Exit 返回
+ *
+ * @param context vCPU 硬件上下文，包含 Guest 通用寄存器区、VMCS 物理地址、
+ *                校验签名 sign 及指令错误码 instruction_error
+ * @param resume 为 true 时执行 vmresume（VMCS 已启动过），
+ *               为 false 时执行 vmlaunch 首次启动
+ * @return 正常从 VM-Exit 返回并完成退出处理后返回 VMM_OK
+ *
+ * @details 进入前把宿主返回地址与 RSP 写入 VMCS 宿主状态区并保存全部
+ *          寄存器；Guest 寄存器从 context->g_regs 装载。vmwrite 失败或
+ *          fixup 分支会向 context 首字段（instruction_error）写入错误码，
+ *          返回后若 sign 被破坏或 instruction_error 非零则触发 BUG()；
+ *          VM-Exit 成功返回时保存 Guest 寄存器、恢复宿主状态、重载宿主
+ *          TSS，最后调用 arch_guest_handle_vm_exit() 分发处理本次退出。
+ */
 static int __vmcs_run(struct vcpu_hw_context *context, bool resume)
 {
     context->instruction_error = 0;
@@ -399,6 +472,17 @@ static int __vmcs_run(struct vcpu_hw_context *context, bool resume)
     return VMM_OK;
 }
 
+/**
+ * @brief 运行 vCPU：加载其 VMCS 并进入客户机直至 VM-Exit
+ *
+ * @param context vCPU 硬件上下文，携带 vmcs/vmcs_pa 及 vmcs_state 状态位
+ *
+ * @details 若 VMCS 尚未激活：当存在其它当前 VMCS 且其物理地址不同则先清
+ *          除 context->vmcs_state 的 CURRENT 状态位，再执行 VMPTRLD 并置
+ *          ACTIVE|CURRENT 状态位；已 LAUNCHED 过则带 resume=true
+ *          调用 __vmcs_run()（vmresume），否则置 LAUNCHED 位后以
+ *          resume=false 首次 vmlaunch。返回异常时以 BUG_ON 终止。
+ */
 static void vmx_vcpu_run(struct vcpu_hw_context *context)
 {
     int             rc;
@@ -428,6 +512,20 @@ static void vmx_vcpu_run(struct vcpu_hw_context *context)
     BUG_ON(rc != VMM_OK);
 }
 
+/**
+ * @brief 为 vCPU 创建并装载 VMCS，完成 Intel VMX 虚拟控制结构设置
+ *
+ * @param context vCPU 硬件上下文，用于记录 vmcs/vmcs_pa/vmcs_state 并
+ *                挂接 vcpu_run、vcpu_exit 回调
+ * @return 成功返回 VMM_OK；VMCS 创建失败返回 VMM_ERR_NOMEM；
+ *         VA 转 PA 失败返回 VMM_ERR_INVALID；VMCLEAR/VMPTRLD 失败返回
+ *         VMM_ERR_ACCESS；控制参数设置失败返回 vmx_set_control_params()
+ *         的错误码；失败路径会释放已分配的 VMCS 页
+ *
+ * @details 装载 VMCS 后设置控制参数、将 vCPU 置为上电复位状态，绑定
+ *          vmx_vcpu_run/vmx_vcpu_exit 回调，并对调试端口 0x80 启用
+ *          IO 端口拦截；启用审计配置时额外执行 VMCS 审计。
+ */
 int intel_setup_vm_control(struct vcpu_hw_context *context)
 {
     /* Create a VMCS */
@@ -493,6 +591,12 @@ _fail:
     return ret;
 }
 
+/**
+ * @brief Intel 硬件虚拟化初始化入口（早期启动阶段）
+ *
+ * @param cpuinfo 当前 CPU 特性信息，传递给 enable_vmx() 做 VMX 能力校验
+ * @return 成功启用 VMX 返回 VMM_OK；enable_vmx() 失败返回 VMM_ERR_FAIL
+ */
 int __init intel_init(struct cpuinfo_x86 *cpuinfo)
 {
     /* Enable VMX */

@@ -1,5 +1,7 @@
 /**
- * @file
+ * @file netif.c
+ * @brief lwIP 网络接口抽象层实现。
+ *
  * lwIP network interface abstraction
  *
  */
@@ -91,11 +93,14 @@ static u8_t netif_num;
 static struct netif loop_netif;
 
 /**
- * Initialize a lwip network interface structure for a loopback interface
+ * @brief 初始化回环网络接口。
  *
- * @param netif the lwip network interface structure for this loopif
- * @return ERR_OK if the loopif is initialized
- *         ERR_MEM if private data couldn't be allocated
+ * @details 设置 SNMP 接口类型为软件回环、接口名为 "lo"，并把 output 回调
+ *          指向 netif_loop_output()，使发往该接口的报文直接回送给本机协议栈。
+ *
+ * @param[in,out] netif 待初始化的回环 netif
+ *
+ * @return 恒为 ERR_OK
  */
 static err_t netif_loopif_init(struct netif *netif)
 {
@@ -111,6 +116,13 @@ static err_t netif_loopif_init(struct netif *netif)
 }
 #endif /* LWIP_HAVE_LOOPIF */
 
+/**
+ * @brief 初始化 lwIP 网络接口模块。
+ *
+ * @details 仅在 LWIP_HAVE_LOOPIF 打开时创建一个回环接口：地址 127.0.0.1、
+ *          掩码 255.0.0.0、网关 127.0.0.1，输入回调在 NO_SYS 模式下为
+ *          ip_input()，否则为 tcpip_input()；添加后立即置为 up。
+ */
 void netif_init(void)
 {
 #if LWIP_HAVE_LOOPIF
@@ -130,18 +142,23 @@ void netif_init(void)
 }
 
 /**
- * Add a network interface to the list of lwIP netifs.
+ * @brief 把一个网络接口添加到 lwIP 的 netif 链表。
  *
- * @param netif a pre-allocated netif structure
- * @param ipaddr IP address for the new netif
- * @param netmask network mask for the new netif
- * @param gw default gateway IP address for the new netif
- * @param state opaque data passed to the new netif
- * @param init callback function that initializes the interface
- * @param input callback function that is called to pass
- * ingress packets up in the protocol layer stack.
+ * @details 先清零地址与标志、清空 DHCP/AutoIP/回调/IGMP/回环等成员，记录
+ *          state、分配接口序号 netif->num、保存 input 回调并清除硬件地址提示；
+ *          然后调用 netif_set_addr() 设置地址，执行调用者提供的 init 回调；
+ *          成功后把 netif 头插到 netif_list，并在设置 NETIF_FLAG_IGMP 时启动
+ *          IGMP。
  *
- * @return netif, or NULL if failed.
+ * @param[in,out] netif   调用者预分配的 netif 结构
+ * @param[in]     ipaddr  新接口的 IP 地址
+ * @param[in]     netmask 新接口的子网掩码
+ * @param[in]     gw      新接口的默认网关
+ * @param[in]     state   传给新接口的不透明数据
+ * @param[in]     init    接口初始化回调，不能为 NULL
+ * @param[in]     input   把入口报文上交协议栈的输入回调
+ *
+ * @return 添加成功的 netif；init 回调失败时返回 NULL
  */
 struct netif *netif_add(
     struct netif *netif, ip_addr_t *ipaddr, ip_addr_t *netmask, ip_addr_t *gw, void *state, netif_init_fn init, netif_input_fn input)
@@ -217,13 +234,15 @@ struct netif *netif_add(
 }
 
 /**
- * Change IP address configuration for a network interface (including netmask
- * and default gateway).
+ * @brief 一次性修改网络接口的 IP 地址、子网掩码和默认网关。
  *
- * @param netif the network interface to change
- * @param ipaddr the new IP address
- * @param netmask the new netmask
- * @param gw the new default gateway
+ * @details 依次调用 netif_set_ipaddr()、netif_set_netmask() 和
+ *          netif_set_gw()。
+ *
+ * @param[in,out] netif   要修改的网络接口
+ * @param[in]     ipaddr  新的 IP 地址
+ * @param[in]     netmask 新的子网掩码
+ * @param[in]     gw      新的默认网关
  */
 void netif_set_addr(struct netif *netif, ip_addr_t *ipaddr, ip_addr_t *netmask, ip_addr_t *gw)
 {
@@ -233,9 +252,14 @@ void netif_set_addr(struct netif *netif, ip_addr_t *ipaddr, ip_addr_t *netmask, 
 }
 
 /**
- * Remove a network interface from the list of lwIP netifs.
+ * @brief 从 lwIP 的 netif 链表中移除一个网络接口。
  *
- * @param netif the network interface to remove
+ * @details 先停止该接口上的 IGMP；若接口处于 up 状态则先调用
+ *          netif_set_down() 触发状态回调并清理 ARP 表；随后删除其 SNMP 索引，
+ *          从 netif_list 中摘除（兼容表头与表中间两种情况），若它是默认接口
+ *          则把默认接口清空，最后调用 remove_callback。
+ *
+ * @param[in,out] netif 要移除的网络接口，为 NULL 时直接返回
  */
 void netif_remove(struct netif *netif)
 {
@@ -297,10 +321,18 @@ void netif_remove(struct netif *netif)
 }
 
 /**
- * Find a network interface by searching for its name
+ * @brief 按名字查找网络接口。
  *
- * @param name the name of the netif (like netif->name) plus concatenated number
- * in ascii representation (e.g. 'en0')
+ * @details 名字格式为两个字符的接口名加一位 ASCII 数字序号（如 "en0"），
+ *          函数取 name[2] 换算成序号，再遍历 netif_list 比较序号与
+ *          name[0..1]。
+ *
+ * @param[in] name 接口名，至少包含 3 个字符
+ *
+ * @return 找到的网络接口；未找到或 name 为 NULL 时返回 NULL
+ *
+ * @note 函数直接读取 name[2]，不校验字符串实际长度，传入短于 3 字节的
+ *       字符串会越界读取。属代码现状，本批仅登记不改。
  */
 struct netif *netif_find(char *name)
 {
@@ -325,13 +357,16 @@ struct netif *netif_find(char *name)
 }
 
 /**
- * Change the IP address of a network interface
+ * @brief 修改网络接口的 IP 地址。
  *
- * @param netif the network interface to change
- * @param ipaddr the new IP address
+ * @details 地址确实发生变化且开启 LWIP_TCP 时，会中止所有绑定在旧地址上的
+ *          活动 TCP 连接（开启 LWIP_AUTOIP 时链路本地地址的连接除外，见
+ *          RFC 3927 第 1.9 节），并把绑定在旧地址上的监听 pcb 改绑到新地址；
+ *          随后更新 SNMP 的地址/路由索引，最后写入 netif->ip_addr。代码中
+ *          仍保留处理过时 pcb 的 TODO。
  *
- * @note call netif_set_addr() if you also want to change netmask and
- * default gateway
+ * @param[in,out] netif  要修改的网络接口
+ * @param[in]     ipaddr 新的 IP 地址
  */
 void netif_set_ipaddr(struct netif *netif, ip_addr_t *ipaddr)
 {
@@ -390,12 +425,10 @@ void netif_set_ipaddr(struct netif *netif, ip_addr_t *ipaddr)
 }
 
 /**
- * Change the default gateway for a network interface
+ * @brief 修改网络接口的默认网关。
  *
- * @param netif the network interface to change
- * @param gw the new default gateway
- *
- * @note call netif_set_addr() if you also want to change ip address and netmask
+ * @param[in,out] netif 要修改的网络接口
+ * @param[in]     gw    新的默认网关
  */
 void netif_set_gw(struct netif *netif, ip_addr_t *gw)
 {
@@ -407,13 +440,12 @@ void netif_set_gw(struct netif *netif, ip_addr_t *gw)
 }
 
 /**
- * Change the netmask of a network interface
+ * @brief 修改网络接口的子网掩码。
  *
- * @param netif the network interface to change
- * @param netmask the new netmask
+ * @details 更新前先删除旧的 SNMP 路由索引，写入新掩码后再重建索引。
  *
- * @note call netif_set_addr() if you also want to change ip address and
- * default gateway
+ * @param[in,out] netif   要修改的网络接口
+ * @param[in]     netmask 新的子网掩码
  */
 void netif_set_netmask(struct netif *netif, ip_addr_t *netmask)
 {
@@ -428,10 +460,12 @@ void netif_set_netmask(struct netif *netif, ip_addr_t *netmask)
 }
 
 /**
- * Set a network interface as the default network interface
- * (used to output all packets for which no specific route is found)
+ * @brief 设置默认网络接口。
  *
- * @param netif the default network interface
+ * @details 默认接口用于转发找不到具体路由的报文。传入 NULL 表示删除默认
+ *          路由；否则安装默认路由并记录 netif_default。
+ *
+ * @param[in] netif 要设为默认的接口，NULL 表示取消默认接口
  */
 void netif_set_default(struct netif *netif)
 {
@@ -448,13 +482,16 @@ void netif_set_default(struct netif *netif)
 }
 
 /**
- * Bring an interface up, available for processing
- * traffic.
+ * @brief 启用网络接口，使其可以处理流量。
  *
- * @note: Enabling DHCP on a down interface will make it come
- * up once configured.
+ * @details 仅在接口尚未 up 时动作：置位 NETIF_FLAG_UP、记录 SNMP 时间戳、
+ *          调用状态回调；若链路已 up，则对以太网接口发送免费 ARP，并在开启
+ *          IGMP 时重新上报组播成员关系。
  *
- * @see dhcp_start()
+ * @param[in,out] netif 要启用的网络接口
+ *
+ * @note 在已 down 的接口上启用 DHCP 后，配置完成时该接口会自动 up，参见
+ *       dhcp_start()。
  */
 void netif_set_up(struct netif *netif)
 {
@@ -490,12 +527,15 @@ void netif_set_up(struct netif *netif)
 }
 
 /**
- * Bring an interface down, disabling any traffic processing.
+ * @brief 关闭网络接口，停止其流量处理。
  *
- * @note: Enabling DHCP on a down interface will make it come
- * up once configured.
+ * @details 仅在接口处于 up 时动作：清除 NETIF_FLAG_UP、记录 SNMP 时间戳、
+ *          清理该接口的 ARP 表项，最后调用状态回调。
  *
- * @see dhcp_start()
+ * @param[in,out] netif 要关闭的网络接口
+ *
+ * @note 在已 down 的接口上启用 DHCP 后，配置完成时该接口会自动 up，参见
+ *       dhcp_start()。
  */
 void netif_set_down(struct netif *netif)
 {
@@ -518,7 +558,13 @@ void netif_set_down(struct netif *netif)
 
 #if LWIP_NETIF_STATUS_CALLBACK
 /**
- * Set callback to be called when interface is brought up/down
+ * @brief 设置接口 up/down 状态变化时调用的回调。
+ *
+ * @details 仅在 LWIP_NETIF_STATUS_CALLBACK 打开时编译，netif 非 NULL 时保存
+ *          回调指针。
+ *
+ * @param[in,out] netif            网络接口
+ * @param[in]     status_callback  状态回调函数
  */
 void netif_set_status_callback(struct netif *netif, netif_status_callback_fn status_callback)
 {
@@ -530,7 +576,13 @@ void netif_set_status_callback(struct netif *netif, netif_status_callback_fn sta
 
 #if LWIP_NETIF_REMOVE_CALLBACK
 /**
- * Set callback to be called when the interface has been removed
+ * @brief 设置接口被移除时调用的回调。
+ *
+ * @details 仅在 LWIP_NETIF_REMOVE_CALLBACK 打开时编译，netif 非 NULL 时保存
+ *          回调指针。
+ *
+ * @param[in,out] netif           网络接口
+ * @param[in]     remove_callback 移除回调函数
  */
 void netif_set_remove_callback(struct netif *netif, netif_status_callback_fn remove_callback)
 {
@@ -541,7 +593,14 @@ void netif_set_remove_callback(struct netif *netif, netif_status_callback_fn rem
 #endif /* LWIP_NETIF_REMOVE_CALLBACK */
 
 /**
- * Called by a driver when its link goes up
+ * @brief 由驱动在链路变为 up 时调用。
+ *
+ * @details 仅在链路尚未 up 时动作：置位 NETIF_FLAG_LINK_UP；若接口受 DHCP
+ *          或 AutoIP 管理，分别通知其网络环境已变化；若接口本身已 up，则对
+ *          以太网接口发送免费 ARP，并在开启 IGMP 时重新上报组播成员关系；
+ *          最后调用链路回调。
+ *
+ * @param[in,out] netif 链路变为 up 的网络接口
  */
 void netif_set_link_up(struct netif *netif)
 {
@@ -589,7 +648,11 @@ void netif_set_link_up(struct netif *netif)
 }
 
 /**
- * Called by a driver when its link goes down
+ * @brief 由驱动在链路变为 down 时调用。
+ *
+ * @details 仅在链路处于 up 时动作：清除 NETIF_FLAG_LINK_UP 并调用链路回调。
+ *
+ * @param[in,out] netif 链路变为 down 的网络接口
  */
 void netif_set_link_down(struct netif *netif)
 {
@@ -601,7 +664,13 @@ void netif_set_link_down(struct netif *netif)
 
 #if LWIP_NETIF_LINK_CALLBACK
 /**
- * Set callback to be called when link is brought up/down
+ * @brief 设置链路 up/down 变化时调用的回调。
+ *
+ * @details 仅在 LWIP_NETIF_LINK_CALLBACK 打开时编译，netif 非 NULL 时保存
+ *          回调指针。
+ *
+ * @param[in,out] netif         网络接口
+ * @param[in]     link_callback 链路回调函数
  */
 void netif_set_link_callback(struct netif *netif, netif_status_callback_fn link_callback)
 {
@@ -613,18 +682,19 @@ void netif_set_link_callback(struct netif *netif, netif_status_callback_fn link_
 
 #if ENABLE_LOOPBACK
 /**
- * Send an IP packet to be received on the same netif (loopif-like).
- * The pbuf is simply copied and handed back to netif->input.
- * In multithreaded mode, this is done directly since netif->input must put
- * the packet on a queue.
- * In callback mode, the packet is put on an internal queue and is fed to
- * netif->input by netif_poll().
+ * @brief 把 IP 报文发往同一接口上的回环接收路径。
  *
- * @param netif the lwip network interface structure
- * @param p the (IP) packet to 'send'
- * @param ipaddr the ip address to send the packet to (not used)
- * @return ERR_OK if the packet has been sent
- *         ERR_MEM if the pbuf used to copy the packet couldn't be allocated
+ * @details 分配一个 PBUF_LINK 类型的 pbuf，把整条 pbuf 链 p 拷贝进去；开启
+ *          LWIP_LOOPBACK_MAX_PBUFS 时先检查队列长度是否会溢出或超过上限。
+ *          随后在 SYS_ARCH 保护下把拷贝追加到 netif 的回环队列，更新统计；
+ *          多线程模式下再通过 tcpip_callback() 调度 netif_poll() 处理队列。
+ *
+ * @param[in,out] netif  网络接口
+ * @param[in]     p      要“发送”的 IP 报文
+ * @param[in]     ipaddr 目的 IP 地址（本实现未使用）
+ *
+ * @return ERR_OK 表示已入队；ERR_MEM 表示 pbuf 分配失败或队列超限；其余为
+ *         pbuf_copy() 的错误码
  */
 err_t netif_loop_output(struct netif *netif, struct pbuf *p, ip_addr_t *ipaddr)
 {
@@ -684,8 +754,8 @@ err_t netif_loop_output(struct netif *netif, struct pbuf *p, ip_addr_t *ipaddr)
        netif_poll(). */
 
     /* let last point to the last pbuf in chain r */
-    for (last = r; last->next != NULL; last = last->next)
-        ;
+    for (last = r; last->next != NULL; last = last->next) {
+    }
 
     SYS_ARCH_PROTECT(lev);
 
@@ -713,10 +783,15 @@ err_t netif_loop_output(struct netif *netif, struct pbuf *p, ip_addr_t *ipaddr)
 }
 
 /**
- * Call netif_poll() in the main loop of your application. This is to prevent
- * reentering non-reentrant functions like tcp_input(). Packets passed to
- * netif_loop_output() are put on a list that is passed to netif->input() by
- * netif_poll().
+ * @brief 处理网络接口回环队列中的报文。
+ *
+ * @details 循环从 netif->loop_first 取出完整的一条 pbuf 链（按 len/tot_len
+ *          找到链尾），在 SYS_ARCH 保护下将其从队列摘除并维护队列计数，然后
+ *          更新统计并调用 ip_input() 上交协议栈；ip_input() 失败时释放该
+ *          pbuf。队列为空后返回。应用主循环需周期调用本函数，以避免
+ *          tcp_input() 等不可重入函数被重入。
+ *
+ * @param[in,out] netif 要处理的网络接口
  */
 void netif_poll(struct netif *netif)
 {
@@ -787,7 +862,11 @@ void netif_poll(struct netif *netif)
 
 #if !LWIP_NETIF_LOOPBACK_MULTITHREADING
 /**
- * Calls netif_poll() for every netif on the netif_list.
+ * @brief 对所有网络接口调用 netif_poll()。
+ *
+ * @details 仅在非多线程回环模式（未定义
+ *          LWIP_NETIF_LOOPBACK_MULTITHREADING）下编译，遍历 netif_list 逐个
+ *          处理回环队列。
  */
 void netif_poll_all(void)
 {

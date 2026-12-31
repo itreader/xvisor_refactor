@@ -101,18 +101,35 @@
 #define arch_gic_read_sysreg(__sysreg)         read_sysreg(__sysreg)
 #define arch_gic_write_sysreg(__val, __sysreg) write_sysreg(__val, __sysreg)
 
+/**
+ * @brief 向 ICC_EOIR1_EL1 写结束中断标记（end of interrupt）
+ *
+ * @param irq 已完成处理的中断号
+ */
 static inline void arch_gic_write_eoir(uint32_t irq)
 {
     asm volatile("msr_s " stringify(ICC_EOIR1_EL1) ", %0" : : "r"((uint64_t)irq));
     isb();
 }
 
+/**
+ * @brief 向 ICC_DIR_EL1 写丢弃中断标记（deactivate end of interrupt）
+ *
+ * @param irq 已丢弃/去激活的中断号
+ */
 static inline void arch_gic_write_dir(uint32_t irq)
 {
     asm volatile("msr_s " stringify(ICC_DIR_EL1) ", %0" : : "r"((uint64_t)irq));
     isb();
 }
 
+/**
+ * @brief 读取 ICC_IAR1_EL1 中断应答寄存器
+ *
+ * 读取后执行 dsb(sy) 保证访问同步。
+ *
+ * @return 中断状态值（应答的中断号，1023 表示无中断应答）
+ */
 static inline uint64_t arch_gic_read_iar(void)
 {
     uint64_t irqstat;
@@ -129,6 +146,13 @@ static inline uint64_t arch_gic_read_iar(void)
  * IAR status to ensure data synchronization (access to icc_iar1_el1
  * is not sync'ed before and after).
  */
+/**
+ * @brief 读取 ICC_IAR1_EL1 中断应答寄存器（ThunderX 勘误 23154 专用）
+ *
+ * 在读取前后插入 nop 指令并以 dmb(sy) 保证数据同步。
+ *
+ * @return 中断状态值（应答的中断号）
+ */
 static inline uint64_t arch_gic_read_iar_cavium_thunderx(void)
 {
     uint64_t irqstat;
@@ -143,29 +167,54 @@ static inline uint64_t arch_gic_read_iar_cavium_thunderx(void)
     return irqstat;
 }
 
+/**
+ * @brief 写 ICC_PMR_EL1 中断优先级屏蔽寄存器
+ *
+ * @param val 优先级屏蔽值
+ */
 static inline void arch_gic_write_pmr(uint32_t val)
 {
     asm volatile("msr_s " stringify(ICC_PMR_EL1) ", %0" : : "r"((uint64_t)val));
 }
 
+/**
+ * @brief 写 ICC_CTLR_EL1 控制寄存器
+ *
+ * @param val 写入控制寄存器的值
+ */
 static inline void arch_gic_write_ctlr(uint32_t val)
 {
     asm volatile("msr_s " stringify(ICC_CTLR_EL1) ", %0" : : "r"((uint64_t)val));
     isb();
 }
 
+/**
+ * @brief 写 ICC_GRPEN1_EL1（组 1 中断使能）寄存器
+ *
+ * @param val 写入使能寄存器的值
+ */
 static inline void arch_gic_write_grpen1(uint32_t val)
 {
     asm volatile("msr_s " stringify(ICC_GRPEN1_EL1) ", %0" : : "r"((uint64_t)val));
     isb();
 }
 
+/**
+ * @brief 写 ICC_SGI1R_EL1 核间中断触发寄存器
+ *
+ * @param val 核间中断（SGI）触发参数值
+ */
 static inline void arch_gic_write_sgi1r(uint64_t val)
 {
     asm volatile("msr_s " stringify(ICC_SGI1R_EL1) ", %0" : : "r"(val));
     isb();
 }
 
+/**
+ * @brief 读取 ICC_SRE_EL2 系统寄存器使能控制寄存器
+ *
+ * @return 寄存器低 32 位值
+ */
 static inline uint32_t arch_gic_read_sre(void)
 {
     uint64_t val;
@@ -174,18 +223,39 @@ static inline uint32_t arch_gic_read_sre(void)
     return val;
 }
 
+/**
+ * @brief 写 ICC_SRE_EL2 系统寄存器使能控制寄存器
+ *
+ * @param val 写入 SRE 控制寄存器的值
+ */
 static inline void arch_gic_write_sre(uint32_t val)
 {
     asm volatile("msr_s " stringify(ICC_SRE_EL2) ", %0" : : "r"((uint64_t)val));
     isb();
 }
 
+/**
+ * @brief 写 64 位中断路由寄存器（GICD_IROUTER）
+ *
+ * 以两次 32 位 relaxed 写分别写入低 32 位和高 32 位。
+ *
+ * @param val 中断路由值（目标 CPU _aff 等）
+ * @param addr 路由寄存器的映射地址
+ */
 static inline void arch_gic_write_irouter(uint64_t val, volatile void *addr)
 {
     vmm_writel_relaxed((uint32_t)val, addr);
     vmm_writel_relaxed((uint32_t)(val >> 32), addr + 4);
 }
 
+/**
+ * @brief 读 64 位中断控制器类型寄存器（GICD_TYPER）
+ *
+ * 以两次 32 位 relaxed 读拼接出 64 位值。
+ *
+ * @param addr 类型寄存器的映射地址
+ * @return 读回的 64 位寄存器值
+ */
 static inline uint64_t arch_gic_read_typer(volatile void *addr)
 {
     uint64_t val;

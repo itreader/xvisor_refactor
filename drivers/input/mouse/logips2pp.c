@@ -35,8 +35,25 @@ struct ps2pp_info {
     uint16_t features;
 };
 
-/*
- * Process a PS2++ or PS2T++ packet.
+/**
+ * @brief 处理一个 Logitech PS/2++ 数据包并上报输入事件
+ *
+ * @details 在 psmouse 中断上下文逐字节累积数据：不足 3 字节时返回
+ *          @c PSMOUSE_GOOD_DATA 继续等待。凑满 3 字节后按 packet[0] 的 0x48
+ *          位与 packet[1] 的 0x02 位区分两类包：
+ *          - 扩展包：由 (packet[1] >> 4) | (packet[0] & 0x30) 选择子类型。
+ *            0x0d 上报水平/垂直滚轮与 BTN_SIDE、BTN_EXTRA；0x0e 上报
+ *            BTN_SIDE、BTN_EXTRA、BTN_BACK、BTN_FORWARD、BTN_TASK；0x0f 为
+ *            TouchPad 扩展，上报滚轮后把 packet[2] | 0x08 写回 packet[0]，
+ *            使紧随其后的按键上报改用第 3 字节；其他子类型仅打印调试信息。
+ *          - 普通包：按标准 PS/2 格式用第 1、2 字节与符号位扩展出 REL_X、
+ *            REL_Y 位移。
+ *          两条路径最后都用 packet[0] 的低位上报左/中/右键并调用 input_sync。
+ *
+ * @param[in] psmouse psmouse 设备，packet 与 pktcnt 由上层维护
+ *
+ * @return 未凑满 3 字节时返回 @c PSMOUSE_GOOD_DATA，凑满后返回
+ *         @c PSMOUSE_FULL_PACKET
  */
 
 static psmouse_ret_t ps2pp_process_byte(struct psmouse *psmouse)
@@ -100,11 +117,19 @@ static psmouse_ret_t ps2pp_process_byte(struct psmouse *psmouse)
     return PSMOUSE_FULL_PACKET;
 }
 
-/*
- * ps2pp_cmd() sends a PS2++ command, sliced into two bit
- * pieces through the SETRES command. This is needed to send extended
- * commands to mice on notebooks that try to understand the PS/2 protocol
- * Ugly.
+/**
+ * @brief 向 Logitech 鼠标发送一条 PS2++ 扩展命令并取回 3 字节响应
+ *
+ * @details 先用 psmouse_sliced_command 把命令字节拆成 2 bit 片段经 SETRES
+ *          下发（笔记本上部分鼠标只认这种方式），再用
+ *          @c PSMOUSE_CMD_POLL | 0x0300 轮询读取 3 个响应字节写入 param。
+ *          两个步骤任一失败即返回 -1。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[out] param 缓冲区，接收轮询返回的响应字节
+ * @param[in] command 待下发的 PS2++ 命令字节
+ *
+ * @return 0 表示命令与响应均成功，-1 表示任一步骤失败
  */
 
 static int ps2pp_cmd(struct psmouse *psmouse, unsigned char *param, unsigned char command)
@@ -120,12 +145,15 @@ static int ps2pp_cmd(struct psmouse *psmouse, unsigned char *param, unsigned cha
     return 0;
 }
 
-/*
- * SmartScroll / CruiseControl for some newer Logitech mice Defaults to
- * enabled if we do nothing to it. Of course I put this in because I want it
- * disabled :P
- * 1 - enabled (if previously disabled, also default)
- * 0 - disabled
+/**
+ * @brief 开启或关闭 Logitech 鼠标的 SmartScroll（滚轮按键吸附）功能
+ *
+ * @details 通过 ps2pp_cmd 发送 0x32 进入设置序列，随后连续 3 次以 param[0]=0
+ *          调用 SETRES 作为前缀，最后一次把 param[0] 置为 smartscroll 值发出，
+ *          从而写入该开关。各次 ps2_command 的返回值均未检查。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] smartscroll true 表示启用，false 表示禁用
  */
 
 static void ps2pp_set_smartscroll(struct psmouse *psmouse, bool smartscroll)
@@ -145,11 +173,37 @@ static void ps2pp_set_smartscroll(struct psmouse *psmouse, bool smartscroll)
 }
 
 #if 0
+/**
+ * @brief 读取 smartscroll 属性的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 把 psmouse->smartscroll 以十进制文本加换行写入 buf。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[out] buf 输出缓冲区
+ *
+ * @return 写入的字符数
+ */
+
 static ssize_t ps2pp_attr_show_smartscroll(struct psmouse *psmouse,
         void *data, char *buf)
 {
     return sprintf(buf, "%d\n", psmouse->smartscroll);
 }
+
+/**
+ * @brief 写入 smartscroll 属性的 sysfs 回调（当前被 \#if 0 屏蔽，不参与编译）
+ *
+ * @details 用 kstrtouint 以十进制解析 buf；值大于 1 时返回 -EINVAL；否则调用
+ *          ps2pp_set_smartscroll 下发并同步 psmouse->smartscroll。
+ *
+ * @param[in] psmouse 目标设备
+ * @param[in] data 属性私有数据，本函数未使用
+ * @param[in] buf 用户输入文本
+ * @param[in] count buf 的有效长度
+ *
+ * @return 成功时返回 count；解析失败返回 kstrtouint 的错误码，取值越界返回 -EINVAL
+ */
 
 static ssize_t ps2pp_attr_set_smartscroll(struct psmouse *psmouse, void *data,
         const char *buf, size_t count)
@@ -174,10 +228,15 @@ PSMOUSE_DEFINE_ATTR(smartscroll, S_IWUSR | S_IRUGO, NULL,
                     ps2pp_attr_show_smartscroll, ps2pp_attr_set_smartscroll);
 #endif
 
-/*
- * Support 800 dpi resolution _only_ if the user wants it (there are good
- * reasons to not use it even if the mouse supports it, and of course there are
- * also good reasons to use it, let the user decide).
+/**
+ * @brief 设置 Logitech 鼠标分辨率，支持切换到 800 dpi
+ *
+ * @details 分辨率大于 400 时走 Logitech 私有序列：连续 3 次 SETSCALE11 后以
+ *          SETRES 参数 3 切换到 800 dpi，并把 psmouse->resolution 记为 800；
+ *          否则退化为通用的 psmouse_set_resolution。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] resolution 期望分辨率（dpi），大于 400 时固定按 800 dpi 处理
  */
 
 static void ps2pp_set_resolution(struct psmouse *psmouse, uint32_t resolution)
@@ -196,12 +255,33 @@ static void ps2pp_set_resolution(struct psmouse *psmouse, uint32_t resolution)
     }
 }
 
+/**
+ * @brief Logitech 协议断开回调，当前为空实现
+ *
+ * @details 唯一动作（移除 smartscroll 的 sysfs 属性）被 \#if 0 屏蔽，因此函数体
+ *          为空；保留该回调是为了让 psmouse 核心的 disconnect 钩子非空。
+ *
+ * @param[in] psmouse psmouse 设备
+ */
+
 static void ps2pp_disconnect(struct psmouse *psmouse)
 {
 #if 0
     device_remove_file(&psmouse->ps2dev.serio->dev, &psmouse_attr_smartscroll.dattr);
 #endif
 }
+
+/**
+ * @brief 按 Logitech 型号编号查表得到鼠标能力描述
+ *
+ * @details 在静态表 ps2pp_list 中线性查找 model 相同的表项，命中返回其地址，
+ *          未命中返回 NULL。表项给出型号、类别（滚轮/MX/TouchPad 3/TrackMan）
+ *          与功能位（滚轮、水平滚轮、侧键、额外键、任务键、导航键）。
+ *
+ * @param[in] model 由 GETINFO 响应解码出的型号编号
+ *
+ * @return 命中的只读表项指针；未知型号返回 NULL
+ */
 
 static const struct ps2pp_info *get_model_info(unsigned char model)
 {
@@ -258,8 +338,18 @@ static const struct ps2pp_info *get_model_info(unsigned char model)
     return NULL;
 }
 
-/*
- * Set up input device's properties based on the detected mouse model.
+/**
+ * @brief 依据型号能力位设置输入设备的按键/相对轴能力与协议名
+ *
+ * @details 按 model_info->features 逐位调用 __set_bit 打开 BTN_SIDE、
+ *          BTN_EXTRA、BTN_TASK、BTN_FORWARD、BTN_BACK、REL_WHEEL、REL_HWHEEL；
+ *          再按 kind 设置 psmouse->name（Wheel Mouse、MX Mouse、TouchPad 3、
+ *          TrackMan）。未知 kind 时仅在 using_ps2pp 为真时把名字设为 "Mouse"，
+ *          以便其他协议处理器再改写名称。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] model_info 由 get_model_info 得到的型号描述
+ * @param[in] using_ps2pp 是否已成功启用 PS2++ 扩展协议
  */
 
 static void ps2pp_set_model_properties(struct psmouse *psmouse, const struct ps2pp_info *model_info, bool using_ps2pp)
@@ -324,10 +414,25 @@ static void ps2pp_set_model_properties(struct psmouse *psmouse, const struct ps2
     }
 }
 
-/*
- * Logitech magic init. Detect whether the mouse is a Logitech one
- * and its exact model and try turning on extended protocol for ones
- * that support it.
+/**
+ * @brief Logitech 鼠标探测与 PS2++ 扩展协议初始化
+ *
+ * @details 先发 SETRES(0)、3 次 SETSCALE11 与 GETINFO，由响应解码出 model 与
+ *          buttons；两者任一为 0 即判定不是 Logitech 鼠标并返回 -1。随后查表：
+ *          - 型号为 TouchPad 3 时通过 0x30d1 命令序列解除 RAM 保护、使能功能位
+ *            并开启 PS2++，再用 0x13d1 读回 06 00 14 作为成功标志；
+ *          - 其他已知型号通过 0x39、0xDB 魔法序列探测，校验响应特征后关闭
+ *            SmartScroll 并认定 PS2++ 可用；
+ *          - 未知型号仅打印告警。
+ *          当 set_properties 为真时登记厂商与型号；若 PS2++ 可用则把协议处理
+ *          函数换成 ps2pp_process_byte、包长设为 3，并对非 TouchPad 3 型号挂上
+ *          分辨率设置与断开回调，按键数不小于 3 时补充 BTN_MIDDLE 位，最后应用
+ *          型号能力。
+ *
+ * @param[in] psmouse psmouse 设备
+ * @param[in] set_properties 是否把探测结果写回 psmouse 并登记协议处理器
+ *
+ * @return 0 表示已启用 PS2++，-1 表示不是可用 PS2++ 的 Logitech 鼠标
  */
 
 int ps2pp_init(struct psmouse *psmouse, bool set_properties)

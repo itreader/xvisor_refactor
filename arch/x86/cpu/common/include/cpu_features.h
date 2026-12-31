@@ -380,16 +380,32 @@ struct cpuinfo_x86 {
     uint32_t lapic_khz;
 } __aligned(ARCH_CACHE_LINE_SIZE);
 
-/*
- * Issue a single request to CPUID. Fits 'intel features', for instance
- * note that even if only "eax" and "edx" are of interest, other registers
- * will be modified by the operation, so we need to tell the compiler about it.
+/**
+ * @brief 向 CPUID 指令发起一次查询以获取 CPU 特性信息
+ *
+ * @param code CPUID 功能号（EAX 输入，如 enum cpuid_requests 中的请求）
+ * @param a 输出：EAX 查询结果
+ * @param b 输出：EBX 查询结果
+ * @param c 输出：ECX 查询结果
+ * @param d 输出：EDX 查询结果
+ *
+ * @details 即使只关心 EAX/EDX，EBX 与 ECX 也会被指令改写，
+ *          因此四个输出指针均需由调用方提供有效存储位置。
  */
 static inline void cpuid(int code, uint32_t *a, uint32_t *b, uint32_t *c, uint32_t *d)
 {
     asm volatile("cpuid\n\t" : "=a"(*a), "=d"(*d), "=b"(*b), "=c"(*c) : "0"(code));
 }
 
+/**
+ * @brief 检测当前 CPU 是否支持 MSR（模型特定寄存器）
+ *
+ * @details 通过 CPUID 基础特性查询，将 EDX 结果与 MSR 特性位常量
+ *          CPUID_FEAT_BASE_FEATURES_EDX_MSR_BIT 按位与判断（该常量为
+ *          位编号 5 而非 1<<5 掩码，实际检测的是 EDX 的 bit0/bit2）。
+ *
+ * @return 按位与结果非 0 表示检测到 MSR 支持，否则返回 0
+ */
 static inline uint8_t cpu_has_msr(void)
 {
     uint32_t a, b, c, d;
@@ -399,6 +415,12 @@ static inline uint8_t cpu_has_msr(void)
     return (d & CPUID_BASE_FEAT_BIT(FEATURES, EDX, MSR));
 }
 
+/**
+ * @brief 读取指定 MSR，返回完整 64 位值
+ *
+ * @param msr MSR 编号（写入 ECX 供 RDMSR 使用）
+ * @return 高 32 位取自 EDX、低 32 位取自 EAX 合成的 64 位 MSR 值
+ */
 static inline uint64_t cpu_read_msr(uint32_t msr)
 {
     uint32_t a, d;
@@ -408,6 +430,13 @@ static inline uint64_t cpu_read_msr(uint32_t msr)
     return (uint64_t)(((uint64_t)d << 32) | (a & 0xFFFFFFFFUL));
 }
 
+/**
+ * @brief 读取指定 MSR 并按 32 位半字返回
+ *
+ * @param msr MSR 编号（写入 ECX 供 RDMSR 使用）
+ * @param high 输出：MSR 高 32 位（EDX）
+ * @param low 输出：MSR 低 32 位（EAX）
+ */
 static inline void cpu_read_msr32(uint32_t msr, uint32_t *high, uint32_t *low)
 {
     uint32_t a, d;
@@ -418,6 +447,12 @@ static inline void cpu_read_msr32(uint32_t msr, uint32_t *high, uint32_t *low)
     *low  = a;
 }
 
+/**
+ * @brief 以 64 位值写入指定 MSR
+ *
+ * @param msr MSR 编号（写入 ECX 供 WRMSR 使用）
+ * @param value 待写入的 64 位值：高 32 位送 RDX，低 32 位送 RAX
+ */
 static inline void cpu_write_msr(uint32_t msr, uint64_t value)
 {
     uint32_t a, d;
@@ -431,6 +466,13 @@ static inline void cpu_write_msr(uint32_t msr, uint64_t value)
     asm volatile("wrmsr\n\t" ::"a"(a), "d"(d), "c"(msr));
 }
 
+/**
+ * @brief 以两个 32 位半字写入指定 MSR
+ *
+ * @param msr MSR 编号（写入 ECX 供 WRMSR 使用）
+ * @param high 待写入值的高 32 位（送 RDX）
+ * @param low 待写入值的低 32 位（送 RAX）
+ */
 static inline void cpu_write_msr32(uint32_t msr, uint32_t high, uint32_t low)
 {
     asm volatile("wrmsr\n\t" ::"a"(low), "d"(high), "c"(msr));

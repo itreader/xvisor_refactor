@@ -1,6 +1,6 @@
 /**
- * @file
- * Ethernet Interface Skeleton
+ * @file ethernetif.c
+ * @brief 以太网网络接口驱动骨架（仅供移植参考，当前被条件编译屏蔽）
  *
  */
 
@@ -73,14 +73,20 @@ struct ethernetif {
 /* Forward declarations. */
 static void  ethernetif_input(struct netif *netif);
 
-/**
- * In this function, the hardware should be initialized.
- * Called from ethernetif_init().
- *
- * @param netif the already initialized lwip network interface structure
- *        for this ethernetif
- */
+
 static void
+/**
+ * @brief 初始化底层以太网硬件
+ *
+ * @details 设置 MAC 地址长度与地址、MTU 以及设备能力标志；实际驱动应在此完成
+ *          硬件寄存器与外设的初始化。本文件整体处于条件编译屏蔽中，函数体为
+ *          移植用的占位伪代码。
+ *
+ * @param[in,out] netif 已由 lwIP 初始化的网络接口，state 指向 struct ethernetif
+ *
+ * @note 函数体内赋值语句的右值为空（如 `netif->hwaddr[0] = ;`），无法编译；属代码现状，本批仅登记不改。
+ */
+
 low_level_init(struct netif *netif)
 {
     struct ethernetif *ethernetif = netif->state;
@@ -103,23 +109,22 @@ low_level_init(struct netif *netif)
     /* Do whatever else is needed to initialize interface. */
 }
 
-/**
- * This function should do the actual transmission of the packet. The packet is
- * contained in the pbuf that is passed to the function. This pbuf
- * might be chained.
- *
- * @param netif the lwip network interface structure for this ethernetif
- * @param p the MAC packet to send (e.g. IP packet including MAC addresses and type)
- * @return ERR_OK if the packet could be sent
- *         an err_t value if the packet couldn't be sent
- *
- * @note Returning ERR_MEM here if a DMA queue of your MAC is full can lead to
- *       strange results. You might consider waiting for space in the DMA queue
- *       to become availale since the stack doesn't retry to send a packet
- *       dropped because of memory failure (except for the TCP timers).
- */
 
 static err_t
+/**
+ * @brief 通过底层硬件发送一个报文
+ *
+ * @details 启动传输后沿 pbuf 链逐段把数据交给 MAC，随后触发发送动作并更新
+ *          链路统计。本文件整体处于条件编译屏蔽中，函数体为占位伪代码。
+ *
+ * @param[in] netif 发送报文的网络接口
+ * @param[in] p 待发送的 MAC 帧（可能为 pbuf 链）
+ *
+ * @return 成功发送返回 ERR_OK，否则返回相应的 err_t 错误码
+ *
+ * @note 发送与等待动作为占位伪代码，MAC 直发队列满时不宜返回 ERR_MEM；属代码现状，本批仅登记不改。
+ */
+
 low_level_output(struct netif *netif, struct pbuf *p)
 {
     struct ethernetif *ethernetif = netif->state;
@@ -149,15 +154,22 @@ low_level_output(struct netif *netif, struct pbuf *p)
     return ERR_OK;
 }
 
-/**
- * Should allocate a pbuf and transfer the bytes of the incoming
- * packet from the interface into the pbuf.
- *
- * @param netif the lwip network interface structure for this ethernetif
- * @return a pbuf filled with the received packet (including MAC header)
- *         NULL on memory error
- */
+
 static struct pbuf *
+/**
+ * @brief 从底层硬件读取一个报文并封装为 pbuf
+ *
+ * @details 先取得报文长度，再从内存池分配 pbuf 链并逐段读入数据，成功后更新
+ *          链路统计；分配失败时丢弃报文并计入丢包统计。本文件整体处于条件
+ *          编译屏蔽中，函数体为占位伪代码。
+ *
+ * @param[in] netif 接收报文的网络接口
+ *
+ * @return 填充了接收数据（含 MAC 头）的 pbuf，内存不足时返回 NULL
+ *
+ * @note 报文长度获取与数据读取均为占位伪代码，缺少取长逻辑；属代码现状，本批仅登记不改。
+ */
+
 low_level_input(struct netif *netif)
 {
     struct ethernetif *ethernetif = netif->state;
@@ -211,16 +223,17 @@ low_level_input(struct netif *netif)
     return p;
 }
 
-/**
- * This function should be called when a packet is ready to be read
- * from the interface. It uses the function low_level_input() that
- * should handle the actual reception of bytes from the network
- * interface. Then the type of the received packet is determined and
- * the appropriate input function is called.
- *
- * @param netif the lwip network interface structure for this ethernetif
- */
+
 static void
+/**
+ * @brief 从网络接口读取一个报文并交给协议栈处理
+ *
+ * @details 调用 low_level_input() 取回报文，按以太网类型分派：IP、ARP 以及
+ *          PPPoE 报文交给 netif->input()，其余类型直接释放；未读到报文时静默返回。
+ *
+ * @param[in] netif 有报文到达的网络接口
+ */
+
 ethernetif_input(struct netif *netif)
 {
     struct ethernetif *ethernetif;
@@ -265,19 +278,22 @@ ethernetif_input(struct netif *netif)
     }
 }
 
-/**
- * Should be called at the beginning of the program to set up the
- * network interface. It calls the function low_level_init() to do the
- * actual setup of the hardware.
- *
- * This function should be passed as a parameter to netif_add().
- *
- * @param netif the lwip network interface structure for this ethernetif
- * @return ERR_OK if the loopif is initialized
- *         ERR_MEM if private data couldn't be allocated
- *         any other err_t on error
- */
+
 err_t
+/**
+ * @brief 初始化 lwIP 网络接口并绑定底层驱动
+ *
+ * @details 分配并保存接口私有数据，设置接口名、输出函数、硬件输出回调以及
+ *          SNMP 变量，最后调用 low_level_init() 初始化硬件。本函数应作为参数
+ *          传给 netif_add()。
+ *
+ * @param[in,out] netif 待初始化的网络接口
+ *
+ * @return ERR_OK 表示初始化成功，ERR_MEM 表示私有数据分配失败
+ *
+ * @note 私有数据由 mem_malloc() 分配却没有对应的释放路径；属代码现状，本批仅登记不改。
+ */
+
 ethernetif_init(struct netif *netif)
 {
     struct ethernetif *ethernetif;

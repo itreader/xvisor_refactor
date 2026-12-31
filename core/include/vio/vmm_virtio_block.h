@@ -18,7 +18,10 @@
  *
  * @file vmm_virtio_block.h
  * @author Anup Patel (anup@brainfault.org)
- * @brief VirtIO块设备接口
+ * @brief VirtIO 块设备协议定义
+ *
+ * @details 定义块设备特性位、配置空间、请求头、命令类型、丢弃/写零
+ *          请求结构和状态码，布局与 VirtIO 规范及 Linux uapi 一致。
  *
  * This header has been derived from linux kernel source:
  * <linux_source>/include/uapi/linux/virtio_block.h
@@ -58,179 +61,171 @@
 
 #include <vmm_types.h>
 
-/* Feature bits */
-#define VMM_VIRTIO_BLK_F_SIZE_MAX     1  /* Indicates maximum segment size */
-#define VMM_VIRTIO_BLK_F_SEG_MAX      2  /* Indicates maximum # of segments */
-#define VMM_VIRTIO_BLK_F_GEOMETRY     4  /* Legacy geometry available  */
-#define VMM_VIRTIO_BLK_F_RO           5  /* Disk is read-only */
-#define VMM_VIRTIO_BLK_F_BLK_SIZE     6  /* Block size of disk is available*/
-#define VMM_VIRTIO_BLK_F_TOPOLOGY     10 /* Topology information is available */
-#define VMM_VIRTIO_BLK_F_MQ           12 /* support more than one vq */
-#define VMM_VIRTIO_BLK_F_DISCARD      13 /* DISCARD is supported */
-#define VMM_VIRTIO_BLK_F_WRITE_ZEROES 14 /* WRITE ZEROES is supported */
+/** @name 块设备特性位
+ * @{
+ */
+#define VMM_VIRTIO_BLK_F_SIZE_MAX     1  /**< 设备通过 config.size_max 报告单段最大字节数 */
+#define VMM_VIRTIO_BLK_F_SEG_MAX      2  /**< 设备通过 config.seg_max 报告单请求最大段数 */
+#define VMM_VIRTIO_BLK_F_GEOMETRY     4  /**< config.geometry 提供传统磁盘几何信息 */
+#define VMM_VIRTIO_BLK_F_RO           5  /**< 磁盘只读 */
+#define VMM_VIRTIO_BLK_F_BLK_SIZE     6  /**< config.block_size 提供逻辑块大小（字节） */
+#define VMM_VIRTIO_BLK_F_TOPOLOGY     10 /**< config 提供物理块指数、对齐等拓扑信息 */
+#define VMM_VIRTIO_BLK_F_MQ           12 /**< 支持多个 virtqueue，config.num_queues 给出队列数 */
+#define VMM_VIRTIO_BLK_F_DISCARD      13 /**< 支持 DISCARD 命令及对应的 config 参数 */
+#define VMM_VIRTIO_BLK_F_WRITE_ZEROES 14 /**< 支持 WRITE ZEROES 命令及对应的 config 参数 */
+/** @} */
 
-/* Legacy feature bits */
+/** @name 传统兼容与缓存控制特性位
+ *
+ * 这些宏与 Linux uapi 一样放在 VMM_VIRTIO_BLK_NO_LEGACY 条件编译块内，
+ * 但其中只有 BARRIER 和 SCSI 是仅遗留接口支持的传统特性；
+ * FLUSH 与 CONFIG_WCE 仍是现行特性（Xvisor 模拟器实现了 FLUSH）。
+ * @{
+ */
 #ifndef VMM_VIRTIO_BLK_NO_LEGACY
-#define VMM_VIRTIO_BLK_F_BARRIER    0  /* Does host support barriers? */
-#define VMM_VIRTIO_BLK_F_SCSI       7  /* Supports scsi command passthru */
-#define VMM_VIRTIO_BLK_F_FLUSH      9  /* Flush command supported */
-#define VMM_VIRTIO_BLK_F_CONFIG_WCE 11 /* Writeback mode available in config */
-/* Old (deprecated) name for VIRTIO_BLK_F_FLUSH. */
+#define VMM_VIRTIO_BLK_F_BARRIER    0  /**< 传统特性：主机支持屏障操作（仅遗留接口） */
+#define VMM_VIRTIO_BLK_F_SCSI       7  /**< 传统特性：支持 SCSI 命令透传（仅遗留接口） */
+#define VMM_VIRTIO_BLK_F_FLUSH      9  /**< 支持 FLUSH 缓存刷新命令 */
+#define VMM_VIRTIO_BLK_F_CONFIG_WCE 11 /**< config.wce 可写，用于控制写回缓存模式 */
+/** @brief VMM_VIRTIO_BLK_F_FLUSH 的旧名称（已废弃） */
 #define VMM_VIRTIO_BLK_F_WCE        VMM_VIRTIO_BLK_F_FLUSH
-#endif                             /* !VMM_VIRTIO_BLK_NO_LEGACY */
+#endif                                /* !VMM_VIRTIO_BLK_NO_LEGACY */
+/** @} */
 
-#define VMM_VIRTIO_BLK_ID_BYTES 20 /* ID string length */
+/** @brief GET_ID 命令返回的设备标识字符串字节数上限 */
+#define VMM_VIRTIO_BLK_ID_BYTES 20
 
 /**
- * @brief VirtIO块设备配置空间，保存容量、块大小等设备参数
+ * @brief VirtIO 块设备配置空间
+ *
+ * @details capacity 始终有效，其余字段仅在对应特性协商后有效；
+ *          结构按 1 字节对齐打包。
  */
 struct vmm_virtio_block_config {
-    /* The capacity (in 512-byte sectors). */
-    uint64_t capacity; /**< 容量 */
-    /* The maximum segment size (if VMM_VIRTIO_BLK_F_SIZE_MAX) */
-    uint32_t size_max; /**< 最大大小 */
-    /* The maximum number of segments (if VMM_VIRTIO_BLK_F_SEG_MAX) */
-    uint32_t seg_max; /**< 最大分段 */
+    uint64_t capacity; /**< 设备容量，单位 512 字节扇区 */
+    uint32_t size_max; /**< 单段最大字节数（仅当 F_SIZE_MAX 协商） */
+    uint32_t seg_max; /**< 单请求最大段数（仅当 F_SEG_MAX 协商） */
 
-    /* geometry the device (if VMM_VIRTIO_BLK_F_GEOMETRY) */
     /**
-     * @brief VirtIO块设备几何信息，保存柱面/磁头/扇区参数
+     * @brief VirtIO 块设备几何信息
      */
     struct vmm_virtio_block_geometry {
         uint16_t cylinders; /**< 柱面数 */
-        uint8_t  heads; /**< 磁头数 */
-        uint8_t  sectors; /**< 扇区数 */
-    } geometry; /**< 几何参数 */
+        uint8_t  heads;     /**< 磁头数 */
+        uint8_t  sectors;   /**< 每磁道扇区数 */
+    } geometry;             /**< 几何参数（仅当 F_GEOMETRY 协商） */
 
-    /* block size of device (if VMM_VIRTIO_BLK_F_BLK_SIZE) */
-    uint32_t block_size; /**< block_size成员 */
+    uint32_t block_size; /**< 逻辑块大小（字节，仅当 F_BLK_SIZE 协商） */
 
-    /* the next 4 entries are guarded by VMM_VIRTIO_BLK_F_TOPOLOGY  */
-    /* exponent for physical block per logical block. */
-    uint8_t  physical_block_exp; /**< physical_block_exp成员 */
-    /* alignment offset in logical blocks. */
-    uint8_t  alignment_offset; /**< alignment_offset成员 */
-    /* minimum I/O size without performance penalty in logical blocks. */
-    uint16_t min_io_size; /**< min_io_size成员 */
-    /* optimal sustained I/O size in logical blocks. */
-    uint32_t opt_io_size; /**< opt_io_size成员 */
+    uint8_t  physical_block_exp; /**< 每个逻辑块对应的物理块数的 2 为底指数（TOPOLOGY） */
+    uint8_t  alignment_offset; /**< 分区对齐偏移，单位逻辑块（TOPOLOGY） */
+    uint16_t min_io_size; /**< 无性能损失的最小 I/O 大小，单位逻辑块（TOPOLOGY） */
+    uint32_t opt_io_size; /**< 建议的持续 I/O 大小，单位逻辑块（TOPOLOGY） */
 
-    /* writeback mode (if VMM_VIRTIO_BLK_F_CONFIG_WCE) */
-    uint8_t wce; /**< 写缓存使能 */
-    uint8_t unused; /**< unused成员 */
+    uint8_t wce;    /**< 写缓存模式：0 为 writethrough，1 为 writeback（F_CONFIG_WCE） */
+    uint8_t unused; /**< 填充字节 */
 
-    /* number of vqs, only available when VMM_VIRTIO_BLK_F_MQ is set */
-    uint16_t num_queues; /**< 队列数 */
+    uint16_t num_queues; /**< 队列数（仅当 F_MQ 协商） */
 
-    /* the next 3 entries are guarded by VMM_VIRTIO_BLK_F_DISCARD */
-    /*
-     * The maximum discard sectors (in 512-byte sectors) for
-     * one segment.
-     */
-    uint32_t max_discard_sectors; /**< 最大丢弃扇区数 */
-    /*
-     * The maximum number of discard segments in a
-     * discard command.
-     */
-    uint32_t max_discard_seg; /**< 最大丢弃分段 */
-    /* Discard commands must be aligned to this number of sectors. */
-    uint32_t discard_sector_alignment; /**< 丢弃扇区对齐 */
+    uint32_t max_discard_sectors; /**< 单个 discard 段的最大扇区数（512 字节扇区） */
+    uint32_t max_discard_seg; /**< 单个 DISCARD 命令的最大段数 */
+    uint32_t discard_sector_alignment; /**< DISCARD 请求必须按该扇区数对齐 */
 
-    /* the next 3 entries are guarded by VMM_VIRTIO_BLK_F_WRITE_ZEROES */
-    /*
-     * The maximum number of write zeroes sectors (in 512-byte sectors) in
-     * one segment.
-     */
-    uint32_t max_write_zeroes_sectors; /**< 最大写零扇区数 */
-    /*
-     * The maximum number of segments in a write zeroes
-     * command.
-     */
-    uint32_t max_write_zeroes_seg; /**< max_write_zeroes_seg成员 */
-    /*
-     * Set if a VMM_VIRTIO_BLK_T_WRITE_ZEROES request may result in the
-     * deallocation of one or more of the sectors.
-     */
-    uint8_t  write_zeroes_may_unmap; /**< write_zeroes_may_unmap成员 */
+    uint32_t max_write_zeroes_sectors; /**< 单个 write zeroes 段的最大扇区数（512 字节扇区） */
+    uint32_t max_write_zeroes_seg; /**< 单个 WRITE ZEROES 命令的最大段数 */
+    uint8_t  write_zeroes_may_unmap; /**< 置位表示设备支持在 WRITE ZEROES 中使用 UNMAP 标志释放扇区 */
 
-    uint8_t unused1[3]; /**< unused1成员 */
+    uint8_t unused1[3]; /**< 尾部填充 */
 } __attribute__((packed));
 
-/*
- * Command types
- *
- * Usage is a bit tricky as some bits are used as flags and some are not.
- *
- * Rules:
- *   VMM_VIRTIO_BLK_T_OUT may be combined with VMM_VIRTIO_BLK_T_SCSI_CMD or
- *   VMM_VIRTIO_BLK_T_BARRIER. VMM_VIRTIO_BLK_T_FLUSH is a command of its own
- *   and may not be combined with any of the other flags.
- */
-
-/* These two define direction. */
-#define VMM_VIRTIO_BLK_T_IN           0
-#define VMM_VIRTIO_BLK_T_OUT          1
-
-/* This bit says it's a scsi command, not an actual read or write. */
-#define VMM_VIRTIO_BLK_T_SCSI_CMD     2
-
-/* Cache flush command */
-#define VMM_VIRTIO_BLK_T_FLUSH        4
-
-/* Get device ID command */
-#define VMM_VIRTIO_BLK_T_GET_ID       8
-
-/* Discard command */
-#define VMM_VIRTIO_BLK_T_DISCARD      11
-
-/* Write zeroes command */
-#define VMM_VIRTIO_BLK_T_WRITE_ZEROES 13
-
-/* Barrier before this op. */
-#define VMM_VIRTIO_BLK_T_BARRIER      0x80000000
-
-/* This is the first element of the read scatter-gather list. */
 /**
- * @brief VirtIO块设备输出头，包含请求类型和扇区偏移
+ * @name 块设备命令类型
+ *
+ * 命令类型字段中既有表示传输方向的取值，也有独立的命令值和可组合标志：
+ * VMM_VIRTIO_BLK_T_OUT 可与 VMM_VIRTIO_BLK_T_SCSI_CMD 或
+ * VMM_VIRTIO_BLK_T_BARRIER 组合；VMM_VIRTIO_BLK_T_FLUSH 是独立命令，
+ * 不能与其他标志组合。
+ * @{
+ */
+/* 以下两个命令值用于定义传输方向。 */
+#define VMM_VIRTIO_BLK_T_IN           0  /**< 从设备读取数据（设备写入客户机缓冲区） */
+#define VMM_VIRTIO_BLK_T_OUT          1  /**< 向设备写入数据 */
+
+/* 该位表示 SCSI 命令，而非实际的读或写。 */
+#define VMM_VIRTIO_BLK_T_SCSI_CMD     2  /**< 与 T_OUT 组合时表示 SCSI 命令透传 */
+
+/* 缓存刷新命令 */
+#define VMM_VIRTIO_BLK_T_FLUSH        4  /**< 刷新设备写缓存 */
+
+/* 获取设备 ID 命令 */
+#define VMM_VIRTIO_BLK_T_GET_ID       8  /**< 读取设备标识字符串，长度上限 VMM_VIRTIO_BLK_ID_BYTES */
+
+/* 丢弃（discard）命令 */
+#define VMM_VIRTIO_BLK_T_DISCARD      11 /**< 丢弃（discard）指定扇区范围 */
+
+/* 写零（write zeroes）命令 */
+#define VMM_VIRTIO_BLK_T_WRITE_ZEROES 13 /**< 将指定扇区范围写零 */
+
+/* 在该操作之前插入屏障。 */
+#define VMM_VIRTIO_BLK_T_BARRIER      0x80000000 /**< 标志位：在该操作之前插入屏障 */
+/** @} */
+
+/* 设备读取的 scatter-gather 列表的第一个元素。 */
+/**
+ * @brief VirtIO 块设备请求输出头
+ *
+ * @details 位于请求描述符链的首个描述符中，描述请求类型与起始扇区。
  */
 struct vmm_virtio_block_outhdr {
-    /* VMM_VIRTIO_BLK_T */
-    uint32_t type; /**< 类型 */
-    /* io priority. */
-    uint32_t ioprio; /**< ioprio成员 */
-    /* Sector (ie. 512 byte offset) */
-    uint64_t sector; /**< 扇区 */
+    /* 取值 VMM_VIRTIO_BLK_T_* */
+    uint32_t type;   /**< 命令类型，取 VMM_VIRTIO_BLK_T_* 或其组合 */
+    /* I/O 优先级。 */
+    uint32_t ioprio; /**< I/O 优先级；Xvisor 块设备模拟器忽略该字段 */
+    /* 起始扇区（即 512 字节偏移）。 */
+    uint64_t sector; /**< 起始扇区号，单位 512 字节扇区 */
 } __attribute__((packed));
 
-/* Unmap this range (only valid for write zeroes command) */
+/* 释放（unmap）该范围，仅对写零命令有效。 */
+/** @brief WRITE ZEROES 范围标志：允许设备释放（unmap）该范围，仅对写零命令有效 */
 #define VMM_VIRTIO_BLK_WRITE_ZEROES_FLAG_UNMAP 0x00000001
 
-/* Discard/write zeroes range for each request. */
+/* 每个请求的丢弃/写零范围。 */
 /**
- * @brief VirtIO块设备丢弃/写零请求，指定范围和选项
+ * @brief VirtIO 块设备丢弃/写零范围
+ *
+ * @details DISCARD 与 WRITE ZEROES 命令逐个使用该结构描述待处理范围，
+ *          一个命令可包含多个这样的范围。
  */
 struct virtio_block_discard_write_zeroes {
-    /* discard/write zeroes start sector */
-    uint64_t sector; /**< 扇区 */
-    /* number of discard/write zeroes sectors */
-    uint32_t num_sectors; /**< num_sectors成员 */
-    /* flags for this range */
-    uint32_t flags; /**< 标志位 */
+    /* 丢弃/写零范围的起始扇区。 */
+    uint64_t sector;      /**< 范围起始扇区号，单位 512 字节扇区 */
+    /* 丢弃/写零的扇区数。 */
+    uint32_t num_sectors; /**< 范围长度，单位 512 字节扇区 */
+    /* 该范围的标志。 */
+    uint32_t flags;       /**< 范围标志；当前仅定义 VMM_VIRTIO_BLK_WRITE_ZEROES_FLAG_UNMAP */
 } __attribute__((packed));
 
 /**
- * @brief VirtIO SCSI响应头，包含状态码和传输长度
+ * @brief VirtIO SCSI 命令响应头
+ *
+ * @details 仅在 SCSI 命令透传（VMM_VIRTIO_BLK_T_SCSI_CMD）时使用，
+ *          当前 Xvisor 块设备模拟器未实现该命令。
  */
 struct vmm_virtio_scsi_inhdr {
-    uint32_t errors; /**< errors成员 */
-    uint32_t data_len; /**< data_len成员 */
-    uint32_t sense_len; /**< sense_len成员 */
-    uint32_t residual; /**< residual成员 */
+    uint32_t errors;    /**< SCSI 错误计数 */
+    uint32_t data_len;  /**< 实际传输的数据长度（字节） */
+    uint32_t sense_len; /**< sense 数据长度（字节） */
+    uint32_t residual;  /**< 未传输的剩余字节数 */
 } __attribute__((packed));
 
-/* And this is the final byte of the write scatter-gather list. */
-#define VMM_VIRTIO_BLK_S_OK     0
-#define VMM_VIRTIO_BLK_S_IOERR  1
-#define VMM_VIRTIO_BLK_S_UNSUPP 2
+/**
+ * @name 块设备请求状态码
+ * @{
+ */
+/* 设备写入的 scatter-gather 列表的最后一个字节。 */
+#define VMM_VIRTIO_BLK_S_OK     0 /**< 请求成功 */
+#define VMM_VIRTIO_BLK_S_IOERR  1 /**< 设备 I/O 错误 */
+#define VMM_VIRTIO_BLK_S_UNSUPP 2 /**< 不支持该请求 */
+/** @} */
 
 #endif /* __VMM_VIRTIO_BLK_H__ */

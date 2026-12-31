@@ -1,4 +1,8 @@
-/*****************************************************************************
+/**
+ * @file randm.c
+ * @brief PPP 随机数生成器（随机池与伪随机接口）实现。
+ *
+ *****************************************************************************
  * randm.c - Random number generator program file.
  *
  * Copyright (c) 2003 by Marc Boucher, Services Informatiques (MBSI) inc.
@@ -55,28 +59,26 @@ static long randCount = 0;        /* Pseudo-random incrementer */
 /***********************************/
 /*** PUBLIC FUNCTION DEFINITIONS ***/
 /***********************************/
-/*
- * Initialize the random number generator.
+/**
+ * @brief 初始化随机数生成器。
  *
- * Since this is to be called on power up, we don't have much
- *  system randomess to work with.  Here all we use is the
- *  real-time clock.  We'll accumulate more randomness as soon
- *  as things start happening.
+ * @details 上电阶段可用的系统熵很少，这里调用 avChurnRand(NULL, 0)
+ *          把当前系统状态混入随机池；此后每次随机事件都会继续补充熵。
  */
 void avRandomInit()
 {
     avChurnRand(NULL, 0);
 }
 
-/*
- * Churn the randomness pool on a random event.  Call this early and often
- *  on random and semi-random system events to build randomness in time for
- *  usage.  For randomly timed events, pass a null pointer and a zero length
- *  and this will use the system timer and other sources to add randomness.
- *  If new random data is available, pass a pointer to that and it will be
- *  included.
+/**
+ * @brief 将新随机数据或系统噪声混入随机池。
  *
- * Ref: Applied Cryptography 2nd Ed. by Bruce Schneier p. 427
+ * @details 以随机池当前内容和 randData 为输入计算 MD5，并把 16 字节摘要
+ *          写回 randPool。randData 为 NULL 时改用函数内的 sysData 占位结构，
+ *          该结构目前没有包含任何真实熵源字段。
+ *
+ * @param[in] randData 新的随机数据，可为 NULL。
+ * @param[in] randLen  randData 的字节数，randData 为 NULL 时忽略。
  */
 void avChurnRand(char *randData, u32_t randLen)
 {
@@ -102,21 +104,15 @@ void avChurnRand(char *randData, u32_t randLen)
     /*  LWIP_DEBUGF(LOG_INFO, ("churnRand: -> 0\n")); */
 }
 
-/*
- * Use the random pool to generate random data.  This degrades to pseudo
- *  random when used faster than randomness is supplied using churnRand().
- * Note: It's important that there be sufficient randomness in randPool
- *  before this is called for otherwise the range of the result may be
- *  narrow enough to make a search feasible.
+/**
+ * @brief 从随机池生成指定长度的随机数据。
  *
- * Ref: Applied Cryptography 2nd Ed. by Bruce Schneier p. 427
+ * @details 每轮最多输出 RANDPOOLSZ 字节，以 MD5(randPool || randCount)
+ *          计算一块输出并递增 randCount；当调用速度快于熵注入速度时，
+ *          输出会退化为伪随机序列。
  *
- * XXX Why does he not just call churnRand() for each block?  Probably
- *  so that you don't ever publish the seed which could possibly help
- *  predict future values.
- * XXX Why don't we preserve md5 between blocks and just update it with
- *  randCount each time?  Probably there is a weakness but I wish that
- *  it was documented.
+ * @param[out] buf    接收随机数据的缓冲区。
+ * @param[in]  bufLen 需要生成的字节数。
  */
 void avGenRand(char *buf, u32_t bufLen)
 {
@@ -137,8 +133,10 @@ void avGenRand(char *buf, u32_t bufLen)
     }
 }
 
-/*
- * Return a new random number.
+/**
+ * @brief 返回一个 32 位随机数。
+ *
+ * @return 由 avGenRand() 填充的 32 位随机值。
  */
 u32_t avRandom()
 {
@@ -160,19 +158,12 @@ static u32_t avRandomSeed = 0; /* Seed used for random number generation. */
 /***********************************/
 /*** PUBLIC FUNCTION DEFINITIONS ***/
 /***********************************/
-/*
- * Initialize the random number generator.
+/**
+ * @brief 初始化伪随机数发生器的种子。
  *
- * Here we attempt to compute a random number seed but even if
- * it isn't random, we'll randomize it later.
- *
- * The current method uses the fields from the real time clock,
- * the idle process counter, the millisecond counter, and the
- * hardware timer tick counter.  When this is invoked
- * in startup(), then the idle counter and timer values may
- * repeat after each boot and the real time clock may not be
- * operational.  Thus we call it again on the first random
- * event.
+ * @details 当前实现通过 sys_jiffies() 累积种子，再调用 srand() 初始化
+ *          C 库随机数发生器；基于实时钟、空闲计数和硬件节拍计数的
+ *          采集代码仍保留在 #if 0 分支中，未参与编译。
  */
 void avRandomInit()
 {
@@ -201,12 +192,12 @@ void avRandomInit()
     srand((unsigned)avRandomSeed);
 }
 
-/*
- * Randomize our random seed value.  Here we use the fact that
- * this function is called at *truely random* times by the polling
- * and network functions.  Here we only get 16 bits of new random
- * value but we use the previous value to randomize the other 16
- * bits.
+/**
+ * @brief 在随机事件发生时更新随机种子。
+ *
+ * @details 首次调用时置位 avRandomized 并调用 avRandomInit() 建立种子；
+ *          之后把两次 sys_jiffies() 的差值累加到 avRandomSeed。原先使用
+ *          TM1 的混合公式已被注释停用。
  */
 void avRandomize(void)
 {
@@ -224,14 +215,13 @@ void avRandomize(void)
     last_jiffies = sys_jiffies();
 }
 
-/*
- * Return a new random number.
- * Here we use the Borland rand() function to supply a pseudo random
- * number which we make truely random by combining it with our own
- * seed which is randomized by truely random events.
- * Thus the numbers will be truely random unless there have been no
- * operator or network events in which case it will be pseudo random
- * seeded by the real time clock.
+/**
+ * @brief 返回一个 32 位伪随机数。
+ *
+ * @details 将两次 rand() 调用拼接为 32 位值，再叠加由随机事件维护的
+ *          avRandomSeed，以降低输出可预测性。
+ *
+ * @return 32 位随机数。
  */
 u32_t avRandom()
 {

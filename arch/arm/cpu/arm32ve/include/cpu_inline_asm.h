@@ -359,7 +359,7 @@
         rval;                                                                                                                                        \
     })
 
-#define write_ifar(val) asm volatile(" mcr     p15, 0, %0, c6, c0, 2\n\t" ::"r"((val)) : "memory", "cc")
+#define write_ifar(val)                       asm volatile(" mcr     p15, 0, %0, c6, c0, 2\n\t" ::"r"((val)) : "memory", "cc")
 
 #define virtualAddr_to_physicalAddr_c_pr(va)  asm volatile(" mcr     p15, 0, %0, c7, c8, 0\n\t" ::"r"((va)) : "memory", "cc")
 
@@ -524,13 +524,13 @@
         rval;                                                                                                                                        \
     })
 
-#define inv_tlb_hyp_mva(va)   asm volatile(" mcr     p15, 4, %0, c8, c7, 1\n\t" ::"r"((va)) : "memory", "cc")
+#define inv_tlb_hyp_mva(va)                asm volatile(" mcr     p15, 4, %0, c8, c7, 1\n\t" ::"r"((va)) : "memory", "cc")
 
-#define inv_tlb_hyp_mvais(va) asm volatile(" mcr     p15, 4, %0, c8, c3, 1\n\t" ::"r"((va)) : "memory", "cc")
+#define inv_tlb_hyp_mvais(va)              asm volatile(" mcr     p15, 4, %0, c8, c3, 1\n\t" ::"r"((va)) : "memory", "cc")
 
-#define virtualAddr_to_physicalAddr_hr(va)          asm volatile(" mcr     p15, 4, %0, c7, c8, 0\n\t" ::"r"((va)) : "memory", "cc")
+#define virtualAddr_to_physicalAddr_hr(va) asm volatile(" mcr     p15, 4, %0, c7, c8, 0\n\t" ::"r"((va)) : "memory", "cc")
 
-#define virtualAddr_to_physicalAddr_hw(va)          asm volatile(" mcr     p15, 4, %0, c7, c8, 1\n\t" ::"r"((va)) : "memory", "cc")
+#define virtualAddr_to_physicalAddr_hw(va) asm volatile(" mcr     p15, 4, %0, c7, c8, 1\n\t" ::"r"((va)) : "memory", "cc")
 
 /* VFP Control Register Read/Write */
 

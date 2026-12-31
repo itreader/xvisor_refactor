@@ -296,10 +296,19 @@ const struct fb_videomode mxc_cea_mode[64] = {
              FB_VMODE_NONINTERLACED | FB_VMODE_ASPECT_16_9, 0},
 };
 
-/*
- * We have a special version of fb_mode_is_equal that ignores
- * pixclock, since for many CEA modes, 2 frequencies are supported
- * e.g. 640x480 @ 60Hz or 59.94Hz
+/**
+ * @brief 比较两个显示模式是否等价（忽略像素时钟）
+ *
+ * @details 逐项比较分辨率、各类同步宽度与前后沿、同步极性标志；
+ *          刷新率只要求相差不超过 1Hz，因为 CEA 模式表中 59.94Hz 与
+ *          60Hz 共用同一条目。@p use_aspect 为真时连 @c vmode 中的
+ *          宽高比位一起比较，否则用掩码屏蔽宽高比后再比较。
+ *
+ * @param[in] use_aspect 是否把宽高比标志纳入比较
+ * @param[in] mode1 待比较的模式
+ * @param[in] mode2 待比较的模式
+ *
+ * @return 非 0 表示等价，0 表示不等价
  */
 int mxc_edid_fb_mode_is_equal(bool use_aspect, const struct fb_videomode *mode1, const struct fb_videomode *mode2)
 {
@@ -319,6 +328,23 @@ int mxc_edid_fb_mode_is_equal(bool use_aspect, const struct fb_videomode *mode1,
          * in struct of mxc_cea_mode */
         abs(mode1->refresh - mode2->refresh) <= 1 && (mode1->vmode & mask) == (mode2->vmode & mask));
 }
+
+/**
+ * @brief 解析一个 18 字节的 EDID 详细时序描述符
+ *
+ * @details 通过 @c edid.h 中的位域宏从 @p block 取出像素时钟、水平/垂直
+ *          有效区与消隐区、同步偏移与宽度，换算成 @c fb_videomode 的
+ *          @c pixclock（皮秒）及各边沿。若时序标志指示正极性则置
+ *          @c FB_SYNC_*_HIGH_ACT；隔行模式把垂直参数翻倍并置
+ *          @c FB_VMODE_INTERLACED。随后按图像尺寸（无效时退回分辨率）
+ *          推断 16:9 或 4:3 宽高比，最后标记 @c FB_MODE_IS_DETAILED
+ *          并打印调试信息（仅在 @c DEBUG 打开时输出）。
+ *
+ * @param[in] block 指向详细时序描述符首字节的 EDID 数据
+ * @param[out] mode 输出的显示模式，调用者需预置 0 或已有字段
+ *
+ * @return 无
+ */
 
 static void get_detailed_timing(unsigned char *block, struct fb_videomode *mode)
 {
@@ -377,6 +403,30 @@ static void get_detailed_timing(unsigned char *block, struct fb_videomode *mode)
     DPRINTK("%d %d %d %d ", V_ACTIVE, V_ACTIVE + V_SYNC_OFFSET, V_ACTIVE + V_SYNC_OFFSET + V_SYNC_WIDTH, V_ACTIVE + V_BLANKING);
     DPRINTK("%sHSync %sVSync\n\n", (HSYNC_POSITIVE) ? "+" : "-", (VSYNC_POSITIVE) ? "+" : "-");
 }
+
+/**
+ * @brief 解析一个 CEA-861 扩展块并把其中的模式并入显示器能力集
+ *
+ * @details 首字节必须为 0x2（CEA 扩展块）否则返回 -1。先按 revision
+ *          解析基本能力位（underscan、基本音频、YCbCr444/422，仅 v2 以上）
+ *          与 HDMI 厂商特定数据块（物理地址、深色支持、TMDS 时钟上限、
+ *          延迟、3D 格式等）；v3 以上再遍历短描述块集合，分别处理视频
+ *          数据块（按 VIC 查 @c mxc_cea_mode 添加标准模式）、音频数据块
+ *          （取 LPCM 的最大声道数、采样率与采样位宽）、扬声器分配块，
+ *          其余块跳过。接着从详细时序描述符起始偏移开始，逐个解析非零
+ *          描述符累积到临时数组。最后若得到新模式，则重新分配
+ *          @c specs->modedb 并把旧表与新表拼接，更新 @c modedb_len。
+ *
+ * @param[in] edid 指向该扩展块首字节的缓冲区
+ * @param[out] cfg 输出的 HDMI 能力配置，按块内容逐项填充
+ * @param[in,out] specs 显示器能力集，其 @c modedb 会被扩展
+ *
+ * @return 0 表示解析流程完成（可能未得到任何新模式），-1 表示不是 CEA
+ *         扩展块或临时数组分配失败
+ *
+ * @note 合并模式表时若 @c kmalloc 失败会直接返回 0 而没有释放此前申请的
+ *       临时 @c mode 数组，存在内存泄漏。属代码现状，本批仅登记不改。
+ */
 
 int mxc_edid_parse_ext_block(unsigned char *edid, struct mxc_edid_cfg *cfg, struct fb_monspecs *specs)
 {
@@ -740,6 +790,22 @@ int mxc_edid_parse_ext_block(unsigned char *edid, struct mxc_edid_cfg *cfg, stru
 
 EXPORT_SYMBOL(mxc_edid_parse_ext_block);
 
+/**
+ * @brief 通过 I2C 读取 EDID 基本块并可选读取第一个扩展块
+ *
+ * @details 以“先写 1 字节寄存器地址 0、再读 128 字节”的两段消息读取
+ *          基本块；若传输条数不符或 @c edid[1] 为 0（无效头）则返回错。
+ *          读取成功后由 @c edid[0x7E] 得到扩展块个数，非 0 时把寄存器
+ *          地址改为 128 并再次读取第一个扩展块到 @p edid + 128。
+ *
+ * @param[in] adp 目标 I2C 适配器
+ * @param[in] addr EDID 设备的 7 位 I2C 地址
+ * @param[out] edid 接收缓冲区，至少 256 字节
+ *
+ * @return 扩展块个数（0 表示无扩展块），负值为错误码（-EIO 传输失败、
+ *         -ENOENT 头部无效）
+ */
+
 static int mxc_edid_readblk(struct i2c_adapter *adp, unsigned short addr, unsigned char *edid)
 {
     int            ret = 0, extblknum = 0;
@@ -786,6 +852,22 @@ static int mxc_edid_readblk(struct i2c_adapter *adp, unsigned short addr, unsign
 
     return extblknum;
 }
+
+/**
+ * @brief 读取 CEA 扩展块所在的 segment（段）数据
+ *
+ * @details 使用三段 I2C 消息：先向段选择寄存器（地址 0x30）写入段号 1、
+ *          再向 EDID 设备写寄存器地址 0、最后读 128 字节。当 @p seg_num
+ *          为 2 时把寄存器地址改为 128 并再读一个块，以便同一段内取到
+ *          两个扩展块。任一传输条数不符即返回 -EIO。
+ *
+ * @param[in] adp 目标 I2C 适配器
+ * @param[in] addr EDID 设备的 7 位 I2C 地址
+ * @param[out] edid 接收缓冲区，按段内块序号依次写入
+ * @param[in] seg_num 该段需要读取的块数，2 表示读取两块
+ *
+ * @return 最后一次 I2C 传输读取到的消息条数，负值为 -EIO
+ */
 
 static int mxc_edid_readsegblk(struct i2c_adapter *adp, unsigned short addr, unsigned char *edid, int seg_num)
 {
@@ -834,6 +916,17 @@ static int mxc_edid_readsegblk(struct i2c_adapter *adp, unsigned short addr, uns
     return ret;
 }
 
+/**
+ * @brief 把帧缓冲可变参数换算成 CEA 短视频标识（VIC）
+ *
+ * @details 先把 @p var 转成 @c fb_videomode，再在 @c mxc_cea_mode 表中
+ *          顺序查找等价条目（忽略宽高比），找到即返回其下标。
+ *
+ * @param[in] var 待换算的显示参数
+ *
+ * @return 匹配到的 VIC（表下标）；未匹配到时间返回 0
+ */
+
 int mxc_edid_var_to_vic(struct frame_buffer_var_screeninfo *var)
 {
     int                 i;
@@ -856,6 +949,17 @@ int mxc_edid_var_to_vic(struct frame_buffer_var_screeninfo *var)
 
 EXPORT_SYMBOL(mxc_edid_var_to_vic);
 
+/**
+ * @brief 把显示模式换算成 CEA 短视频标识（VIC）
+ *
+ * @details 在 @c mxc_cea_mode 表中查找与 @p mode 等价的条目；若 @p mode
+ *          的 @c vmode 带有宽高比标志，则比较时把宽高比位一并纳入。
+ *
+ * @param[in] mode 待换算的显示模式
+ *
+ * @return 匹配到的 VIC（表下标）；未匹配到时间返回 0
+ */
+
 int mxc_edid_mode_to_vic(const struct fb_videomode *mode)
 {
     int  i;
@@ -876,7 +980,25 @@ int mxc_edid_mode_to_vic(const struct fb_videomode *mode)
 
 EXPORT_SYMBOL(mxc_edid_mode_to_vic);
 
-/* make sure edid has 512 bytes*/
+/**
+ * @brief 读取并解析显示器的完整 EDID，填充能力集与 HDMI 配置
+ *
+ * @details 任一指针为空立即返回 -EINVAL。随后清空 @c EDID_LENGTH*4 字节
+ *          的 @p edid 缓冲与 @p cfg，调用 @c mxc_edid_readblk 读取基本块
+ *          及可能的首个扩展块；成功则清空 @c fbi->monspecs 并用
+ *          @c fb_edid_to_monspecs 解析基本块。存在扩展块时：多于 1 个
+ *          先调用 @c mxc_edid_readsegblk 把第 2 个起的段数据读入
+ *          @p edid + 2*128，再对每个扩展块调用
+ *          @c mxc_edid_parse_ext_block 累积模式与 HDMI 能力。
+ *
+ * @param[in] adp 目标 I2C 适配器
+ * @param[in] addr EDID 设备的 7 位 I2C 地址
+ * @param[out] edid 接收缓冲区，调用者需保证至少 512 字节
+ * @param[out] cfg 输出的 HDMI 能力配置
+ * @param[in,out] fbi 帧缓冲信息，其 @c monspecs 会被重建
+ *
+ * @return 0 表示成功，负值为参数错误或 I2C/EDID 读取错误码
+ */
 int mxc_edid_read(struct i2c_adapter *adp, unsigned short addr, unsigned char *edid, struct mxc_edid_cfg *cfg, struct frame_buffer_info *fbi)
 {
     int ret = 0, extblknum;

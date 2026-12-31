@@ -40,8 +40,8 @@
  * @brief 块设备分区工作类型枚举，定义分区扫描操作类型
  */
 enum block_partition_work_type {
-    BLOCKPART_WORK_UNKNOWN = 0, /**< 0 */
-    BLOCKPART_WORK_PARSE   = 1, /**< 1 */
+    BLOCKPART_WORK_UNKNOWN = 0,
+    BLOCKPART_WORK_PARSE   = 1,
 };
 
 /**
@@ -50,21 +50,21 @@ enum block_partition_work_type {
 struct block_partition_work {
     double_list_t                  head; /**< 链表头 */
     enum block_partition_work_type type; /**< 类型 */
-    vmm_block_device_t            *block_device; /**< block_device成员 */
+    vmm_block_device_t            *block_device;
 };
 
 /**
  * @brief 块设备分区控制结构，控制结构
  */
 struct block_partition_ctrl {
-    vmm_spinlock_t       mngr_list_lock; /**< mngr_list_lock成员 */
-    double_list_t        mngr_list; /**< mngr_list成员 */
-    vmm_spinlock_t       work_list_lock; /**< work_list_lock成员 */
-    double_list_t        work_list; /**< 工作列表 */
+    vmm_spinlock_t       mngr_list_lock;
+    double_list_t        mngr_list;
+    vmm_spinlock_t       work_list_lock;
+    double_list_t        work_list;  /**< 工作列表 */
     vmm_completion_t     work_avail; /**< 工作可用完成量 */
-    uint32_t             work_count; /**< work_count成员 */
-    vmm_thread_t        *work_thread; /**< work_thread成员 */
-    vmm_notifier_block_t client; /**< client成员 */
+    uint32_t             work_count;
+    vmm_thread_t        *work_thread;
+    vmm_notifier_block_t client;
 };
 
 static struct block_partition_ctrl bpctrl;
@@ -97,7 +97,7 @@ static struct block_partition_work *block_partition_pop_work(void)
     vmm_spin_lock_irq_save(&bpctrl.work_list_lock, flags);
 
     if (!list_empty(&bpctrl.work_list)) {
-        w = list_first_entry(&bpctrl.work_list, struct block_partition_work, head); /**< head)成员 */
+        w = list_first_entry(&bpctrl.work_list, struct block_partition_work, head);
         list_del(&w->head);
         bpctrl.work_count--;
     }
@@ -136,7 +136,7 @@ static void block_partition_add_work(enum block_partition_work_type type, vmm_bl
     if (!found) {
         w = vmm_zalloc(sizeof(struct block_partition_work));
 
-        if (w) {
+        if (w != NULL) {
             INIT_LIST_HEAD(&w->head);
             w->type         = type;
             w->block_device = block_device;
@@ -185,21 +185,21 @@ static void block_partition_del_work(enum block_partition_work_type type, vmm_bl
 static int block_partition_thread_main(void *udata)
 {
     bool                                parsed;
-    int rc;
-    int i;
-    int j;
-    int cnt;
-    int wcnt;
+    int                                 rc;
+    int                                 i;
+    int                                 j;
+    int                                 cnt;
+    int                                 wcnt;
     struct block_partition_work        *w;
     struct vmm_block_partition_manager *m;
 
-    while (1) {
+    for (;;) {
         vmm_completion_wait(&bpctrl.work_avail);
 
-        wcnt = block_partition_count_work(); /**< block_partition_count_work()成员 */
+        wcnt = block_partition_count_work();
 
         for (i = 0; i < wcnt; i++) {
-            w = block_partition_pop_work(); /**< block_partition_pop_work()成员 */
+            w = block_partition_pop_work();
 
             if (!w) {
                 continue;
@@ -207,29 +207,29 @@ static int block_partition_thread_main(void *udata)
 
             switch (w->type) {
                 case BLOCKPART_WORK_PARSE:
-                    parsed = FALSE; /**< FALSE成员 */
-                    cnt    = vmm_block_partition_manager_count(); /**< vmm_block_partition_manager_count()成员 */
+                    parsed = FALSE;
+                    cnt    = vmm_block_partition_manager_count();
 
                     for (j = 0; j < cnt; j++) {
-                        m = vmm_block_partition_manager_get(j); /**< vmm_block_partition_manager_get(j)成员 */
+                        m = vmm_block_partition_manager_get(j);
 
                         if (!m || !m->parse_part) {
                             continue;
                         }
 
-                        rc = m->parse_part(w->block_device); /**< m->parse_part(w->block_device)成员 */
+                        rc = m->parse_part(w->block_device);
 
-                        if (rc) {
+                        if (rc != 0) {
                             continue;
                         }
 
-                        parsed                             = TRUE; /**< TRUE成员 */
-                        w->block_device->part_manager_sign = m->sign; /**< m->sign成员 */
+                        parsed                             = TRUE;
+                        w->block_device->part_manager_sign = m->sign;
                         break;
                     }
 
                     if (!parsed) {
-                        block_partition_add_work(w->type, w->block_device); /**< w->block_device)成员 */
+                        block_partition_add_work(w->type, w->block_device);
                     }
 
                     break;
@@ -280,15 +280,15 @@ static void block_partition_signal_all_work(void)
  */
 static int block_partition_block_notification(vmm_notifier_block_t *nb, uint64_t evt, void *data)
 {
-    uint32_t i;
-    uint32_t cnt;
+    uint32_t                            i;
+    uint32_t                            cnt;
     int                                 ret = NOTIFY_OK;
     struct vmm_block_device_event      *e   = data;
     struct vmm_block_partition_manager *m;
 
     /* Raw block device with no parent should only be parsed */
-    if (e->block_device->parent) {
-        return NOTIFY_DONE; /**< NOTIFY_DONE成员 */
+    if (e->block_device->parent != NULL) {
+        return NOTIFY_DONE;
     }
 
     switch (evt) {
@@ -336,7 +336,7 @@ int vmm_block_partition_manager_register(struct vmm_block_partition_manager *mng
     struct vmm_block_partition_manager *mngrt;
 
     if (!mngr) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     mngrt = NULL;
@@ -385,12 +385,12 @@ int vmm_block_partition_manager_unregister(struct vmm_block_partition_manager *m
     struct vmm_block_partition_manager *mngrt;
 
     if (!mngr) {
-        return VMM_ERR_FAIL; /**< VMM_ERR_FAIL成员 */
+        return VMM_ERR_FAIL;
     }
 
     vmm_spin_lock_irq_save(&bpctrl.mngr_list_lock, flags);
 
-    if (list_empty(&bpctrl.mngr_list)) {
+    if (list_empty(&bpctrl.mngr_list) != 0) {
         vmm_spin_unlock_irq_restore(&bpctrl.mngr_list_lock, flags);
         return VMM_ERR_FAIL;
     }
@@ -419,38 +419,44 @@ int vmm_block_partition_manager_unregister(struct vmm_block_partition_manager *m
 
 VMM_ERR_XPORT_SYMBOL(vmm_block_partition_manager_unregister);
 
+/**
+ * @brief 按索引获取块分区管理器
+ *
+ * @param index 管理器索引
+ * @return 管理器指针，索引无效返回 NULL
+ */
 struct vmm_block_partition_manager *vmm_block_partition_manager_get(int index)
 {
-    bool                                found; /**< found成员 */
+    bool                                found;
     irq_flags_t                         flags; /**< 标志位 */
-    struct vmm_block_partition_manager *mngrt; /**< mngrt成员 */
+    struct vmm_block_partition_manager *mngrt;
 
     if (index < 0) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    vmm_spin_lock_irq_save(&bpctrl.mngr_list_lock, flags); /**< flags)成员 */
+    vmm_spin_lock_irq_save(&bpctrl.mngr_list_lock, flags);
 
-    mngrt = NULL; /**< NULL成员 */
-    found = FALSE; /**< FALSE成员 */
+    mngrt = NULL;
+    found = FALSE;
 
     list_for_each_entry(mngrt, &bpctrl.mngr_list, head)
     {
         if (!index) {
-            found = TRUE; /**< TRUE成员 */
+            found = TRUE;
             break;
         }
 
         index--;
     }
 
-    vmm_spin_unlock_irq_restore(&bpctrl.mngr_list_lock, flags); /**< flags)成员 */
+    vmm_spin_unlock_irq_restore(&bpctrl.mngr_list_lock, flags);
 
     if (!found) {
-        return NULL; /**< NULL成员 */
+        return NULL;
     }
 
-    return mngrt; /**< mngrt成员 */
+    return mngrt;
 }
 
 VMM_ERR_XPORT_SYMBOL(vmm_block_partition_manager_get);
@@ -529,7 +535,7 @@ static int __init vmm_block_partition_init(void)
     bpctrl.client.priority      = 0;
     rc                          = vmm_block_device_register_client(&bpctrl.client);
 
-    if (rc) {
+    if (rc != 0) {
         return rc;
     }
 
@@ -546,7 +552,7 @@ static int __init vmm_block_partition_init(void)
      */
     rc = vmm_block_device_iterate(NULL, NULL, block_partition_init_iter);
 
-    if (rc) {
+    if (rc != 0) {
         vmm_threads_destroy(bpctrl.work_thread);
         vmm_block_device_unregister_client(&bpctrl.client);
         return rc;
